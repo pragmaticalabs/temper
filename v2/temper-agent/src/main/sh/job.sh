@@ -74,7 +74,7 @@ mutate_exec() {
     # shellcheck disable=SC2086
     exec $TEMPER_MUTATE_CMD "$job"
   fi
-  exec java -Xmx256m -jar "$(cd "$(dirname "$0")" && pwd)/agent.jar" mutate "$job"
+  exec java -XX:+UseCompactObjectHeaders -Xmx256m -jar "$(cd "$(dirname "$0")" && pwd)/agent.jar" mutate "$job"
 }
 
 if [ "$phase" = prepare ]; then

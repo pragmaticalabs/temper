@@ -11,7 +11,7 @@ import org.pragmatica.temper.v2.protocol.spec.Arguments.MavenOption;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// Round 3, item 1: the one table of Maven's command-line options. Its source is the `mvn --help` of Maven 3.9.12, the version of
-/// the build runner image (temper-worker/src/main/resources/runner/Dockerfile): 41 option rows, 15 of them with an `<arg>`. A
+/// the build runner image (temper-worker/src/main/resources/runner/Dockerfile on branch v1-archive): 41 option rows, 15 of them with an `<arg>`. A
 /// change to the table is a change of the pinned Maven, and this pin turns red until it is made on purpose.
 class MavenOptionTableTest {
     @Test

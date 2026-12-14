@@ -320,7 +320,7 @@ class TemperdInstallTest {
 
         assertThat(fx.temperd(true).rc()).isZero();
         assertThat(fx.file(InstallFixture.UNIT)).doesNotContain("MemoryMax=").doesNotContain("Xmx").contains("ExecStartPre=");
-        assertThat(fx.file(InstallFixture.LIMITS)).contains("MemoryMax=8589934592", "MemoryMin=4294967296", "JAVA_OPTS=-Xmx6442450944",
+        assertThat(fx.file(InstallFixture.LIMITS)).contains("MemoryMax=8589934592", "MemoryMin=4294967296", "JAVA_OPTS=-XX:+UseCompactObjectHeaders -Xmx6442450944",
                                                             "OOMScoreAdjust=-900", "ManagedOOMPreference=omit");
         assertThat(fx.traceText()).contains("temper-terms").doesNotContain(".temper/agent");
     }

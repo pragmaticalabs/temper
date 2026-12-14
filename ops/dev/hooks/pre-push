@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pre-push -- the commit rule of docs/developer-guide.md §7 on the messages git STORED, which commit-msg cannot see:
+# pre-push -- the commit rule of README.md (Commit rule) on the messages git STORED, which commit-msg cannot see:
 # `-m "# ..."` keeps `#` lines, --cleanup=verbatim keeps everything, core.commentChar moves the comment marker, and
 # --no-verify skips commit-msg. Every commit pushed that no remote branch holds yet must have a message that is
 # exactly one line, `<type>[(<scope>)]: <subject>` with type feat, fix, refactor, chore, docs or test and one optional
@@ -34,7 +34,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 done
 
 [ -z "$bad" ] && exit 0
-echo "pre-push: rejected: these commits break the one-line rule (docs/developer-guide.md §7):" >&2
+echo "pre-push: rejected: these commits break the one-line rule (README.md (Commit rule)):" >&2
 printf '%s' "$bad" >&2
 echo "  the message must be exactly one line: <feat|fix|refactor|chore|docs|test>[(<scope>)]: <subject>" >&2
 echo "  reword them (git commit --amend -m \"fix: ...\", or git rebase -i), then push again" >&2

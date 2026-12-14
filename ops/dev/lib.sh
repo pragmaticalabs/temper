@@ -34,7 +34,7 @@ hardlinks_of() {  # hardlinks_of <dir>: the regular files under <dir> with more 
 m2_ok() {  # m2_ok <tree>: .m2-local is a directory, not a symlink, holding no hard-linked file (a write through either
   local m2=$1/.m2-local linked  # reaches the seed; find does not descend a symlinked root, so that is checked first)
   [ ! -L "$m2" ] || { echo "FAILED: m2: $m2 is a symlink (to $(readlink "$m2")), a build would write into its target; seed it with cp -a"; return 1; }
-  [ -d "$m2" ] || { echo "FAILED: m2: $m2 does not exist; seed it with cp -a (docs/developer-guide.md)"; return 1; }
+  [ -d "$m2" ] || { echo "FAILED: m2: $m2 does not exist; seed it with cp -a (docs/developer-guide.md on branch v1-archive)"; return 1; }
   linked=$({ hardlinks_of "$m2" || true; } | head -n 3)
   [ -z "$linked" ] || {
     echo "FAILED: m2: $m2 has hard-linked files (cp -al?), a build would write into the seed:"
@@ -221,7 +221,7 @@ docker_host_ok() {  # docker_host_ok: Testcontainers talks to the daemon `docker
   fi
 }
 
-# The commit rule of docs/developer-guide.md §7, on a message as git stored it (used by hooks/pre-push and land-pr).
+# The commit rule of README.md (Commit rule), on a message as git stored it (used by hooks/pre-push and land-pr).
 COMMIT_SUBJECT='^(feat|fix|refactor|chore|docs|test)(\([^()]+\))?: .+$'
 
 message_fault() {  # message_fault <commit>: how its stored message breaks the one-line rule; empty when it keeps it

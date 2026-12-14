@@ -626,7 +626,7 @@ def unit_text(java_home):
 
 
 def limits_text(figs):
-    return MARKER + ("[Service]\nMemoryMax=%d\nMemoryMin=%d\nEnvironment=JAVA_OPTS=-Xmx%d\nOOMScoreAdjust=-900\nManagedOOMPreference=omit\n"
+    return MARKER + ("[Service]\nMemoryMax=%d\nMemoryMin=%d\nEnvironment=\"JAVA_OPTS=-XX:+UseCompactObjectHeaders -Xmx%d\"\nOOMScoreAdjust=-900\nManagedOOMPreference=omit\n"
             % (figs["memory_max"], figs["memory_min"], figs["xmx"])).encode()
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# commit-msg -- the commit rule of docs/developer-guide.md §7 as a check: the message is ONE line,
+# commit-msg -- the commit rule of README.md (Commit rule) as a check: the message is ONE line,
 # `<type>[(<scope>)]: <subject>` with type feat, fix, refactor, chore, docs or test. No body, no trailers
 # (Co-Authored-By or any other). `#` lines (git's comments, and everything below a `git commit -v` scissors line) and
 # leading or trailing blank lines are not part of the message, as git's own cleanup drops them.

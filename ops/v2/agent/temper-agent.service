@@ -29,7 +29,7 @@ MemorySwapMax=0
 # readable by that uid (lane-keys-b-facts.md, #268). The path is LIB (C-V2-LAYOUT), root-owned, installed with the ops/v2 tree.
 ExecStartPre=/usr/local/lib/temper-v2/install/temper-keys check agent
 ExecStartPre=/bin/sh -c 'm=$$(systemctl --user show -p MemoryMax --value %n) && case "$$m" in ""|*[!0-9]*) exit 1;; esac'
-ExecStart=/usr/bin/java -Xmx${TEMPER_AGENT_XMX} -jar %h/.temper/agent/agent.jar
+ExecStart=/usr/bin/java -XX:+UseCompactObjectHeaders -Xmx${TEMPER_AGENT_XMX} -jar %h/.temper/agent/agent.jar
 # The job units (temper-job-<id>) survive the agent, so a restart adopts them from the book; IB1 makes every state restartable.
 Restart=always
 # GUESS: 5 s between restarts, matching the poll period.
