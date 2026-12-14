@@ -138,6 +138,15 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
         assertThat(run.seal(Exit.Oom.oom())).isEqualTo(WindowKills.HOST_OOM);
     }
 
+    /// The host-oom row outranks the own row in the window table, so the test above holds whatever the copy says; this one is the copy's own negative: an `oom` exit whose copy shows no kill in the unit is
+    /// not the run's own limit (it reads `oomd`, a loss), so a copy that always claimed an own kill turns it red.
+    @Test
+    void anOomExitWhoseCopyShowsNoKillInTheUnitIsNeverTheRunsOwnOom(@TempDir Path root) throws IOException {
+        var run = Run.granted(root).unitEnded(COPY_NONE);
+
+        assertThat(run.seal(Exit.Oom.oom())).isEqualTo(WindowKills.OOMD);
+    }
+
     @Test
     void theCopyIsWhatTheSealReadsNotTheCgroupTheHostStillShows(@TempDir Path root) throws IOException {
         var run = Run.granted(root);
