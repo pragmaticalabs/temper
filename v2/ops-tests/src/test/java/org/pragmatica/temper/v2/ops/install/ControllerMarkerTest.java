@@ -117,6 +117,42 @@ class ControllerMarkerTest {
         refusedUntouched(InstallFixture.release(InstallFixture.files()), "not ours");
     }
 
+    /// the marker's failure input at temper-install's plan (:391, the first check a live run meets): `.temper-install-managed` is a regular file owned by the trusted
+    /// uid in a tree of ours by every other rule, but its bytes are not MARKER (other bytes, MARKER plus one byte, MARKER without its newline, empty). A tree of another
+    /// build is offered, so a check that let it through would replace the tree (the snapshot would differ). root-io's own compare (root-io ours_controller), which
+    /// this plan check shadows end to end, is pinned by RootIoArchiveReplaceTest.aMarkerWithOtherBytesIsRefused.
+    @ParameterizedTest(name = "marker bytes: {0}")
+    @ValueSource(strings = {"other", "trailing", "truncated", "empty"})
+    void aMarkerFileWithOtherBytesIsRefusedAndTheTreeIsUntouched(String variant) throws Exception {
+        installed();
+
+        var dest = fx.root.resolve(DEST);
+        var marker = dest.resolve(".temper-install-managed");
+        var mark = TemperdUnitMarkerTest.MARKER;
+        var bytes = switch (variant) {
+            case "other" -> "#".repeat(mark.length() - 1) + "\n";
+            case "trailing" -> mark + "x";
+            case "truncated" -> mark.substring(0, mark.length() - 1);
+            default -> "";
+        };
+        var dirMode = Files.getPosixFilePermissions(dest);
+        var fileMode = Files.getPosixFilePermissions(marker);
+
+        Files.setPosixFilePermissions(dest, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+        Files.setPosixFilePermissions(marker, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+        Files.writeString(marker, bytes);
+        Files.setPosixFilePermissions(marker, fileMode);
+        Files.setPosixFilePermissions(dest, dirMode);
+        assertThat(Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS)).isTrue();
+        assertThat(Files.readString(marker)).isNotEqualTo(mark);
+
+        var out = refusedUntouched(otherBuild(), "holding the marker: not ours");
+
+        assertThat(out.out()).containsPattern("plan controller-dir\\s+REFUSE");
+        assertThat(marker).hasContent(bytes);
+        assertThat(fx.root.resolve(DEST + "/lib/a.jar")).hasContent("JAR-A");
+    }
+
     @Test
     void aSymlinkedControllerDirIsRefused() throws Exception {
         installed();

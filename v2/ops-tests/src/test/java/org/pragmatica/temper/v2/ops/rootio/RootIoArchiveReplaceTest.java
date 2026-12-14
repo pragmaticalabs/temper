@@ -152,16 +152,34 @@ class RootIoArchiveReplaceTest {
         assertThat(leftovers()).isEmpty();
     }
 
-    @Test
-    void aMarkerWithOtherBytesIsRefused() throws Exception {
+    /// root-io ours_controller's byte compare (it reads len(MARKER)+1 bytes, so MARKER plus one byte is a row of its own, and so is MARKER without its newline): a
+    /// regular marker file owned by the trusted uid whose bytes are not MARKER is REFUSED by name and the directory is kept byte for byte (v347d m3 survived without
+    /// these rows in the selection).
+    @ParameterizedTest(name = "marker bytes: {0}")
+    @ValueSource(strings = {"other", "trailing", "truncated", "empty"})
+    void aMarkerWithOtherBytesIsRefused(String variant) throws Exception {
         var existing = RootIoFixture.dir(dest, "rwxr-xr-x");
+        var bytes = switch (variant) {
+            case "other" -> "# managed-by: someone else\n";
+            case "trailing" -> MARKER + "x";
+            case "truncated" -> MARKER.substring(0, MARKER.length() - 1);
+            default -> "";
+        };
 
-        Files.writeString(existing.resolve(MARK), "# managed-by: someone else\n");
+        Files.writeString(existing.resolve(MARK), bytes);
         RootIoFixture.mode(existing.resolve(MARK), "r--r--r--");
+        Files.writeString(existing.resolve("KEEP"), "KEEP\n");
+        RootIoFixture.mode(existing.resolve("KEEP"), "rw-r--r--");
 
+        var before = inode();
         var out = install(release("NEW"), "--replace");
 
         assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains(MARK + " is not the marker: not ours");
+        assertThat(inode()).isEqualTo(before);
+        assertThat(existing.resolve(MARK)).hasContent(bytes);
+        assertThat(existing.resolve("KEEP")).hasContent("KEEP\n");
+        assertThat(existing.resolve("a")).doesNotExist();
         assertThat(leftovers()).isEmpty();
     }
 

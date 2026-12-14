@@ -508,7 +508,10 @@ class UpdateInstallTest {
         var r = fx.run(fx.main());
 
         assertThat(r.rc()).as("<<anUnreadableInvocationIdFailsTheRun rc>> %s", r.out()).isEqualTo(4);
-        assertThat(r.out()).as("<<anUnreadableInvocationIdFailsTheRun named>>").contains("InvocationID");
+        // the read itself must fail the run: a reader that swallowed the failed `show` (an empty ID) would still fail later on "unreadable after", which also names
+        // InvocationID, so only the read step's own message pins this row (v347d mutant inv-unreadable)
+        assertThat(r.out()).as("<<anUnreadableInvocationIdFailsTheRun named>>").contains("reading the agent's InvocationID: rc 1", "Failed to connect to bus")
+                           .doesNotContain("unreadable after");
     }
 
     @Test
