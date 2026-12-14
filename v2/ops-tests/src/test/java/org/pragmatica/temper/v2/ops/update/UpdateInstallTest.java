@@ -346,7 +346,7 @@ class UpdateInstallTest {
     void anAgentThatLogsAFailedPollAfterItsRestartFailsTheRun() throws Exception {
         var fx = new UpdateFixture(tmp, false);
 
-        Files.writeString(fx.state.resolve("journal"), "Dec 13 temper-agent[4343]: poll failed: 502\n");
+        Files.writeString(fx.state.resolve("journal-after"), "Dec 13 temper-agent[4343]: poll failed: 502\n");
 
         var r = fx.run(fx.main());
 
@@ -355,13 +355,50 @@ class UpdateInstallTest {
     }
 
     @Test
-    void aPollFailureLoggedOnlyByTheOldAgentProcessDoesNotFailTheRun() throws Exception {
+    void aPollFailureOfTheOldAgentProcessEvenAfterTheCursorDoesNotFailTheRun() throws Exception {
         var fx = new UpdateFixture(tmp, false);
 
-        Files.writeString(fx.state.resolve("journal"), "Dec 13 java[1311]: poll failed: No answer from the controller: ConnectException\n");
+        Files.writeString(fx.state.resolve("journal"), "Dec 13 java[1311]: poll failed: before the cursor\n");
+        Files.writeString(fx.state.resolve("journal-after"), "Dec 13 java[1311]: poll failed: No answer from the controller: ConnectException\n");
 
         var r = fx.run(fx.main());
 
         assertThat(r.rc()).as("<<old agent's poll failure rc>> %s", r.out()).isZero();
+    }
+
+    @Test
+    void aRestartWithNoStartedLineAfterTheCursorFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("no-started"), "");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<no started line rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<no started line named>>").contains("Started temper-agent.service");
+    }
+
+    @Test
+    void anIdempotentRerunThatRestartsNothingPassesOnAnEmptyJournal() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("no-restart"), "");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<no restart rc>> %s", r.out()).isZero();
+    }
+
+    @Test
+    void anAgentThatWasNotRestartedAndLogsAFailedPollFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("no-restart"), "");
+        Files.writeString(fx.state.resolve("journal-after"), "Dec 13 temper-agent[4343]: poll failed: 502\n");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<no restart, failed poll rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<no restart, failed poll named>>").contains("failed poll");
     }
 }

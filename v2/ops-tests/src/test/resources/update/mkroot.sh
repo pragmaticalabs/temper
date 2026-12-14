@@ -63,6 +63,13 @@ echo "agent-install $* HOME=$HOME XDG=$XDG_RUNTIME_DIR" >> "$ST/install.log"
 tip=$(echo "$*" | sed 's/.*--live \([0-9a-f]*\).*/\1/')
 [ -f "$ST/agent-link-wrong" ] && tip=0000
 mkdir -p "$HOME/.temper"; rm -f "$HOME/.temper/agent"; ln -s "agent-$tip" "$HOME/.temper/agent"
+# the restart: a new InvocationID and the user manager's "Started" line (state/no-restart: an idempotent rerun, nothing restarts; state/no-started: restarted, but no such line)
+if [ ! -f "$ST/no-restart" ]; then
+  echo inv-2 > "$ST/inv-agent"
+  [ -f "$ST/no-started" ] || echo "Dec 13 systemd[88]: MESSAGE_ID=39f53479d3a045ac8e11786248231fbf USER_UNIT=temper-agent.service Started temper-agent.service" >> "$ST/journal"
+fi
+# what the agent logs after the cursor was taken (the test's script of the restart gap and the new process)
+[ -f "$ST/journal-after" ] && cat "$ST/journal-after" >> "$ST/journal"
 exit 0
 EOF
 chmod 755 "$UPD/install/temper-install" "$UPD/install/agent-install"
@@ -142,7 +149,7 @@ case "$1" in stop|kill) echo "systemctl $*" >> "$D/state/tools.log"; for a; do u
   [ -f "$D/state/units/$u" ] || exit 5
   kill -KILL "$(cat "$D/state/units/$u")" 2>/dev/null; rm -f "$D/state/units/$u"; exit 0;; esac
 echo "systemctl $*" >> "$D/state/install.log"
-case "$*" in *is-active*) [ -f "$D/state/inactive" ] && { echo inactive; exit 3; }; echo active;; *"show -p MainPID"*) case "$*" in *--user*) cat "$D/state/pid-agent";; *) cat "$D/state/pid-temperd";; esac;; esac
+case "$*" in *is-active*) [ -f "$D/state/inactive" ] && { echo inactive; exit 3; }; echo active;; *"show -p InvocationID"*) cat "$D/state/inv-agent";; *"show -p MainPID"*) case "$*" in *--user*) cat "$D/state/pid-agent";; *) cat "$D/state/pid-temperd";; esac;; esac
 exit 0
 EOF
 w runuser <<'EOF'
@@ -152,11 +159,22 @@ shift 3; exec "$@"
 EOF
 w journalctl <<'EOF'
 #!/bin/sh
-D=$(cd "$(dirname "$0")/.." && pwd); P=
-for a in "$@"; do case "$a" in _PID=*) P=${a#_PID=};; _UID=*|-b|--no-pager) ;; *) echo "fake journalctl: unknown argument $a" >&2; exit 2;; esac; done
-if [ -n "$P" ]; then grep "\\[$P\\]" "$D/state/journal" 2>/dev/null; else cat "$D/state/journal" 2>/dev/null; fi; exit 0
+# state/journal is the whole journal, one line per entry; a cursor is the number of lines before it. Matches AND: _PID=n needs "[n]" in the line, FIELD=VALUE needs it verbatim, _UID is not modelled.
+D=$(cd "$(dirname "$0")/.." && pwd); J=$D/state/journal; P=; C=; SHOW=; M=
+for a in "$@"; do case "$a" in
+  _PID=*) P=${a#_PID=};; --after-cursor=*) C=${a#--after-cursor=};; --show-cursor) SHOW=1;;
+  MESSAGE_ID=*|USER_UNIT=*) M="$M $a";;
+  _UID=*|-b|-n0|--no-pager|-u|user@*|--since|-60s) ;;
+  *) echo "fake journalctl: unknown argument $a" >&2; exit 2;;
+esac; done
+if [ -n "$SHOW" ]; then echo "-- cursor: $(wc -l < "$J" | tr -d ' ')"; exit 0; fi
+tail -n +$(( ${C:-0} + 1 )) "$J" 2>/dev/null | while IFS= read -r l; do
+  [ -z "$P" ] || case "$l" in *"[$P]"*) ;; *) continue;; esac
+  ok=1; for m in $M; do case "$l" in *"$m"*) ;; *) ok=;; esac; done; [ -n "$ok" ] && echo "$l"
+done
+exit 0
 EOF
-echo 4242 > "$ST/pid-temperd"; echo 4343 > "$ST/pid-agent"; : > "$ST/journal"
+echo 4242 > "$ST/pid-temperd"; echo 4343 > "$ST/pid-agent"; echo inv-1 > "$ST/inv-agent"; : > "$ST/journal"
 # ---- the remote
 G="git -c user.name=t -c user.email=t@t -c commit.gpgsign=false"
 W=$D/seed; mkdir -p "$W"; git init -q --initial-branch=main "$W"
