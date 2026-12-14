@@ -209,7 +209,7 @@ class UpdateInstallTest {
         var fx = new UpdateFixture(tmp, false);
         var maps = fx.root.resolve("proc/4242/maps");
 
-        Files.writeString(maps, "7f /srv/temper/controller-" + fx.shas.get("base") + "/lib/x.jar\n");
+        Files.writeString(maps, MAP + "/srv/temper/controller-" + fx.shas.get("base") + "/lib/x.jar\n");
         Files.delete(fx.root.resolve("proc/4242/cwd"));
         Files.createSymbolicLink(fx.root.resolve("proc/4242/cwd"), Path.of("/srv/temper/controller-" + fx.shas.get("base")));
 
@@ -223,7 +223,7 @@ class UpdateInstallTest {
     void anAgentWhoseRunningProcessStillHoldsTheOldBundleFailsTheRun() throws Exception {
         var fx = new UpdateFixture(tmp, false);
 
-        Files.writeString(fx.root.resolve("proc/4343/maps"), "7f /home/temper/.temper/agent-" + fx.shas.get("base") + "/agent.jar\n");
+        Files.writeString(fx.root.resolve("proc/4343/maps"), MAP + "/home/temper/.temper/agent-" + fx.shas.get("base") + "/agent.jar\n");
 
         var r = fx.run(fx.main());
 
@@ -231,15 +231,325 @@ class UpdateInstallTest {
         assertThat(r.out()).as("<<old agent named>>").contains("the agent's running process");
     }
 
+    /// F2 (verifier v347a, CTO ruling): a /proc source that cannot be read is skipped and holds nothing, as an fd that cannot be read already was: a FAIL at worst, never a traceback.
+    /// maps mode 000 stands in for the open failing after the file was seen.
+    static void mapsUnreadable(UpdateFixture fx, String pid) throws Exception {
+        java.nio.file.Files.setPosixFilePermissions(fx.root.resolve("proc/" + pid + "/maps"), java.nio.file.attribute.PosixFilePermissions.fromString("---------"));
+    }
+
+    /// a cwd entry that is not a readable link (readlink answers EINVAL): the nearest proxy of one that vanishes
+    static void cwdUnreadable(UpdateFixture fx, String pid) throws Exception {
+        var cwd = fx.root.resolve("proc/" + pid + "/cwd");
+
+        Files.deleteIfExists(cwd);
+        Files.writeString(cwd, "");
+    }
+
+    static void assertFailsCleanly(UpdateFixture fx) throws Exception {
+        var r = fx.run(fx.main());
+
+        assertThat(r.out()).as("<<no traceback>> %s", r.out()).doesNotContain("Traceback");
+        assertThat(r.rc()).as("<<FAILED rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<the normal message, no DONE>>").contains("running process").doesNotContain("DONE");
+    }
+
+    /// (e)
+    @Test
+    void anUnreadableMapsWithTheNewBundleHeldByFdPasses() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        agentHoldsOnlyByFd(fx, "/home/temper/.temper/agent-" + fx.main() + "/agent.jar");
+        Files.writeString(fx.root.resolve("proc/4343/maps"), "");
+        mapsUnreadable(fx, "4343");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.out()).doesNotContain("Traceback");
+        assertThat(r.rc()).as("<<unreadable maps, fd holds new>> %s", r.out()).isZero();
+        assertThat(r.out()).contains("DONE " + fx.main());
+    }
+
+    /// (f)
+    @Test
+    void anUnreadableMapsAndNothingElseHoldingFailsCleanly() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        mapsUnreadable(fx, "4343");
+        assertFailsCleanly(fx);
+    }
+
+    /// (g) temperd: cwd unreadable, maps gone; the pair of (e) and (f)
+    @Test
+    void anUnreadableCwdWithTheNewControllerHeldByFdPasses() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+        var proc = fx.root.resolve("proc/4242");
+
+        Files.delete(proc.resolve("maps"));
+        cwdUnreadable(fx, "4242");
+        Files.createSymbolicLink(Files.createDirectories(proc.resolve("fd")).resolve("5"), Path.of("/srv/temper/controller-" + fx.main() + "/lib/x.jar"));
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.out()).doesNotContain("Traceback");
+        assertThat(r.rc()).as("<<unreadable cwd, fd holds new>> %s", r.out()).isZero();
+    }
+
+    @Test
+    void anUnreadableCwdAndNothingElseHoldingFailsCleanly() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.delete(fx.root.resolve("proc/4242/maps"));
+        cwdUnreadable(fx, "4242");
+        assertFailsCleanly(fx);
+    }
+
+    /// a maps line in the kernel's shape up to the path, which is the 6th field
+    static final String MAP = "7f0000000000-7f0000001000 r--s 00000000 fd:01 1234 ";
+
+    /// only an open file is left as evidence: the agent unit has no WorkingDirectory and the JVM reads agent.jar through an fd, not an mmap
+    /// (VM rehearsal arm (c), 2026-12-13, ~/temper-wt/reh5/arm-c.log). A null target leaves only fds that name no file.
+    static void agentHoldsOnlyByFd(UpdateFixture fx, String target) throws Exception {
+        var proc = fx.root.resolve("proc/4343");
+        var fd = Files.createDirectories(proc.resolve("fd"));
+
+        Files.delete(proc.resolve("maps"));
+        Files.createSymbolicLink(fd.resolve("0"), Path.of("/dev/null"));
+        Files.createSymbolicLink(fd.resolve("9"), Path.of("socket:[12345]"));
+        if (target != null) {
+            Files.createSymbolicLink(fd.resolve("7"), Path.of(target));
+        }
+    }
+
+    /// temperd holds only by its cwd: its maps are gone
+    static void temperdHoldsOnlyByCwd(UpdateFixture fx, String target) throws Exception {
+        var proc = fx.root.resolve("proc/4242");
+
+        Files.delete(proc.resolve("maps"));
+        Files.delete(proc.resolve("cwd"));
+        Files.createSymbolicLink(proc.resolve("cwd"), Path.of(target));
+    }
+
+    static void assertVerifyFails(UpdateFixture fx, String what, String names) throws Exception {
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<%s rc>> %s", what, r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<%s named, no DONE>>", what).contains(names).doesNotContain("DONE");
+    }
+
+    @Test
+    void anAgentThatHoldsTheNewBundleOnlyThroughAnOpenFilePasses() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        agentHoldsOnlyByFd(fx, "/home/temper/.temper/agent-" + fx.main() + "/agent.jar");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<agent holds the new bundle by fd rc>> %s", r.out()).isZero();
+        assertThat(r.out()).as("<<agent by fd says done>>").contains("DONE " + fx.main());
+    }
+
+    @Test
+    void anAgentWhoseOnlyOpenFileIsTheOldBundleFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        agentHoldsOnlyByFd(fx, "/home/temper/.temper/agent-" + fx.shas.get("base") + "/agent.jar");
+
+        assertVerifyFails(fx, "agent holds the old bundle by fd", "the agent's running process");
+    }
+
+    @Test
+    void anAgentWhoseOnlyOpenFileIsInASiblingDirSharingTheNewPrefixFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        agentHoldsOnlyByFd(fx, "/home/temper/.temper/agent-" + fx.main() + "-x/agent.jar");
+
+        assertVerifyFails(fx, "agent holds agent-<sha>-x by fd", "the agent's running process");
+    }
+
+    @Test
+    void anAgentWithNoCwdMapsOrOpenFileEvidenceFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        agentHoldsOnlyByFd(fx, null);
+
+        assertVerifyFails(fx, "agent with no evidence", "the agent's running process");
+    }
+
+    @Test
+    void anAgentWhoseMappedNewBundleIsDeletedFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.root.resolve("proc/4343/maps"), MAP + "/home/temper/.temper/agent-" + fx.main() + "/agent.jar (deleted)\n");
+
+        assertVerifyFails(fx, "agent maps the new bundle (deleted)", "the agent's running process");
+    }
+
+    @Test
+    void aTemperdThatHoldsTheNewControllerOnlyThroughItsCwdPasses() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        temperdHoldsOnlyByCwd(fx, "/srv/temper/controller-" + fx.main());
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<temperd by cwd rc>> %s", r.out()).isZero();
+        assertThat(r.out()).as("<<temperd by cwd says done>>").contains("DONE " + fx.main());
+    }
+
+    @Test
+    void aTemperdWhoseOnlyCwdIsTheOldControllerFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        temperdHoldsOnlyByCwd(fx, "/srv/temper/controller-" + fx.shas.get("base"));
+
+        assertVerifyFails(fx, "temperd cwd in the old controller", "temperd's running process");
+    }
+
+    @Test
+    void aTemperdWhoseOnlyCwdIsASiblingDirSharingTheNewPrefixFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        temperdHoldsOnlyByCwd(fx, "/srv/temper/controller-" + fx.main() + ".prev");
+
+        assertVerifyFails(fx, "temperd cwd in controller-<sha>.prev", "temperd's running process");
+    }
+
     @Test
     void anAgentThatLogsAFailedPollAfterItsRestartFailsTheRun() throws Exception {
         var fx = new UpdateFixture(tmp, false);
 
-        Files.writeString(fx.state.resolve("journal"), "Dec 13 temper-agent[4343]: poll failed: 502\n");
+        Files.writeString(fx.state.resolve("journal-after"), "Dec 13 temper-agent[4343]: poll failed: 502\n");
 
         var r = fx.run(fx.main());
 
         assertThat(r.rc()).as("<<failed poll rc>> %s", r.out()).isEqualTo(4);
         assertThat(r.out()).as("<<failed poll named>>").contains("failed poll");
+    }
+
+    @Test
+    void aPollFailureOfTheOldAgentProcessEvenAfterTheCursorDoesNotFailTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("journal"), "Dec 13 java[1311]: poll failed: before the cursor\n");
+        Files.writeString(fx.state.resolve("journal-after"), "Dec 13 java[1311]: poll failed: No answer from the controller: ConnectException\n");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<old agent's poll failure rc>> %s", r.out()).isZero();
+    }
+
+    @Test
+    void aRestartWithNoStartedLineAfterTheCursorFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("no-started"), "");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<no started line rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<no started line named>>").contains("Started temper-agent.service");
+    }
+
+    @Test
+    void anIdempotentRerunThatRestartsNothingPassesOnAnEmptyJournal() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("no-restart"), "");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<no restart rc>> %s", r.out()).isZero();
+    }
+
+    @Test
+    void anAgentThatWasNotRestartedAndLogsAFailedPollFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("no-restart"), "");
+        Files.writeString(fx.state.resolve("journal-after"), "Dec 13 temper-agent[4343]: poll failed: 502\n");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<no restart, failed poll rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<no restart, failed poll named>>").contains("failed poll");
+    }
+
+    @Test
+    void anAgentInstallThatSaysRestartWhileTheInvocationIdStaysFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("restart-same-id"), "");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<anAgentInstallThatSaysRestartWhileTheInvocationIdStaysFailsTheRun rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<anAgentInstallThatSaysRestartWhileTheInvocationIdStaysFailsTheRun named>>").contains("did not happen");
+    }
+
+    @Test
+    void anInvocationIdThatChangesWithoutAnyRestartReportFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("no-restart"), "");
+        Files.writeString(fx.state.resolve("silent-restart"), "");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<anInvocationIdThatChangesWithoutAnyRestartReportFailsTheRun rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<anInvocationIdThatChangesWithoutAnyRestartReportFailsTheRun named>>").contains("unexpected restart");
+    }
+
+    @Test
+    void anUnreadableInvocationIdFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("inv-unreadable"), "");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<anUnreadableInvocationIdFailsTheRun rc>> %s", r.out()).isEqualTo(4);
+        // the read itself must fail the run: a reader that swallowed the failed `show` (an empty ID) would still fail later on "unreadable after", which also names
+        // InvocationID, so only the read step's own message pins this row (v347d mutant inv-unreadable)
+        assertThat(r.out()).as("<<anUnreadableInvocationIdFailsTheRun named>>").contains("reading the agent's InvocationID: rc 1", "Failed to connect to bus")
+                           .doesNotContain("unreadable after");
+    }
+
+    @Test
+    void anInvocationIdEmptyAfterTheInstallFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("inv-empty-after"), "");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<anInvocationIdEmptyAfterTheInstallFailsTheRun rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<anInvocationIdEmptyAfterTheInstallFailsTheRun named>>").contains("unreadable after");
+    }
+
+    @Test
+    void aFirstInstallWithAnEmptyIdAndAnUnloadedUnitPassesTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("first-install"), "");
+        Files.writeString(fx.state.resolve("inv-agent"), "");
+        Files.writeString(fx.state.resolve("load-agent"), "not-found\n");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<aFirstInstallWithAnEmptyIdAndAnUnloadedUnitPassesTheRun rc>> %s", r.out()).isZero();
+    }
+
+    @Test
+    void anEmptyInvocationIdOnALoadedUnitFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        // enable --now said, no restart said, the ID empty before and set after: only the LoadState (loaded, not not-found) can refuse it
+        Files.writeString(fx.state.resolve("silent-restart"), "");
+        Files.writeString(fx.state.resolve("inv-agent"), "");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<anEmptyInvocationIdOnALoadedUnitFailsTheRun rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<anEmptyInvocationIdOnALoadedUnitFailsTheRun named>>").contains("unreadable before");
     }
 }

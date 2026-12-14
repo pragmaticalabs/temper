@@ -58,6 +58,7 @@ TERRA_ROOT = STATE + "/terra"  # <40 hex of v2/ci/terra-pin>: the frozen Terra r
 LOCK = "/run/temper-update.lock"
 CONF = "/etc/temper/update.conf"
 LEDGER = "/etc/temper/ledger"
+UNIT_STARTED = "39f53479d3a045ac8e11786248231fbf"  # systemd.message-catalog: SD_MESSAGE_UNIT_STARTED, "Unit has finished start-up"
 TOOLS_ROOT = "/usr/local/lib/temper-tools"
 REMOTE = "https://github.com/pragmaticalabs/temper.git"
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
@@ -661,8 +662,40 @@ def install(ctx, conf, sha, out):
     uid, home = temper_account(ctx)
     bundle = ctx.p(out + "/agent-%s.tar" % sha)
     agent_sha = sha256_file(ctx, out + "/agent-%s.tar" % sha)
-    run(ctx, [ctx.tool("runuser"), "-u", "temper", "--", ctx.tool("env"), "-i"] + agent_env(ctx) + [ctx.p(LIB + "/install/agent-install"), "--bundle", bundle, "--sha256", agent_sha,
+    before = {"cursor": journal_cursor(ctx), "invocation": agent_invocation(ctx), "load": agent_load_state(ctx)}  # taken before agent-install, the only step that can restart the agent
+    r = run(ctx, [ctx.tool("runuser"), "-u", "temper", "--", ctx.tool("env"), "-i"] + agent_env(ctx) + [ctx.p(LIB + "/install/agent-install"), "--bundle", bundle, "--sha256", agent_sha,
                                                                                                         "--live", sha], what="agent-install")
+    said = r.stdout.decode("utf-8", "replace").splitlines()  # agent-install's own verdict: "did: restart <unit>" only when it restarted an installed agent, "did: enable --now <unit>" always
+    before["restarted"] = "did: restart temper-agent.service" in said
+    before["enabled"] = "did: enable --now temper-agent.service" in said
+    return before
+
+
+def user_systemctl(ctx):
+    return [ctx.tool("runuser"), "-u", "temper", "--", ctx.tool("env"), "-i"] + agent_env(ctx) + [ctx.tool("systemctl"), "--user"]
+
+
+def agent_load_state(ctx):
+    """LoadState of the agent unit: `not-found` (rc 0) is the positive signal that the unit is not loaded yet, i.e. a first install."""
+    return run(ctx, user_systemctl(ctx) + ["show", "-p", "LoadState", "--value", "temper-agent.service"], what="reading the agent's LoadState").stdout.decode().strip()
+
+
+def agent_invocation(ctx):
+    """The agent unit's InvocationID: a new one on every start of the unit (empty before its first start); a PID can be reused, this cannot."""
+    return run(ctx, user_systemctl(ctx) + ["show", "-p", "InvocationID", "--value", "temper-agent.service"], what="reading the agent's InvocationID").stdout.decode().strip()
+
+
+def journal_cursor(ctx):
+    """The journal's position now (`journalctl --show-cursor -n0`, no match, so an entry always exists); later reads use --after-cursor, an order no clock can skew."""
+    out = run(ctx, [ctx.tool("journalctl"), "--show-cursor", "-n0", "-b", "--no-pager"]).stdout.decode("utf-8", "replace")
+    found = [l[len("-- cursor: "):].strip() for l in out.splitlines() if l.startswith("-- cursor: ")]
+    if not found or not found[-1]:
+        raise Failed("journalctl reports no cursor: the journal cannot be read")
+    return found[-1]
+
+
+def journal_after(ctx, cursor, *match):
+    return run(ctx, [ctx.tool("journalctl")] + list(match) + ["--after-cursor=" + cursor, "-b", "--no-pager"], ok=(0, 1)).stdout.decode("utf-8", "replace")
 
 
 def wait_ready(ctx, env):
@@ -677,15 +710,43 @@ def show(ctx, *argv, env=None):
     return run(ctx, [ctx.tool("systemctl")] + list(argv), env=env).stdout.decode().strip()
 
 
-def holds(ctx, pid, needle):
-    """the process's cwd or one of its mapped files names `needle`: the jar path of the RUNNING process, not of what is on disk."""
+def held_paths(ctx, pid):
+    """the paths the RUNNING process holds: its cwd, its mapped files and its open files (/proc/<pid>/{cwd,maps,fd/*}); not what is on disk.
+    Open files count because a JVM reads a jar through an fd, not an mmap (the agent: no WorkingDirectory, maps empty; VM rehearsal 2026-12-13).
+    A maps line is `address perms offset dev inode path`: the path is the 6th field and may contain spaces. Links are read, never followed; an fd
+    entry, a cwd or a maps file that vanishes or cannot be read is skipped (that source holds nothing: a FAIL, never a PASS, never a traceback). A path ending " (deleted)" or not absolute (socket:[..], pipe:[..], anon_inode:..) is not held."""
     base = ctx.p("/proc/%s" % pid)
     seen = []
-    if os.path.islink(base + "/cwd"):
+    try:
         seen.append(os.readlink(base + "/cwd"))
-    if os.path.isfile(base + "/maps"):
-        seen.append(open(base + "/maps", errors="replace").read())
-    return any(needle in s for s in seen)
+    except OSError:
+        pass  # absent or unreadable: this source holds nothing, which can only fail the check, never pass it
+    try:
+        with open(base + "/maps", errors="replace") as maps:
+            seen += [f[5] for f in (l.split(None, 5) for l in maps.read().splitlines()) if len(f) == 6]
+    except OSError:
+        pass
+    try:
+        fds = os.listdir(base + "/fd")
+    except OSError:
+        fds = []
+    for fd in fds:
+        try:
+            seen.append(os.readlink(base + "/fd/" + fd))
+        except OSError:
+            pass
+    return [s for s in seen if s.startswith("/") and not s.endswith(" (deleted)")]
+
+
+def holds(ctx, pid, top):
+    """the running process holds a file under `top` (or `top` itself): each held path and `top` are resolved to real paths under the root first,
+    and the compare is by path component, so controller-<sha>.prev or agent-<sha>-x is not under controller-<sha> or agent-<sha>."""
+    want = os.path.realpath(ctx.p(top))
+    for path in held_paths(ctx, pid):
+        real = os.path.realpath(ctx.p(path))
+        if real == want or real.startswith(want + "/"):
+            return True
+    return False
 
 
 def link_names(ctx, path, tree):
@@ -694,8 +755,8 @@ def link_names(ctx, path, tree):
         raise Failed("%s -> %r, not %s" % (path, target, tree))
 
 
-def verify(ctx, sha):
-    """VERIFY: the ledger's last provision line names sha; the links point at sha; temperd and the agent are active and RUN sha's jars; no failed agent poll."""
+def verify(ctx, sha, before):
+    """VERIFY: the ledger's last provision line names sha; the links point at sha; temperd and the agent are active and RUN sha's jars; agent-install's verdict (restart, or first start) and the agent's InvocationID agree (a change exactly when it reported one); after a start the user manager logged its start after the pre-install journal cursor, and the agent process itself (its MainPID) logged no failed poll after that cursor."""
     lines = [l.split() for l in read_trusted(ctx, LEDGER).decode().splitlines() if l.split()[1:2] == ["provision"]]
     if not lines or lines[-1][-1] != sha:
         raise Failed("the ledger's last provision line does not name %s" % sha)
@@ -707,13 +768,31 @@ def verify(ctx, sha):
     pid = show(ctx, "show", "-p", "MainPID", "--value", "temperd.service")
     if not pid.isdigit() or pid == "0" or not holds(ctx, pid, "/srv/temper/controller-" + sha):
         raise Failed("temperd's running process (pid %r) does not hold /srv/temper/controller-%s" % (pid, sha))
-    user = [ctx.tool("runuser"), "-u", "temper", "--", ctx.tool("env"), "-i"] + agent_env(ctx) + [ctx.tool("systemctl"), "--user"]
+    user = user_systemctl(ctx)
     if run(ctx, user + ["is-active", "temper-agent.service"]).stdout.decode().strip() != "active":
         raise Failed("temper-agent.service is not active")
     apid = run(ctx, user + ["show", "-p", "MainPID", "--value", "temper-agent.service"]).stdout.decode().strip()
-    if not apid.isdigit() or apid == "0" or not holds(ctx, apid, "/.temper/agent-%s/" % sha):
-        raise Failed("the agent's running process (pid %r) does not hold agent-%s" % (apid, sha))
-    log = run(ctx, [ctx.tool("journalctl"), "_UID=%d" % uid, "-u", "user@%d.service" % uid, "--since", "-60s", "--no-pager"], ok=(0, 1)).stdout.decode("utf-8", "replace")
+    if not apid.isdigit() or apid == "0" or not holds(ctx, apid, home + "/.temper/agent-" + sha):
+        raise Failed("the agent's running process (pid %r) does not hold %s/.temper/agent-%s" % (apid, home, sha))
+    cursor, invocation = before["cursor"], before["invocation"]
+    after = agent_invocation(ctx)
+    if not after:
+        raise Failed("the agent's InvocationID is unreadable after the install: it is not proof of anything")
+    first = False
+    if not invocation:  # empty before: expected only on a FIRST install (unit not loaded, agent-install on its enable --now path, no restart), anything else is an unreadable ID
+        first = before["load"] == "not-found" and before["enabled"] and not before["restarted"]
+        if not first:
+            raise Failed("the agent's InvocationID is unreadable before the install (LoadState %r): it is not proof of anything" % before["load"])
+    changed = before["restarted"] or first
+    if changed and after == invocation:
+        raise Failed("agent-install reports a start or restart of the agent but its InvocationID did not change: the restart did not happen")
+    if after != invocation and not changed:
+        raise Failed("the agent's InvocationID changed but agent-install reported no restart: an unexpected restart")
+    if changed:  # the agent was (re)started by this run: the user manager must have logged that start
+        started = journal_after(ctx, cursor, "MESSAGE_ID=" + UNIT_STARTED, "USER_UNIT=temper-agent.service", "_UID=%d" % uid)
+        if not started.strip() or "No entries" in started:
+            raise Failed("the journal has no 'Started temper-agent.service' line after the agent's restart: nothing was read from the agent's start")
+    log = journal_after(ctx, cursor, "_PID=%s" % apid, "_UID=%d" % uid)
     if "poll failed" in log:
         raise Failed("the agent logs a failed poll since its restart")
 
@@ -797,9 +876,9 @@ def execute(ctx, argv, env, sha):
         print("REFUSED: %s; nothing was installed" % e)
         return 3
     stage("install")
-    install(ctx, conf, sha, out)
+    before = install(ctx, conf, sha, out)
     stage("verify")
-    verify(ctx, sha)
+    verify(ctx, sha, before)
     print("DONE %s" % sha)
     return 0
 

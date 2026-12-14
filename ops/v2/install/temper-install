@@ -122,17 +122,43 @@ def put_file(ctx, path, data, mode):
     check(ctx, rio(ctx, "write", "--mode", "%04o" % mode, path, data=data), "write " + path)
 
 
+def links_of(ctx, path):
+    """the hard-link count of the regular file, from the fd root-io walked. The file's content is never read."""
+    return int(check(ctx, rio(ctx, "read", "--links", path), "read --links " + path).stdout)
+
+
+# The first line of every file file_state writes (CTO ruling, owner run 4 2026-12-13): a file is OURS iff it is a root-owned regular file with one link whose first
+# line is this, whatever rendering follows it; ours is replaced, anything else is foreign. A systemd comment. An unmarked file is adopted only by an explicit owner step.
+MARKER = b"# managed-by: temper-install (replaced on update; do not edit)\n"
+
+
 def file_state(ctx, path, data, mode):
-    """absent -> DO; same bytes and mode, owned by the trusted uid -> SKIP; anything else is foreign -> REFUSE."""
+    """absent -> DO; exact bytes and mode -> SKIP; OURS (owned by the trusted uid, one link, MARKER the first line: any older rendering) -> DO, replaced;
+    anything else is foreign -> REFUSE. root-io's walk refuses a symlink, a foreign owner and a FIFO or device first (cmd_read); the owner and link compares
+    here hold even so. `data` carries MARKER (every rendering does)."""
     have = read_bytes(ctx, path)
     if have is None:
         return "DO", path
     got, uid = mode_of(ctx, path)
     if uid != ctx.trusted_uid:
         return "REFUSE", "%s is owned by uid %d" % (path, uid)
+    links = links_of(ctx, path)
+    if links != 1:
+        return "REFUSE", "%s has %d hard links: not ours" % (path, links)
+    if not have.startswith(MARKER):
+        return "REFUSE", "%s exists without the temper-install marker first line: not ours, never replaced here (an owner adopt step marks it)" % path
     if have == data and got == mode:
         return "SKIP", path
-    return "REFUSE", "%s exists and differs (bytes or mode %o)" % (path, got)
+    return "DO", "%s (an older temper-install rendering, replaced)" % path
+
+
+def put_unit(ctx, path, data, mode):
+    """THE write of a marker-owned file (a unit, a drop-in, the tunnel template): ownership is decided HERE, at the write, from the file as it is now, whatever the plan said or
+    when. A target that is present and not ours (file_state REFUSE: foreign owner, a second link, no marker on line 1) raises Refuse and nothing is written; an absent one is created."""
+    st, d = file_state(ctx, path, data, mode)
+    if st == "REFUSE":
+        raise Refuse(d)
+    put_file(ctx, path, data, mode)
 
 
 def all_states(sts):
@@ -225,6 +251,8 @@ def zip_arg(value):
 
 SRV = "/srv/temper"
 CONTROLLER_LINK = SRV + "/controller"
+CONTROLLER_MARK = ".temper-install-managed"  # root-io writes it, with MARKER, into every tree install-archive stages; root-io's CONTROLLER_MARK, pinned equal by a test
+CONTROLLER_TARGET = re.compile(r"controller-[0-9a-f]{40}")  # the one target the controller link may hold (root-io's SYMLINKS rule for it)
 SUMS_LINE = re.compile(r"^([0-9a-f]{64})  lib/([^/\\\x00-\x1f][^/\\\x00-\x1f]*)$")
 
 
@@ -314,7 +342,7 @@ def check_tree(ctx, root, files, dirs, allow_missing=False):
     may be absent (an interrupted install). REFUSE naming the first path off."""
     def walk(rel):
         here = root + ("/" + rel if rel else "")
-        names = list_names(ctx, here)
+        names = [n for n in list_names(ctx, here) if rel or n != CONTROLLER_MARK]  # the marker is root-io's, not the archive's
         for name in names:
             path = rel + "/" + name if rel else name
             if path in files:
@@ -338,6 +366,8 @@ def verify_installed(ctx, dest, s):
     """the installed tree is this release's: its SHA256SUMS is the archive's, every jar on disk matches it, and EVERY file the archive holds is there byte for
     byte (application/, bin/, lib/, everything) with no file or directory the archive does not hold. REFUSE (Failed once acting)."""
     sums, files, dirs = s[1], s[2], s[3]
+    if read_bytes(ctx, dest + "/" + CONTROLLER_MARK) != MARKER:
+        raise Refuse("%s/%s is missing or is not the marker" % (dest, CONTROLLER_MARK))
     have = read_bytes(ctx, dest + "/SHA256SUMS")
     if have != sums:
         raise Refuse("%s/SHA256SUMS is missing or differs from the archive's" % dest)
@@ -352,10 +382,18 @@ def verify_installed(ctx, dest, s):
 
 
 def plan_controller_dir(ctx, s):
+    """absent -> DO; OURS (a root-owned directory holding CONTROLLER_MARK with exactly MARKER; root-io's walk refuses a link or a foreign owner) and this release
+    -> SKIP; ours and anything else (a different build of the same tip: the build is not byte-reproducible) -> DO, replaced atomically; not ours -> REFUSE.
+    Byte equality decides SKIP versus DO only, never ownership."""
     dest = controller_dest(ctx)
     if not exists(ctx, dest):
         return "DO", "unpack the archive into %s (root-owned, a-w)" % dest, "rm -r " + dest
-    verify_installed(ctx, dest, s)
+    if read_bytes(ctx, dest + "/" + CONTROLLER_MARK) != MARKER:
+        return "REFUSE", "%s exists without %s holding the marker: not ours, never replaced here (an owner adopt step marks it)" % (dest, CONTROLLER_MARK), ""
+    try:
+        verify_installed(ctx, dest, s)
+    except Refuse as e:
+        return "DO", "replace %s, ours but not this build (%s): staged, then exchanged atomically" % (dest, e), "none: the replaced tree is removed"
     return "SKIP", "%s holds this release" % dest, ""
 
 
@@ -363,7 +401,8 @@ def act_controller_dir(ctx, s):
     dest = controller_dest(ctx)
     if not exists(ctx, SRV):
         check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", SRV), "mkdir " + SRV)
-    check(ctx, rio(ctx, "install-archive", "--sha256", ctx.args.sha256, dest, data=s[0]), "install-archive " + dest)
+    replace = ["--replace"] if exists(ctx, dest) else []  # root-io checks again that the existing tree is ours before it exchanges
+    check(ctx, rio(ctx, "install-archive", *replace, "--sha256", ctx.args.sha256, dest, data=s[0]), "install-archive " + dest)
     try:
         verify_installed(ctx, dest, s)
     except Refuse as e:
@@ -371,12 +410,15 @@ def act_controller_dir(ctx, s):
 
 
 def plan_controller_link(ctx, s):
+    """the link is OURS iff it is a symlink owned by the trusted uid whose target is the bare name controller-<40 hex> (a link carries no marker; root-io's
+    symlink verb enforces the same rule when it replaces it). Ours -> DO (atomic rename over it); anything else -> REFUSE."""
     if "controller" in list_names(ctx, SRV):
-        r = rio(ctx, "read", "--mode", CONTROLLER_LINK)  # root-io answers a link leaf with REFUSE "symlink at ..."; only a non-link answers rc 0
-        if r.returncode == 0:
+        r = rio(ctx, "read", "--target", CONTROLLER_LINK)
+        if r.returncode == 12 and b"not a symlink" in (r.stderr or b""):
             raise Refuse("%s exists and is not a link" % CONTROLLER_LINK)
-        if not (r.returncode == 12 and b"symlink" in (r.stderr or b"")):
-            check(ctx, r, "read --mode " + CONTROLLER_LINK)
+        target = check(ctx, r, "read --target " + CONTROLLER_LINK).stdout.decode("utf-8", "replace").rstrip("\n")
+        if not CONTROLLER_TARGET.fullmatch(target):
+            raise Refuse("%s points at %r, not a bare controller-<40 hex> name: not ours, never replaced" % (CONTROLLER_LINK, target))
     return "DO", "link %s -> controller-%s (last, atomically replacing a link)" % (CONTROLLER_LINK, ctx.args.tip), "link %s back to the previous controller-<TIP>" % CONTROLLER_LINK
 
 
@@ -563,7 +605,7 @@ def pg_address(ctx):
 
 
 def unit_text(java_home):
-    return ("[Unit]\nDescription=temperd (v2 controller)\nAfter=network-online.target docker.service\n\n"
+    return MARKER + ("[Unit]\nDescription=temperd (v2 controller)\nAfter=network-online.target docker.service\n\n"
             "[Service]\n"
             "User=temperd\n"
             "Slice=system.slice\n"
@@ -584,12 +626,12 @@ def unit_text(java_home):
 
 
 def limits_text(figs):
-    return ("[Service]\nMemoryMax=%d\nMemoryMin=%d\nEnvironment=JAVA_OPTS=-Xmx%d\nOOMScoreAdjust=-900\nManagedOOMPreference=omit\n"
+    return MARKER + ("[Service]\nMemoryMax=%d\nMemoryMin=%d\nEnvironment=JAVA_OPTS=-Xmx%d\nOOMScoreAdjust=-900\nManagedOOMPreference=omit\n"
             % (figs["memory_max"], figs["memory_min"], figs["xmx"])).encode()
 
 
 def ipfilter_text(address):
-    return ("[Service]\nIPAddressAllow=%s\n" % address).encode()
+    return MARKER + ("[Service]\nIPAddressAllow=%s\n" % address).encode()
 
 
 def keys_generation(ctx):
@@ -750,7 +792,7 @@ def unit_files(ctx, address):
 def plan_unit(ctx):
     address = pg_address(ctx)
     sts = [file_state(ctx, path, data, 0o644) for path, data in unit_files(ctx, address)]
-    if address is None:
+    if address is None:  # the rendering waits for the address; its ownership is decided at the write (act_unit, put_unit), whatever this plan shows
         sts.append(("DO", IPFILTER + " (the address is read once the container runs)"))
     st, d = all_states(sts)
     return st, d or "temperd.service, 10-limits.conf, 20-ipfilter.conf", "systemctl disable --now temperd; remove the three files (v2-units stops the unit)"
@@ -760,8 +802,13 @@ def act_unit(ctx):
     address = pg_address(ctx)
     if address is None:
         raise Failed("%s has no address: it is not running" % PG)
-    for path, data in unit_files(ctx, address):
-        put_file(ctx, path, data, 0o644)
+    files = unit_files(ctx, address)
+    for path, data in files:  # every target is checked before the first is written; put_unit checks again at its own write
+        st, d = file_state(ctx, path, data, 0o644)
+        if st == "REFUSE":
+            raise Refuse(d)
+    for path, data in files:
+        put_unit(ctx, path, data, 0o644)
 
 
 def show(ctx, *props):
@@ -854,7 +901,7 @@ TUNNEL_CONTROLLER = "127.0.0.1:8443"
 # G12: the `-` prefix, so a down controller (or a 404 for a host with no row) never stops the transport; `curl -fsS` turns an HTTP error into a stderr line, which
 # systemd journals, so a failed post stays visible. The key goes in through the environment (`$$` is systemd's escape): never an argv that `ps` shows.
 POST = ("-/bin/sh -c 'exec /usr/bin/curl -fsS --max-time 10 -H \"X-API-Key: $$TEMPER_TUNNEL_KEY\" --data %s http://" + TUNNEL_CONTROLLER + "/api/v1/hosts/%%i/tunnel'")
-UNIT_TEXT = ("[Unit]\nDescription=temper reverse tunnel to %i (the controller port " + TUNNEL_CONTROLLER + ")\nAfter=network-online.target\nWants=network-online.target\n\n"
+UNIT_TEXT = MARKER.decode() + ("[Unit]\nDescription=temper reverse tunnel to %i (the controller port " + TUNNEL_CONTROLLER + ")\nAfter=network-online.target\nWants=network-online.target\n\n"
              "[Service]\nUser=temper\nNoNewPrivileges=yes\nEnvironmentFile=" + TUNNEL_ENV + "\n"
              "ExecStartPre=+" + LIB + "/install/temper-keys check controller\n"
              "ExecStartPre=" + POST % "starting" + "\n"
@@ -939,7 +986,7 @@ def tunnel_steps(ctx):
         return st, d, "rm " + TUNNEL_UNIT + "; systemctl daemon-reload"
 
     def act_tunnel_unit(ctx):
-        put_file(ctx, TUNNEL_UNIT, UNIT_TEXT.encode(), 0o644)
+        put_unit(ctx, TUNNEL_UNIT, UNIT_TEXT.encode(), 0o644)
 
     def plan_file(path, entry, owns, undo):
         def plan(ctx):

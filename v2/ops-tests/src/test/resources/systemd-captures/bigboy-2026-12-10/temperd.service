@@ -1,0 +1,23 @@
+[Unit]
+Description=temperd (v2 controller)
+After=network-online.target docker.service
+
+[Service]
+User=temperd
+Slice=system.slice
+NoNewPrivileges=yes
+EnvironmentFile=/etc/temper/temperd.env
+Environment=JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
+WorkingDirectory=/srv/temper/controller
+IPAddressDeny=any
+IPAddressAllow=localhost
+# C-V268-R1 (b): one key generation or no start. `+` runs it as root: the 0600 key files are unreadable to User=temperd.
+ExecStartPre=+/usr/local/lib/temper-v2/install/temper-keys check controller
+# Invariant: never started without a byte MemoryMax. The figure comes only from temper-terms (10-limits.conf), never from this file.
+ExecStartPre=/bin/sh -c 'm=$$(systemctl show -p MemoryMax --value %n) && case "$$m" in ""|*[!0-9]*) exit 1;; esac'
+ExecStart=/bin/sh /srv/temper/controller/bin/terra
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

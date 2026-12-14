@@ -6,6 +6,8 @@ subprocess and never imports it.
 
   canon                                       print the canonical root
   read [--exists|--list|--mode] PATH          the file's bytes | present? | sorted names | `MODE UID` of the file or directory (fstat of the walked fd)
+  read --links PATH                           the hard-link count (st_nlink) of the regular file, fstat of the walked fd; anything but a regular file is REFUSED
+  read --target PATH                          the target of the symlink PATH (its directory walked; the link itself owned by the trusted uid); anything but a symlink is REFUSED
   write [--mode OCT] [--append] PATH          stdin to PATH, atomically (rename), or appended
   write --mode OCT --group NAME PATH          the same, and the file's group is set (before the rename). NAME is on the fixed list GROUPS (`temper`); any other
                                               name is REFUSED with nothing written. --mode is required and --append is not allowed with it (both USAGE)
@@ -28,13 +30,18 @@ subprocess and never imports it.
                                               file is listed, a file where a link is listed, a directory or a foreign owner is REFUSED)
   symlink TARGET LINK                         a symlink at LINK, created or replaced atomically (a temp name beside it, then rename over); LINK is on the fixed
                                               list SYMLINKS and TARGET is the one that list allows for it; anything else is REFUSED with nothing changed. The
-                                              directory of LINK must exist and passes the trust walk; an existing LINK that is not a symlink is REFUSED
+                                              directory of LINK must exist and passes the trust walk; an existing LINK that is not a symlink is REFUSED, and so is an
+                                              existing symlink that is not OURS: owned by another uid, or holding a target the list's rule for LINK does not allow
   install-archive --sha256 HEX DEST          the zip on stdin, unpacked into the NEW directory DEST, which is /srv/temper/controller-<40 hex> and nothing else. REFUSED
                                               unless the zip's sha256 is HEX (64 lowercase hex digits) before anything is unpacked, unless DEST does not exist
                                               (a link counts as existing), and unless every entry is a regular file or a directory with a plain relative name
                                               (an absolute name, `..`, `.`, an empty component, a backslash, a symlink, a device, a FIFO or a socket is REFUSED, the
                                               archive whole). Built under a temporary name beside DEST and renamed into place, so DEST is whole or absent; files
-                                              and directories end a-w (an executable stays executable, no setuid), owned by the user root-io runs as
+                                              and directories end a-w (an executable stays executable, no setuid), owned by the user root-io runs as. The staged tree
+                                              gets the ownership marker file CONTROLLER_MARK (the line MARK) before the rename; an archive entry of that name is REFUSED
+  install-archive --replace --sha256 HEX DEST  the same, for a DEST that EXISTS and is OURS: a directory owned by the trusted uid, writable by no one else, holding CONTROLLER_MARK
+                                              with exactly MARK (anything else is REFUSED, nothing written). The new tree is staged beside it and swapped in by ONE
+                                              renameat2 RENAME_EXCHANGE, so DEST is the old tree or the new one, never absent or partial; the old tree is then removed
   install-tarball --digest ALGO:HEX DEST     the .tar.gz on stdin (#330), unpacked into the NEW directory DEST, which is /usr/local/lib/temper-tools/<apache-maven-X|zulu...> and nothing else. REFUSED
                                               unless the archive's digest is HEX (sha256: 64 or sha512: 128 lowercase hex digits) before anything is unpacked, unless DEST does not exist, and unless
                                               every entry is under the archive's one top directory (named like DEST) and is a directory, a regular file or a RELATIVE symlink that stays inside
@@ -695,10 +702,14 @@ def cmd_read(c, args):
             kind = "list"
         elif a == "--mode":
             kind = "mode"
+        elif a == "--links":
+            kind = "links"
+        elif a == "--target":
+            kind = "target"
         else:
             rest.append(a)
     if len(rest) != 1:
-        usage("read [--exists|--list|--mode] PATH")
+        usage("read [--exists|--list|--mode|--links|--target] PATH")
     comps = target(c, rest[0]) if kind == "list" else file_target(c, rest[0])
     shown = rest[0]
     try:
@@ -710,6 +721,8 @@ def cmd_read(c, args):
                     return OK
                 if kind == "mode":
                     return print_mode(os.fstat(fd), shown)
+                if kind in ("links", "target"):
+                    raise Done(REFUSE, "REFUSE: %s is not a regular file or a symlink" % shown)
             finally:
                 os.close(fd)
             if kind == "exists":
@@ -728,12 +741,28 @@ def cmd_read(c, args):
                 if stat.S_ISLNK(st.st_mode):
                     raise Done(REFUSE, "REFUSE: symlink at %s" % shown)
                 return OK
+            if kind == "target":
+                try:
+                    st = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                except FileNotFoundError:
+                    raise Done(ABSENT, "ABSENT: %s" % shown)
+                if not stat.S_ISLNK(st.st_mode):
+                    raise Done(REFUSE, "REFUSE: %s is not a symlink" % shown)
+                if st.st_uid != c.trusted_uid:
+                    raise Done(REFUSE, "REFUSE: the symlink %s is owned by uid %d, not the trusted uid %d" % (shown, st.st_uid, c.trusted_uid))
+                sys.stdout.write(os.readlink(name, dir_fd=parent) + "\n")
+                return OK
             fd = c.walker.open_at(parent, name, shown, os.O_NONBLOCK, False)
             try:
                 st = os.fstat(fd)
                 leaf = st.st_mode
                 if kind == "mode":
                     return print_mode(st, shown)
+                if kind == "links":
+                    if not stat.S_ISREG(leaf):
+                        raise Done(REFUSE, "REFUSE: %s is not a regular file" % shown)
+                    sys.stdout.write("%d\n" % st.st_nlink)
+                    return OK
                 if stat.S_ISDIR(leaf):
                     raise Done(UNREADABLE, "UNREADABLE: %s is not a regular file" % shown)
                 if not stat.S_ISREG(leaf):
@@ -882,8 +911,11 @@ def cmd_symlink(c, args):
     tmp = ".root-io.%d.lnk" % os.getpid()
     try:
         try:
-            if not stat.S_ISLNK(os.stat(comps[-1], dir_fd=parent, follow_symlinks=False).st_mode):
+            st = os.stat(comps[-1], dir_fd=parent, follow_symlinks=False)
+            if not stat.S_ISLNK(st.st_mode):
                 refuse("%s exists and is not a symlink: root-io never replaces it" % shown)
+            if st.st_uid != c.trusted_uid or not rule(os.readlink(comps[-1], dir_fd=parent)):
+                refuse("%s is not ours (owner uid %d, or a target the list does not allow for it): root-io never replaces it" % (shown, st.st_uid))
         except FileNotFoundError:
             pass
         try:
@@ -1113,6 +1145,10 @@ def cmd_install(c, args):
 # `install-archive` makes exactly one kind of directory (lead interface 4; INSTALL C2): /srv/temper/controller-<40 hex>, from a zip whose sha256 the caller states.
 ARCHIVE_PARENT = ("srv", "temper")
 ARCHIVE_NAME = re.compile(r"controller-[0-9a-f]{40}")
+# The ownership marker of a controller directory (CTO ruling 2026-12-13, amendment 1): a directory is OURS iff it is owned by the trusted uid, writable by no one else and
+# holds this file with exactly MARK (the line temper-install's unit files start with). Written into the staged tree before the rename; temper-install pins both equal.
+CONTROLLER_MARK = ".temper-install-managed"
+MARK = b"# managed-by: temper-install (replaced on update; do not edit)\n"
 SHA256_ARG = re.compile(r"[0-9a-f]{64}")
 
 
@@ -1247,17 +1283,43 @@ def unpack_archive(c, zf, plan, root_fd, base):
             os.close(dfd)
 
 
+def ours_controller(c, parent, name, shown):
+    """REFUSE unless the existing directory `name` under `parent` is OURS: walked (no link, owned by the trusted uid, writable by no one else) and holding
+    CONTROLLER_MARK, a regular file owned by the trusted uid, with exactly MARK."""
+    try:
+        fd = c.walker.open_at(parent, name, shown, 0, True)
+    except NotDir:
+        refuse("%s exists and is not a directory: never replaced" % shown)
+    except Gone:
+        refuse("%s does not exist: --replace replaces an existing directory only" % shown)
+    try:
+        try:
+            mfd = c.walker.open_at(fd, CONTROLLER_MARK, shown + "/" + CONTROLLER_MARK, os.O_NONBLOCK, False)
+        except Gone:
+            refuse("%s has no %s: not ours, never replaced (an owner adopt step marks it)" % (shown, CONTROLLER_MARK))
+        try:
+            if not stat.S_ISREG(os.fstat(mfd).st_mode) or os.read(mfd, len(MARK) + 1) != MARK:
+                refuse("%s/%s is not the marker: not ours, never replaced" % (shown, CONTROLLER_MARK))
+        finally:
+            os.close(mfd)
+    finally:
+        os.close(fd)
+
+
 def cmd_install_archive(c, args):
-    sha, rest, i = None, [], 0
+    sha, rest, i, replace = None, [], 0, False
     while i < len(args):
         if args[i] == "--sha256" and i + 1 < len(args) and sha is None:
             sha = args[i + 1]
             i += 2
+        elif args[i] == "--replace" and not replace:
+            replace = True
+            i += 1
         else:
             rest.append(args[i])
             i += 1
     if sha is None or len(rest) != 1:
-        usage("install-archive --sha256 HEX DEST   (the zip on stdin)")
+        usage("install-archive [--replace] --sha256 HEX DEST   (the zip on stdin)")
     if not SHA256_ARG.fullmatch(sha):
         usage("--sha256 must be 64 lowercase hex digits")
     comps = file_target(c, rest[0])
@@ -1270,16 +1332,21 @@ def cmd_install_archive(c, args):
     if got != sha:
         refuse("the sha256 of the archive is %s, not %s" % (got, sha))
     zf, plan = archive_plan(data)
+    if any(parts[0] == CONTROLLER_MARK for _, parts, _ in plan):
+        refuse("the archive holds %s, the name of the ownership marker" % CONTROLLER_MARK)
     parent = open_parent(c, comps)
     tmp = ".root-io.%d.dir" % os.getpid()
     base = rest[0].rsplit("/", 1)[0] + "/" + tmp
     made = None
     try:
-        try:
-            os.stat(comps[-1], dir_fd=parent, follow_symlinks=False)
-            refuse("%s exists: install-archive never replaces or writes into it" % rest[0])
-        except FileNotFoundError:
-            pass
+        if replace:
+            ours_controller(c, parent, comps[-1], rest[0])
+        else:
+            try:
+                os.stat(comps[-1], dir_fd=parent, follow_symlinks=False)
+                refuse("%s exists: install-archive never replaces or writes into it (without --replace)" % rest[0])
+            except FileNotFoundError:
+                pass
         what = changing("new directory %s" % base)
         try:
             os.mkdir(tmp, 0o700, dir_fd=parent)
@@ -1291,10 +1358,30 @@ def cmd_install_archive(c, args):
         try:
             os.fchmod(root_fd, 0o755)
             unpack_archive(c, zf, plan, root_fd, base)
-            changing("installed %s" % rest[0])
-            os.rename(tmp, comps[-1], src_dir_fd=parent, dst_dir_fd=parent)
-            made = None
-            os.fchmod(root_fd, 0o555)
+            mfd = os.open(CONTROLLER_MARK, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=root_fd)
+            try:
+                os.write(mfd, MARK)
+                os.fchmod(mfd, 0o444)
+                os.fsync(mfd)
+            finally:
+                os.close(mfd)
+            if replace:
+                exchange_into(c, parent, tmp, comps[-1], rest[0])
+                made = None
+                os.fchmod(root_fd, 0o555)
+                os.fsync(parent)
+                changing("removed the replaced tree %s" % base)
+                old = c.walker.open_at(parent, tmp, base, 0, True)
+                try:
+                    wipe_writable(c.walker, old)
+                finally:
+                    os.close(old)
+                os.rmdir(tmp, dir_fd=parent)
+            else:
+                changing("installed %s" % rest[0])
+                os.rename(tmp, comps[-1], src_dir_fd=parent, dst_dir_fd=parent)
+                made = None
+                os.fchmod(root_fd, 0o555)
             os.fsync(parent)
         except BaseException:
             if made is not None:
@@ -1312,6 +1399,19 @@ def cmd_install_archive(c, args):
         os.close(parent)
     sys.stdout.write("installed %d entries into %s\n" % (len(plan), rest[0]))
     return OK
+
+
+def exchange_into(c, parent, tmp, name, shown):
+    """the staged `tmp` and the live `name` swapped by ONE renameat2 RENAME_EXCHANGE: a reader of `name` sees the old tree or the new one, never neither."""
+    try:
+        import ctypes
+        renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+    except (OSError, AttributeError):
+        raise Done(FAIL, "FAIL: renameat2 is not available on this host: %s not replaced" % shown)
+    renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    changing("replaced %s (exchanged with the staged tree)" % shown)
+    if renameat2(parent, tmp.encode(), parent, name.encode(), RENAME_EXCHANGE) != 0:
+        raise Done(FAIL, "FAIL: cannot exchange %s with the staged tree: %s" % (shown, os.strerror(ctypes.get_errno())))
 
 
 # `install-tarball` makes exactly one kind of directory (#330): /usr/local/lib/temper-tools/<NAME>, a pinned Maven or JDK, from a .tar.gz whose digest the caller states. The
