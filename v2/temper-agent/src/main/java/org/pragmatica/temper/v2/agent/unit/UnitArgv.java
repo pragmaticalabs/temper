@@ -7,7 +7,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.temper.v2.agent.manifest.ManifestPlanner;
-import org.pragmatica.temper.v2.agent.seam.HostPath;
+import org.pragmatica.temper.v2.agent.seam.EventsCopy;
 import org.pragmatica.temper.v2.agent.source.MavenArgs;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
@@ -42,8 +42,6 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
     private static final String PROGRAM = "systemd-run";
     /// The file under `<out>/<id>` that holds the job unit's own `memory.events`, copied by the unit's `ExecStopPost` (#354).
     public static final String OWN_EVENTS = "own-memory.events";
-    /// What systemd reads as one word of a command line without a quote, a specifier or an expansion: the only characters a captured path may hold.
-    private static final String PLAIN_PATH = "[A-Za-z0-9/._@:+-]+";
 
     /// Every way in is checked by the type itself, as `TicketId`'s is: the canonical constructor refuses what `unitArgv` refuses,
     /// so no vector exists with an empty uid (`DOCKER_HOST=unix:///run/user//docker.sock`) or a script that is not a normalised
@@ -203,25 +201,13 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
     /// #354, why the window is captured by the unit and not read by the agent at seal: systemd removes the unit's cgroup (and its `memory.events`) when the unit leaves `running`, a
     /// failed or exited one included (`RemainAfterExit=yes` and `CollectMode=inactive` keep the unit loaded, not its cgroup), so a read at seal always lost the race. `ExecStopPost` runs after the main process
     /// is gone and while the cgroup still exists, also after an OOM kill, so the copy holds the final counters. The `-` prefix makes a failed copy invisible to the unit's result (a job that exited 0 stays exit 0);
-    /// a copy that did not happen leaves no file, which the seal reads as before (the window is `unreadable`, never zero). A path outside `PLAIN_PATH` is not captured: systemd would parse it, not pass it.
+    /// a copy that did not happen leaves no file, which the seal reads as before (the window is `unreadable`, never zero). A path systemd would parse (`EventsCopy.PLAIN_PATH`) is not captured: systemd would parse it, not pass it.
     private Stream<String> windowCapture(TicketId id) {
         return layout.flatMap(where -> where.jobCgroups()
-                                            .flatMap(holder -> captureCommand(where.out() + "/" + id.text(),
-                                                                              holder + "/" + UnitStatus.unitName(id.text()) + ".service")))
+                                            .flatMap(holder -> EventsCopy.command(holder + "/" + UnitStatus.unitName(id.text()) + ".service",
+                                                                               where.out() + "/" + id.text() + "/" + OWN_EVENTS)))
                      .map(command -> "ExecStopPost=" + command)
                      .stream();
-    }
-
-    private static Option<String> captureCommand(String directory, String cgroup) {
-        return HostPath.CGROUP_MEMORY_EVENTS.in(cgroup)
-                       .fold(_ -> Option.<String> none(),
-                             source -> plain(source, directory));
-    }
-
-    private static Option<String> plain(String source, String directory) {
-        return source.matches(PLAIN_PATH) && directory.matches(PLAIN_PATH)
-               ? Option.some("-/bin/cp " + source + " " + directory + "/" + OWN_EVENTS)
-               : Option.none();
     }
 
     private Stream<String> workingDirectory(TicketId id) {
