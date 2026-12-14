@@ -19,7 +19,7 @@ Description=temper maintenance alarm check
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/env java -XX:TieredStopAtLevel=1 -XX:+UseSerialGC -Xmx256m -jar %h/.local/lib/temper/temper-cli.jar alarm-check
+ExecStart=/usr/bin/env java -XX:+UseCompactObjectHeaders -XX:TieredStopAtLevel=1 -XX:+UseSerialGC -Xmx256m -jar %h/.local/lib/temper/temper-cli.jar alarm-check
 SuccessExitStatus=3
 # The longest run, from the deadlines in the code:
 #   controller: 3 attempts x 20 s (both reads, bodies included; AlarmCheck.READ_DEADLINE) + 2 x 15 s pauses =  90 s

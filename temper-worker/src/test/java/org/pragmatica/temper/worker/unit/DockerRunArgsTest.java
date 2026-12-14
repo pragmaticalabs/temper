@@ -101,6 +101,7 @@ class DockerRunArgsTest {
                                            "1024",
                                            "temper/runner:0.1.0",
                                            "java",
+                                           "-XX:+UseCompactObjectHeaders",
                                            "-cp",
                                            "/opt/temper",
                                            "RunSteps",

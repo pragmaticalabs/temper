@@ -31,7 +31,7 @@ public record ThreadDumper(DockerCli docker, TimeSpan perCall) {
     private static final Logger LOG = LoggerFactory.getLogger(ThreadDumper.class);
     public static final String LISTING_ERROR = "jvms.err";
     /// The JVM listing, in `jcmd -l` shape (parsed by [JcmdList]).
-    public static final List<String> LIST_JVMS = List.of("java", "-cp", "/opt/temper", "RunSteps", "--jvms");
+    public static final List<String> LIST_JVMS = List.of("java", "-XX:+UseCompactObjectHeaders", "-cp", "/opt/temper", "RunSteps", "--jvms");
 
     public static ThreadDumper threadDumper(DockerCli docker, TimeSpan perCall) {
         return new ThreadDumper(docker, perCall);

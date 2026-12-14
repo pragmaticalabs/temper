@@ -26,7 +26,7 @@ import static org.pragmatica.temper.worker.Fixtures.ok;
 class UnitTimerTest {
     private static final Instant T0 = Instant.parse("2026-10-13T10:00:00Z");
     private static final List<String> STATUS = List.of("docker", "inspect", "--type", "container", "-f", "{{.State.Status}}", "cid");
-    private static final List<String> JCMD_LIST = List.of("docker", "exec", "cid", "java", "-cp", "/opt/temper", "RunSteps", "--jvms");
+    private static final List<String> JCMD_LIST = List.of("docker", "exec", "cid", "java", "-XX:+UseCompactObjectHeaders", "-cp", "/opt/temper", "RunSteps", "--jvms");
     private static final List<String> KILL = List.of("docker", "kill", "cid");
 
     @TempDir

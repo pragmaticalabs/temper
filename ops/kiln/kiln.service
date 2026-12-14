@@ -16,7 +16,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/env java -Xmx512m -jar %h/.kiln/dist/kiln-service.jar %h/.config/kiln/kiln.toml
+ExecStart=/usr/bin/env java -XX:+UseCompactObjectHeaders -Xmx512m -jar %h/.kiln/dist/kiln-service.jar %h/.config/kiln/kiln.toml
 # SIGTERM stops the loops and the HTTP server, then closes the store.
 KillSignal=SIGTERM
 TimeoutStopSec=45

@@ -15,7 +15,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/env java --enable-native-access=ALL-UNNAMED -Xmx1g -jar %h/.temper/dist/temper-controller.jar %h/.config/temper/controller.toml
+ExecStart=/usr/bin/env java -XX:+UseCompactObjectHeaders --enable-native-access=ALL-UNNAMED -Xmx1g -jar %h/.temper/dist/temper-controller.jar %h/.config/temper/controller.toml
 # SIGTERM stops the host links (workers shut down; unit containers keep running and are re-attached at the next
 # start) and the HTTP server.
 KillSignal=SIGTERM

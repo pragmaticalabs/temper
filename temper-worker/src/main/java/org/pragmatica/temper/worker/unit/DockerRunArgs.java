@@ -42,7 +42,7 @@ public sealed interface DockerRunArgs {
     String IMAGE_JAVA_HOME = "/opt/java/openjdk";
     String IMAGE_REPOSITORY = "temper/runner";
     String CONTAINER_SOCKET = "/var/run/docker.sock";
-    List<String> LAUNCHER = List.of("java", "-cp", "/opt/temper", "RunSteps");
+    List<String> LAUNCHER = List.of("java", "-XX:+UseCompactObjectHeaders", "-cp", "/opt/temper", "RunSteps");
     String AUX_LABEL = "temper.aux=pom";
 
     /// `temper.attempt=<attempt>` (m4-design §7): on the unit's container and on its effective-POM probe.
