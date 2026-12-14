@@ -152,6 +152,15 @@ def file_state(ctx, path, data, mode):
     return "DO", "%s (an older temper-install rendering, replaced)" % path
 
 
+def put_unit(ctx, path, data, mode):
+    """THE write of a marker-owned file (a unit, a drop-in, the tunnel template): ownership is decided HERE, at the write, from the file as it is now, whatever the plan said or
+    when. A target that is present and not ours (file_state REFUSE: foreign owner, a second link, no marker on line 1) raises Refuse and nothing is written; an absent one is created."""
+    st, d = file_state(ctx, path, data, mode)
+    if st == "REFUSE":
+        raise Refuse(d)
+    put_file(ctx, path, data, mode)
+
+
 def all_states(sts):
     """the state of several files: any REFUSE refuses, all SKIP skips, else DO. (state, detail)"""
     for st, d in sts:
@@ -783,8 +792,9 @@ def unit_files(ctx, address):
 def plan_unit(ctx):
     address = pg_address(ctx)
     sts = [file_state(ctx, path, data, 0o644) for path, data in unit_files(ctx, address)]
-    if address is None:
-        sts.append(("DO", IPFILTER + " (the address is read once the container runs)"))
+    if address is None:  # the rendering waits for the address, the ownership does not; display only: act_unit's put_unit is the enforcer
+        owner = file_state(ctx, IPFILTER, MARKER, 0o644)
+        sts.append(owner if owner[0] == "REFUSE" else ("DO", IPFILTER + " (the address is read once the container runs)"))
     st, d = all_states(sts)
     return st, d or "temperd.service, 10-limits.conf, 20-ipfilter.conf", "systemctl disable --now temperd; remove the three files (v2-units stops the unit)"
 
@@ -793,8 +803,13 @@ def act_unit(ctx):
     address = pg_address(ctx)
     if address is None:
         raise Failed("%s has no address: it is not running" % PG)
-    for path, data in unit_files(ctx, address):
-        put_file(ctx, path, data, 0o644)
+    files = unit_files(ctx, address)
+    for path, data in files:  # every target is checked before the first is written; put_unit checks again at its own write
+        st, d = file_state(ctx, path, data, 0o644)
+        if st == "REFUSE":
+            raise Refuse(d)
+    for path, data in files:
+        put_unit(ctx, path, data, 0o644)
 
 
 def show(ctx, *props):
@@ -972,7 +987,7 @@ def tunnel_steps(ctx):
         return st, d, "rm " + TUNNEL_UNIT + "; systemctl daemon-reload"
 
     def act_tunnel_unit(ctx):
-        put_file(ctx, TUNNEL_UNIT, UNIT_TEXT.encode(), 0o644)
+        put_unit(ctx, TUNNEL_UNIT, UNIT_TEXT.encode(), 0o644)
 
     def plan_file(path, entry, owns, undo):
         def plan(ctx):

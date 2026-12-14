@@ -714,13 +714,18 @@ def held_paths(ctx, pid):
     """the paths the RUNNING process holds: its cwd, its mapped files and its open files (/proc/<pid>/{cwd,maps,fd/*}); not what is on disk.
     Open files count because a JVM reads a jar through an fd, not an mmap (the agent: no WorkingDirectory, maps empty; VM rehearsal 2026-12-13).
     A maps line is `address perms offset dev inode path`: the path is the 6th field and may contain spaces. Links are read, never followed; an fd
-    entry that vanishes or cannot be read is skipped. A path ending " (deleted)" or not absolute (socket:[..], pipe:[..], anon_inode:..) is not held."""
+    entry, a cwd or a maps file that vanishes or cannot be read is skipped (that source holds nothing: a FAIL, never a PASS, never a traceback). A path ending " (deleted)" or not absolute (socket:[..], pipe:[..], anon_inode:..) is not held."""
     base = ctx.p("/proc/%s" % pid)
     seen = []
-    if os.path.islink(base + "/cwd"):
+    try:
         seen.append(os.readlink(base + "/cwd"))
-    if os.path.isfile(base + "/maps"):
-        seen += [f[5] for f in (l.split(None, 5) for l in open(base + "/maps", errors="replace").read().splitlines()) if len(f) == 6]
+    except OSError:
+        pass  # absent or unreadable: this source holds nothing, which can only fail the check, never pass it
+    try:
+        with open(base + "/maps", errors="replace") as maps:
+            seen += [f[5] for f in (l.split(None, 5) for l in maps.read().splitlines()) if len(f) == 6]
+    except OSError:
+        pass
     try:
         fds = os.listdir(base + "/fd")
     except OSError:
