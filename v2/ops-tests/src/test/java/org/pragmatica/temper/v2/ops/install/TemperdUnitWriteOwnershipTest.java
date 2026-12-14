@@ -48,7 +48,9 @@ class TemperdUnitWriteOwnershipTest {
 
         fx.remove(InstallFixture.IPFILTER);
 
-        var unitBefore = fx.file(InstallFixture.UNIT);
+        var unitBefore = TemperdUnitMarkerTest.MARKER + "[Service]\n# an older rendering of ours\n";
+
+        fx.plant(InstallFixture.UNIT, unitBefore);
 
         fx.wrapRootIo("""
                 root=/; prev=""; hit=0
