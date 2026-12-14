@@ -157,7 +157,8 @@ public sealed interface AgentMain {
         var runner = seams.runner();
         var argv = plain.withLayout(UnitArgv.Layout.layout(dir.resolve("ws").toString(),
                                                            dir.resolve("mirror").toString(),
-                                                           dir.resolve("out").toString()));
+                                                           dir.resolve("out").toString())
+                                                   .capturingWindowIn(agent.parent()));
         var hooks = config.fault().map(point -> FaultHook.selected(point, ProcessHalt.halter())).or(FaultHook.none());
         var files = HostAdapters.rootedFiles(host);
         var ticketsDir = dir.resolve("tickets");
@@ -172,7 +173,8 @@ public sealed interface AgentMain {
         var stop = seams.stopping().apply(IdentityStop.identityStop(runner, argv.manager(), identities));
         var window = RunWindow.runWindow(ticketFiles,
                                          WindowAdapters.reader(host, runner, HostClock.system()),
-                                         agent);
+                                         agent,
+                                         onHost(host, dir.resolve("out")));
         var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop, agent);
         var unknowns = Unknowns.unknowns();
         var failures = Failures.failures();

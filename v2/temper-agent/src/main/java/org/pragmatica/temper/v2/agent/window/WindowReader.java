@@ -60,11 +60,16 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     /// (the job unit's, and the iso slice's for an isolated job); a cgroup that is gone is a failure, never zero kills (row 3
     /// would read it as oomd).
     public Result<Window> close(WindowSample baseline, List<String> own, Exit exit) {
-        return Result.all(sample(), ownEvents(own), journalGlobalKill(baseline)).flatMap((end, ownCounts, journal) -> closed(baseline,
-                                                                                                                             end,
-                                                                                                                             ownCounts,
-                                                                                                                             journal,
-                                                                                                                             exit));
+        return close(baseline, ownEvents(own), exit);
+    }
+
+    /// The same close over the run's own counters already read: `own` is the sum of the run's own cgroups' `memory.events`, taken where the cgroup still existed (#354).
+    public Result<Window> close(WindowSample baseline, Result<EventCounts> own, Exit exit) {
+        return Result.all(sample(), own, journalGlobalKill(baseline)).flatMap((end, ownCounts, journal) -> closed(baseline,
+                                                                                                                  end,
+                                                                                                                  ownCounts,
+                                                                                                                  journal,
+                                                                                                                  exit));
     }
 
     private Result<Window> closed(WindowSample baseline,
@@ -127,7 +132,8 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
         return EventCounts.eventCounts(files, entry, cgroup);
     }
 
-    private Result<EventCounts> ownEvents(List<String> cgroups) {
+    /// The counters of cgroups read now: a cgroup that is gone is a failure.
+    public Result<EventCounts> ownEvents(List<String> cgroups) {
         return Result.allOf(cgroups.stream().map(cgroup -> events(cgroup, HostPath.CGROUP_MEMORY_EVENTS)).toList()).map(WindowReader::total);
     }
 

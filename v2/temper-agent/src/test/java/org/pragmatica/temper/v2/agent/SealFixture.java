@@ -220,6 +220,11 @@ final class SealFixture {
         return this::run;
     }
 
+    /// The fake host the window reads, for a test that changes it between the grant and the seal.
+    WindowFixture windowHost() {
+        return host;
+    }
+
     /// The root the window's host reads are served from.
     Path root() {
         return root;
