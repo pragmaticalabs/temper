@@ -27,7 +27,7 @@ final class ReleaseFixture {
     static final String REPO = "pragmaticalabs/temper";
     static final String OTHER = "1111111111111111111111111111111111111111";
     static final List<String> SHARDS = List.of("v2-ops (1/5)", "v2-ops (2/5)", "v2-ops (3/5)", "v2-ops (4/5)", "v2-ops (5/5)");
-    static final List<String> REQUIRED = Stream.concat(Stream.concat(Stream.of("v1-frozen", "v2"), SHARDS.stream()), Stream.of("v2-ops-sum", "ci-ok")).toList();
+    static final List<String> REQUIRED = Stream.concat(Stream.concat(Stream.of("v2"), SHARDS.stream()), Stream.of("v2-ops-sum", "ci-ok")).toList();
 
     record Out(int rc, String out) {}
 

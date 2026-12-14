@@ -21,8 +21,7 @@ umask 022
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 SRC=$(cd "$HERE/../../.." && pwd -P)
 # The jobs of .github/workflows/ci.yml that ci-ok needs, matrix shards by their run names, then ci-ok (ReleaseJobsTest pins this list to ci.yml).
-REQUIRED_JOBS='v1-frozen
-v2
+REQUIRED_JOBS='v2
 v2-ops (1/5)
 v2-ops (2/5)
 v2-ops (3/5)
