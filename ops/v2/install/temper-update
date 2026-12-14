@@ -58,6 +58,7 @@ TERRA_ROOT = STATE + "/terra"  # <40 hex of v2/ci/terra-pin>: the frozen Terra r
 LOCK = "/run/temper-update.lock"
 CONF = "/etc/temper/update.conf"
 LEDGER = "/etc/temper/ledger"
+UNIT_STARTED = "39f53479d3a045ac8e11786248231fbf"  # systemd.message-catalog: SD_MESSAGE_UNIT_STARTED, "Unit has finished start-up"
 TOOLS_ROOT = "/usr/local/lib/temper-tools"
 REMOTE = "https://github.com/pragmaticalabs/temper.git"
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
@@ -661,8 +662,32 @@ def install(ctx, conf, sha, out):
     uid, home = temper_account(ctx)
     bundle = ctx.p(out + "/agent-%s.tar" % sha)
     agent_sha = sha256_file(ctx, out + "/agent-%s.tar" % sha)
+    before = (journal_cursor(ctx), agent_invocation(ctx))  # taken before agent-install, the only step that can restart the agent
     run(ctx, [ctx.tool("runuser"), "-u", "temper", "--", ctx.tool("env"), "-i"] + agent_env(ctx) + [ctx.p(LIB + "/install/agent-install"), "--bundle", bundle, "--sha256", agent_sha,
                                                                                                         "--live", sha], what="agent-install")
+    return before
+
+
+def user_systemctl(ctx):
+    return [ctx.tool("runuser"), "-u", "temper", "--", ctx.tool("env"), "-i"] + agent_env(ctx) + [ctx.tool("systemctl"), "--user"]
+
+
+def agent_invocation(ctx):
+    """The agent unit's InvocationID: a new one on every start of the unit (empty before its first start); a PID can be reused, this cannot."""
+    return run(ctx, user_systemctl(ctx) + ["show", "-p", "InvocationID", "--value", "temper-agent.service"]).stdout.decode().strip()
+
+
+def journal_cursor(ctx):
+    """The journal's position now (`journalctl --show-cursor -n0`, no match, so an entry always exists); later reads use --after-cursor, an order no clock can skew."""
+    out = run(ctx, [ctx.tool("journalctl"), "--show-cursor", "-n0", "-b", "--no-pager"]).stdout.decode("utf-8", "replace")
+    found = [l[len("-- cursor: "):].strip() for l in out.splitlines() if l.startswith("-- cursor: ")]
+    if not found or not found[-1]:
+        raise Failed("journalctl reports no cursor: the journal cannot be read")
+    return found[-1]
+
+
+def journal_after(ctx, cursor, *match):
+    return run(ctx, [ctx.tool("journalctl")] + list(match) + ["--after-cursor=" + cursor, "-b", "--no-pager"], ok=(0, 1)).stdout.decode("utf-8", "replace")
 
 
 def wait_ready(ctx, env):
@@ -717,8 +742,8 @@ def link_names(ctx, path, tree):
         raise Failed("%s -> %r, not %s" % (path, target, tree))
 
 
-def verify(ctx, sha):
-    """VERIFY: the ledger's last provision line names sha; the links point at sha; temperd and the agent are active and RUN sha's jars; the agent process itself (its MainPID, this boot) logged no failed poll."""
+def verify(ctx, sha, before):
+    """VERIFY: the ledger's last provision line names sha; the links point at sha; temperd and the agent are active and RUN sha's jars; if this run restarted the agent (a new InvocationID) the user manager logged its start after the pre-install journal cursor, and the agent process itself (its MainPID) logged no failed poll after that cursor."""
     lines = [l.split() for l in read_trusted(ctx, LEDGER).decode().splitlines() if l.split()[1:2] == ["provision"]]
     if not lines or lines[-1][-1] != sha:
         raise Failed("the ledger's last provision line does not name %s" % sha)
@@ -730,13 +755,18 @@ def verify(ctx, sha):
     pid = show(ctx, "show", "-p", "MainPID", "--value", "temperd.service")
     if not pid.isdigit() or pid == "0" or not holds(ctx, pid, "/srv/temper/controller-" + sha):
         raise Failed("temperd's running process (pid %r) does not hold /srv/temper/controller-%s" % (pid, sha))
-    user = [ctx.tool("runuser"), "-u", "temper", "--", ctx.tool("env"), "-i"] + agent_env(ctx) + [ctx.tool("systemctl"), "--user"]
+    user = user_systemctl(ctx)
     if run(ctx, user + ["is-active", "temper-agent.service"]).stdout.decode().strip() != "active":
         raise Failed("temper-agent.service is not active")
     apid = run(ctx, user + ["show", "-p", "MainPID", "--value", "temper-agent.service"]).stdout.decode().strip()
     if not apid.isdigit() or apid == "0" or not holds(ctx, apid, home + "/.temper/agent-" + sha):
         raise Failed("the agent's running process (pid %r) does not hold %s/.temper/agent-%s" % (apid, home, sha))
-    log = run(ctx, [ctx.tool("journalctl"), "_PID=%s" % apid, "_UID=%d" % uid, "-b", "--no-pager"], ok=(0, 1)).stdout.decode("utf-8", "replace")
+    cursor, invocation = before
+    if agent_invocation(ctx) != invocation:  # the agent was (re)started by this run: the user manager must have logged that start
+        started = journal_after(ctx, cursor, "MESSAGE_ID=" + UNIT_STARTED, "USER_UNIT=temper-agent.service", "_UID=%d" % uid)
+        if not started.strip() or "No entries" in started:
+            raise Failed("the journal has no 'Started temper-agent.service' line after the agent's restart: nothing was read from the agent's start")
+    log = journal_after(ctx, cursor, "_PID=%s" % apid, "_UID=%d" % uid)
     if "poll failed" in log:
         raise Failed("the agent logs a failed poll since its restart")
 
@@ -820,9 +850,9 @@ def execute(ctx, argv, env, sha):
         print("REFUSED: %s; nothing was installed" % e)
         return 3
     stage("install")
-    install(ctx, conf, sha, out)
+    before = install(ctx, conf, sha, out)
     stage("verify")
-    verify(ctx, sha)
+    verify(ctx, sha, before)
     print("DONE %s" % sha)
     return 0
 

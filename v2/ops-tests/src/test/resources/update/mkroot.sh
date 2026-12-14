@@ -164,7 +164,7 @@ D=$(cd "$(dirname "$0")/.." && pwd); J=$D/state/journal; P=; C=; SHOW=; M=
 for a in "$@"; do case "$a" in
   _PID=*) P=${a#_PID=};; --after-cursor=*) C=${a#--after-cursor=};; --show-cursor) SHOW=1;;
   MESSAGE_ID=*|USER_UNIT=*) M="$M $a";;
-  _UID=*|-b|-n0|--no-pager|-u|user@*|--since|-60s) ;;
+  _UID=*|-b|-n0|--no-pager) ;;
   *) echo "fake journalctl: unknown argument $a" >&2; exit 2;;
 esac; done
 if [ -n "$SHOW" ]; then echo "-- cursor: $(wc -l < "$J" | tr -d ' ')"; exit 0; fi
