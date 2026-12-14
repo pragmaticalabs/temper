@@ -53,7 +53,7 @@ public final class SealedRealRun {
         ReportFixture.text(out.resolve("marker"), Instant.now().minus(Duration.ofMinutes(1)).getEpochSecond() + "000000000\n");
         outDir.accept(out);
         reports.accept(wiring.state().resolve("ws").resolve(ID));
-        end.accept(host.window());
+        end.accept(host.windowHost());
         var loop = wiring.loopSending(WiredFixture.quiet(hostRoot), sent, ProductionWiringFixture.running(List.of(StartPathFixture.ID)), ProductionWiringFixture.running(List.of(StartPathFixture.ID)));
 
         loop.pollOnce().unwrap();

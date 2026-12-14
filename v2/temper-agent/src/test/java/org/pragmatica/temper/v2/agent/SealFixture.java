@@ -221,7 +221,7 @@ final class SealFixture {
     }
 
     /// The fake host the window reads, for a test that changes it between the grant and the seal.
-    WindowFixture window() {
+    WindowFixture windowHost() {
         return host;
     }
 
