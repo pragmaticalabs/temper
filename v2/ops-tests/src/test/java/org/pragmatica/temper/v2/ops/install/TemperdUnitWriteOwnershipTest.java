@@ -55,7 +55,7 @@ class TemperdUnitWriteOwnershipTest {
         fx.wrapRootIo("""
                 root=/; prev=""; hit=0
                 for a in "$@"; do [ "$prev" = --root ] && root=$a; [ "$a" = start ] && hit=1; prev=$a; done
-                if [ $hit = 1 ]; then printf '%s' '[Service]
+                if [ $hit = 1 ]; then printf '%%s' '[Service]
                 IPAddressAllow=10.0.0.9
                 ' > "$root/%s"; fi
                 exec "$(dirname "$0")/root-io.real" "$@"
