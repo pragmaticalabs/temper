@@ -56,7 +56,7 @@ Expected: every step prints SKIP, DO or REFUSE and its inverse; exit 0; nothing 
 `--q0` value: [guess: the owner's figure; settle: owner, argument never computed from the host (C-S0-CODE 3)]. `--digest`: [guess: the pinned fixture image digest; settle: the rows' `<D>` pin].
 3.3 Live: the same argv plus `--live`. Order inside the run: provisioner steps, seed-host, the provisioner's ledger line LAST (R-P 16, 17). Expected: exit 0; `/etc/temper/provisioned` holds `temper <uid>` and `tpc <uid>` (R-P 11); `/etc/temper/admins` is root-only 0600 and empty (R-P 14); ledger last line is `<UTC> provision <md5 rows> <md5 terms> <md5 rows-at-tip> <H>`. Red: exit 3 or 4; a second `--live` run changes anything (rerun it once and diff).
 3.4 R-P 9, 15-17 are read after the live run (seed-host's ledger line is line 1 and the provisioner's line 2 on a fresh host [guess; settle: the host]).
-3.5 Seed-host's own invocation and argv: GAP-1 (no script in the tree; `ops/seed-host.sh` on main is v1's, not v2's [unverified: not read in full]).
+3.5 Seed-host's own invocation and argv: GAP-1 (no script in the tree; `ops/seed-host.sh` was v1's (removed from main; on branch v1-archive) [unverified: not read in full]).
 Evidence: `EV/03-provision-dry.txt`, `EV/03-provision-live.txt`, `EV/03-ledger.txt` (`cat /etc/temper/ledger` [guess: path; settle: C-BB2-LEDGER-PATH]).
 
 ## 4. Controller with its own temper-pg (OWNER-ROOT, then CTO)
@@ -196,7 +196,7 @@ A finding is a disagreement between a fake and the host (R-C, R-P): fix the scri
 ## GAP list (10; 6 RULED, 1 withdrawn, 3 open; GAP-6 keeps one work item)
 
 Rulings: C-RUNBOOK-GAPS (CTO, 2026-12-07, `round2-inputs.md:2399`).
-1. GAP-1 OPEN (work item): no v2 `seed-host` script in the tree (S2's; `ops/seed-host.sh` is v1's). The provisioner refuses a commit without `ops/v2/provision/seed-host`. Owner of the fix: S2's lane [unverified: lane name not read].
+1. GAP-1 OPEN (work item): no v2 `seed-host` script in the tree (S2's; `ops/seed-host.sh` was v1's, now only on branch v1-archive). The provisioner refuses a commit without `ops/v2/provision/seed-host`. Owner of the fix: S2's lane [unverified: lane name not read].
 2. GAP-2: WITHDRAWN (lead): #228 (bc6999b99) ships FaultLog, which writes every 5xx cause and every open alarm to stderr.
 3. GAP-3: RULED (C-RUNBOOK-GAPS): argv copied from `describe cloudbb-9`, image ubuntu-24.04, delete at step 17. Step 1.1.
 4. GAP-4 OPEN (work item): no install step for the v2 artifacts (temperd, agent jar and `job.sh`, the CLI under `~/.temper/cli/`, `temper-terms`, `temper-gate`, the `/usr/local/lib/temper-v2/` layout, a JDK and Maven for step 13.3). Not in C-RUNBOOK-GAPS; the lead reads packaging separately (INSTALL item).

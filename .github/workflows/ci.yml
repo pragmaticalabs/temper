@@ -1,8 +1,6 @@
-# CI after C-CI-V1-FROZEN (CTO ruling, 2026-12-06): v1 code is frozen, so CI proves it UNCHANGED (job `v1-frozen`, seconds)
-# instead of re-testing it, and runs the v2 reactor (job `v2`, which includes the ops/v2 host-script tests, module v2/ops-tests).
+# CI runs the v2 reactor (job `v2`, and `v2-ops` with `v2-ops-sum` for the ops/v2 host-script tests, module v2/ops-tests).
+# v1 was removed from main; it is archived on branch v1-archive.
 # `ci-ok` is the one always-run check that is green only when every job above it is green; branch protection requires it.
-# The v1 reactor build (mvn install over temper-*, kiln-core and kiln-service: kiln is out of CI too, owner 2026-12-06; the Docker canary, the acceptance compile, the offline-resolve check) no longer
-# runs here; a v1 change needs an owner ruling and an edit of the `v1-frozen` allow list in the same PR.
 name: CI
 
 on:
@@ -20,98 +18,6 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # RED when the PR (or push) changes any path outside the allow list below. v1 is frozen: a v1 change is a deliberate act that needs
-  # an owner ruling and an edit of this list in the same PR. Needs the full history only to diff against the base, never builds.
-  v1-frozen:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Nothing outside the v2 set changed
-        env:
-          EVENT: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
-        run: |
-          set -u
-          # PR: the merge base with the base branch up to the merge commit under test. Push: the previous tip up to this one;
-          # a first push of a branch (all-zero before) or an unreachable before (force push) falls back to the merge base with main.
-          if [ "$EVENT" = pull_request ]; then
-            base=$PR_BASE
-          elif git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
-            base=$PUSH_BEFORE
-          else
-            git fetch --quiet origin main
-            base=$(git merge-base HEAD origin/main)
-          fi
-          # name-status without rename detection: a rename out of v1 is a deletion there plus an addition at its target, each judged alone.
-          changes=$(git diff --no-renames --name-status "$base" HEAD) || { echo "v1-frozen: cannot diff $base..HEAD" >&2; exit 2; }
-
-          allowed() {
-            case "$1" in
-              # the v2 reactor: sources, tests, poms, the Terra build scripts (v2/ci); v1 never reads it
-              v2/*) return 0 ;;
-              # the v2 host scripts and data; v1 modules do not read them (their tests moved to v2/ops-tests)
-              ops/v2/*) return 0 ;;
-              # documentation; no build reads it
-              docs/*) return 0 ;;
-              # the repository front page
-              README.md) return 0 ;;
-              # CI configuration: this job and the v2 job are edited in the same PR as any ruling that changes them
-              .github/*) return 0 ;;
-            esac
-            return 1
-          }
-
-          # Paths that are DELETABLE but never writable: tests that moved out of v1 under C-CI-V1-FROZEN. Deleting them is part of the
-          # move; adding or editing anything there is a v1 change like any other.
-          deletable() {
-            case "$1" in
-              # the ops/v2 gate and root-io host-script tests, now v2/ops-tests
-              temper-dist/src/test/java/org/pragmatica/temper/dist/gate/*) return 0 ;;
-              temper-dist/src/test/java/org/pragmatica/temper/dist/rootio/*) return 0 ;;
-              temper-dist/src/test/resources/gate/*) return 0 ;;
-              # the cutover scripts' failsafe ITs and their fake host tools, now v2/ops-tests
-              temper-dist/src/test/java/org/pragmatica/temper/dist/Cutover*IT.java) return 0 ;;
-              temper-dist/src/test/resources/cutover-fakes/*) return 0 ;;
-            esac
-            return 1
-          }
-
-          # Per-change exemptions: a v1 file admitted at ONE exact content (its git blob at HEAD), each citing the owner ruling that
-          # allowed it. Any later edit changes the blob and is refused again, so it needs its own ruling and its own line here.
-          exempt() {
-            blob=$(git rev-parse --verify --quiet "HEAD:$1") || return 1
-            case "$1 $blob" in
-              # O-1207-QUEUE (owner 2026-12-07, "accept the queue change"): BB_PORT_GROUP forwarding, PR #266
-              "ops/bb/bb-temper 1da966a3bde4b28c28c50b614937390599515821") return 0 ;;
-              "ops/mac/bb-submit 853f8ee52138be242d138245b5cd4bb9eadad218") return 0 ;;
-              "temper-dist/src/test/java/org/pragmatica/temper/dist/BbSubmitIT.java 9e3cbe30aee48a66b446c653364f0acea3914ada") return 0 ;;
-              # O-1207-QUEUE2 (owner, C-QUEUE-CONVOY fix 2): one process-table snapshot per queue reap; the presnap.prev resource is an ADDED file
-              "ops/bb/bb-queue-lib.sh daf0afcb096d8ef050fd8ee7d45d2e8a151f69bd") return 0 ;;
-              "ops/bb/install-bb-fields.sh 8a1c3edd7883bd5405c68a6e9dc6734e23835c1b") return 0 ;;
-              "temper-dist/src/test/java/org/pragmatica/temper/dist/BbQueueLedgerIT.java e4d19ff4b066bae1f0a0bd8b2280e005e39ff9b4") return 0 ;;
-              "temper-dist/src/test/java/org/pragmatica/temper/dist/BbInstallIT.java 9de93659f4bfecd7d434051a55484dd8dd326d68") return 0 ;;
-              "temper-dist/src/test/resources/bb/bb-queue-lib.sh.presnap.prev 6ff0c6313d9e22c3cabb56009cfe0f5b6c6dd8aa") return 0 ;;
-            esac
-            return 1
-          }
-
-          bad=0
-          while IFS=$'\t' read -r status path; do
-            [ -n "$path" ] || continue
-            if allowed "$path"; then continue; fi
-            if [ "$status" = D ] && deletable "$path"; then continue; fi
-            if { [ "$status" = M ] || [ "$status" = A ]; } && exempt "$path"; then continue; fi
-            echo "v1-frozen: $status $path is outside the v2 set (v1 is frozen; a v1 change needs an owner ruling and an edit of this allow list)" >&2
-            bad=1
-          done <<< "$changes"
-          [ "$bad" -eq 0 ] || exit 1
-          echo "v1-frozen: every changed path is in the v2 set"
-
   # temper v2 (S1+): its own reactor under v2/, the jbct gate included (CTO ruling C-V2-LAYOUT). It does not build v1 (C-CI-V1-FROZEN);
   # the ops/v2 host-script tests (module v2/ops-tests, no dependency on another v2 module) run in the parallel job v2-ops (12-08 speed lever).
   v2:
@@ -295,7 +201,7 @@ jobs:
   # or cancelled is not green: no job above has an `if`, so a skip can only mean something upstream went wrong.
   ci-ok:
     if: always()
-    needs: [v1-frozen, v2, v2-ops, v2-ops-sum]
+    needs: [v2, v2-ops, v2-ops-sum]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
