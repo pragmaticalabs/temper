@@ -40,7 +40,7 @@ class TemperdUnitWriteOwnershipTest {
         assertThat(fx.file(InstallFixture.IPFILTER)).isEqualTo(foreign);
     }
 
-    /// (b) the file is absent at plan time and unmarked when the write comes (planted by a wrapped root-io when the container is started, which is act_pg, before act_unit):
+    /// (b) the file is absent at plan time and unmarked when the write comes (planted by the fake docker tool when the container is started, which is act_pg, before act_unit):
     /// REFUSE at the write, the planted bytes unchanged, and no other unit file was written before it.
     @Test
     void anUnmarkedFileAppearingBetweenPlanAndActIsRefusedAtTheWrite() throws Exception {
@@ -52,17 +52,18 @@ class TemperdUnitWriteOwnershipTest {
 
         fx.plant(InstallFixture.UNIT, unitBefore);
 
-        fx.wrapRootIo("""
-                root=/; prev=""; hit=0
-                for a in "$@"; do [ "$prev" = --root ] && root=$a; [ "$a" = start ] && hit=1; prev=$a; done
-                if [ $hit = 1 ]; then printf '%%s' '[Service]
-                IPAddressAllow=10.0.0.9
-                ' > "$root/%s"; fi
-                exec "$(dirname "$0")/root-io.real" "$@"
-                """.formatted(InstallFixture.IPFILTER));
+        // the hook is in the fake docker tool: temper-install re-copies root-io on every run, so a wrapper there would be overwritten. The marker file proves it fired.
+        var docker = fx.tools.resolve("docker");
+        var echo = "echo \"docker $*\" >> \"$TRACE\"\n";
+        var hook = echo + "[ \"$1\" = start ] && { printf '%s' '[Service]\nIPAddressAllow=10.0.0.9\n' > \"$ROOT/" + InstallFixture.IPFILTER + "\"; touch \"$ROOT/.hook-fired\"; }\n";
+        var text = Files.readString(docker);
+
+        assertThat(text).contains(echo);
+        Files.writeString(docker, text.replace(echo, hook));
 
         var r = fx.temperd(true);
 
+        assertThat(fx.root.resolve(".hook-fired")).as("<<the planting hook fired>> " + r.out()).exists();
         assertThat(r.out()).as("the plan saw the file absent").containsPattern("plan unit\\s+DO");
         assertThat(r.rc()).as(r.out()).isEqualTo(3);
         assertThat(fx.file(InstallFixture.IPFILTER)).isEqualTo(FOREIGN);
