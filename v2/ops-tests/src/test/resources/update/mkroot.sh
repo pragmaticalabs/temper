@@ -62,12 +62,14 @@ ST=$(cd "$(dirname "$0")/../../../../../.." && pwd)/state
 echo "agent-install $* HOME=$HOME XDG=$XDG_RUNTIME_DIR" >> "$ST/install.log"
 tip=$(echo "$*" | sed 's/.*--live \([0-9a-f]*\).*/\1/')
 [ -f "$ST/agent-link-wrong" ] && tip=0000
+cur=$(readlink "$HOME/.temper/agent" 2>/dev/null || true)
 mkdir -p "$HOME/.temper"; rm -f "$HOME/.temper/agent"; ln -s "agent-$tip" "$HOME/.temper/agent"
 # the restart and what agent-install says of it ("did: restart" only for an installed agent, "did: enable --now" always, as the real one). Switches in state/:
 # no-restart (an idempotent rerun), first-install (unit not loaded before: a start, not a restart), restart-same-id (says restart, the ID stays), silent-restart (the ID changes, nothing said),
 # inv-empty-after (the ID is unreadable afterwards), no-started (the user manager logs no Started line)
 say=0 newid=0
-[ ! -f "$ST/no-restart" ] && { say=1; newid=1; }
+# as the real one: the agent restarts when the link moved (an installed agent at the same tip is left alone, so a second run restarts nothing)
+[ ! -f "$ST/no-restart" ] && [ "$cur" != "agent-$tip" ] && { say=1; newid=1; }
 [ -f "$ST/first-install" ] && { say=0; newid=1; echo loaded > "$ST/load-agent"; }
 [ -f "$ST/restart-same-id" ] && { say=1; newid=0; }
 [ -f "$ST/silent-restart" ] && { say=0; newid=1; }
