@@ -677,12 +677,12 @@ def user_systemctl(ctx):
 
 def agent_load_state(ctx):
     """LoadState of the agent unit: `not-found` (rc 0) is the positive signal that the unit is not loaded yet, i.e. a first install."""
-    return run(ctx, user_systemctl(ctx) + ["show", "-p", "LoadState", "--value", "temper-agent.service"]).stdout.decode().strip()
+    return run(ctx, user_systemctl(ctx) + ["show", "-p", "LoadState", "--value", "temper-agent.service"], what="reading the agent's LoadState").stdout.decode().strip()
 
 
 def agent_invocation(ctx):
     """The agent unit's InvocationID: a new one on every start of the unit (empty before its first start); a PID can be reused, this cannot."""
-    return run(ctx, user_systemctl(ctx) + ["show", "-p", "InvocationID", "--value", "temper-agent.service"]).stdout.decode().strip()
+    return run(ctx, user_systemctl(ctx) + ["show", "-p", "InvocationID", "--value", "temper-agent.service"], what="reading the agent's InvocationID").stdout.decode().strip()
 
 
 def journal_cursor(ctx):
