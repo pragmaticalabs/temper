@@ -1,6 +1,6 @@
 # temper
 
-temper is a lightweight, self-hosted CI for the pragmatica monorepo. This branch holds temper v2; v1 (controller, worker, kiln)
+temper is a lightweight, self-hosted CI for the pragmatica monorepo. This repository holds temper v2; v1 (controller, worker, kiln)
 was removed from `main` and is archived on the branch `v1-archive`.
 
 ## Layout
