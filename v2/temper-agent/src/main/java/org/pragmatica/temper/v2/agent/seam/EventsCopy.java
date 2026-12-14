@@ -1,6 +1,10 @@
 package org.pragmatica.temper.v2.agent.seam;
 
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Verify;
+import org.pragmatica.lang.utils.Causes;
 
 
 /// The command line a job unit's `ExecStopPost` runs to copy the unit's own `memory.events` out of its cgroup before systemd removes it (#354). It lives in the seam because it names a host path of the `HostPath`
@@ -17,9 +21,18 @@ public sealed interface EventsCopy {
     }
 
     private static Option<String> plain(String source, String target) {
-        return source.matches(PLAIN_PATH) && target.matches(PLAIN_PATH)
-               ? Option.some("-/bin/cp " + source + " " + target)
-               : Option.none();
+        return Result.all(word(source), word(target))
+                     .map((from, to) -> "-/bin/cp " + from + " " + to)
+                     .fold(_ -> Option.<String> none(),
+                           Option::some);
+    }
+
+    private static Result<String> word(String path) {
+        return Verify.ensure(path, Verify.Is::matches, PLAIN_PATH, EventsCopy::notPlain);
+    }
+
+    private static Cause notPlain(String path) {
+        return Causes.cause("Not a path systemd passes as one word: " + path);
     }
 
     record unused() implements EventsCopy {}
