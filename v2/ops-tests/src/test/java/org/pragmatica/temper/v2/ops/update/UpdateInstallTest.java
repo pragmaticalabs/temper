@@ -468,6 +468,8 @@ class UpdateInstallTest {
     void anEmptyInvocationIdOnALoadedUnitFailsTheRun() throws Exception {
         var fx = new UpdateFixture(tmp, false);
 
+        // enable --now said, no restart said, the ID empty before and set after: only the LoadState (loaded, not not-found) can refuse it
+        Files.writeString(fx.state.resolve("silent-restart"), "");
         Files.writeString(fx.state.resolve("inv-agent"), "");
 
         var r = fx.run(fx.main());
