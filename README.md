@@ -20,6 +20,10 @@ repository in `.m2-local`. CI builds Terra at the sha in `v2/ci/terra-pin` first
 
 The v2 CLI (`temper`) offers build, mutate, exec, wait, show, log, cancel, queue, hosts, alarms and lane.
 
+## Commit rule
+
+A commit message is ONE line with a conventional prefix (`feat:`, `fix:`, `refactor:`, `chore:`, `docs:`, `test:`): no body, no trailers. `ops/dev/hooks/commit-msg` and `ops/dev/hooks/pre-push` enforce it.
+
 ## License
 
 Apache License 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE). Copyright (c) 2026 Pragmatica Labs - Sergiy Yevtushenko.
