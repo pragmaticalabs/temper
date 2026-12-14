@@ -662,14 +662,22 @@ def install(ctx, conf, sha, out):
     uid, home = temper_account(ctx)
     bundle = ctx.p(out + "/agent-%s.tar" % sha)
     agent_sha = sha256_file(ctx, out + "/agent-%s.tar" % sha)
-    before = (journal_cursor(ctx), agent_invocation(ctx))  # taken before agent-install, the only step that can restart the agent
-    run(ctx, [ctx.tool("runuser"), "-u", "temper", "--", ctx.tool("env"), "-i"] + agent_env(ctx) + [ctx.p(LIB + "/install/agent-install"), "--bundle", bundle, "--sha256", agent_sha,
+    before = {"cursor": journal_cursor(ctx), "invocation": agent_invocation(ctx), "load": agent_load_state(ctx)}  # taken before agent-install, the only step that can restart the agent
+    r = run(ctx, [ctx.tool("runuser"), "-u", "temper", "--", ctx.tool("env"), "-i"] + agent_env(ctx) + [ctx.p(LIB + "/install/agent-install"), "--bundle", bundle, "--sha256", agent_sha,
                                                                                                         "--live", sha], what="agent-install")
+    said = r.stdout.decode("utf-8", "replace").splitlines()  # agent-install's own verdict: "did: restart <unit>" only when it restarted an installed agent, "did: enable --now <unit>" always
+    before["restarted"] = "did: restart temper-agent.service" in said
+    before["enabled"] = "did: enable --now temper-agent.service" in said
     return before
 
 
 def user_systemctl(ctx):
     return [ctx.tool("runuser"), "-u", "temper", "--", ctx.tool("env"), "-i"] + agent_env(ctx) + [ctx.tool("systemctl"), "--user"]
+
+
+def agent_load_state(ctx):
+    """LoadState of the agent unit: `not-found` (rc 0) is the positive signal that the unit is not loaded yet, i.e. a first install."""
+    return run(ctx, user_systemctl(ctx) + ["show", "-p", "LoadState", "--value", "temper-agent.service"]).stdout.decode().strip()
 
 
 def agent_invocation(ctx):
@@ -743,7 +751,7 @@ def link_names(ctx, path, tree):
 
 
 def verify(ctx, sha, before):
-    """VERIFY: the ledger's last provision line names sha; the links point at sha; temperd and the agent are active and RUN sha's jars; if this run restarted the agent (a new InvocationID) the user manager logged its start after the pre-install journal cursor, and the agent process itself (its MainPID) logged no failed poll after that cursor."""
+    """VERIFY: the ledger's last provision line names sha; the links point at sha; temperd and the agent are active and RUN sha's jars; agent-install's verdict (restart, or first start) and the agent's InvocationID agree (a change exactly when it reported one); after a start the user manager logged its start after the pre-install journal cursor, and the agent process itself (its MainPID) logged no failed poll after that cursor."""
     lines = [l.split() for l in read_trusted(ctx, LEDGER).decode().splitlines() if l.split()[1:2] == ["provision"]]
     if not lines or lines[-1][-1] != sha:
         raise Failed("the ledger's last provision line does not name %s" % sha)
@@ -761,8 +769,21 @@ def verify(ctx, sha, before):
     apid = run(ctx, user + ["show", "-p", "MainPID", "--value", "temper-agent.service"]).stdout.decode().strip()
     if not apid.isdigit() or apid == "0" or not holds(ctx, apid, home + "/.temper/agent-" + sha):
         raise Failed("the agent's running process (pid %r) does not hold %s/.temper/agent-%s" % (apid, home, sha))
-    cursor, invocation = before
-    if agent_invocation(ctx) != invocation:  # the agent was (re)started by this run: the user manager must have logged that start
+    cursor, invocation = before["cursor"], before["invocation"]
+    after = agent_invocation(ctx)
+    if not after:
+        raise Failed("the agent's InvocationID is unreadable after the install: it is not proof of anything")
+    first = False
+    if not invocation:  # empty before: expected only on a FIRST install (unit not loaded, agent-install on its enable --now path, no restart), anything else is an unreadable ID
+        first = before["load"] == "not-found" and before["enabled"] and not before["restarted"]
+        if not first:
+            raise Failed("the agent's InvocationID is unreadable before the install (LoadState %r): it is not proof of anything" % before["load"])
+    changed = before["restarted"] or first
+    if changed and after == invocation:
+        raise Failed("agent-install reports a start or restart of the agent but its InvocationID did not change: the restart did not happen")
+    if after != invocation and not changed:
+        raise Failed("the agent's InvocationID changed but agent-install reported no restart: an unexpected restart")
+    if changed:  # the agent was (re)started by this run: the user manager must have logged that start
         started = journal_after(ctx, cursor, "MESSAGE_ID=" + UNIT_STARTED, "USER_UNIT=temper-agent.service", "_UID=%d" % uid)
         if not started.strip() or "No entries" in started:
             raise Failed("the journal has no 'Started temper-agent.service' line after the agent's restart: nothing was read from the agent's start")
