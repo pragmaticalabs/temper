@@ -231,6 +231,78 @@ class UpdateInstallTest {
         assertThat(r.out()).as("<<old agent named>>").contains("the agent's running process");
     }
 
+    /// F2 (verifier v347a, CTO ruling): a /proc source that cannot be read is skipped and holds nothing, as an fd that cannot be read already was: a FAIL at worst, never a traceback.
+    /// maps mode 000 stands in for the open failing after the file was seen.
+    static void mapsUnreadable(UpdateFixture fx, String pid) throws Exception {
+        java.nio.file.Files.setPosixFilePermissions(fx.root.resolve("proc/" + pid + "/maps"), java.nio.file.attribute.PosixFilePermissions.fromString("---------"));
+    }
+
+    /// a cwd entry that is not a readable link (readlink answers EINVAL): the nearest proxy of one that vanishes
+    static void cwdUnreadable(UpdateFixture fx, String pid) throws Exception {
+        var cwd = fx.root.resolve("proc/" + pid + "/cwd");
+
+        Files.deleteIfExists(cwd);
+        Files.writeString(cwd, "");
+    }
+
+    static void assertFailsCleanly(UpdateFixture fx) throws Exception {
+        var r = fx.run(fx.main());
+
+        assertThat(r.out()).as("<<no traceback>> %s", r.out()).doesNotContain("Traceback");
+        assertThat(r.rc()).as("<<FAILED rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<the normal message, no DONE>>").contains("running process").doesNotContain("DONE");
+    }
+
+    /// (e)
+    @Test
+    void anUnreadableMapsWithTheNewBundleHeldByFdPasses() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        agentHoldsOnlyByFd(fx, "/home/temper/.temper/agent-" + fx.main() + "/agent.jar");
+        Files.writeString(fx.root.resolve("proc/4343/maps"), "");
+        mapsUnreadable(fx, "4343");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.out()).doesNotContain("Traceback");
+        assertThat(r.rc()).as("<<unreadable maps, fd holds new>> %s", r.out()).isZero();
+        assertThat(r.out()).contains("DONE " + fx.main());
+    }
+
+    /// (f)
+    @Test
+    void anUnreadableMapsAndNothingElseHoldingFailsCleanly() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        mapsUnreadable(fx, "4343");
+        assertFailsCleanly(fx);
+    }
+
+    /// (g) temperd: cwd unreadable, maps gone; the pair of (e) and (f)
+    @Test
+    void anUnreadableCwdWithTheNewControllerHeldByFdPasses() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+        var proc = fx.root.resolve("proc/4242");
+
+        Files.delete(proc.resolve("maps"));
+        cwdUnreadable(fx, "4242");
+        Files.createSymbolicLink(Files.createDirectories(proc.resolve("fd")).resolve("5"), Path.of("/srv/temper/controller-" + fx.main() + "/lib/x.jar"));
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.out()).doesNotContain("Traceback");
+        assertThat(r.rc()).as("<<unreadable cwd, fd holds new>> %s", r.out()).isZero();
+    }
+
+    @Test
+    void anUnreadableCwdAndNothingElseHoldingFailsCleanly() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.delete(fx.root.resolve("proc/4242/maps"));
+        cwdUnreadable(fx, "4242");
+        assertFailsCleanly(fx);
+    }
+
     /// a maps line in the kernel's shape up to the path, which is the 6th field
     static final String MAP = "7f0000000000-7f0000001000 r--s 00000000 fd:01 1234 ";
 
