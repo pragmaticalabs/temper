@@ -63,11 +63,21 @@ echo "agent-install $* HOME=$HOME XDG=$XDG_RUNTIME_DIR" >> "$ST/install.log"
 tip=$(echo "$*" | sed 's/.*--live \([0-9a-f]*\).*/\1/')
 [ -f "$ST/agent-link-wrong" ] && tip=0000
 mkdir -p "$HOME/.temper"; rm -f "$HOME/.temper/agent"; ln -s "agent-$tip" "$HOME/.temper/agent"
-# the restart: a new InvocationID and the user manager's "Started" line (state/no-restart: an idempotent rerun, nothing restarts; state/no-started: restarted, but no such line)
-if [ ! -f "$ST/no-restart" ]; then
+# the restart and what agent-install says of it ("did: restart" only for an installed agent, "did: enable --now" always, as the real one). Switches in state/:
+# no-restart (an idempotent rerun), first-install (unit not loaded before: a start, not a restart), restart-same-id (says restart, the ID stays), silent-restart (the ID changes, nothing said),
+# inv-empty-after (the ID is unreadable afterwards), no-started (the user manager logs no Started line)
+say=0 newid=0
+[ ! -f "$ST/no-restart" ] && { say=1; newid=1; }
+[ -f "$ST/first-install" ] && { say=0; newid=1; echo loaded > "$ST/load-agent"; }
+[ -f "$ST/restart-same-id" ] && { say=1; newid=0; }
+[ -f "$ST/silent-restart" ] && { say=0; newid=1; }
+echo "did: enable --now temper-agent.service"
+[ $say = 1 ] && echo "did: restart temper-agent.service"
+if [ $newid = 1 ]; then
   echo inv-2 > "$ST/inv-agent"
   [ -f "$ST/no-started" ] || echo "Dec 13 systemd[88]: MESSAGE_ID=39f53479d3a045ac8e11786248231fbf USER_UNIT=temper-agent.service Started temper-agent.service" >> "$ST/journal"
 fi
+[ -f "$ST/inv-empty-after" ] && : > "$ST/inv-agent"
 # what the agent logs after the cursor was taken (the test's script of the restart gap and the new process)
 [ -f "$ST/journal-after" ] && cat "$ST/journal-after" >> "$ST/journal"
 exit 0
@@ -149,7 +159,7 @@ case "$1" in stop|kill) echo "systemctl $*" >> "$D/state/tools.log"; for a; do u
   [ -f "$D/state/units/$u" ] || exit 5
   kill -KILL "$(cat "$D/state/units/$u")" 2>/dev/null; rm -f "$D/state/units/$u"; exit 0;; esac
 echo "systemctl $*" >> "$D/state/install.log"
-case "$*" in *is-active*) [ -f "$D/state/inactive" ] && { echo inactive; exit 3; }; echo active;; *"show -p InvocationID"*) cat "$D/state/inv-agent";; *"show -p MainPID"*) case "$*" in *--user*) cat "$D/state/pid-agent";; *) cat "$D/state/pid-temperd";; esac;; esac
+case "$*" in *is-active*) [ -f "$D/state/inactive" ] && { echo inactive; exit 3; }; echo active;; *"show -p InvocationID"*) [ -f "$D/state/inv-unreadable" ] && { echo "Failed to connect to bus" >&2; exit 1; }; cat "$D/state/inv-agent";; *"show -p LoadState"*) cat "$D/state/load-agent";; *"show -p MainPID"*) case "$*" in *--user*) cat "$D/state/pid-agent";; *) cat "$D/state/pid-temperd";; esac;; esac
 exit 0
 EOF
 w runuser <<'EOF'
@@ -174,7 +184,7 @@ tail -n +$(( ${C:-0} + 1 )) "$J" 2>/dev/null | while IFS= read -r l; do
 done
 exit 0
 EOF
-echo 4242 > "$ST/pid-temperd"; echo 4343 > "$ST/pid-agent"; echo inv-1 > "$ST/inv-agent"; : > "$ST/journal"
+echo 4242 > "$ST/pid-temperd"; echo 4343 > "$ST/pid-agent"; echo inv-1 > "$ST/inv-agent"; echo loaded > "$ST/load-agent"; : > "$ST/journal"
 # ---- the remote
 G="git -c user.name=t -c user.email=t@t -c commit.gpgsign=false"
 W=$D/seed; mkdir -p "$W"; git init -q --initial-branch=main "$W"

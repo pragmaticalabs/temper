@@ -401,4 +401,78 @@ class UpdateInstallTest {
         assertThat(r.rc()).as("<<no restart, failed poll rc>> %s", r.out()).isEqualTo(4);
         assertThat(r.out()).as("<<no restart, failed poll named>>").contains("failed poll");
     }
+
+    @Test
+    void anAgentInstallThatSaysRestartWhileTheInvocationIdStaysFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("restart-same-id"), "");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<anAgentInstallThatSaysRestartWhileTheInvocationIdStaysFailsTheRun rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<anAgentInstallThatSaysRestartWhileTheInvocationIdStaysFailsTheRun named>>").contains("did not happen");
+    }
+
+    @Test
+    void anInvocationIdThatChangesWithoutAnyRestartReportFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("no-restart"), "");
+        Files.writeString(fx.state.resolve("silent-restart"), "");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<anInvocationIdThatChangesWithoutAnyRestartReportFailsTheRun rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<anInvocationIdThatChangesWithoutAnyRestartReportFailsTheRun named>>").contains("unexpected restart");
+    }
+
+    @Test
+    void anUnreadableInvocationIdFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("inv-unreadable"), "");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<anUnreadableInvocationIdFailsTheRun rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<anUnreadableInvocationIdFailsTheRun named>>").contains("InvocationID");
+    }
+
+    @Test
+    void anInvocationIdEmptyAfterTheInstallFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("inv-empty-after"), "");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<anInvocationIdEmptyAfterTheInstallFailsTheRun rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<anInvocationIdEmptyAfterTheInstallFailsTheRun named>>").contains("unreadable after");
+    }
+
+    @Test
+    void aFirstInstallWithAnEmptyIdAndAnUnloadedUnitPassesTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("first-install"), "");
+        Files.writeString(fx.state.resolve("inv-agent"), "");
+        Files.writeString(fx.state.resolve("load-agent"), "not-found\n");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<aFirstInstallWithAnEmptyIdAndAnUnloadedUnitPassesTheRun rc>> %s", r.out()).isZero();
+    }
+
+    @Test
+    void anEmptyInvocationIdOnALoadedUnitFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("inv-agent"), "");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<anEmptyInvocationIdOnALoadedUnitFailsTheRun rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<anEmptyInvocationIdOnALoadedUnitFailsTheRun named>>").contains("unreadable before");
+    }
 }
