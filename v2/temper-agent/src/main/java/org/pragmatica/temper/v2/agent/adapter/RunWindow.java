@@ -80,14 +80,14 @@ public record RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agen
 
     /// The copy of the unit's `memory.events`: none when there is no readable file, a failure when the file is there and does not fit the grammar.
     private Result<Option<EventCounts>> copied(TicketId id) {
-        return out.flatMap(root -> FileOps.readBytes(root.resolve(id.value()).resolve(UnitArgv.OWN_EVENTS))
-                                          .option())
+        return out.flatMap(root -> FileOps.readBytes(root.resolve(id.value()).resolve(UnitArgv.OWN_EVENTS)).option())
                   .fold(() -> Result.success(Option.<EventCounts> none()),
                         RunWindow::counted);
     }
 
     private static Result<Option<EventCounts>> counted(byte[] bytes) {
-        return HostText.captured(HostPath.CGROUP_MEMORY_EVENTS, new String(bytes, StandardCharsets.UTF_8))
+        return HostText.captured(HostPath.CGROUP_MEMORY_EVENTS,
+                                 new String(bytes, StandardCharsets.UTF_8))
                        .flatMap(EventCounts::eventCounts)
                        .map(Option::some);
     }

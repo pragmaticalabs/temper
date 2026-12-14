@@ -204,8 +204,12 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
     /// a copy that did not happen leaves no file, which the seal reads as before (the window is `unreadable`, never zero). A path systemd would parse (`EventsCopy.PLAIN_PATH`) is not captured: systemd would parse it, not pass it.
     private Stream<String> windowCapture(TicketId id) {
         return layout.flatMap(where -> where.jobCgroups()
-                                            .flatMap(holder -> EventsCopy.command(holder + "/" + UnitStatus.unitName(id.text()) + ".service",
-                                                                               where.out() + "/" + id.text() + "/" + OWN_EVENTS)))
+                                            .flatMap(holder -> EventsCopy.command(holder
+                                                                                 + "/" + UnitStatus.unitName(id.text())
+                                                                                 + ".service",
+                                                                                  where.out()
+                                                                                 + "/" + id.text()
+                                                                                 + "/" + OWN_EVENTS)))
                      .map(command -> "ExecStopPost=" + command)
                      .stream();
     }

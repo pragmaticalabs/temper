@@ -15,13 +15,13 @@ public sealed interface EventsCopy {
 
     /// `-/bin/cp <the cgroup's memory.events> <target>`; the `-` makes a failed copy invisible to the unit's result. `none` for a cgroup name that is no cgroup name, or a path systemd would parse instead of pass.
     static Option<String> command(String cgroup, String target) {
-        return HostPath.CGROUP_MEMORY_EVENTS.in(cgroup)
-                       .fold(_ -> Option.<String> none(),
-                             source -> plain(source, target));
+        return HostPath.CGROUP_MEMORY_EVENTS.in(cgroup).fold(_ -> Option.<String> none(),
+                                                             source -> plain(source, target));
     }
 
     private static Option<String> plain(String source, String target) {
-        return Result.all(word(source), word(target))
+        return Result.all(word(source),
+                          word(target))
                      .map((from, to) -> "-/bin/cp " + from + " " + to)
                      .fold(_ -> Option.<String> none(),
                            Option::some);

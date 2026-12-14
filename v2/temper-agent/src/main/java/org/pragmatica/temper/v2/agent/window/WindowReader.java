@@ -66,10 +66,10 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     /// The same close over the run's own counters already read: `own` is the sum of the run's own cgroups' `memory.events`, taken where the cgroup still existed (#354).
     public Result<Window> close(WindowSample baseline, Result<EventCounts> own, Exit exit) {
         return Result.all(sample(), own, journalGlobalKill(baseline)).flatMap((end, ownCounts, journal) -> closed(baseline,
-                                                                                                                             end,
-                                                                                                                             ownCounts,
-                                                                                                                             journal,
-                                                                                                                             exit));
+                                                                                                                  end,
+                                                                                                                  ownCounts,
+                                                                                                                  journal,
+                                                                                                                  exit));
     }
 
     private Result<Window> closed(WindowSample baseline,
