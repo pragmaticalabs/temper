@@ -178,6 +178,7 @@ public sealed interface AgentMain {
         var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop, agent);
         var unknowns = Unknowns.unknowns();
         var failures = Failures.failures();
+        var restarts = Restarts.restarts(dir, HostClock.system());
         Consumer<TicketAlarm> alarms = ((Consumer<TicketAlarm>) failures::record).andThen(seams.alarms());
         var sealer = Sealer.sealer(runner,
                                    argv.manager(),
@@ -243,6 +244,7 @@ public sealed interface AgentMain {
                                                                refusals,
                                                                unknowns,
                                                                failures,
+                                                               restarts,
                                                                LoggedDrift.loggedDrift(HostDrift.hostDrift(files,
                                                                                                            TreeAdapters.rootedTree(host),
                                                                                                            runner,
