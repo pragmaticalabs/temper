@@ -2,14 +2,16 @@ package org.pragmatica.temper.v2.agent;
 
 import java.util.List;
 
-import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.source.SeedTails;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 
-import static org.assertj.core.api.Assertions.assertThat;
+import org.junit.jupiter.api.Test;
+
 import static org.pragmatica.temper.v2.agent.UnitFixture.SCRIPT;
 import static org.pragmatica.temper.v2.agent.UnitFixture.UID;
+import static org.assertj.core.api.Assertions.assertThat;
+
 
 /// C-361: the read-only Maven seed tail a job's `job.sh` receives (`--maven-args`) is a total function of `spec.repo()`: Terra only for
 /// `pragmaticalabs/temper`, the empty seed for everything else. Read at the argv level, what `job.sh` gets, not only at the table.
@@ -23,7 +25,14 @@ class SeedTailPerRepoTest {
         var layout = UnitArgv.Layout.layout("/state/ws", "/state/mirror", "/state/out");
         var offer = UnitFixture.offerOf(repo);
 
-        return UnitArgv.unitArgv(UID, SCRIPT).unwrap().withLayout(layout).start(offer.id(), offer.budget(), offer.spec(), Option.none()).unwrap();
+        return UnitArgv.unitArgv(UID, SCRIPT)
+                       .unwrap()
+                       .withLayout(layout)
+                       .start(offer.id(),
+                              offer.budget(),
+                              offer.spec(),
+                              Option.none())
+                       .unwrap();
     }
 
     private static String mavenArgs(String repo) {
@@ -46,9 +55,15 @@ class SeedTailPerRepoTest {
 
     @Test
     void anUnknownRepoAnEmptyRepoAndACaseVariantAllGetTheEmptySeed() {
-        for (var repo : List.of("someone/else", "unknown", "PragmaticaLabs/Temper", "pragmaticalabs/Temper", "pragmaticalabs/temper ", "pragmaticalabs/temper/")) {
+        for (var repo : List.of("someone/else",
+                                "unknown",
+                                "PragmaticaLabs/Temper",
+                                "pragmaticalabs/Temper",
+                                "pragmaticalabs/temper ",
+                                "pragmaticalabs/temper/")) {
             assertThat(SeedTails.forRepo(repo)).as(repo).isEqualTo(EMPTY);
         }
+
         assertThat(SeedTails.forRepo("")).isEqualTo(EMPTY);
     }
 
@@ -59,9 +74,14 @@ class SeedTailPerRepoTest {
 
     @Test
     void noArgvEverCarriesTheOldSharedLinkAsATail() {
-        for (var repo : List.of("pragmaticalabs/temper", "pragmaticalabs/pragmatica", "unknown/repo", "PragmaticaLabs/Temper")) {
+        for (var repo : List.of("pragmaticalabs/temper",
+                                "pragmaticalabs/pragmatica",
+                                "unknown/repo",
+                                "PragmaticaLabs/Temper")) {
             for (var token : argvOf(repo)) {
-                assertThat(token).as(repo).doesNotContain(TAIL + OLD_SHARED_LINK + " ").doesNotEndWith(TAIL + OLD_SHARED_LINK);
+                assertThat(token).as(repo)
+                          .doesNotContain(TAIL + OLD_SHARED_LINK + " ")
+                          .doesNotEndWith(TAIL + OLD_SHARED_LINK);
             }
         }
     }

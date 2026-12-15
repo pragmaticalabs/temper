@@ -10,7 +10,6 @@ import java.util.Map;
 public sealed interface SeedTails {
     String TERRA = "/srv/temper/m2-seed-terra";
     String EMPTY = "/srv/temper/m2-seed-empty";
-
     Map<String, String> BY_REPO = Map.of("pragmaticalabs/temper", TERRA);
 
     static String forRepo(String repo) {

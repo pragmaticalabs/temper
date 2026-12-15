@@ -15,10 +15,11 @@ import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
+
 /// Offers of every unit-shaping kind, for the unit-layer tests: one place that builds a `Spec` of a kind, exclusivity, net and
 /// run deadline.
 final class UnitFixture {
-    static final long GIB = 1L << 30;
+    static final long GIB = 1L<< 30;
     static final String SHA = "0123456789abcdef0123456789abcdef01234567";
     static final String UID = "1001";
     static final String SCRIPT = "/opt/temper/job.sh";
@@ -30,10 +31,12 @@ final class UnitFixture {
     /// Every `JobKind` x `exclusive` x `net` x run-deadline combination a unit can be started with.
     static List<Shape> shapes() {
         return Stream.of("build", "mutate", "exec")
-                     .flatMap(kind -> Stream.of(false, true)
-                                            .flatMap(exclusive -> Stream.of("host", "isolated")
-                                                                        .flatMap(net -> Stream.of(Option.some(60), Option.some(3600))
-                                                                                              .map(deadline -> new Shape(kind, exclusive, net, deadline)))))
+                     .flatMap(kind -> Stream.of(false, true).flatMap(exclusive -> Stream.of("host", "isolated").flatMap(net -> Stream.of(Option.some(60),
+                                                                                                                                         Option.some(3600))
+                                                                                                                                     .map(deadline -> new Shape(kind,
+                                                                                                                                                                exclusive,
+                                                                                                                                                                net,
+                                                                                                                                                                deadline)))))
                      .toList();
     }
 
@@ -50,7 +53,11 @@ final class UnitFixture {
     }
 
     static Offer offerOf(String repo) {
-        return offer(repo, "t00000000001", new Shape("build", false, "host", Option.some(600)), 2 * GIB, List.of("verify"));
+        return offer(repo,
+                     "t00000000001",
+                     new Shape("build", false, "host", Option.some(600)),
+                     2 * GIB,
+                     List.of("verify"));
     }
 
     private static Offer offer(String repo, String id, Shape shape, long budget, List<String> args) {
@@ -63,14 +70,21 @@ final class UnitFixture {
                                               Option.none(),
                                               1,
                                               false,
-                                              shape.kind().equals("mutate") ? List.of("m1") : List.of(),
+                                              shape.kind().equals("mutate")
+                                              ? List.of("m1")
+                                              : List.of(),
                                               shape.exclusive(),
                                               shape.net(),
                                               shape.deadline()),
                               64 * GIB)
-                        .unwrap();
+                       .unwrap();
 
-        return Offer.offer(TicketId.fromWire(id), 1, spec, budget, UtcInstant.fromWire("2026-12-03T12:00:00Z"), "source-sha256");
+        return Offer.offer(TicketId.fromWire(id),
+                           1,
+                           spec,
+                           budget,
+                           UtcInstant.fromWire("2026-12-03T12:00:00Z"),
+                           "source-sha256");
     }
 
     static Offer withoutRunDeadline(String kind, long budget) {
@@ -87,11 +101,17 @@ final class UnitFixture {
 
     /// The `systemd-run` vector of the offer's unit: the start over the offer's id, budget and spec.
     static Result<List<String>> vector(UnitArgv argv, Offer offer) {
-        return argv.start(offer.id(), offer.budget(), offer.spec(), Option.some(offer.source()));
+        return argv.start(offer.id(),
+                          offer.budget(),
+                          offer.spec(),
+                          Option.some(offer.source()));
     }
 
     /// The identity of the unit the offer started, recorded.
     static Result<UnitIdentity> started(UnitStarter starter, Offer offer) {
-        return starter.start(offer.id(), offer.budget(), offer.spec(), Option.some(offer.source()));
+        return starter.start(offer.id(),
+                             offer.budget(),
+                             offer.spec(),
+                             Option.some(offer.source()));
     }
 }
