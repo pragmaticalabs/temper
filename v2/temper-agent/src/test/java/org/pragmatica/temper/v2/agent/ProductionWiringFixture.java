@@ -100,7 +100,7 @@ final class ProductionWiringFixture {
 
     /// The same wiring whose controller is at `controller` and whose prepare of a source is given up after `prepareDeadline`.
     ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, String controller, Duration prepareDeadline) {
-        this(dir, runner, windowHost, Option.some((FindingsSource) (id, spec) -> Result.success(SealFixture.FINDINGS)), controller, prepareDeadline);
+        this(dir, runner, windowHost, Option.some((FindingsSource) (id, spec) -> Result.success(SealFixture.FINDINGS)), controller, prepareDeadline, Option.none());
     }
 
     private ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, Option<FindingsSource> findings, String controller) {
@@ -112,7 +112,8 @@ final class ProductionWiringFixture {
         this(dir, runner, windowHost, Option.some((FindingsSource) (id, spec) -> Result.success(SealFixture.FINDINGS)), controller, AgentSeams.PREPARE_DEADLINE, Option.some(preparations));
     }
 
-    private ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, Option<FindingsSource> findings, String controller, Duration prepareDeadline) {
+    private ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, Option<FindingsSource> findings, String controller, Duration prepareDeadline,
+                                    Option<Preparations> preparations) {
         var held = new PollLoop[1];
         var env = new java.util.HashMap<>(Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "cloudbb-9", "TEMPER_AGENT_DIR", STATE,
                                                  "TEMPER_AGENT_UID", "1001", "TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh"));
