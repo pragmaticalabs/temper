@@ -100,20 +100,25 @@ class SeedHostTerraTest {
 
     @Test
     void theTableListsTheTerraRowsAndReadsNothing() throws Exception {
-        var rows = fx.tableAll("--through", "S2").stream().filter(r -> List.of("w20", "w21", "w22").contains(r[0])).toList();
+        var rows = fx.table("--through", "S2").stream().filter(r -> List.of("w20", "w21", "w22").contains(r[0])).toList();
 
         assertThat(rows).extracting(r -> r[0] + " " + r[1] + " " + r[2] + " " + r[3])
                         .containsExactly("w20 S2 dir /srv/temper/incoming", "w21 S2 terra /srv/temper/m2-seed-terra-<pin12>", "w22 S2 link /srv/temper/m2-seed-terra");
     }
 
     @Test
-    void withoutTheTerraTarTheTerraRowsAreNotInTheRunAndTheRunSaysSo() throws Exception {
-        var out = fx.apply("--through", "S2");
+    void anApplyWithoutTheTerraArgumentsIsRefusedNamingThemAndWritesNothing() throws Exception {
+        var before = fx.snapshot();
+        var out = fx.applyBare("--through", "S2");
 
-        assertThat(out.rc()).as(out.out()).isZero();
-        assertThat(out.out()).contains("skip w21 w22 no --terra-tar");
-        assertThat(dir(PIN)).doesNotExist();
-        assertThat(Files.exists(link(), java.nio.file.LinkOption.NOFOLLOW_LINKS)).isFalse();
+        assertThat(out.out()).contains("--src, --terra-tar, --release-record missing");
+        fx.assertRefused(out, before);
+        assertThat(out.out()).doesNotContain("skip");
+
+        var partial = fx.applyBare("--through", "S2", "--src", fx.terraSrc.toString());
+
+        assertThat(partial.out()).contains("--terra-tar, --release-record missing");
+        fx.assertRefused(partial, before);
     }
 
     @Test

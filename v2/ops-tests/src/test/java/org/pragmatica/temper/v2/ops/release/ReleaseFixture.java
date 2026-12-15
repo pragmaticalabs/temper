@@ -62,6 +62,8 @@ final class ReleaseFixture {
         copy(OPS.resolve("release/smoke-terms.toml"), "ops/v2/release/smoke-terms.toml");
         copy(TERMS, "v2/temper-terms/src/main/python/temper-terms");
         copy(PIN, "v2/ci/terra-pin");
+        Files.createDirectories(src.resolve("v2/ci"));
+        tool(src.resolve("v2/ci/terra-build.sh"), TERRA_BUILD);
         git("init", "-q", "-b", "main");
         git("config", "gc.auto", "0");
         git("config", "maintenance.auto", "false");
@@ -343,6 +345,17 @@ final class ReleaseFixture {
     /// names it by the checkout's commit). Modes: good; fail (the build is red); other-version (the jar answers another SHA); broken-jar (the jar
     /// is not runnable); slow-jar (the jar takes 8 s to answer); broken-terms (the bundle's temper-terms fails); move-head (the build commits);
     /// touch-tracked (the build edits a tracked file); two-releases (a second RELEASE-*.sha256 beside the right one); zip-* (mkzip.py's modes).
+    /// The committed v2/ci/terra-build.sh, stood in for (the real one fetches the pragmatica repository): writes a repository dir at the given output, or fails when ~/terra-build.fail exists.
+    static final String TERRA_BUILD = """
+        #!/bin/bash
+        echo "terra-build $*" >> "$FAKE_TRACE"
+        [ -e "$HOME/terra-build.fail" ] && { echo "terra-build: boom" >&2; exit 1; }
+        out=$2; mkdir -p "$out/org/pragmatica-lite/core/1.0"
+        printf 'JAR-BYTES\\n' > "$out/org/pragmatica-lite/core/1.0/core-1.0.jar"
+        (cd "$out" && sha256sum org/pragmatica-lite/core/1.0/core-1.0.jar > SHA256SUMS)
+        head -n 1 "$1" | tr -d '[:space:]' > "$out/SOURCE-SHA"; echo >> "$out/SOURCE-SHA"
+        """;
+
     static final String MVN = """
         #!/bin/bash
         echo "mvn $*" >> "$FAKE_TRACE"

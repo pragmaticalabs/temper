@@ -42,6 +42,11 @@ dirty=$(git -C "$wd" status --porcelain --untracked-files=all) || fail "cannot r
 pin=$(tr -d '[:space:]' < "$wd/v2/ci/terra-pin" 2>/dev/null)
 [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || fail "v2/ci/terra-pin at $sha is not a 40-hex sha"
 tail=$HOME/work/terra-${pin:0:12}
+if [ ! -d "$tail" ]; then  # a pin bump on this host: the frozen Terra is built from the pinned source, never skipped (terra-build.sh runs check-terra-pin.sh before its first mvn)
+  echo "release-remote: no frozen Terra at $tail: building it with v2/ci/terra-build.sh at the pin $pin" >&2
+  MVN=$mvn "$wd/v2/ci/terra-build.sh" "$wd/v2/ci/terra-pin" "$tail" </dev/null > "$in/terra-build.log" 2>&1 \
+    || { tail -20 "$in/terra-build.log" >&2; rm -rf "$tail" "$tail.src" "$tail.tmp" "$tail.m2"; fail "terra-build.sh failed for the pin $pin (log $in/terra-build.log); nothing published"; }
+fi
 [ -d "$tail" ] || fail "no frozen Terra repository at $tail (the pin at $sha)"
 build=(-B -f v2/pom.xml clean verify -DskipTests "-Dtemper.tip=$sha" "-Dmaven.repo.local=$m2" "-Dmaven.repo.local.tail=$tail")
 (cd "$wd" && "$mvn" "${build[@]}") </dev/null > "$in/build.log" 2>&1 || { tail -30 "$in/build.log" >&2; fail "the package build failed (log $in/build.log)"; }

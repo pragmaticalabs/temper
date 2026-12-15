@@ -38,7 +38,7 @@ class SeedHostWriteTableTest {
         var table = fx.table("--through", "S2");
         var ids = table.stream().map(r -> r[0]).toList();
 
-        assertThat(ids).containsExactlyInAnyOrder("w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w20", "wp1", "wp2", "w12");
+        assertThat(ids).containsExactlyInAnyOrder("w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w20", "w21", "w22", "wp1", "wp2", "w12");
         assertWrites(table, "--through", "S2");
         assertThat(fx.physical("/etc/systemd/system/user.slice.d/90-temper.conf")).doesNotExist();
         assertThat(fx.physical("/etc/systemd/system/system.slice.d/90-temper.conf")).doesNotExist();
@@ -49,7 +49,7 @@ class SeedHostWriteTableTest {
     void bareApplyWritesTheCutoverSet() throws Exception {
         var table = fx.table();
 
-        assertThat(table.stream().map(r -> r[0]).toList()).containsExactlyInAnyOrder("w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w20", "w13", "w14", "w18", "wp1", "wp2", "w12");
+        assertThat(table.stream().map(r -> r[0]).toList()).containsExactlyInAnyOrder("w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w20", "w21", "w22", "w13", "w14", "w18", "wp1", "wp2", "w12");
         assertWrites(table);
         assertThat(fx.table("--through", "S3")).usingRecursiveComparison().isEqualTo(table);
     }
@@ -111,6 +111,8 @@ class SeedHostWriteTableTest {
         assertThat(fx.apply(extra).rc()).isZero();
 
         var changed = SeedHostFixture.changed(before, fx.snapshot());
+
+        changed.removeIf(c -> c.startsWith("srv/temper/m2-seed-terra-" + TerraFixture.PIN.substring(0, 12) + "/"));  // the tree of row w21 is one row: install-terra writes it, root-io's rule is its list
         var rows = new TreeSet<String>();
         var leaves = new TreeSet<String>();
 
@@ -119,7 +121,7 @@ class SeedHostWriteTableTest {
 
             rows.add(rel);
 
-            if (!List.of("dir", "tdir", "odir").contains(r[2])) {
+            if (!List.of("dir", "tdir", "odir", "terra").contains(r[2])) {
                 leaves.add(rel);
             }
         }
@@ -140,6 +142,7 @@ class SeedHostWriteTableTest {
 
         assertThat(changedLeaves).as("the files and links a run changed are exactly the table's").isEqualTo(leaves);
         assertThat(allowed).as("directories a run touched are table rows or their ancestors").containsAll(changed);
+        rows.removeIf(before::containsKey);  // a directory the fixture staged before the run (srv/temper, srv/temper/incoming) is not changed by it
         assertThat(changed).containsAll(rows);
     }
 }

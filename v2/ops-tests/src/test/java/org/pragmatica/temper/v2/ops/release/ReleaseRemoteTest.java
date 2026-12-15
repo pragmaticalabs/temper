@@ -195,4 +195,37 @@ class ReleaseRemoteTest {
         assertThat(r.out()).contains("SOURCE-SHA is not the pin");
         assertThat(f.published()).isEmpty();
     }
+
+    private static void removeTree(java.nio.file.Path root) throws Exception {
+        try (var all = java.nio.file.Files.walk(root)) {
+            for (var p : all.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                java.nio.file.Files.delete(p);
+            }
+        }
+    }
+
+    @Test
+    void aHostWithNoFrozenTerraForThePinBuildsItWithTerraBuildAndPublishesItsTar() throws Exception {
+        removeTree(f.terraTail());
+
+        var r = f.releaseSha();
+
+        assertThat(r.rc()).as(r.out()).isZero();
+        assertThat(f.traceText()).contains("terra-build ").contains("/v2/ci/terra-pin ");
+        assertThat(java.nio.file.Files.exists(f.released(f.sha).resolve(terraName(f)))).isTrue();
+        assertThat(java.nio.file.Files.readString(f.released(f.sha).resolve("RELEASE-RECORD"))).contains("(made from ");
+    }
+
+    @Test
+    void aTerraBuildThatFailsRefusesTheReleaseLoudlyAndLeavesNoTailBehind() throws Exception {
+        removeTree(f.terraTail());
+        java.nio.file.Files.writeString(f.remote.resolve("terra-build.fail"), "x");
+
+        var r = f.releaseSha();
+
+        assertThat(r.rc()).as(r.out()).isEqualTo(3);
+        assertThat(r.out()).contains("terra-build.sh failed for the pin");
+        assertThat(f.published()).isEmpty();
+        assertThat(java.nio.file.Files.exists(f.terraTail())).isFalse();
+    }
 }

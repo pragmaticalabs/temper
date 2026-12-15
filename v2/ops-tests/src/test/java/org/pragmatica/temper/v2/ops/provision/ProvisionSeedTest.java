@@ -22,6 +22,16 @@ class ProvisionSeedTest {
     }
 
     @Test
+    void theTerraTarIsNamedByTheCommitsPinAndSeedHostIsGivenIt() throws Exception {
+        ProvisionSeedScenarios.theTerraTarIsNamedByTheCommitsPinNotTheHosts(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aCommitWithoutAPinIsRefusedBeforeAnyWrite() throws Exception {
+        ProvisionSeedScenarios.aCommitWithoutAPinIsRefusedBeforeAnyWrite(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
     void aThroughThatIsNotAStageNameIsAUsageError() throws Exception {
         ProvisionSeedScenarios.aThroughThatIsNotAStageNameIsAUsageError(ProvisionFixture.SCRIPT, work);
     }
