@@ -24,7 +24,7 @@ public record RawSpec(String repo,
                       boolean exclusive,
                       String net,
                       Option<Integer> runDeadlineSeconds,
-                      @JsonInclude(JsonInclude.Include.NON_ABSENT) Option<List<String>> bootstrap) {
+                      @JsonInclude(JsonInclude.Include.NON_EMPTY) Option<List<String>> bootstrap) {
     public static RawSpec rawSpec(String repo,
                                   String sha,
                                   String kind,

@@ -51,7 +51,7 @@ public record Spec(String repo,
                    boolean exclusive,
                    NetMode net,
                    Option<Integer> runDeadlineSeconds,
-                   @JsonInclude(JsonInclude.Include.NON_ABSENT) Option<List<String>> bootstrap) {
+                   @JsonInclude(JsonInclude.Include.NON_EMPTY) Option<List<String>> bootstrap) {
     private static final long GIB = 1L<< 30;
     private static final Pattern SHA = Pattern.compile("^[0-9a-f]{40}$");
     private static final Pattern REPO = Pattern.compile("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$");
