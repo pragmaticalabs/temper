@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -8,7 +9,14 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
+import org.pragmatica.temper.v2.agent.entry.JobBook;
+import org.pragmatica.temper.v2.agent.entry.PollLoop;
+import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -54,7 +62,6 @@ class SourceIsPreparedAtStartTest {
 
             wiring.grantedFrom(StartPathFixture.ID, StartPathFixture.SOURCE);
             StartPathFixture.pollsOnTime(loop, SECONDS);
-            assertThat(wiring.has(StartPathFixture.ID, BookPaths.SEALED)).as("the poll that begins the prepare seals nothing").isFalse();
             assertThat(StartPathFixture.pollsUntil(loop, () -> wiring.has(StartPathFixture.ID, BookPaths.DURABLE), SECONDS)).as("a later poll seals the ticket, durably").isTrue();
             var record = StartPathFixture.recordOf(wiring);
 
@@ -65,6 +72,29 @@ class SourceIsPreparedAtStartTest {
             assertThat(sent.getLast().sealed().stream().map(sealed -> sealed.id())).as("sealed[] of the next poll").contains(StartPathFixture.ID);
             assertThat(wiring.alarms.stream().map(alarm -> alarm.line())).as("the SourceError is the cause the operator reads").anyMatch(line -> line.contains(StartPathFixture.ID.value()) && line.contains("hashes to"));
             assertThat(path.git).as("a bundle that is not the named one never reaches git").noneMatch(call -> call.startsWith("bundle") || call.startsWith("worktree add"));
+        }
+    }
+
+    /// A prepare that fails before the poll that began it reaches its sweep is sealed by that same poll: a valid outcome (the sweep seals what it finds ended, as it does for an accept with no spec), provided the seal is terminal, durable and written once.
+    @Test
+    void aDeterministicFailureThatEndsWithinItsOwnPoll_isSealedByThatPoll_terminalDurableAndOnce(@TempDir Path root, @TempDir Path state, @TempDir Path quiet) throws Exception {
+        try (var path = new StartPathFixture(root).serving("not the bundle".getBytes())) {
+            var wiring = path.wiringObservingEnd(state);
+            var loop = afterThePrepareEnds(path, path.loop(wiring, quiet, new ArrayList<>()));
+
+            wiring.grantedFrom(StartPathFixture.ID, StartPathFixture.SOURCE);
+            StartPathFixture.pollsOnTime(loop, SECONDS);
+            assertThat(wiring.has(StartPathFixture.ID, BookPaths.DURABLE)).as("sealed durably by the poll that began the prepare").isTrue();
+            var sealed = Files.readString(wiring.ticket(StartPathFixture.ID).resolve(BookPaths.SEALED));
+
+            assertThat(StartPathFixture.verdictOf(StartPathFixture.recordOf(wiring))).as("terminal").isEqualTo("REFUSED(agent-failed)");
+            var alarms = wiring.alarms.size();
+
+            StartPathFixture.pollsOnTime(loop, SECONDS);
+            StartPathFixture.pollsOnTime(loop, SECONDS);
+            assertThat(wiring.alarms).as("a second poll adds no alarm").hasSize(alarms);
+            assertThat(Files.readString(wiring.ticket(StartPathFixture.ID).resolve(BookPaths.SEALED))).as("sealed once: later polls leave the record as it was").isEqualTo(sealed);
+            assertThat(path.started).as("no unit").isEmpty();
         }
     }
 
@@ -111,5 +141,28 @@ class SourceIsPreparedAtStartTest {
             assertThat(wiring.has(StartPathFixture.ID, BookPaths.UNIT)).as("unit.json").isFalse();
             assertThat(path.git.size()).as("a sealed ticket that running[] still states is not prepared again").isEqualTo(calls);
         }
+    }
+
+    /// The fast path, forced: the poll's reconcile step (after the start step began the prepare, before the sweep) waits until the prepare of the ticket has ended (its failed hash check recorded).
+    private static PollLoop afterThePrepareEnds(StartPathFixture path, PollLoop base) {
+        return PollLoop.pollLoop(base.source(), base.transport(), new JobBook() {
+            public Result<Unit> accept(Offer offer) { return base.book().accept(offer); }
+            public Result<Option<TicketId>> grant(TicketId id, long epoch, long answerSeq) { return base.book().grant(id, epoch, answerSeq); }
+            public Result<Unit> start(TicketId id) { return base.book().start(id); }
+            public Result<Unit> revoke(TicketId id) { return base.book().revoke(id); }
+            public Result<Unit> discardOlderThan(long epoch) { return base.book().discardOlderThan(epoch); }
+            public Result<Unit> sealEnded(long epoch) { return base.book().sealEnded(epoch); }
+            public Result<Unit> reconcile(List<TicketId> running) { return settled(path).flatMap(done -> base.book().reconcile(running)); }
+            public Result<Unit> retire() { return base.book().retire(); }
+        }, base.extras(), base.epochs(), base.hooks());
+    }
+
+    private static Result<Unit> settled(StartPathFixture path) {
+        try {
+            assertThat(path.prepareEnded(SECONDS)).as("the prepare of the ticket ended within " + SECONDS + " s").isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return Result.success(Unit.unit());
     }
 }

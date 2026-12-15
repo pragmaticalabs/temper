@@ -184,7 +184,7 @@ public sealed interface SubmitVerbs {
                ? Refusal.usage(kind + (kind.equals("exec")
                                        ? " needs an argv after --"
                                        : " needs the Maven arguments after --")).result()
-               : Result.success(List.copyOf(command));
+               : ReactorCheck.check(kind, List.copyOf(command));
     }
 
     private static Result<Options> options(Flags flags) {

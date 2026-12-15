@@ -24,9 +24,12 @@ Order (every step before `install` writes only under STATE; nothing is installed
                  confined). Before the account exists /etc/cron.allow and /etc/at.allow must exist and not name it (enforcer SCHEDULERS: schedulers_deny).
                  The unit's cgroup is killed, then root copies the four artifacts through open file descriptors (O_NOFOLLOW, fstat: a regular file, ONE link,
                  owned by the build user: enforcer COPY) into the fresh root-created `out` directory, and the user is removed (enforcer BUILDUSER: build_user_*, cleanup)
- 10 install      root installs ONLY from `out`: temper-provision --live (LIB, terms, seed-host), temper-install controller, temper-install temperd + restart,
+ 10 drain gate   the agent is stopped (its polling and with it every accept and start end; its job units live on), then the host's ticket book is read: a ticket RUNNING (grant.json, not sealed) or
+                 OFFERED (accept.json only, accepted and not started) refuses with its id and state, the drain lines, and the agent restored as it was (enforcer DRAIN: drain_gate; #366). Refuse, never wait.
+                 The agent is always stopped; a marker (STATE/agent-stopped) written before the stop makes the next run start it first if this one is killed (recover_agent).
+ 11 install      root installs ONLY from `out`: temper-provision --live (LIB, terms, seed-host), temper-install controller, temper-install temperd + restart,
                  agent-install as uid temper
- 11 verify       ledger line names SHA, links point at SHA, units active, the running processes hold SHA's jars, the agent logs no failed poll
+ 12 verify       ledger line names SHA, links point at SHA, units active, the running processes hold SHA's jars, the agent logs no failed poll
 
 Exit: 0 done, 2 usage, 3 refused (nothing installed), 4 failed. Test seam: TEMPER_UPDATE_SEAM names a JSON file; honoured ONLY when euid != 0, so a root
 run (the real one) never reads it.
@@ -55,6 +58,7 @@ WORK = STATE + "/work"
 PRAGMATICA = STATE + "/pragmatica.git"  # root-owned mirror of the Terra source repository, same discipline as MIRROR
 PRAGMATICA_REMOTE = "https://github.com/pragmaticalabs/pragmatica.git"
 TERRA_ROOT = STATE + "/terra"  # <40 hex of v2/ci/terra-pin>: the frozen Terra repository, BUILT here (ci/terra-build.sh, as the build user), root-owned, read-only for the build
+AGENT_MARK = STATE + "/agent-stopped"  # present while a temper-update holds the agent stopped (drain gate); the next run starts the agent first
 LOCK = "/run/temper-update.lock"
 CONF = "/etc/temper/update.conf"
 LEDGER = "/etc/temper/ledger"
@@ -67,6 +71,8 @@ UNITS = ("build", "terra")  # the transient units a run starts, named <user>-<ki
 NEVER = ("root", "aether", "temper", "temperd", "tpc")  # the build user is none of these, shares no uid or gid with any of them
 SHA = re.compile(r"[0-9a-f]{40}")
 BAD_ENV = re.compile(r"^(PYTHON.*|LD_.*|BASH_ENV|ENV|GCONV_PATH|IFS|PERL5?LIB|GIT_.*|MAVEN_.*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS)$")
+TICKET_ID = re.compile(r"[0-9a-z]{12}")  # TicketId's format; the agent skips any other entry of its tickets directory, so does the gate
+AGENT_UNIT = "temper-agent.service"
 HEALTH = "http://127.0.0.1:8443/__terra/health/ready"
 BUILD_SECONDS = 3600
 READY_SECONDS = 120
@@ -97,6 +103,7 @@ class Ctx:
         self.foreign = set(seam.get("foreign", [])) if seam else set()
         self.remote = seam.get("remote", REMOTE) if seam else REMOTE
         self.terra_remote = seam.get("terra_remote", PRAGMATICA_REMOTE) if seam else PRAGMATICA_REMOTE
+        self.drain = None  # the drain gate's record (the agent's InvocationID before its stop); None when the gate did not run (a first install)
         self.cleanups = []  # run in reverse on EVERY exit path (finally) and by the termination handlers
         self.run_dir = self.user = None
         self.uid = self.gid = self.lock = None
@@ -258,7 +265,8 @@ def state_trusted(ctx):
 
 def sweep(ctx):
     """FRESH: an earlier run's leftovers (a killed temper-update cannot clean up after itself) are removed before this run starts: every tupd-* account (its
-    processes killed first) and everything below WORK. A run therefore never meets an old output directory."""
+    processes killed first) and everything below WORK. A run therefore never meets an old output directory. An agent a killed run left stopped (the marker) is started first."""
+    recover_agent(ctx)
     for f in accounts(ctx):
         if f[0].startswith(PREFIX):
             remove_user(ctx, f[0], int(f[2]))
@@ -648,6 +656,135 @@ def agent_env(ctx):
     return ["HOME=" + ctx.p(home), "XDG_RUNTIME_DIR=%s/run/user/%d" % (ctx.root, uid), "PATH=" + FIXED_PATH, "LC_ALL=C"]
 
 
+def agent_activity(ctx):
+    """`is-active` of the agent unit (rc 3 inactive/failed, 4 not found are answers, not failures)."""
+    return run(ctx, user_systemctl(ctx) + ["is-active", AGENT_UNIT], ok=(0, 3, 4), what="reading the agent's activity").stdout.decode().strip()
+
+
+def open_book(ctx, parts):
+    """the fd of the book's `tickets` directory, every step O_NOFOLLOW; None when a component is absent (an agent that accepted nothing); anything unreadable refuses."""
+    fd = os.open(ctx.root or "/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for name in parts:
+            nxt = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        return fd
+    except FileNotFoundError:
+        os.close(fd)
+        return None
+    except OSError as e:
+        os.close(fd)
+        raise Refuse("the host's ticket book cannot be read (%s: %s), so no ticket is proven absent" % ("/".join(parts), e.strerror))
+
+
+def ticket_files(fd, name):
+    """the entries of one ticket directory; None when it vanished since the book was listed (the agent sealed and removed it, or it was cancelled): that ticket is out, the others still count."""
+    try:
+        tfd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+    except FileNotFoundError:
+        return None
+    try:
+        return set(os.listdir(tfd))
+    finally:
+        os.close(tfd)
+
+
+def in_flight(ctx):
+    """DRAIN: the tickets of the host's own book (`~/.temper/tickets/<id>/`, the agent's, JobBook's rule): sealed (record.durable) is out; a grant.json is RUNNING; else an accept.json is OFFERED
+    (accepted, not started: no grant.json yet). Read below the temper account's home with O_NOFOLLOW at every step; an absent `tickets` is an empty book (an agent that accepted nothing), anything
+    unreadable refuses. A directory with none of these files is not in the book; one that vanishes during the scan is skipped. Returns [(id, state)] sorted by id."""
+    uid, home = temper_account(ctx)
+    fd = open_book(ctx, [c for c in home.split("/") if c] + [".temper", "tickets"])
+    if fd is None:
+        return []
+    try:
+        found = []
+        for name in sorted(os.listdir(fd)):
+            if not TICKET_ID.fullmatch(name):
+                continue
+            present = ticket_files(fd, name)
+            if present is None or "record.durable" in present:
+                continue
+            if "grant.json" in present:
+                found.append((name, "RUNNING"))
+            elif "accept.json" in present:
+                found.append((name, "OFFERED"))
+        return found
+    except OSError as e:
+        raise Refuse("the host's ticket book cannot be read (%s: %s), so no ticket is proven absent" % (home + "/.temper/tickets", e.strerror))
+    finally:
+        os.close(fd)
+
+
+def mark_stopped(ctx, was):
+    """the stopped-by-update marker (STATE, root-owned): written BEFORE the agent is stopped and holding the agent's activity before the stop, removed when the run ends, so a temper-update killed
+    in between (SIGKILL runs no cleanup) leaves a record the next run's sweep acts on: it starts the agent only if the agent was running then."""
+    fd = os.open(ctx.p(AGENT_MARK), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+    try:
+        os.write(fd, (was + "\n").encode())
+    finally:
+        os.close(fd)
+
+
+def clear_mark(ctx):
+    try:
+        os.unlink(ctx.p(AGENT_MARK))
+    except FileNotFoundError:
+        pass
+
+
+def start_agent(ctx, what):
+    run(ctx, user_systemctl(ctx) + ["start", AGENT_UNIT], what=what)
+    clear_mark(ctx)
+
+
+def restore_agent(ctx, was):
+    """a cleanup of the gate: start the agent if it was running before the stop; either way the marker goes."""
+    if was in ("inactive", "failed"):
+        clear_mark(ctx)
+        return
+    start_agent(ctx, "restoring the agent after the drain gate")
+    stage("agent restored")
+
+
+def recover_agent(ctx):
+    """RECOVER: a marker left by a temper-update that was killed after it stopped the agent: start the agent FIRST if it was running before that stop (a RUNNING ticket, sealed only by the agent,
+    can then still seal); an agent that was inactive or failed stays as it is. The marker goes either way."""
+    if not os.path.lexists(ctx.p(AGENT_MARK)):
+        return
+    fd = os.open(ctx.p(AGENT_MARK), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        was = os.read(fd, 64).decode("utf-8", "replace").strip()
+    finally:
+        os.close(fd)
+    if was in ("inactive", "failed"):
+        clear_mark(ctx)
+        return
+    stage("agent recovered")
+    start_agent(ctx, "starting the agent a killed temper-update left stopped")
+
+
+def drain_gate(ctx):
+    """DRAIN: stop the agent FIRST (no accept and no start can follow: only the agent starts a job, and `stop` returns when it has exited; the job units live on, the unit says so), THEN read the book,
+    so the answer holds until the agent is installed. The agent is always stopped (whatever state it was in; a unit that is not loaded has nothing to stop). It is restored on every exit that leaves
+    it stopped (a cleanup, so also a refusal and a later failure) unless it was inactive or failed BEFORE the stop; starting a running unit is a no-op, so the install's own restart is unaffected.
+    Every state but those two counts as running: deactivating and refreshing are restored too. The gate records what verify needs from ONE fact: the InvocationID read before the stop, and that a start
+    (the restore, or agent-install's `enable --now` of the stopped agent) follows, so the ID must change. While the agent is stopped the controller sees the host silent (HostSilence: derived, nothing is sealed on silence)."""
+    stage("drain gate")
+    if not any(l[0] == "temper" for l in accounts(ctx)):
+        return  # a first install: there is no agent and no book yet; the LIB move creates the account
+    was = agent_activity(ctx)
+    ctx.drain = {"invocation": agent_invocation(ctx)}  # before the stop: systemd keeps the ID of a stopped unit and replaces it only on a start
+    mark_stopped(ctx, was)
+    ctx.cleanups.append(lambda: restore_agent(ctx, was))
+    run(ctx, user_systemctl(ctx) + ["stop", AGENT_UNIT], ok=(0, 5), what="stopping the agent for the drain gate")
+    flight = in_flight(ctx)
+    if flight:
+        raise Refuse("in-flight: %s\n  drain: `temper queue` lists them; `temper cancel <id> --lane <lane>` cancels one; or wait for it to seal, then run temper-update again" %
+                     ", ".join("%s %s" % f for f in flight))
+
+
 def install(ctx, conf, sha, out):
     """INSTALL: temper-provision from root's checkout, then LIB's own temper-install and agent-install, from `out` only."""
     env = install_env(ctx)
@@ -662,7 +799,10 @@ def install(ctx, conf, sha, out):
     uid, home = temper_account(ctx)
     bundle = ctx.p(out + "/agent-%s.tar" % sha)
     agent_sha = sha256_file(ctx, out + "/agent-%s.tar" % sha)
-    before = {"cursor": journal_cursor(ctx), "invocation": agent_invocation(ctx), "load": agent_load_state(ctx)}  # taken before agent-install, the only step that can restart the agent
+    # the cursor and the load state are taken before agent-install; the InvocationID is the gate's, read before ITS stop (a gate that did not run: a first install, read now). `started`: the gate stopped the
+    # agent, so a start (agent-install's `enable --now`, or the restore) follows whatever agent-install says of a restart
+    drained = ctx.drain is not None
+    before = {"cursor": journal_cursor(ctx), "invocation": ctx.drain["invocation"] if drained else agent_invocation(ctx), "load": agent_load_state(ctx), "started": drained}
     r = run(ctx, [ctx.tool("runuser"), "-u", "temper", "--", ctx.tool("env"), "-i"] + agent_env(ctx) + [ctx.p(LIB + "/install/agent-install"), "--bundle", bundle, "--sha256", agent_sha,
                                                                                                         "--live", sha], what="agent-install")
     said = r.stdout.decode("utf-8", "replace").splitlines()  # agent-install's own verdict: "did: restart <unit>" only when it restarted an installed agent, "did: enable --now <unit>" always
@@ -756,7 +896,7 @@ def link_names(ctx, path, tree):
 
 
 def verify(ctx, sha, before):
-    """VERIFY: the ledger's last provision line names sha; the links point at sha; temperd and the agent are active and RUN sha's jars; agent-install's verdict (restart, or first start) and the agent's InvocationID agree (a change exactly when it reported one); after a start the user manager logged its start after the pre-install journal cursor, and the agent process itself (its MainPID) logged no failed poll after that cursor."""
+    """VERIFY: the ledger's last provision line names sha; the links point at sha; temperd and the agent are active and RUN sha's jars; the agent's InvocationID, read before the drain gate's stop, changed when this run started the agent (agent-install's restart or first start, or the start of the agent the gate stopped); after a start the user manager logged its start after the pre-install journal cursor, and the agent process itself (its MainPID) logged no failed poll after that cursor."""
     lines = [l.split() for l in read_trusted(ctx, LEDGER).decode().splitlines() if l.split()[1:2] == ["provision"]]
     if not lines or lines[-1][-1] != sha:
         raise Failed("the ledger's last provision line does not name %s" % sha)
@@ -783,11 +923,9 @@ def verify(ctx, sha, before):
         first = before["load"] == "not-found" and before["enabled"] and not before["restarted"]
         if not first:
             raise Failed("the agent's InvocationID is unreadable before the install (LoadState %r): it is not proof of anything" % before["load"])
-    changed = before["restarted"] or first
+    changed = before["restarted"] or first or before["started"]  # every start this run caused itself counts: agent-install's restart, a first start, the start of the agent the gate stopped
     if changed and after == invocation:
-        raise Failed("agent-install reports a start or restart of the agent but its InvocationID did not change: the restart did not happen")
-    if after != invocation and not changed:
-        raise Failed("the agent's InvocationID changed but agent-install reported no restart: an unexpected restart")
+        raise Failed("a start or restart of the agent was reported or caused by the drain gate's stop but its InvocationID did not change: the restart did not happen")
     if changed:  # the agent was (re)started by this run: the user manager must have logged that start
         started = journal_after(ctx, cursor, "MESSAGE_ID=" + UNIT_STARTED, "USER_UNIT=temper-agent.service", "_UID=%d" % uid)
         if not started.strip() or "No entries" in started:
@@ -872,6 +1010,7 @@ def execute(ctx, argv, env, sha):
         state_trusted(ctx)
         sweep(ctx)
         out = built(ctx, sha, prepare(ctx, sha, conf))
+        drain_gate(ctx)
     except (Refuse, OSError) as e:
         print("REFUSED: %s; nothing was installed" % e)
         return 3

@@ -41,6 +41,9 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     static final int TOOLCHAIN_MISSING_RC = 7;
     static final String TOOLCHAIN_MISSING = "toolchain-missing";
     static final String CAUSE = TOOLCHAIN_MISSING;
+    /// `job.sh`'s refusal (#360): its exit code and the file naming the reason (`repo-local-in-config`).
+    static final int REFUSED_RC = 3;
+    static final String REFUSED = "refused";
     static final String RUNS = "runs";
     static final String ROWS = "rows";
 
@@ -113,17 +116,40 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     }
 
     /// #330: `job.sh` exit 7 is its toolchain preflight; `<out>/<id>/toolchain-missing` names the commands, one per line. The cause is `toolchain-missing: <commands>`, or `toolchain-missing` when the file is
-    /// unreadable (the exit alone already names it). No other exit has a cause here.
+    /// unreadable (the exit alone already names it). #360: exit 3 is its refusal; `<out>/<id>/refused` names the reason, and that name is the cause (`repo-local-in-config`); a build that ended rc 3 and left no
+    /// such file has no cause here. No other exit has a cause here.
     @Override
     public Option<String> cause(TicketId id, Exit exit) {
-        return exit instanceof Exit.Exited exited && exited.rc() == TOOLCHAIN_MISSING_RC
-               ? Option.some(FileOps.readBytes(out.resolve(id.value()).resolve(TOOLCHAIN_MISSING))
-                                    .map(bytes -> HostText.squeezed(new String(bytes, StandardCharsets.UTF_8)))
-                                    .fold(_ -> CAUSE,
-                                          names -> names.isEmpty()
-                                                   ? CAUSE
-                                                   : CAUSE + ": " + names))
+        return exit instanceof Exit.Exited exited
+               ? causeOf(out.resolve(id.value()),
+                         exited.rc())
                : Option.none();
+    }
+
+    private static Option<String> causeOf(Path ticketOut, int rc) {
+        return switch (rc) {
+            case TOOLCHAIN_MISSING_RC -> Option.some(toolchainCause(ticketOut));
+            case REFUSED_RC -> refusedCause(ticketOut);
+            default -> Option.none();
+        };
+    }
+
+    private static String toolchainCause(Path ticketOut) {
+        return FileOps.readBytes(ticketOut.resolve(TOOLCHAIN_MISSING))
+                      .map(bytes -> HostText.squeezed(new String(bytes, StandardCharsets.UTF_8)))
+                      .fold(_ -> CAUSE,
+                            names -> names.isEmpty()
+                                     ? CAUSE
+                                     : CAUSE + ": " + names);
+    }
+
+    private static Option<String> refusedCause(Path ticketOut) {
+        return FileOps.readBytes(ticketOut.resolve(REFUSED))
+                      .map(bytes -> HostText.squeezed(new String(bytes, StandardCharsets.UTF_8)))
+                      .fold(_ -> Option.<String> none(),
+                            reason -> reason.isEmpty()
+                                      ? Option.<String> none()
+                                      : Option.some(reason));
     }
 
     private static RecordFindings found(Tally tally, ManifestResult manifest) {

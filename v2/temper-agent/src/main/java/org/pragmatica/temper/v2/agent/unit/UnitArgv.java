@@ -9,6 +9,7 @@ import org.pragmatica.lang.Verify;
 import org.pragmatica.temper.v2.agent.manifest.ManifestPlanner;
 import org.pragmatica.temper.v2.agent.seam.EventsCopy;
 import org.pragmatica.temper.v2.agent.source.MavenArgs;
+import org.pragmatica.temper.v2.agent.source.SeedTails;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
@@ -154,7 +155,7 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
                                                            where.mirrors() + "/" + spec.repo() + ".git"),
                                                  Stream.of("--maven-args",
                                                            MavenArgs.forWorkspace(where.workspaces() + "/" + id.text(),
-                                                                                  Option.none())),
+                                                                                  SeedTails.forRepo(spec.repo()))),
                                                  bundle.stream().flatMap(sha256 -> Stream.of("--bundle", sha256)),
                                                  Stream.of("--runs",
                                                            Integer.toString(spec.repeat())),

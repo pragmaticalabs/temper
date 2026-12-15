@@ -70,13 +70,16 @@ mkdir -p "$HOME/.temper"; rm -f "$HOME/.temper/agent"; ln -s "agent-$tip" "$HOME
 say=0 newid=0
 # as the real one: the agent restarts when the link moved (an installed agent at the same tip is left alone, so a second run restarts nothing)
 [ ! -f "$ST/no-restart" ] && [ "$cur" != "agent-$tip" ] && { say=1; newid=1; }
+# as systemd: `enable --now` of a STOPPED agent starts it, a new InvocationID (the ID of a stopped unit is kept); no-start = says so, but no start happens (the ID stays)
+[ -f "$ST/agent-stopped" ] && [ ! -f "$ST/no-start" ] && newid=1
 [ -f "$ST/first-install" ] && { say=0; newid=1; echo loaded > "$ST/load-agent"; }
 [ -f "$ST/restart-same-id" ] && { say=1; newid=0; }
 [ -f "$ST/silent-restart" ] && { say=0; newid=1; }
+rm -f "$ST/agent-stopped"; echo "agent-install restart" >> "$ST/agent.log"
 echo "did: enable --now temper-agent.service"
 [ $say = 1 ] && echo "did: restart temper-agent.service"
 if [ $newid = 1 ]; then
-  echo inv-2 > "$ST/inv-agent"
+  n=$(cat "$ST/inv-seq" 2>/dev/null || echo 1); n=$((n+1)); echo $n > "$ST/inv-seq"; echo "inv-$n" > "$ST/inv-agent"
   [ -f "$ST/no-started" ] || echo "Dec 13 systemd[88]: MESSAGE_ID=39f53479d3a045ac8e11786248231fbf USER_UNIT=temper-agent.service Started temper-agent.service" >> "$ST/journal"
 fi
 [ -f "$ST/inv-empty-after" ] && : > "$ST/inv-agent"
@@ -157,16 +160,28 @@ EOF
 w systemctl <<'EOF'
 #!/bin/sh
 D=$(cd "$(dirname "$0")/.." && pwd)
+# the agent's user unit: stop/start are logged in agent.log (a stopped agent is a state switch the fake agent-install clears, as the real enable --now starts it).
+# As systemd, a stop keeps the InvocationID and only a start of a STOPPED unit issues a new one. accept-on-stop = <ticket id>: the agent accepts a ticket while it winds down, so an
+# accept.json is in the book only AFTER the stop returned (a gate that reads the book before it stops misses it)
+case "$*" in *"--user"*"stop temper-agent.service") echo "agent stop" >> "$D/state/agent.log"; [ -e "$D/root/var/lib/temper-update/agent-stopped" ] && : > "$D/state/marker-at-stop"; : > "$D/state/agent-stopped"; [ -f "$D/state/stop-fail" ] && exit 1
+    [ -f "$D/state/accept-on-stop" ] && { t="$D/root/home/temper/.temper/tickets/$(cat "$D/state/accept-on-stop")"; mkdir -p "$t"; : > "$t/accept.json"; }; exit 0;;
+  *"--user"*"start temper-agent.service") echo "agent start" >> "$D/state/agent.log"
+    [ -f "$D/state/agent-stopped" ] && { n=$(cat "$D/state/inv-seq" 2>/dev/null || echo 1); n=$((n+1)); echo $n > "$D/state/inv-seq"; echo "inv-$n" > "$D/state/inv-agent"; }
+    rm -f "$D/state/agent-stopped"; exit 0;;
+  *"--user"*is-active*) echo "agent is-active" >> "$D/state/agent.log"; [ -f "$D/state/agent-stopped" ] && { echo inactive; exit 3; }; [ -f "$D/state/activity" ] && { cat "$D/state/activity"; exit 3; }; [ -f "$D/state/inactive" ] && { echo inactive; exit 3; }; echo active; exit 0;; esac
 case "$1" in stop|kill) echo "systemctl $*" >> "$D/state/tools.log"; for a; do u=$a; done
   [ -f "$D/state/units/$u" ] || exit 5
   kill -KILL "$(cat "$D/state/units/$u")" 2>/dev/null; rm -f "$D/state/units/$u"; exit 0;; esac
-echo "systemctl $*" >> "$D/state/install.log"
+# the user manager's read-only queries (the gate's InvocationID read before its stop) are not the install's
+case "$*" in *"--user"*"show -p InvocationID"*) echo "query $*" >> "$D/state/query.log";; *) echo "systemctl $*" >> "$D/state/install.log";; esac
 case "$*" in *is-active*) [ -f "$D/state/inactive" ] && { echo inactive; exit 3; }; echo active;; *"show -p InvocationID"*) [ -f "$D/state/inv-unreadable" ] && { echo "Failed to connect to bus" >&2; exit 1; }; cat "$D/state/inv-agent";; *"show -p LoadState"*) cat "$D/state/load-agent";; *"show -p MainPID"*) case "$*" in *--user*) cat "$D/state/pid-agent";; *) cat "$D/state/pid-temperd";; esac;; esac
 exit 0
 EOF
 w runuser <<'EOF'
 #!/bin/sh
-D=$(cd "$(dirname "$0")/.." && pwd); echo "runuser $1 $2" >> "$D/state/install.log"
+D=$(cd "$(dirname "$0")/.." && pwd)
+# install.log records the runuser of the INSTALL (agent-install); the user-manager queries (systemctl --user: the drain gate's stop/start/is-active, the load state, the InvocationID) are in agent.log's and the tools' own lines
+case "$*" in *systemctl*) ;; *) echo "runuser $1 $2" >> "$D/state/install.log";; esac
 shift 3; exec "$@"
 EOF
 w journalctl <<'EOF'

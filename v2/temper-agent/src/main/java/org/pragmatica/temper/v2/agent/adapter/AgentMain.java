@@ -193,9 +193,12 @@ public sealed interface AgentMain {
                                                                                 onHost(host,
                                                                                        dir.resolve("out")),
                                                                                 System.err::println)),
-                                   DiskArchiveStore.diskArchiveStore(onDisk,
-                                                                     onHost(host, dir.resolve("ws")),
-                                                                     onHost(host, dir.resolve("out"))));
+                                   GuardedArchiveStore.guarded(DiskArchiveStore.diskArchiveStore(onDisk,
+                                                                                                 onHost(host,
+                                                                                                        dir.resolve("ws")),
+                                                                                                 onHost(host,
+                                                                                                        dir.resolve("out"))),
+                                                               onDisk));
         var client = HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build();
         var uploads = worker("temper-agent-uploads");
         var prepares = worker("temper-agent-prepares");

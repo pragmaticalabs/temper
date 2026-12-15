@@ -71,7 +71,7 @@ class CliMutateEndToEndTest {
         var spec = work.resolve(".temper/mutants.json");
 
         var answer = Main.run(List.of("mutate", "--src", work.toString(), "--spec", spec.toString(), "--base", "HEAD~1", "--repo", REPO, "--lane", LANE, "--mem", "8", "--deadline", "10", "--",
-                                      "verify", "-pl", "v2"),
+                                      "verify", "-pl", "v2", "-am"),
                               temperd.cliEnvironment(directory.resolve("cli-home"))::get);
 
         assertThat(answer.code()).as("the verb: " + answer.err()).isZero();
@@ -80,7 +80,7 @@ class CliMutateEndToEndTest {
 
         assertThat(stored.spec().kind()).as("the wire kind the controller stored").isEqualTo(JobKind.MUTATE);
         assertThat(stored.spec().mutantIds()).containsExactly("m1", "m2");
-        assertThat(stored.spec().args()).containsExactly("verify", "-pl", "v2");
+        assertThat(stored.spec().args()).containsExactly("verify", "-pl", "v2", "-am");
 
         assertThatTheUnitLaunchesTheDriver(work, stored);
     }
