@@ -27,7 +27,7 @@ class PermanentRefusalSealsCoreTest {
     @Test
     void aPermanentReason_sealsRefusedWithItsNamedCause() {
         for (var reason : List.of("no-run-deadline")) {
-            var sealed = offer.refusedBy(host("h1"), 1, reason, at(5));
+            var sealed = offer.refusedBy(host("h1"), 1, reason, "v1", at(5));
 
             assertThat(sealed.state()).as(reason).isInstanceOf(Sealed.class);
             assertThat(((Sealed) sealed.state()).verdict().text()).as(reason).isEqualTo("REFUSED(" + reason + ")");
@@ -48,7 +48,7 @@ class PermanentRefusalSealsCoreTest {
     @Test
     void everyTransientReason_returnsTheOfferToWaiting() {
         for (var reason : List.of("run-deadline-over-max", "net-isolated-unsupported", "exclusive-needs-empty-book", "non-positive-budget", "budget-over-score-bound", "over-headroom", "id-in-book", "disk-low", "agent-failed", "an-unknown-spelling")) {
-            var waiting = offer.refusedBy(host("h1"), 1, reason, at(5));
+            var waiting = offer.refusedBy(host("h1"), 1, reason, "v1", at(5));
 
             assertThat(waiting.state()).as(reason).isEqualTo(Waiting.waitingAfterRefusal(reason, at(5)));
         }

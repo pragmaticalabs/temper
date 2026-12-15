@@ -12,6 +12,7 @@ import org.pragmatica.temper.v2.controller.Submission;
 import org.pragmatica.temper.v2.controller.Ticket;
 import org.pragmatica.temper.v2.controller.TicketState;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
+import org.pragmatica.temper.v2.controller.VersionRefusal;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
@@ -163,6 +164,7 @@ public sealed interface TicketRows {
                               Parsing.optionally(dedupKey, TicketRows::dedupKey),
                               StateCodec.decode(state,
                                                 stateDetail.or("{}")),
+                              StateCodec.refusals(stateDetail.or("{}")),
                               Result.success(verified.map(VerifiedRecord::record)))
                          .map(this::assembled)
                          .mapError(cause -> CorruptRow.corruptRow(TABLE,
@@ -177,6 +179,7 @@ public sealed interface TicketRows {
                                  Option<HostName> pinned,
                                  Option<DedupKey> key,
                                  TicketState current,
+                                 List<VersionRefusal> refused,
                                  Option<TicketRecord> stored) {
             return Stored.stored(Ticket.ticket(Submission.submission(ticketId,
                                                                      parsedSpec,
@@ -188,7 +191,8 @@ public sealed interface TicketRows {
                                                                      source,
                                                                      key),
                                                lastSeq,
-                                               current),
+                                               current,
+                                               refused),
                                  lane,
                                  stored);
         }
@@ -241,8 +245,10 @@ public sealed interface TicketRows {
 
     /// The values of [#UPDATE_STATE], in its order.
     static Result<Object[]> stateParameters(Ticket ticket) {
-        return StateCodec.encode(ticket.state()).map(columns -> new Object[]{columns.state(), columns.detail(), ticket.id()
-                                                                                                                      .text()});
+        return StateCodec.encode(ticket.state(),
+                                 ticket.refusals())
+                         .map(columns -> new Object[]{columns.state(), columns.detail(), ticket.id()
+                                                                                               .text()});
     }
 
     /// The values of [#INSERT], in its order: the ticket as `submit` leaves it (`WAITING`, sequence 0) in `lane`.
@@ -277,8 +283,10 @@ public sealed interface TicketRows {
     }
 
     private static Result<Object[]> update(Ticket row) {
-        return StateCodec.encode(row.state()).map(columns -> new Object[]{columns.state(), columns.detail(), row.lastSeq(), row.id()
-                                                                                                                               .text()});
+        return StateCodec.encode(row.state(),
+                                 row.refusals())
+                         .map(columns -> new Object[]{columns.state(), columns.detail(), row.lastSeq(), row.id()
+                                                                                                           .text()});
     }
 
     private static Result<Instant> instant(RowAccessor row, String column) {

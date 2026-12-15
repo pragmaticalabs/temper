@@ -39,13 +39,19 @@ public enum RefusalReason implements WireName {
         return text;
     }
     /// An offer refused for this reason is refused by every agent of every version on every later poll: only `no-run-deadline`, which reads the spec alone and is the rule of
-    /// C-S11-DEADLINE (every unit starts bounded), so the controller seals the ticket (#352). `run-deadline-over-max` (`Admission.DEADLINE_MAX_SECONDS`, a compile-time constant of each agent
-    /// build, Admission.java:29,86) and `net-isolated-unsupported` (the unconditional `--net host` check, Admission.java:76-77) are the same on every agent of ONE version, and a deploy runs
-    /// mixed versions, so a newer agent may admit what an older one refused: they are transient. MARKED GUESS: that choice; the alternative is to seal them when every ACTIVE host has refused the
-    /// ticket (needs per-ticket refusal tracking); settle: CTO. Every other reason reads the host, the book or the agent's own failure.
+    /// C-S11-DEADLINE (every unit starts bounded), so the controller seals the ticket at the first refusal (#352).
     public boolean permanent() {
         return switch (this) {
             case NO_RUN_DEADLINE -> true;
+            default -> false;
+        };
+    }
+    /// An offer refused for this reason is refused by every agent of the SAME version on every later poll, while a newer agent may admit it: `run-deadline-over-max`
+    /// (`Admission.DEADLINE_MAX_SECONDS`, a compile-time constant of each agent build, Admission.java:29,86) and `net-isolated-unsupported` (the unconditional `--net host` check,
+    /// Admission.java:76-77). The controller records the refusing host and its version; the ticket seals once every ACTIVE host has refused it at its current version (C-352b).
+    public boolean versionBound() {
+        return switch (this) {
+            case RUN_DEADLINE_OVER_MAX, NET_ISOLATED_UNSUPPORTED -> true;
             default -> false;
         };
     }

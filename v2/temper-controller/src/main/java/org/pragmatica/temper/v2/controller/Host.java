@@ -71,7 +71,24 @@ public record Host(HostName name,
                                                   poll.localAlarms(),
                                                   statement.revokedHeld(),
                                                   report,
-                                                  at)));
+                                                  at,
+                                                  poll.agentVersion())));
+    }
+
+    /// The agent version of the host's latest poll; none for a host that never polled or whose report was stored before the version was kept (#352).
+    public Option<String> agentVersion() {
+        return report.flatMap(Report::agentVersion);
+    }
+
+    /// This host as a poll that names `version` leaves it: the version a refusal in that same poll is judged at.
+    public Host withAgentVersion(String version) {
+        return new Host(name,
+                        state,
+                        hNominal,
+                        epoch,
+                        lastPoll,
+                        tunnel,
+                        report.map(last -> last.withAgentVersion(version)));
     }
 
     private long nominalAfter(PollBody poll) {

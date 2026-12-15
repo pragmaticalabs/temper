@@ -56,7 +56,8 @@ public sealed interface PollRound {
                                     ReadClock clock) {
         var name = admitted.host().name();
         var epoch = admitted.issued().or(poll.epoch());
-        var reported = rows.stream().map(row -> reportApplied(row, poll, name, epoch, clock)).toList();
+        var seen = fleet.with(admitted.host().withAgentVersion(poll.agentVersion()));
+        var reported = rows.stream().map(row -> reportApplied(row, poll, name, epoch, seen, clock)).toList();
         var statement = Statement.stated(name, epoch, acceptedIds(poll), poll.held(), reported, reported);
         var host = admitted.host().reported(poll, statement, clock.now());
 
@@ -96,16 +97,23 @@ public sealed interface PollRound {
                : host.unreserved(clock.now());
     }
 
-    private static Ticket reportApplied(Ticket row, PollBody poll, HostName host, long epoch, ReadClock clock) {
+    /// `seen` is the fleet as this poll leaves the polling host (with the agent version the poll names): a refusal is judged against the versions the hosts run now (C-352b).
+    private static Ticket reportApplied(Ticket row,
+                                        PollBody poll,
+                                        HostName host,
+                                        long epoch,
+                                        Fleet seen,
+                                        ReadClock clock) {
         return unknownApplied(refusalApplied(casApplied(row.firstSeenOn(host, epoch, clock.now()).lapsed(clock),
                                                         poll.accepted(),
                                                         host,
                                                         epoch,
                                                         clock.now()),
                                              poll.refused(),
+                                             poll.agentVersion(),
                                              host,
                                              epoch,
-                                             clock),
+                                             clock).sealedWhenRefusedByAll(seen, clock.now()),
                               poll.unknown(),
                               host,
                               epoch,
@@ -126,6 +134,7 @@ public sealed interface PollRound {
 
     private static Ticket refusalApplied(Ticket row,
                                          List<Refused> refused,
+                                         String version,
                                          HostName host,
                                          long epoch,
                                          ReadClock clock) {
@@ -136,6 +145,7 @@ public sealed interface PollRound {
                               (current, entry) -> current.refusedBy(host,
                                                                     epoch,
                                                                     entry.reason(),
+                                                                    version,
                                                                     clock.now()),
                               (left, right) -> right);
     }

@@ -1,6 +1,8 @@
 package org.pragmatica.temper.v2.controller;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -26,7 +28,9 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 /// a repeat is idempotent (IB1: the agent re-lists, the CAS is idempotent for the same `(id, seq, epoch)`).
 /// `lastSeq` is the seq of the latest offer: each offer takes the next one, so a late `accepted[]` for an older offer of the
 /// same ticket fails the CAS even on the same host and epoch.
-public record Ticket(Submission submission, long lastSeq, TicketState state) {
+/// `refusals` are the version-bound refusals the ticket holds while it is `WAITING` or `OFFERED` (one per host, `VersionRefusal`): the controller's per-ticket record of who refused it at which agent version,
+/// which the seal decision (`sealedWhenRefusedByAll`) and the offer walk (`refusedAt`) read. It is stored in the row's `state_detail`, so a controller restart keeps it.
+public record Ticket(Submission submission, long lastSeq, TicketState state, List<VersionRefusal> refusals) {
     /// `K` = 3 poll intervals (IB3).
     public static final Duration OFFER_LIFETIME = Duration.ofSeconds(15);
     /// #329 backstop: how long past the end of its run (accept + `SealBound.PREPARE` + run deadline: RuntimeMaxSec counts from the unit's start) a RUNNING row waits for its host to seal it before the controller seals it `LOST(host-unsealed)`.
@@ -36,12 +40,16 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
     public static final Duration HOST_SEAL_GRACE = Duration.ofMinutes(10);
 
     public static Ticket ticket(Submission submission, long lastSeq, TicketState state) {
-        return new Ticket(submission, lastSeq, state);
+        return new Ticket(submission, lastSeq, state, List.of());
+    }
+
+    public static Ticket ticket(Submission submission, long lastSeq, TicketState state, List<VersionRefusal> refusals) {
+        return new Ticket(submission, lastSeq, state, List.copyOf(refusals));
     }
 
     /// The `submit` row: a ticket that passed its guards is `WAITING`.
     public static Ticket waiting(Submission submission) {
-        return new Ticket(submission, 0, Waiting.waiting());
+        return new Ticket(submission, 0, Waiting.waiting(), List.of());
     }
 
     public TicketId id() {
@@ -90,7 +98,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
     /// `WAITING -> OFFERED(h, epoch, seq)`, `seq` the next of this ticket.
     public Ticket offeredTo(HostName host, long epoch, UtcInstant at) {
         return state instanceof Waiting
-               ? new Ticket(submission, lastSeq + 1, Offered.offered(host, epoch, lastSeq + 1, at))
+               ? new Ticket(submission, lastSeq + 1, Offered.offered(host, epoch, lastSeq + 1, at), refusals)
                : this;
     }
 
@@ -112,18 +120,74 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
     }
 
     /// `refused[]` from the offer's epoch: `OFFERED -> WAITING`, alarm `offer-refused` (AD10). A reason no host or later poll can cure
-    /// (`RefusalReason.permanent`) seals the ticket `REFUSED(<reason>)` instead (#352), which `show` prints and no poll offers again.
-    public Ticket refusedBy(HostName host, long epoch, String reason, UtcInstant at) {
+    /// (`RefusalReason.permanent`) seals the ticket `REFUSED(<reason>)` instead (#352), which `show` prints and no poll offers again. A version-bound reason
+    /// (`RefusalReason.versionBound`) also records (`host`, `version`, reason) in the ticket, so the offer walk skips that host while it runs `version` and
+    /// [#sealedWhenRefusedByAll] can seal once every ACTIVE host has refused (C-352b); `version` is the agent version of the poll that carries the refusal.
+    public Ticket refusedBy(HostName host, long epoch, String reason, String version, UtcInstant at) {
         return isOfferedTo(host, epoch)
-               ? permanentRefusal(reason).fold(() -> withState(Waiting.waitingAfterRefusal(reason, at)),
-                                               cause -> withState(Sealed.sealed(Verdict.Refused.refused(cause), at)))
+               ? knownRefusal(reason).fold(() -> waitingAfter(reason, at, refusals),
+                                           known -> refusedFor(known, host, version, at))
                : this;
     }
 
-    private static Option<RefusalReason> permanentRefusal(String reason) {
-        return RefusalReason.refusalReason(reason)
-                            .option()
-                            .filter(RefusalReason::permanent);
+    /// `WAITING` ticket, as the walk left it: when every host the ticket can be offered to (ACTIVE, not pinned elsewhere) has a refusal that stands at
+    /// that host's current agent version in `fleet`, it seals `REFUSED(<reason>)`; the reason is that of the latest such refusal when the hosts refused for different ones
+    /// (MARKED GUESS: the verdict names one reason). DRAINING, RETIRED and NEW hosts are not offered anything, so they are not asked; a ticket sealed this way is
+    /// not re-opened if one of them returns. Any other row, and a ticket with an ACTIVE host that has not refused at its current version, is returned unchanged.
+    public Ticket sealedWhenRefusedByAll(Fleet fleet, UtcInstant at) {
+        return isWaiting() && !refusals.isEmpty()
+               ? refusedByAll(fleet).fold(() -> this,
+                                          reason -> withState(Sealed.sealed(Verdict.Refused.refused(reason), at)))
+               : this;
+    }
+
+    /// True when a refusal of this ticket stands at `host`: it refused at the agent version the host runs now, so offering it there again would be refused again.
+    public boolean refusedAt(Host host) {
+        return refusals.stream()
+                       .anyMatch(refusal -> refusal.standsAt(host));
+    }
+
+    private Option<RefusalReason> refusedByAll(Fleet fleet) {
+        var askable = fleet.hosts()
+                           .stream()
+                           .filter(host -> host.state() == HostState.ACTIVE)
+                           .filter(host -> !submission.pinnedElsewhere(host.name()))
+                           .toList();
+
+        return askable.isEmpty() || !askable.stream()
+                                            .allMatch(this::refusedAt)
+               ? Option.none()
+               : Option.from(refusals.stream()
+                                     .filter(refusal -> askable.stream()
+                                                               .anyMatch(refusal::standsAt))
+                                     .reduce((_, later) -> later)
+                                     .map(VersionRefusal::reason));
+    }
+
+    private static Option<RefusalReason> knownRefusal(String reason) {
+        return RefusalReason.refusalReason(reason).option();
+    }
+
+    private Ticket refusedFor(RefusalReason known, HostName host, String version, UtcInstant at) {
+        return known.permanent()
+               ? withState(Sealed.sealed(Verdict.Refused.refused(known), at))
+               : waitingAfter(known.text(),
+                              at,
+                              known.versionBound()
+                              ? recorded(VersionRefusal.versionRefusal(host, version, known))
+                              : refusals);
+    }
+
+    private Ticket waitingAfter(String reason, UtcInstant at, List<VersionRefusal> kept) {
+        return new Ticket(submission, lastSeq, Waiting.waitingAfterRefusal(reason, at), kept);
+    }
+
+    /// The refusals with `refusal` in place of any earlier one of the same host: a host holds one entry, the version it refused at last.
+    private List<VersionRefusal> recorded(VersionRefusal refusal) {
+        return Stream.concat(refusals.stream().filter(held -> !held.host()
+                                                                   .equals(refusal.host())),
+                             Stream.of(refusal))
+                     .toList();
     }
 
     /// The id in that epoch's `unknown[]`: `RUNNING -> SEALED(LOST: agent-unknown)` (IB2); a row whose cancel was requested (`cancel_requested`) is `SEALED(CANCELLED)`: the agent that
@@ -246,7 +310,13 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
         return Upload.Stored.stored(withState(Ingested.ingested(hash, at)));
     }
 
+    /// The refusals stay only while the ticket is `WAITING` or `OFFERED`: no later state reads them.
     private Ticket withState(TicketState next) {
-        return new Ticket(submission, lastSeq, next);
+        return new Ticket(submission,
+                          lastSeq,
+                          next,
+                          next instanceof Waiting || next instanceof Offered
+                          ? refusals
+                          : List.of());
     }
 }
