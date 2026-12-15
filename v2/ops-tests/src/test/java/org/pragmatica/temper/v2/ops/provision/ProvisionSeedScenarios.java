@@ -42,7 +42,7 @@ final class ProvisionSeedScenarios {
     private static String seedArgv(ProvisionFixture f, String tip, String through) throws Exception {
         var rows = Files.readString(f.src.resolve("ops/v2/gate/rows/host-gates.rows"));
 
-        return "apply --tip " + tip + " --rev " + ProvisionScenarios.md5(rows) + " --q0 " + ProvisionFixture.Q0 + " --src " + f.src + " --terra-tar /srv/temper/incoming/" + TerraFixture.name(TerraFixture.PIN) + " --release-record /srv/temper/incoming/RELEASE-RECORD" + through + " --root " + f.root + " --tools " + f.tools
+        return "apply --tip " + tip + " --rev " + ProvisionScenarios.md5(rows) + " --src " + f.src + " --terra-tar /srv/temper/incoming/" + TerraFixture.name(TerraFixture.PIN) + " --release-record /srv/temper/incoming/RELEASE-RECORD" + through + " --root " + f.root + " --tools " + f.tools
                + " --seam-anchor " + f.work + " --seam-uid " + ProvisionFixture.uid();
     }
 
@@ -611,5 +611,23 @@ final class ProvisionSeedScenarios {
 
         assertThat(r.out()).as("<<stageSame the same set plans SKIP>>").containsPattern("plan seed-host\\s+SKIP");
         assertThat(seedCalls(f)).as("<<stageSame apply not run again>>").isEqualTo(1);
+    }
+
+    /// #381: the commit's seed-host differs from the one that made the last apply (a changed row: a unit, a drop-in): apply runs again though the terms did not change.
+    static void aChangedSeedHostRunsApplyAgainOnUnchangedTerms(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH seedBytes setup>>").isZero();
+
+        var stage = f.root.resolve("etc/temper/seed-stage");
+        var words = Files.readString(stage).trim().split(" ");
+
+        words[words.length - 1] = "0".repeat(32);
+        Files.writeString(stage, String.join(" ", words) + "\n");
+
+        var r = f.live(script);
+
+        assertThat(r.out()).as("<<seedBytes another seed-host md5 plans DO>>").containsPattern("plan seed-host\\s+DO");
+        assertThat(seedCalls(f)).as("<<seedBytes apply ran again>>").isEqualTo(2);
     }
 }

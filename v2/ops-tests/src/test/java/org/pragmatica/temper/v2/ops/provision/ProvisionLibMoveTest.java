@@ -377,7 +377,7 @@ class ProvisionLibMoveTest {
     @Test
     void ciApiWithoutTheTestSeamIsUsageAndTheServerIsNeverAsked() throws Exception {
         var f = ProvisionScenarios.fresh(work);
-        var command = List.of(f.install(ProvisionFixture.SCRIPT).toString(), "--src", f.src.toString(), "--q0", ProvisionFixture.Q0, "--digest", ProvisionFixture.DIGEST,
+        var command = List.of(f.install(ProvisionFixture.SCRIPT).toString(), "--src", f.src.toString(), "--digest", ProvisionFixture.DIGEST,
                               "--login-key", ProvisionFixture.KEY_ARG, "--host", ProvisionFixture.HOST, "--tip", f.tip(), "--ci-api", ciBase());
         var r = ProvisionFixture.run(command, Map.of());
 
