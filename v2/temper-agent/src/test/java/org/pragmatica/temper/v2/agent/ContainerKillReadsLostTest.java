@@ -173,6 +173,20 @@ class ContainerKillReadsLostTest {
         assertThat(closed(host(root), FAILED)).isEqualTo(WindowKills.NONE);
     }
 
+    /// I-W2, the failure input of #364 A in the reader's own terms: the holder's hierarchical counter shows the job's own kill (and would show every other job's), and nothing beside the docker unit moved. The holder is
+    /// not read, so the kill is the job's own.
+    @Test
+    void aKillThatShowsOnlyInTheCounterOfTheCgroupHoldingTheDockerUnitIsNotBesideDocker(@TempDir Path root) {
+        var fixture = host(root);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.vmstat(11).serviceEvents(GROUP, 1, 1).own(OWN.getFirst(), 1, 1);
+        var window = fixture.reader().close(baseline, fixture.ownOf(OWN), Exit.Oom.oom()).unwrap();
+
+        assertThat(window.deltas().serviceOomKill()).isZero();
+        assertThat(window.kills()).isEqualTo(WindowKills.OWN);
+    }
+
     /// A cgroup beside the docker unit is read one by one: the one that was made again under its name (a unit that restarted) counts what it holds now, and one that is not read at the end is dropped. A decrease is never a failure and never a negative delta.
     @Test
     void aBesideCgroupMadeAgainUnderItsNameCountsWhatItHoldsAndNeverGoesBackwards(@TempDir Path root) {

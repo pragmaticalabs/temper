@@ -170,6 +170,19 @@ class WindowReaderTest {
         assertThat(window.kills()).isEqualTo(WindowKills.OWN);
     }
 
+    /// I-W2: `temper.slice` holds every job unit, so a kill in it that no limit event explains (a global kill that took a job's process: the job's own copy shows the kill) is not read from it: the table sees no `temper.slice` root child.
+    @Test
+    void aKillInTheQueueSliceWithNoLimitEventIsNotReadAsHostOomFromTheQueueSlice(@TempDir Path root) {
+        var fixture = host(root);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.vmstat(11).root("temper.slice", 3, 1).own(JOB, 1, 1);
+        var window = fixture.reader().close(baseline, fixture.ownOf(List.of(JOB)), FAILED).unwrap();
+
+        assertThat(window.deltas().rootChildren()).extracting("name").doesNotContain("temper.slice");
+        assertThat(window.kills()).isEqualTo(WindowKills.OWN);
+    }
+
     /// F216-1 shape B: a root child present at the baseline (`oom_kill` 4) is gone at the seal and one kill happened in between. No parent reads its counters (the cgroup root has no `memory.events`) and `V`, which counted it,
     /// is no comparison counter any more (I-W2: it counts the job units' kills too), so the kill is in `V` and in no surviving counted root child and reads `other`, not `host-oom`: the attribution this shape lost with the rule
     /// `V > sum k(X)`. A global kill line in the journal still says `host-oom`.
