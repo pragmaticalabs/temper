@@ -112,7 +112,9 @@ class ArchiveFailingTwiceSealsLostTest {
         var after = GuardedArchiveStore.guarded(inner[0], tickets).assemble(POISON);
 
         assertThat(after.isFailure()).as("an abandoned ticket's archive is never attempted again").isTrue();
-        assertThat(after.fold(cause -> cause, archive -> Causes.cause("made"))).isInstanceOf(UnitError.ArchiveAbandoned.class);
+        org.pragmatica.lang.Cause refusal = after.fold(cause -> cause, archive -> Causes.cause("made"));
+
+        assertThat((Object) refusal).isInstanceOf(UnitError.ArchiveAbandoned.class);
         assertThat(inner[0].callsFor(POISON)).as("still two attempts").isEqualTo(2);
         assertThat(GuardedArchiveStore.guarded(inner[0], tickets).assemble(OTHER).isSuccess()).as("the next ticket handed to the agent is served").isTrue();
     }
