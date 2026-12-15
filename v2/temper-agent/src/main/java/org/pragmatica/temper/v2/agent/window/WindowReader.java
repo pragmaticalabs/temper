@@ -97,7 +97,7 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     /// The root children that hold no job unit (`ComparisonCgroups`): `temper.slice` is not one of them.
     private Result<Map<String, EventCounts>> roots() {
         return directories.subdirectories(HostPath.cgroupRoot())
-                          .map(ComparisonCgroups::picked)
+                          .flatMap(names -> ComparisonCgroups.picked(directories, "", names))
                           .flatMap(this::allRootEvents)
                           .map(WindowReader::present);
     }
@@ -208,10 +208,10 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
 
     private Result<Map<String, EventCounts>> siblings(String level, String holder, String controlGroup) {
         return directories.subdirectories(HostPath.cgroupRoot() + level)
-                          .map(names -> ComparisonCgroups.picked(names)
-                                                         .stream()
-                                                         .filter(name -> !onThePath(level + "/" + name, controlGroup))
-                                                         .toList())
+                          .map(names -> names.stream()
+                                             .filter(name -> !onThePath(level + "/" + name, controlGroup))
+                                             .toList())
+                          .flatMap(names -> ComparisonCgroups.picked(directories, level, names))
                           .flatMap(names -> allEvents(names, level))
                           .map(WindowReader::present)
                           .map(found -> keyed(found,

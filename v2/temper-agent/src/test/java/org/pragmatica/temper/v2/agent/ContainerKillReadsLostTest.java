@@ -119,6 +119,50 @@ class ContainerKillReadsLostTest {
         assertThat(closedAfter(fixture, baseline, FAILED)).isEqualTo(WindowKills.HOST_OOM);
     }
 
+    private static final String APP = WindowFixture.R1_DOCKER_GROUP.substring(1, WindowFixture.R1_DOCKER_GROUP.lastIndexOf('/'));
+
+    private static WindowKills closedWithOwn(WindowFixture fixture, WindowSample baseline, List<String> own, Exit exit) {
+        return fixture.reader().close(baseline, fixture.ownOf(own), exit).unwrap().kills();
+    }
+
+    /// I-W2 by containment (v365a P1a): a sibling of the docker unit that holds a job unit one level down, with that job's own kill in it, is refused whatever its name; the kill is the job's own, never `host-oom`.
+    @Test
+    void aSiblingHoldingAJobUnitOneLevelDownIsRefusedWhateverItsName(@TempDir Path root) {
+        var nested = APP + "/wrapper.service/temper-job-9.service";
+        var fixture = host(root);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.vmstat(11).root("temper.slice", 2, 2).beside(GROUP, "wrapper.service", 0, 1).own(nested, 1, 1).serviceEvents(GROUP, 0, 1);
+
+        assertThat(closedWithOwn(fixture, baseline, List.of(nested), Exit.Oom.oom())).isEqualTo(WindowKills.OWN);
+    }
+
+    /// The same two levels down: containment is the subtree, not the child.
+    @Test
+    void aSiblingHoldingAJobUnitTwoLevelsDownIsRefusedWhateverItsName(@TempDir Path root) {
+        var nested = APP + "/wrapper.service/inner.slice/temper-job-9.service";
+        var fixture = host(root);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.vmstat(11).root("temper.slice", 2, 2).beside(GROUP, "wrapper.service", 0, 1)
+               .own(APP + "/wrapper.service/inner.slice", 0, 1).own(nested, 1, 1).serviceEvents(GROUP, 0, 1);
+
+        assertThat(closedWithOwn(fixture, baseline, List.of(nested), Exit.Oom.oom())).isEqualTo(WindowKills.OWN);
+    }
+
+    /// The guard stays green: a job-free sibling killed beside a job-holding one still reads `host-oom`.
+    @Test
+    void aJobFreeSiblingStillReadsHostOomBesideAJobHoldingOne(@TempDir Path root) {
+        var nested = APP + "/wrapper.service/temper-job-9.service";
+        var fixture = host(root);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.vmstat(11).root("temper.slice", 2, 2).beside(GROUP, "wrapper.service", 0, 0).own(nested, 0, 0)
+               .beside(GROUP, CONTAINER, 0, 1).serviceEvents(GROUP, 0, 1);
+
+        assertThat(closedWithOwn(fixture, baseline, List.of(nested), FAILED)).isEqualTo(WindowKills.HOST_OOM);
+    }
+
     /// C-364 ruling: the comparison cgroups are the exact complement of the path from the root to the job units, so a sibling of `app.slice` under the user manager (its `session.slice`) holds no job unit and its kill is a real one.
     @Test
     void aKillInASiblingOfTheJobUnitsSliceUnderTheUserManagerReadsHostOom(@TempDir Path root) {
