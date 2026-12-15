@@ -86,11 +86,26 @@ class RefusedByEveryActiveHostSealsCoreTest {
     }
 
     @Test
-    void aDrainingOrRetiredHostIsNotAsked_theActiveOnesSeal() {
+    void aDrainingHostThatHasNotRefused_blocksTheSeal_aRetiredOneDoesNot() {
         var drainingFleet = Fleet.fleet(List.of(h1, inState(h2, HostState.DRAINING), inState(h3, HostState.RETIRED)));
-        var afterH1 = poll(drainingFleet, h1, "v1", offeredTo("h1"), NET);
 
-        assertThat(afterH1.ticket().state()).as("the only ACTIVE host refused").isInstanceOf(Sealed.class);
+        assertThat(poll(drainingFleet, h1, "v1", offeredTo("h1"), NET).ticket().state()).as("h2 may admit it once undrained").isInstanceOf(Waiting.class);
+    }
+
+    @Test
+    void aDrainingHostThatRefusedAtItsCurrentVersion_doesNotBlockTheSeal() {
+        var afterH2 = poll(fleet, h2, "v1", offeredTo("h2"), NET);
+        var drained = Fleet.fleet(List.of(h1, inState(h2, HostState.DRAINING), inState(h3, HostState.RETIRED)));
+
+        assertThat(poll(drained, h1, "v1", offered(afterH2.ticket(), "h1"), NET).ticket().state()).isInstanceOf(Sealed.class);
+    }
+
+    @Test
+    void noEligibleHost_neverSeals() {
+        var refused = poll(fleet, h1, "v1", offeredTo("h1"), NET).ticket();
+        var none = Fleet.fleet(List.of(inState(h1, HostState.RETIRED), inState(h2, HostState.NEW)));
+
+        assertThat(refused.sealedWhenRefusedByAll(none, at(5)).state()).isInstanceOf(Waiting.class);
     }
 
     @Test
@@ -103,12 +118,12 @@ class RefusedByEveryActiveHostSealsCoreTest {
     }
 
     @Test
-    void aDrainOfTheLastNonRefusingHost_sealsAtTheNextPoll() {
+    void aDrainOfTheLastNonRefusingHost_doesNotSeal() {
         var afterH1 = poll(fleet, h1, "v1", offeredTo("h1"), NET);
         var afterH2 = poll(fleet, h2, "v1", offered(afterH1, "h2"), NET);
         var h3Drained = Fleet.fleet(List.of(h1, h2, inState(h3, HostState.DRAINING)));
 
-        assertThat(poll(h3Drained, h1, "v1", afterH2.ticket(), null).ticket().state()).isInstanceOf(Sealed.class);
+        assertThat(poll(h3Drained, h1, "v1", afterH2.ticket(), null).ticket().state()).isInstanceOf(Waiting.class);
     }
 
     @Test

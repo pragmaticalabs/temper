@@ -130,10 +130,10 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
                : this;
     }
 
-    /// `WAITING` ticket, as the walk left it: when every host the ticket can be offered to (ACTIVE, not pinned elsewhere) has a refusal that stands at
+    /// `WAITING` ticket, as the walk left it: when every host that can take the ticket (ACTIVE or DRAINING, not pinned elsewhere) has a refusal that stands at
     /// that host's current agent version in `fleet`, it seals `REFUSED(<reason>)`; the reason is that of the latest such refusal when the hosts refused for different ones
-    /// (MARKED GUESS: the verdict names one reason). DRAINING, RETIRED and NEW hosts are not offered anything, so they are not asked; a ticket sealed this way is
-    /// not re-opened if one of them returns. Any other row, and a ticket with an ACTIVE host that has not refused at its current version, is returned unchanged.
+    /// (MARKED GUESS: the verdict names one reason). A DRAINING host still counts as capacity (#380) and may admit the ticket once undrained, so it blocks the seal until it
+    /// has refused too; RETIRED and NEW hosts are not asked, and no eligible host at all never seals. Any other row, and a ticket with a host that has not refused at its current version, is returned unchanged.
     public Ticket sealedWhenRefusedByAll(Fleet fleet, UtcInstant at) {
         return isWaiting() && !refusals.isEmpty()
                ? refusedByAll(fleet).fold(() -> this,
@@ -150,7 +150,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
     private Option<RefusalReason> refusedByAll(Fleet fleet) {
         var askable = fleet.hosts()
                            .stream()
-                           .filter(host -> host.state() == HostState.ACTIVE)
+                           .filter(host -> host.state().live())
                            .filter(host -> !submission.pinnedElsewhere(host.name()))
                            .toList();
 
