@@ -72,7 +72,7 @@ class UnitStartsInTheRunPhaseTest {
 
             assertThat(line).as("the effective-POM step, as tokens of the unit's mvn call, before the Maven arguments of the spec")
                             .contains("--pom-arg -B --pom-arg org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom --pom-arg -Doutput=" + ws + "/.home/.temper/effective-pom-" + ID
-                                      + ".xml --pom-arg -Dmaven.repo.local=" + ws + "/.m2-local --pom-arg -Dmaven.repo.local.tail=/srv/temper/m2-seed -- verify");
+                                      + ".xml --pom-arg -Dmaven.repo.local=" + ws + "/.m2-local --pom-arg -Dmaven.repo.local.tail=/srv/temper/m2-seed-terra -- verify");
         }
     }
 }

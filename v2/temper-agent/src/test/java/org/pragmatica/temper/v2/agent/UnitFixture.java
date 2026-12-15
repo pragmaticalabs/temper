@@ -46,7 +46,15 @@ final class UnitFixture {
     }
 
     static Offer offer(String id, Shape shape, long budget, List<String> args) {
-        var spec = Spec.parse(RawSpec.rawSpec("pragmaticalabs/temper",
+        return offer("pragmaticalabs/temper", id, shape, budget, args);
+    }
+
+    static Offer offerOf(String repo) {
+        return offer(repo, "t00000000001", new Shape("build", false, "host", Option.some(600)), 2 * GIB, List.of("verify"));
+    }
+
+    private static Offer offer(String repo, String id, Shape shape, long budget, List<String> args) {
+        var spec = Spec.parse(RawSpec.rawSpec(repo,
                                               SHA,
                                               shape.kind(),
                                               args,

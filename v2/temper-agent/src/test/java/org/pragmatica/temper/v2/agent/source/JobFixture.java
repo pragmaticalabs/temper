@@ -102,7 +102,7 @@ final class JobFixture {
     Done phase(String phase, String shaArg, Map<String, String> env, String... extra) throws IOException, InterruptedException {
         var command = new ArrayList<>(List.of("bash", JOB.toString(), "--phase", phase, "--ws", ws.toString(), "--out", out.toString(),
                                               "--sha", shaArg, "--mirror", mirror.toString(), "--maven-args",
-                                              MavenArgs.forWorkspace(ws.toString(), org.pragmatica.lang.Option.some(tail.toString()))));
+                                              MavenArgs.forWorkspace(ws.toString(), tail.toString())));
         command.addAll(List.of(extra));
         var builder = new ProcessBuilder(command).redirectErrorStream(true);
         builder.environment().put("PATH", bin + ":" + System.getenv("PATH"));

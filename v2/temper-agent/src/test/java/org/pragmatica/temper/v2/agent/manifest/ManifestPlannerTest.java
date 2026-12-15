@@ -30,7 +30,7 @@ class ManifestPlannerTest {
 
         assertThat(planned.reach()).isEqualTo(Reach.TEST);
         assertThat(planned.pomArgs()).containsExactly("-B", ManifestSpec.EFFECTIVE_POM_GOAL, "-Doutput=${ws}/.home/.temper/effective-pom-t00000000001.xml", "-pl", "m", "-am", "-Dfoo=bar",
-                                                      "-Dmaven.repo.local=${ws}/.m2-local", "-Dmaven.repo.local.tail=/srv/temper/m2-seed");
+                                                      "-Dmaven.repo.local=${ws}/.m2-local", "-Dmaven.repo.local.tail=/srv/temper/m2-seed-terra");
         assertThat(planned.userProperties()).containsEntry("foo", "bar");
     }
 
