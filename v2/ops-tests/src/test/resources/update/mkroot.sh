@@ -70,11 +70,11 @@ mkdir -p "$HOME/.temper"; rm -f "$HOME/.temper/agent"; ln -s "agent-$tip" "$HOME
 say=0 newid=0
 # as the real one: the agent restarts when the link moved (an installed agent at the same tip is left alone, so a second run restarts nothing)
 [ ! -f "$ST/no-restart" ] && [ "$cur" != "agent-$tip" ] && { say=1; newid=1; }
+# as systemd: `enable --now` of a STOPPED agent starts it, a new InvocationID (the ID of a stopped unit is kept); no-start = says so, but no start happens (the ID stays)
+[ -f "$ST/agent-stopped" ] && [ ! -f "$ST/no-start" ] && newid=1
 [ -f "$ST/first-install" ] && { say=0; newid=1; echo loaded > "$ST/load-agent"; }
 [ -f "$ST/restart-same-id" ] && { say=1; newid=0; }
 [ -f "$ST/silent-restart" ] && { say=0; newid=1; }
-# as systemd: `enable --now` of a STOPPED agent starts it, a new InvocationID (the ID of a stopped unit is kept); no-start = says so, but no start happens (the ID stays)
-[ -f "$ST/agent-stopped" ] && [ ! -f "$ST/no-start" ] && newid=1
 rm -f "$ST/agent-stopped"; echo "agent-install restart" >> "$ST/agent.log"
 echo "did: enable --now temper-agent.service"
 [ $say = 1 ] && echo "did: restart temper-agent.service"
@@ -172,7 +172,8 @@ case "$*" in *"--user"*"stop temper-agent.service") echo "agent stop" >> "$D/sta
 case "$1" in stop|kill) echo "systemctl $*" >> "$D/state/tools.log"; for a; do u=$a; done
   [ -f "$D/state/units/$u" ] || exit 5
   kill -KILL "$(cat "$D/state/units/$u")" 2>/dev/null; rm -f "$D/state/units/$u"; exit 0;; esac
-echo "systemctl $*" >> "$D/state/install.log"
+# the user manager's read-only queries (the gate's InvocationID read before its stop) are not the install's
+case "$*" in *"--user"*"show -p InvocationID"*) echo "query $*" >> "$D/state/query.log";; *) echo "systemctl $*" >> "$D/state/install.log";; esac
 case "$*" in *is-active*) [ -f "$D/state/inactive" ] && { echo inactive; exit 3; }; echo active;; *"show -p InvocationID"*) [ -f "$D/state/inv-unreadable" ] && { echo "Failed to connect to bus" >&2; exit 1; }; cat "$D/state/inv-agent";; *"show -p LoadState"*) cat "$D/state/load-agent";; *"show -p MainPID"*) case "$*" in *--user*) cat "$D/state/pid-agent";; *) cat "$D/state/pid-temperd";; esac;; esac
 exit 0
 EOF
