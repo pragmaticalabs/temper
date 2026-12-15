@@ -27,7 +27,8 @@ public sealed interface ComparisonCgroups {
 
     /// Whether the cgroup is the queue's slice or a job unit or iso slice of a run.
     static boolean holdsJobUnit(String cgroup) {
-        return isQueue(cgroup) || inside(cgroup, AgentCgroup.JOB_UNIT_PREFIX) || inside(cgroup, AgentCgroup.ISO_SLICE_PREFIX);
+        return isQueue(cgroup) || inside(cgroup, AgentCgroup.JOB_UNIT_PREFIX) || inside(cgroup,
+                                                                                        AgentCgroup.ISO_SLICE_PREFIX);
     }
 
     private static boolean isQueue(String cgroup) {

@@ -3,12 +3,10 @@ package org.pragmatica.temper.v2.agent.window;
 import java.time.Clock;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -200,17 +198,12 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     }
 
     /// The exact complement below the root (C-364 ruling): at every level of the path from the root to the docker unit (the root's own children are `roots`), every sibling of the path that holds no job unit. A child on the path
-    /// (a prefix of the unit's `ControlGroup`, the docker unit itself at the last level) is not a sibling. Keys are the child's name at the holder's level and its path from the root above it.
+    /// (a prefix of the unit's `ControlGroup`, the docker unit itself at the last level) is not a sibling. Keys are the child's name at the holder's level and its path from the root above it (leading slash).
     private Result<Map<String, EventCounts>> besideIn(String holder, String controlGroup) {
-        return Result.allOf(levelsOf(holder).stream().map(level -> siblings(level, holder, controlGroup)).toList()).map(WindowReader::merged);
-    }
-
-    private static List<String> levelsOf(String holder) {
-        var parts = holder.substring(1).split("/");
-
-        return IntStream.rangeClosed(1, parts.length)
-                        .mapToObj(count -> "/" + String.join("/", Arrays.copyOfRange(parts, 0, count)))
-                        .toList();
+        return Result.allOf(HostText.levels(holder)
+                                    .stream()
+                                    .map(level -> siblings(level, holder, controlGroup))
+                                    .toList()).map(WindowReader::merged);
     }
 
     private Result<Map<String, EventCounts>> siblings(String level, String holder, String controlGroup) {
@@ -221,9 +214,10 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
                                                          .toList())
                           .flatMap(names -> allEvents(names, level))
                           .map(WindowReader::present)
-                          .map(found -> keyed(found, level.equals(holder)
-                                                     ? ""
-                                                     : level.substring(1) + "/"));
+                          .map(found -> keyed(found,
+                                              level.equals(holder)
+                                              ? ""
+                                              : level + "/"));
     }
 
     private static boolean onThePath(String cgroup, String controlGroup) {
@@ -233,12 +227,14 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     private static Map<String, EventCounts> keyed(Map<String, EventCounts> found, String prefix) {
         return found.entrySet()
                     .stream()
-                    .collect(Collectors.toMap(entry -> prefix + entry.getKey(), Entry::getValue));
+                    .collect(Collectors.toMap(entry -> prefix + entry.getKey(),
+                                              Entry::getValue));
     }
 
     private static Map<String, EventCounts> merged(List<Map<String, EventCounts>> levels) {
         return levels.stream()
-                     .flatMap(level -> level.entrySet().stream())
+                     .flatMap(level -> level.entrySet()
+                                            .stream())
                      .collect(Collectors.toMap(Entry::getKey, Entry::getValue));
     }
 
