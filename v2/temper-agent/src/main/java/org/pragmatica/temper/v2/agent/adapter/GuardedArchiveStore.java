@@ -1,7 +1,5 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
-import java.io.IOException;
-import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -9,7 +7,6 @@ import java.nio.file.StandardOpenOption;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.ThrowingFn0;
-import org.pragmatica.lang.Functions.ThrowingRunnable;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
@@ -75,20 +72,13 @@ public sealed interface GuardedArchiveStore {
 
     /// A successful assemble clears the count durably before the seal goes on: the count is of CONSECUTIVE failed attempts of the current archive, so an archive that was made and a seal
     /// that then failed (`keep`, the record write) must not leave a count that the next retry's attempt adds to. The file is deleted and the ticket's directory is forced to the disk
-    /// (a directory `FileChannel` is forced, as `DiskRecordWriter` does). A failure to clear is the seal's failure, never ignored: the next poll assembles again.
+    /// (the force is `DiskRecordWriter`'s own directory force). A failure to clear is the seal's failure, never ignored: the next poll assembles again.
     private static Result<Unit> cleared(Path ticket) {
         var file = ticket.resolve(ATTEMPTS);
 
         return Result.lift(unusable(file),
                            (ThrowingFn0<Boolean>)() -> Files.deleteIfExists(file))
-                     .flatMap(_ -> Result.lift(unusable(file),
-                                               (ThrowingRunnable)() -> synced(ticket)));
-    }
-
-    private static void synced(Path directory) throws IOException {
-        try (var channel = FileChannel.open(directory, StandardOpenOption.READ)) {
-            channel.force(true);
-        }
+                     .flatMap(_ -> DiskRecordWriter.synced(DiskRecordWriter.channels()).sync(ticket));
     }
 
     /// The attempt's number, after it is counted: one byte appended and forced, then the file's size.
