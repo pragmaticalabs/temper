@@ -32,6 +32,7 @@ public sealed interface CauseTable {
         }
     }
 
+    /// Row labels are citations (VR9 row 9 is `product`, row 10 `passed`): a row added later takes the next free label and is placed where its precedence needs it. #379's `bootstrap` is row 11, matched before row 9.
     List<Row> ROWS = List.of(Row.row(1, CauseTable::hostSilent),
                              Row.row(2, CauseTable::unstarted),
                              Row.row(3, CauseTable::oom),
@@ -40,6 +41,7 @@ public sealed interface CauseTable {
                              Row.row(6, CauseTable::killed),
                              Row.row(7, CauseTable::ownLimit),
                              Row.row(8, CauseTable::disk),
+                             Row.row(11, CauseTable::bootstrap),
                              Row.row(9, CauseTable::product),
                              Row.row(10, CauseTable::passedRow));
 
@@ -134,6 +136,13 @@ public sealed interface CauseTable {
             case Verdict.Empty _ -> true;
             case Verdict.Refused _, Verdict.Cancelled _, Verdict.Expired _, Verdict.Lost _, Verdict.Passed _, Verdict.Running _, Verdict.Overdue _ -> false;
         };
+    }
+
+    /// #379: a red run whose seal names the cause `bootstrap` (job.sh exit 8: the `--bootstrap` pre-step failed and the main run never started) is `bootstrap`, never `product`. The name is the one `TicketRecord.cause` carries
+    /// (`TicketCause.BOOTSTRAP.text()`); like every cause it is computed when read, so no stored verdict or column changes. Rows are evaluated in list order: after `disk` (row 8), before `product` (row 9).
+    private static Option<TicketCause> bootstrap(TicketRecord record, Verdict verdict) {
+        return matching(isProductRed(verdict) && record.cause().filter(TicketCause.BOOTSTRAP.text()::equals).isPresent(),
+                        TicketCause.BOOTSTRAP);
     }
 
     private static Option<TicketCause> product(TicketRecord record, Verdict verdict) {

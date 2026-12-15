@@ -6,6 +6,8 @@ import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.spec.RawSpec;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 import org.pragmatica.temper.v2.protocol.wire.WireName;
@@ -58,6 +60,8 @@ public sealed interface ProtocolJson {
                                                       .addMixIn(TicketId.class, WireMixins.TicketIdMixin.class)
                                                       .addMixIn(Verdict.class, WireMixins.VerdictMixin.class)
                                                       .addMixIn(Exit.class, WireMixins.ExitMixin.class)
+                                                      .addMixIn(Spec.class, WireMixins.BootstrapMixin.class)
+                                                      .addMixIn(RawSpec.class, WireMixins.BootstrapMixin.class)
                                                       .addMixIn(PollBody.class, WireMixins.PollBodyMixin.class)
                                                       .addMixIn(AnswerBody.class, WireMixins.AnswerBodyMixin.class));
     }
