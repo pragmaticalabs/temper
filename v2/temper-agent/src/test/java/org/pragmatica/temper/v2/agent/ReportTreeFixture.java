@@ -14,9 +14,24 @@ import java.util.List;
 /// holds a chunk, never a report), so a tree of hundreds of MiB can be made by a test whose own heap is small.
 final class ReportTreeFixture {
     static final String DECLARATION = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>";
+    static final String LAST_LINE = "BUILD FAILURE: the last line of the build log\n";
     private static final int CHUNK = 1 << 20;
 
     private ReportTreeFixture() {}
+
+    /// The same run whose build log is `bytes` long and ends with `LAST_LINE` (streamed, never held).
+    static Path runWithLog(Path out, long bytes) {
+        run(out);
+        var log = out.resolve("runs").resolve("1").resolve("mvn.log");
+
+        try (OutputStream stream = Files.newOutputStream(log)) {
+            filler(stream, bytes - LAST_LINE.length());
+            stream.write(LAST_LINE.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return out;
+    }
 
     /// One report to generate: its module, its file name, how many bytes of test output it carries and whether it holds a failure.
     record Spec(String module, String file, long output, boolean failing) {}

@@ -137,4 +137,23 @@ class ArchiveStreamsWithinHeapTest {
         assertThat(Files.size(document)).isEqualTo(expectedSize(ws.resolve(ID), files));
         assertThat(Files.exists(root.resolve("tickets").resolve(ID).resolve(UploadPaths.ARCHIVE))).as("the archive was kept").isTrue();
     }
+
+    /// #378 recurred on 2026-12-15 (13:18 to 15:18 CET) with `log-tail.txt` of 176 MB beside 451 MB of reports: the build log is bounded too. Its archive member is the log's last `ArchiveTars.LOG_LIMIT` bytes,
+    /// read from the end of the file, and the log is streamed from `mvn.log` into `log-tail.txt`: a log of 300 MiB goes through a JVM of 64 MiB.
+    @Test
+    void aBuildLogFarLargerThanTheHeapIsCutToItsLastBytesAndNeverReadWhole(@TempDir Path root) throws Exception {
+        var ws = root.resolve("ws");
+        var out = root.resolve("out");
+
+        ReportTreeFixture.reports(ws.resolve(ID), List.of(new Spec("m-a", "A", 1000, true)));
+        ReportTreeFixture.runWithLog(out.resolve(ID), 300 * MIB);
+        var ended = child("assemble", "64m", root.resolve("tickets"), ws, out);
+        var ticket = root.resolve("tickets").resolve(ID);
+        var members = ArchiveSealTest.Tar.members(Files.readAllBytes(ticket.resolve(UploadPaths.ARCHIVE)));
+        var log = new String(members.get("log"), StandardCharsets.UTF_8);
+
+        assertThat(ended.exit()).as("the archive of a 300 MiB log under a 64 MiB heap: %s", ended.output()).isZero();
+        assertThat(Files.size(ticket.resolve(UploadPaths.LOG_TAIL))).as("the whole log was streamed to log-tail.txt").isEqualTo(300 * MIB);
+        assertThat(log).as("the log member is the log's last bytes, cut at the bound").hasSize(2 << 20).endsWith(ReportTreeFixture.LAST_LINE);
+    }
 }
