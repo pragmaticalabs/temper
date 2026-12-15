@@ -23,7 +23,9 @@ class BootstrapModulesTest {
         var refusal = BootstrapModules.modules("good," + bad + ",other");
 
         assertThat(refusal.isFailure()).as(bad).isTrue();
-        assertThat(refusal.fold(cause -> cause.message(), ok -> "")).contains("module '" + bad + "'");
+        String message = refusal.fold(cause -> cause.message(), ok -> "");
+
+        assertThat(message).contains("module '" + bad + "'");
     }
 
     @Test
