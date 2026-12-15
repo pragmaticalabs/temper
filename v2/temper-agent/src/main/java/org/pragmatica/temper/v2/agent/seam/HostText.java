@@ -386,6 +386,13 @@ public sealed interface HostText {
                         .toList();
     }
 
+    /// The last name of a cgroup path (`/a/b/c` -> `c`, `c` -> `c`): the name the cgroup itself carries, where a window tells a job unit or the queue's slice from any other.
+    static String lastName(String path) {
+        var name = withoutTrailingSlashes(path);
+
+        return name.substring(name.lastIndexOf('/') + 1);
+    }
+
     /// The name of a cgroup from the path `/proc/<pid>/cgroup` gives (`/a/b/c` -> `a/b/c`, the spelling of `HostPath.in`): trailing slashes are not
     /// part of it, and a path with no name (`/`) is refused. A path that is not absolute is refused by the grammar that read it.
     static Result<String> cgroupName(String path) {
