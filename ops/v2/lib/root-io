@@ -1598,6 +1598,7 @@ def cmd_install_tarball(c, args):
 TERRA_DEST = re.compile(r"m2-seed-terra-([0-9a-f]{12})")
 TERRA_PIN = re.compile(r"[0-9a-f]{40}")
 TERRA_PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~-]*")
+TERRA_STAMP = "FROM-TAR"  # written by install-terra into the dir: the sha256 of the tar it came from; seed-host keeps a dir only when this matches
 TERRA_MAX_ENTRIES = 200000
 TERRA_MAX_BYTES = 4 << 30
 
@@ -1849,6 +1850,13 @@ def cmd_install_terra(c, args):
         made = tmp
         try:
             unpack_tarball(c, tf, plan, root_fd, base)
+            stamp = os.open(TERRA_STAMP, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=root_fd)  # the dir says it came from THIS tar (C-361c)
+            try:
+                os.write(stamp, (got + "\n").encode("ascii"))
+                os.fchmod(stamp, 0o444)
+                os.fsync(stamp)
+            finally:
+                os.close(stamp)
             os.fchmod(root_fd, 0o555)
             n = terra_tree_check(c, root_fd, base, pin)  # the verify is BEFORE the rename: a bad tree never has the name, so no link row can reach it
             changing("installed %s" % dest)

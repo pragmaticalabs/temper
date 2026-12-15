@@ -313,25 +313,51 @@ class SeedHostTerraTest {
         assertThat(Files.readSymbolicLink(link())).isEqualTo(Path.of("m2-seed-terra-" + P12));
     }
 
-    /// C-361c: no adopt rule. A host holding an interim dir (a copy not made from the tar, under another name) with the link on it gets the tar's dir installed and the link moved; the
-    /// interim dir is left exactly as it was (read-only, never pruned or touched).
+    /// C-361c, bigboy's exact case: an interim dir AT THE PIN'S NAME, made from the same source but not by install-terra (so no FROM-TAR stamp), the link on it. It is neither adopted nor
+    /// replaced: the run is REFUSED naming the owner step and writes nothing; after that step (the dir moved aside) a rerun installs the tar's dir, moves the link, and leaves the moved dir as it was.
     @Test
-    void aHostWithAnInterimDirGetsTheTarsDirInstalledAndTheLinkMoved() throws Exception {
+    void anInterimDirAtThePinsNameIsRefusedNotAdoptedAndAfterItIsMovedAsideTheTarsDirIsInstalled() throws Exception {
         TerraFixture.stage(fx, TerraFixture.tar(PIN), PIN, commit, null);
+        plantDir(dir(PIN), TerraFixture.tar(PIN));
+        Files.createSymbolicLink(link(), Path.of("m2-seed-terra-" + P12));
+        fx.resetLogs();
 
-        var interim = dir(PIN).resolveSibling("m2-seed-terra-interim");
+        var refused = apply(commit, PIN);
 
-        plantDir(interim, TerraFixture.tar(TerraFixture.OTHER_PIN));
-        Files.createSymbolicLink(link(), Path.of("m2-seed-terra-interim"));
+        assertThat(refused.rc()).as(refused.out()).isNotZero();
+        assertThat(refused.out()).contains("FROM-TAR").contains("move it aside");
+        assertThat(fx.writeCalls(0)).noneMatch(c -> c.startsWith("install-terra"));
+        assertThat(Files.exists(dir(PIN).resolve("FROM-TAR"))).isFalse();
+
+        var aside = dir(PIN).resolveSibling("m2-seed-terra-" + P12 + ".interim");
+
+        Files.move(dir(PIN), aside);
 
         var out = apply(commit, PIN);
 
         assertThat(out.rc()).as(out.out()).isZero();
         assertThat(fx.writeCalls(0)).anyMatch(c -> c.startsWith("install-terra --pin " + PIN + " "));
-        assertThat(fx.writeCalls(0)).noneMatch(c -> c.startsWith("remove /srv/temper/m2-seed-terra-interim"));
+        assertThat(Files.readString(dir(PIN).resolve("FROM-TAR"))).isEqualTo(TerraFixture.sha256(TerraFixture.tar(PIN)) + "\n");
         assertThat(Files.readSymbolicLink(link())).isEqualTo(Path.of("m2-seed-terra-" + P12));
-        assertThat(Files.readString(dir(PIN).resolve("SOURCE-SHA"))).isEqualTo(PIN + "\n");
-        assertThat(Files.readString(interim.resolve("SOURCE-SHA"))).isEqualTo(TerraFixture.OTHER_PIN + "\n");
+        assertThat(aside.resolve("SOURCE-SHA")).exists();
+        assertThat(aside.resolve("FROM-TAR")).doesNotExist();
+    }
+
+    @Test
+    void aDirWhoseStampNamesAnotherTarIsRefused() throws Exception {
+        TerraFixture.stage(fx, TerraFixture.tar(PIN), PIN, commit, null);
+        assertThat(apply(commit, PIN).rc()).isZero();
+        fx.tighten();
+        Files.setPosixFilePermissions(dir(PIN), PosixFilePermissions.fromString("rwxr-xr-x"));
+        Files.setPosixFilePermissions(dir(PIN).resolve("FROM-TAR"), PosixFilePermissions.fromString("rw-r--r--"));
+        Files.writeString(dir(PIN).resolve("FROM-TAR"), "0".repeat(64) + "\n");
+        fx.resetLogs();
+
+        var out = apply(commit, PIN);
+
+        assertThat(out.rc()).as(out.out()).isNotZero();
+        assertThat(out.out()).contains("FROM-TAR");
+        assertThat(fx.writeCalls(0)).noneMatch(c -> c.startsWith("install-terra"));
     }
 
     @Test

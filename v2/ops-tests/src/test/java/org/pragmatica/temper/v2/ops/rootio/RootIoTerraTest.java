@@ -74,6 +74,7 @@ class RootIoTerraTest {
         assertThat(out.rc()).as(out.err()).isEqualTo(OK);
         assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(temper.resolve("m2-seed-terra-" + P12)))).isEqualTo("r-xr-xr-x");
         assertThat(names()).containsExactly("incoming", "m2-seed-terra-" + P12);
+        assertThat(Files.readString(temper.resolve("m2-seed-terra-" + P12 + "/FROM-TAR"))).as("<<the stamp names the tar it came from>>").isEqualTo(digest + "\n");
         assertThat(fx.call().run("terra-sha256", "--pin", PIN, "--tar", TAR).out()).isEqualTo(digest + "\n");
     }
 
