@@ -40,7 +40,7 @@ public sealed interface ProtocolJson {
     /// `requiredMapper()` with another module's mixins (see `mapper(Map)`).
     static JsonMapper requiredMapper(Map<Class<?>, Class<?>> mixins) {
         return withMixins(configured().configure(builder -> builder.enable(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)),
-                          mixins);
+                          mixins).build();
     }
 
     private static JsonMapperBuilder withMixins(JsonMapperBuilder builder, Map<Class<?>, Class<?>> mixins) {
