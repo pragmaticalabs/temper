@@ -121,7 +121,8 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     @Override
     public Option<String> cause(TicketId id, Exit exit) {
         return exit instanceof Exit.Exited exited
-               ? causeOf(out.resolve(id.value()), exited.rc())
+               ? causeOf(out.resolve(id.value()),
+                         exited.rc())
                : Option.none();
     }
 
