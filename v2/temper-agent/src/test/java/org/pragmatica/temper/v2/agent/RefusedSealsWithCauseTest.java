@@ -32,6 +32,8 @@ class RefusedSealsWithCauseTest {
         var out = wiring.ticket(ID).getParent().getParent().resolve("out").resolve(ID.value());
 
         Files.createDirectories(out);
+        // job.sh is the unit's main process, so its ExecStopPost copy of own memory.events exists after a refusal too (I-W1, #364).
+        Files.writeString(out.resolve("own-memory.events"), SealedRealRun.QUIET_COPY);
         if (refused != null) {
             Files.writeString(out.resolve("refused"), refused);
         }
