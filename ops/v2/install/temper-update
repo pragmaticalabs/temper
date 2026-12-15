@@ -717,31 +717,52 @@ def in_flight(ctx):
         os.close(fd)
 
 
-def mark_stopped(ctx):
-    """the stopped-by-update marker (STATE, root-owned): written BEFORE the agent is stopped, removed once it is started again, so a temper-update killed in between (SIGKILL runs no cleanup)
-    leaves a record the next run's sweep acts on."""
-    fd = os.open(ctx.p(AGENT_MARK), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
-    os.close(fd)
+def mark_stopped(ctx, was):
+    """the stopped-by-update marker (STATE, root-owned): written BEFORE the agent is stopped and holding the agent's activity before the stop, removed when the run ends, so a temper-update killed
+    in between (SIGKILL runs no cleanup) leaves a record the next run's sweep acts on: it starts the agent only if the agent was running then."""
+    fd = os.open(ctx.p(AGENT_MARK), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+    try:
+        os.write(fd, (was + "\n").encode())
+    finally:
+        os.close(fd)
 
 
-def start_agent(ctx, what):
-    run(ctx, user_systemctl(ctx) + ["start", AGENT_UNIT], what=what)
+def clear_mark(ctx):
     try:
         os.unlink(ctx.p(AGENT_MARK))
     except FileNotFoundError:
         pass
 
 
-def restore_agent(ctx):
+def start_agent(ctx, what):
+    run(ctx, user_systemctl(ctx) + ["start", AGENT_UNIT], what=what)
+    clear_mark(ctx)
+
+
+def restore_agent(ctx, was):
+    """a cleanup of the gate: start the agent if it was running before the stop; either way the marker goes."""
+    if was in ("inactive", "failed"):
+        clear_mark(ctx)
+        return
     start_agent(ctx, "restoring the agent after the drain gate")
     stage("agent restored")
 
 
 def recover_agent(ctx):
-    """RECOVER: a marker left by a temper-update that was killed after it stopped the agent: start the agent FIRST, so a RUNNING ticket (only the agent seals) can still seal, then the marker goes."""
-    if os.path.lexists(ctx.p(AGENT_MARK)):
-        stage("agent recovered")
-        start_agent(ctx, "starting the agent a killed temper-update left stopped")
+    """RECOVER: a marker left by a temper-update that was killed after it stopped the agent: start the agent FIRST if it was running before that stop (a RUNNING ticket, sealed only by the agent,
+    can then still seal); an agent that was inactive or failed stays as it is. The marker goes either way."""
+    if not os.path.lexists(ctx.p(AGENT_MARK)):
+        return
+    fd = os.open(ctx.p(AGENT_MARK), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        was = os.read(fd, 64).decode("utf-8", "replace").strip()
+    finally:
+        os.close(fd)
+    if was in ("inactive", "failed"):
+        clear_mark(ctx)
+        return
+    stage("agent recovered")
+    start_agent(ctx, "starting the agent a killed temper-update left stopped")
 
 
 def drain_gate(ctx):
@@ -755,9 +776,8 @@ def drain_gate(ctx):
         return  # a first install: there is no agent and no book yet; the LIB move creates the account
     was = agent_activity(ctx)
     ctx.drain = {"invocation": agent_invocation(ctx)}  # before the stop: systemd keeps the ID of a stopped unit and replaces it only on a start
-    if was not in ("inactive", "failed"):
-        mark_stopped(ctx)
-        ctx.cleanups.append(lambda: restore_agent(ctx))
+    mark_stopped(ctx, was)
+    ctx.cleanups.append(lambda: restore_agent(ctx, was))
     run(ctx, user_systemctl(ctx) + ["stop", AGENT_UNIT], ok=(0, 5), what="stopping the agent for the drain gate")
     flight = in_flight(ctx)
     if flight:

@@ -225,7 +225,7 @@ class UpdateDrainTest {
         var state = fx.root.resolve("var/lib/temper-update");
 
         Files.createDirectories(state);
-        Files.writeString(state.resolve("agent-stopped"), "");  // what a SIGKILLed temper-update leaves after its stop
+        Files.writeString(state.resolve("agent-stopped"), "active\n");  // what a SIGKILLed temper-update leaves after its stop
         fx.trustState();
         fx.on("agent-stopped");
         fx.ticket("aaaaaaaaaaaa", "accept.json", "grant.json");
@@ -235,6 +235,25 @@ class UpdateDrainTest {
 
         assertThat(r.rc()).as("<<the run still refuses its running ticket>> %s", r.out()).isEqualTo(3);
         assertThat(agent).as("<<started first by the recovery, then the gate's stop and restore>>").containsExactly("agent start", "agent stop", "agent start");
+        assertThat(Files.exists(state.resolve("agent-stopped"))).as("<<the marker is cleared>>").isFalse();
+    }
+
+    @Test
+    void aStaleMarkerOfAnAgentThatWasInactiveDoesNotStartItAndIsCleared() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+        var state = fx.root.resolve("var/lib/temper-update");
+
+        Files.createDirectories(state);
+        Files.writeString(state.resolve("agent-stopped"), "inactive\n");  // the killed run found the agent inactive before its stop
+        fx.trustState();
+        fx.on("agent-stopped");
+        fx.ticket("aaaaaaaaaaaa", "accept.json", "grant.json");
+
+        var r = fx.run(fx.main());
+        var agent = fx.log("agent.log").lines().filter(l -> !l.equals("agent is-active")).toList();
+
+        assertThat(r.rc()).as("<<refuses its running ticket>> %s", r.out()).isEqualTo(3);
+        assertThat(agent).as("<<no recovery start (the agent was not running); the gate sees it inactive: stopped, never restored>>").containsExactly("agent stop");
         assertThat(Files.exists(state.resolve("agent-stopped"))).as("<<the marker is cleared>>").isFalse();
     }
 }
