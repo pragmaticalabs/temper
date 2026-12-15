@@ -13,7 +13,7 @@ import org.pragmatica.temper.v2.agent.seam.HostText;
 /// `AgentCgroup`, which also spells them). The cgroup that holds the docker unit (`holder`) holds the job units too (they are units of the same user manager), so its own hierarchical counter is never read: only its
 /// children are, through `picked`. A kill that shows in a job-holding counter is the job's own whatever else it also is; a verdict that read it would seal an own kill as `host-oom` (#364 A, probe `ieqssk3bge2o`).
 public sealed interface ComparisonCgroups {
-    /// The candidates that hold no job unit, in their order. A candidate is a cgroup name or a path of names; its last name decides.
+    /// The candidates that hold no job unit, in their order. A candidate is a cgroup name or a path of names.
     static List<String> picked(List<String> candidates) {
         return candidates.stream()
                          .filter(candidate -> !holdsJobUnit(candidate))
@@ -27,9 +27,16 @@ public sealed interface ComparisonCgroups {
 
     /// Whether the cgroup is the queue's slice or a job unit or iso slice of a run.
     static boolean holdsJobUnit(String cgroup) {
-        var name = cgroup.substring(cgroup.lastIndexOf('/') + 1);
+        return isQueue(cgroup) || inside(cgroup, AgentCgroup.JOB_UNIT_PREFIX) || inside(cgroup, AgentCgroup.ISO_SLICE_PREFIX);
+    }
 
-        return name.equals(Cgroups.QUEUE) || name.startsWith(AgentCgroup.JOB_UNIT_PREFIX) || name.startsWith(AgentCgroup.ISO_SLICE_PREFIX);
+    private static boolean isQueue(String cgroup) {
+        return cgroup.equals(Cgroups.QUEUE) || cgroup.endsWith("/" + Cgroups.QUEUE);
+    }
+
+    /// A name on the path starts with the prefix: the cgroup is a job unit or iso slice, or inside one.
+    private static boolean inside(String cgroup, String prefix) {
+        return cgroup.startsWith(prefix) || cgroup.contains("/" + prefix);
     }
 
     record unused() implements ComparisonCgroups {}
