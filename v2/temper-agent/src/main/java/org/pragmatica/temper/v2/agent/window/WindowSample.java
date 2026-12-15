@@ -6,6 +6,7 @@ import java.util.Map.Entry;
 
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.ByteCounts;
+import org.pragmatica.temper.v2.agent.window.ComparisonCgroups.Picked;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas.RootChild;
@@ -16,21 +17,19 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// `memory.events` (the root children that hold no job unit: `ComparisonCgroups`), `o` of `temper.slice`'s `memory.events.local`, the docker unit's mark, and `beside`, the `memory.events` of each cgroup beside the
 /// docker unit in its holder that holds no job unit (the job containers). The baseline is one, written into
 /// `grant.json` at grant, so an agent restart loses nothing; the end is another, read at seal before the release. `at` is the
-/// instant the sample was read: the kernel journal is read since the baseline's.
+/// instant the sample was read: the kernel journal is read since the baseline's. The two comparison maps are `ComparisonCgroups.Picked`, a type only the picker constructs, so a sample whose roots or beside skipped the picker does not compile.
 public record WindowSample(UtcInstant at,
                            long vmstat,
-                           Map<String, EventCounts> roots,
+                           Picked roots,
                            long queueOomLocal,
                            DockerMark docker,
-                           Map<String, EventCounts> beside) {
+                           Picked beside) {
     public WindowSample(UtcInstant at,
                         long vmstat,
-                        Map<String, EventCounts> roots,
+                        Picked roots,
                         long queueOomLocal,
                         DockerMark docker,
-                        Map<String, EventCounts> beside) {
-        roots = Map.copyOf(roots);
-        beside = Map.copyOf(beside);
+                        Picked beside) {
         this.at = at;
         this.vmstat = vmstat;
         this.roots = roots;
@@ -43,10 +42,10 @@ public record WindowSample(UtcInstant at,
 
     public static WindowSample windowSample(UtcInstant at,
                                             long vmstat,
-                                            Map<String, EventCounts> roots,
+                                            Picked roots,
                                             long queueOomLocal,
                                             DockerMark docker,
-                                            Map<String, EventCounts> beside) {
+                                            Picked beside) {
         return new WindowSample(at, vmstat, roots, queueOomLocal, docker, beside);
     }
 
@@ -55,7 +54,7 @@ public record WindowSample(UtcInstant at,
     /// baseline is a failure, never a delta (`Counter`); the docker unit's kills are the one exception (`DockerMark`).
     public Result<WindowDeltas> deltasSince(WindowSample baseline, EventCounts own, boolean journalGlobalKill) {
         return Result.all(Counter.since(baseline.vmstat, vmstat),
-                          rootDeltas(baseline.roots),
+                          rootDeltas(baseline.roots.counters()),
                           Counter.since(baseline.queueOomLocal, queueOomLocal),
                           docker.oomKillSince(baseline.docker))
                      .map((vmstatKills, rootChildren, queueKills, dockerKills) -> WindowDeltas.windowDeltas(vmstatKills,
@@ -73,10 +72,11 @@ public record WindowSample(UtcInstant at,
     /// baseline and is gone is dropped, as a root child is. A cgroup whose end is below its baseline was made again under its name (a unit that restarted, for it is the one kind that keeps its name): everything it holds
     /// happened after, so its end is its delta (MARKED GUESS, the rule `DockerMark.oomKillSince` has for the docker unit).
     private long besideKills(WindowSample baseline) {
-        return beside.entrySet()
+        return beside.counters()
+                     .entrySet()
                      .stream()
                      .mapToLong(entry -> besideDelta(entry.getValue().oomKill(),
-                                                     baseline.beside.getOrDefault(entry.getKey(),
+                                                     baseline.beside.counters().getOrDefault(entry.getKey(),
                                                                                   EventCounts.eventCounts(0, 0))
                                                                     .oomKill()))
                      .sum();
@@ -96,7 +96,8 @@ public record WindowSample(UtcInstant at,
     /// kill reads as `host-oom` whether a limit or the host caused it. Carrying its baseline forward would add a delta of zero
     /// and no information, so it is not carried.
     private Result<List<RootChild>> rootDeltas(Map<String, EventCounts> before) {
-        return Result.allOf(roots.entrySet()
+        return Result.allOf(roots.counters()
+                                 .entrySet()
                                  .stream()
                                  .sorted(Entry.comparingByKey())
                                  .map(entry -> rootDelta(entry, before))

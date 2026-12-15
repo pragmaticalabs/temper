@@ -10,6 +10,7 @@ import org.pragmatica.json.JsonMapper;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.window.Counter;
+import org.pragmatica.temper.v2.agent.window.ComparisonCgroups.Picked;
 import org.pragmatica.temper.v2.agent.window.DockerMark;
 import org.pragmatica.temper.v2.agent.window.EventCounts;
 import org.pragmatica.temper.v2.agent.window.WindowSample;
@@ -195,8 +196,8 @@ class BaselineInvariantTest {
         assertThatThrownBy(() -> EventCounts.eventCounts(0, -1)).hasMessageContaining("EventCounts.oom");
         assertThatThrownBy(() -> DockerMark.dockerMark(-1, 0, ENTER)).hasMessageContaining("DockerMark.oomKill");
         assertThatThrownBy(() -> DockerMark.dockerMark(0, -1, ENTER)).hasMessageContaining("DockerMark.restarts");
-        assertThatThrownBy(() -> WindowSample.windowSample(at, -1, Map.of(), 0, docker, Map.of())).hasMessageContaining("WindowSample.vmstat");
-        assertThatThrownBy(() -> WindowSample.windowSample(at, 0, Map.of(), -1, docker, Map.of())).hasMessageContaining("WindowSample.queueOomLocal");
+        assertThatThrownBy(() -> WindowSample.windowSample(at, -1, Picked.nothing(), 0, docker, Picked.nothing())).hasMessageContaining("WindowSample.vmstat");
+        assertThatThrownBy(() -> WindowSample.windowSample(at, 0, Picked.nothing(), -1, docker, Picked.nothing())).hasMessageContaining("WindowSample.queueOomLocal");
     }
 
     @Test

@@ -88,10 +88,10 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
                           docker())
                      .map((at, vmstat, roots, queue, docker) -> WindowSample.windowSample(at,
                                                                                           vmstat,
-                                                                                          roots.counters(),
+                                                                                          roots,
                                                                                           queue,
                                                                                           docker.mark(),
-                                                                                          docker.beside().counters()));
+                                                                                          docker.beside()));
     }
 
     /// The root children that hold no job unit (`ComparisonCgroups`): `temper.slice` is not one of them.

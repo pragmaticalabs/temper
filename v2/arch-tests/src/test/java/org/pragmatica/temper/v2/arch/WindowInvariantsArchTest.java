@@ -23,7 +23,7 @@ class WindowInvariantsArchTest {
     private static final String WINDOW_PKG = "org.pragmatica.temper.v2.agent.window.";
     private static final String PICKER = WINDOW_PKG + "ComparisonCgroups";
     private static final String SAMPLE = WINDOW_PKG + "WindowSample";
-    private static final String[] SAMPLE_PARAMS = {"org.pragmatica.temper.v2.protocol.time.UtcInstant", "long", "java.util.Map", "long", WINDOW_PKG + "DockerMark", "java.util.Map"};
+    private static final String[] SAMPLE_PARAMS = {"org.pragmatica.temper.v2.protocol.time.UtcInstant", "long", WINDOW_PKG + "ComparisonCgroups$Picked", "long", WINDOW_PKG + "DockerMark", WINDOW_PKG + "ComparisonCgroups$Picked"};
     private static final String READERS = ".*\\.window\\.(OwnSnapshot|WindowReader|EventCounts)(\\$.*)?";
     private static final String EVENT_COUNTS = WINDOW_PKG + "EventCounts";
     private static final String HOST_PATH = "org.pragmatica.temper.v2.agent.seam.HostPath";
@@ -74,7 +74,7 @@ class WindowInvariantsArchTest {
     }
 
     /// A sample is built by the window reader alone (and by the grant's JSON codec, which reflects and reads a baseline the reader wrote). The comparison counters inside it are `ComparisonCgroups.Picked`, a type only the picker can make
-    /// (private constructor, so a root or sibling that skips the picker does not compile); this rule closes the sample's own public constructor and factory (I-W2, F-B).
+    /// (private constructor, so a root or sibling that skips the picker does not compile); the sample's own constructor and factory take `Picked`, not a map, so a bypass with a hand-built map does not compile; this rule keeps the constructor and factory with the reader (I-W2, F-B).
     @ArchTest
     static void onlyTheWindowReaderBuildsAWindowSample(JavaClasses classes) {
         noClasses().that()

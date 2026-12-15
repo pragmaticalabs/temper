@@ -31,6 +31,7 @@ import org.pragmatica.temper.v2.agent.book.UnitIdentity;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.window.ComparisonCgroups.Picked;
 import org.pragmatica.temper.v2.agent.window.DockerMark;
 import org.pragmatica.temper.v2.agent.window.WindowSample;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
@@ -49,7 +50,7 @@ import static org.pragmatica.lang.Unit.unit;
 final class ProductionWiringFixture {
     static final long B = 1L << 30;
     /// The window baseline production writes into every `grant.json` (`RunWindow.grantText`, the one writer: a baseline that cannot be read fails the grant).
-    static final WindowSample BASELINE = WindowSample.windowSample(UtcInstant.fromWire("2026-12-03T09:00:00Z"), 0, Map.of(), 0, DockerMark.dockerMark(0, 0, "Thu 2026-12-03 09:00:00 UTC"), Map.of());
+    static final WindowSample BASELINE = WindowSample.windowSample(UtcInstant.fromWire("2026-12-03T09:00:00Z"), 0, Picked.nothing(), 0, DockerMark.dockerMark(0, 0, "Thu 2026-12-03 09:00:00 UTC"), Picked.nothing());
 
     /// Every unit the production wiring stopped, and what the stop is scripted to answer.
     static final class Stop implements UnitStop {

@@ -50,10 +50,10 @@ class WindowReaderTest {
 
         assertThat(baseline.at().value()).isEqualTo(WindowFixture.START);
         assertThat(baseline.vmstat()).isEqualTo(10);
-        assertThat(baseline.roots()).containsOnlyKeys("user.slice")
+        assertThat(baseline.roots().counters()).containsOnlyKeys("user.slice")
                   .containsEntry("user.slice",
                                  EventCounts.eventCounts(4, 0));
-        assertThat(baseline.beside()).containsOnlyKeys("c1").containsEntry("c1", EventCounts.eventCounts(2, 0));
+        assertThat(baseline.beside().counters()).containsOnlyKeys("c1").containsEntry("c1", EventCounts.eventCounts(2, 0));
         assertThat(baseline.queueOomLocal()).isEqualTo(2);
         assertThat(baseline.docker()).isEqualTo(DockerMark.dockerMark(5, 3, "Thu 2026-12-03 09:00:00 UTC"));
     }
@@ -81,7 +81,7 @@ class WindowReaderTest {
     void aRootChildWithoutMemoryEventsIsSkipped(@TempDir Path root) {
         var baseline = host(root).bareRoot("dev-hugepages.mount").reader().baseline().unwrap();
 
-        assertThat(baseline.roots()).doesNotContainKey("dev-hugepages.mount");
+        assertThat(baseline.roots().counters()).doesNotContainKey("dev-hugepages.mount");
     }
 
     @Test
@@ -149,7 +149,7 @@ class WindowReaderTest {
 
         var baseline = fixture.readerOver(recording).baseline().unwrap();
 
-        assertThat(baseline.roots()).containsOnlyKeys("user.slice");
+        assertThat(baseline.roots().counters()).containsOnlyKeys("user.slice");
         assertThat(asked).contains(HostPath.CGROUP_MEMORY_EVENTS.in("user.slice").unwrap())
                   .doesNotContain(HostPath.CGROUP_MEMORY_EVENTS.in("temper.slice").unwrap());
         assertThat(asked).filteredOn(path -> path.endsWith("memory.events.local"))
@@ -195,7 +195,7 @@ class WindowReaderTest {
         fixture.goneRoot("scratch.slice").vmstat(11).own(JOB, 0, 0);
         var window = fixture.reader().close(baseline, fixture.ownOf(List.of(JOB)), FAILED).unwrap();
 
-        assertThat(baseline.roots()).containsKey("scratch.slice");
+        assertThat(baseline.roots().counters()).containsKey("scratch.slice");
         assertThat(window.deltas().vmstatOomKill()).isEqualTo(1);
         assertThat(window.deltas().rootChildren()).extracting("name").containsExactly("user.slice");
         assertThat(window.kills()).isEqualTo(WindowKills.OTHER);

@@ -319,7 +319,7 @@ class RunWindowTest {
         var baseline = WindowAdapters.reader(root, systemctl, Clock.fixed(WindowFixture.START, ZoneOffset.UTC)).baseline().unwrap();
 
         assertThat(baseline.vmstat()).isEqualTo(10);
-        assertThat(baseline.roots()).containsOnlyKeys("user.slice");
+        assertThat(baseline.roots().counters()).containsOnlyKeys("user.slice");
         assertThat(baseline.docker().restarts()).isEqualTo(3);
     }
 
