@@ -8,7 +8,7 @@ import org.pragmatica.temper.v2.protocol.wire.WireName;
 
 
 /// VR9's `cause`: why a ticket is red or not finished. The infrastructure classes are `oom`, `docker-restart`, `orphaned`,
-/// `killed` and `disk`; `product` is the default of a red verdict nothing else explains.
+/// `killed` and `disk`; `bootstrap` is a failed `--bootstrap` pre-step (#379), a red run of the job's own setup and not of the product under test; `product` is the default of a red verdict nothing else explains.
 public enum TicketCause implements WireName {
     HOST_SILENT("host-silent"),
     REFUSED("refused"),
@@ -21,6 +21,7 @@ public enum TicketCause implements WireName {
     TIMEOUT("timeout"),
     OOM_OWN("oom-own"),
     DISK("disk"),
+    BOOTSTRAP("bootstrap"),
     PRODUCT("product"),
     NONE("none");
     private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown cause: %s");

@@ -84,7 +84,17 @@ class CauseTableTest {
     }
 
     @Test
-    void row9_sameVerdictsOtherwise_isProduct() {
+    void row9_aRedRunSealedWithTheCauseBootstrap_isBootstrap_notProduct() {
+        var sealed = Rec.rec().cause("bootstrap").build();
+
+        assertThat(CauseTable.cause(sealed, Verdict.Failed.failed(FailureKind.RC))).isEqualTo(TicketCause.BOOTSTRAP);
+        assertThat(CauseTable.cause(Rec.rec().cause("repo-local-in-config").build(), Verdict.Failed.failed(FailureKind.RC))).isEqualTo(TicketCause.PRODUCT);
+        assertThat(CauseTable.cause(sealed, Verdict.Passed.passed())).as("a pass has no cause").isEqualTo(TicketCause.NONE);
+        assertThat(CauseTable.cause(Rec.rec().cause("bootstrap").disk(LOW).build(), Verdict.Failed.failed(FailureKind.RC))).as("a low disk reads first").isEqualTo(TicketCause.DISK);
+    }
+
+    @Test
+    void row10_sameVerdictsOtherwise_isProduct() {
         assertThat(cause(Verdict.Failed.failed(FailureKind.RC), OK)).isEqualTo(TicketCause.PRODUCT);
         assertThat(cause(Verdict.Failed.failed(FailureKind.RC))).isEqualTo(TicketCause.PRODUCT);
         assertThat(cause(Verdict.Failed.failed(FailureKind.TESTS), OK)).isEqualTo(TicketCause.PRODUCT);
@@ -93,14 +103,14 @@ class CauseTableTest {
     }
 
     @Test
-    void row10_passed_hasNoCause_evenOnALowDisk() {
+    void row11_passed_hasNoCause_evenOnALowDisk() {
         assertThat(cause(Verdict.Passed.passed())).isEqualTo(TicketCause.NONE);
         assertThat(cause(Verdict.Passed.passed(), LOW)).isEqualTo(TicketCause.NONE);
     }
 
     @Test
-    void rowNumbers_areTenInOrder() {
-        assertThat(CauseTable.ROWS.stream().map(CauseTable.Row::number).toList()).containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+    void rowNumbers_areElevenInOrder() {
+        assertThat(CauseTable.ROWS.stream().map(CauseTable.Row::number).toList()).containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);
     }
 
     @Test

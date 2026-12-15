@@ -40,8 +40,9 @@ public sealed interface CauseTable {
                              Row.row(6, CauseTable::killed),
                              Row.row(7, CauseTable::ownLimit),
                              Row.row(8, CauseTable::disk),
-                             Row.row(9, CauseTable::product),
-                             Row.row(10, CauseTable::passedRow));
+                             Row.row(9, CauseTable::bootstrap),
+                             Row.row(10, CauseTable::product),
+                             Row.row(11, CauseTable::passedRow));
 
     /// The first row that matches, over the sealed record and its verdict.
     static TicketCause cause(TicketRecord record, Verdict verdict) {
@@ -127,6 +128,13 @@ public sealed interface CauseTable {
             case Verdict.Empty _ -> true;
             case Verdict.Refused _, Verdict.Cancelled _, Verdict.Expired _, Verdict.Lost _, Verdict.Passed _, Verdict.Running _, Verdict.Overdue _ -> false;
         };
+    }
+
+    /// #379: a red run whose seal names the cause `bootstrap` (job.sh exit 8: the `--bootstrap` pre-step failed and the main run never started) is `bootstrap`, never `product`. The name is the one `TicketRecord.cause` carries
+    /// (`TicketCause.BOOTSTRAP.text()`); like every cause it is computed when read, so no stored verdict or column changes. A low disk (row 8) still reads `disk` first.
+    private static Option<TicketCause> bootstrap(TicketRecord record, Verdict verdict) {
+        return matching(isProductRed(verdict) && record.cause().filter(TicketCause.BOOTSTRAP.text()::equals).isPresent(),
+                        TicketCause.BOOTSTRAP);
     }
 
     private static Option<TicketCause> product(TicketRecord record, Verdict verdict) {

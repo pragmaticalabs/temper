@@ -13,6 +13,8 @@ import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.verdict.CauseTable;
+import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 
@@ -51,10 +53,18 @@ class BootstrapSealsWithCauseTest {
         assertThat(record.exit()).isEqualTo(Exit.Exited.exited(8));
         assertThat(record.cause()).isEqualTo(Option.some("bootstrap"));
         assertThat(VerdictRules.verdict(record).unwrap()).as("the verdict never reads the cause").isInstanceOf(Verdict.Failed.class);
+        assertThat(CauseTable.cause(record, VerdictRules.verdict(record).unwrap())).as("`temper show` names the cause: bootstrap, not product").isEqualTo(TicketCause.BOOTSTRAP);
     }
 
     @Test
     void anotherExitCarriesNoBootstrapCause(@TempDir Path root, @TempDir Path state) throws Exception {
         assertThat(sealed(root, state, FAILED_RC6).cause().or("")).doesNotContain("bootstrap");
+    }
+
+    @Test
+    void anotherExitIsStillProduct(@TempDir Path root, @TempDir Path state) throws Exception {
+        var record = sealed(root, state, FAILED_RC6);
+
+        assertThat(CauseTable.cause(record, VerdictRules.verdict(record).unwrap())).isEqualTo(TicketCause.PRODUCT);
     }
 }

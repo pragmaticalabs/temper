@@ -26,6 +26,7 @@ import org.pragmatica.temper.v2.protocol.record.MutateBlock;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
+import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 
 
 /// The findings of an ended run, read from the reports it wrote and the effective POM its unit wrote (`<out>/<id>`: the unit's step, never the agent's, C-S4H-GC-POM item 2): the counts and the summary from the
@@ -46,7 +47,7 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     static final String REFUSED = "refused";
     /// `job.sh`'s bootstrap pre-step (#379): its exit code when `install -DskipTests -pl <modules> -am` failed (the main run never started), and the cause `TicketRecord.cause` carries.
     static final int BOOTSTRAP_RC = 8;
-    static final String BOOTSTRAP_CAUSE = "bootstrap";
+    static final String BOOTSTRAP_CAUSE = TicketCause.BOOTSTRAP.text();
     static final String RUNS = "runs";
     static final String ROWS = "rows";
 
