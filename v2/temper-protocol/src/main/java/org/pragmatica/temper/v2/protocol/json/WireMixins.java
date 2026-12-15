@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.protocol.json;
 
+import java.util.List;
+
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
@@ -7,6 +9,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
@@ -49,6 +52,13 @@ sealed interface WireMixins {
         static Verdict fromWire(String text) {
             return Verdict.fromWire(text);
         }
+    }
+
+    /// #379: a spec without a bootstrap writes the wire shape it had before the field existed (no `bootstrap` key), so the stored JSON of such a spec and every reader of it are unchanged; one with a bootstrap writes the module list.
+    /// `Spec` and `RawSpec` share it: both name the component `bootstrap`.
+    interface BootstrapMixin {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        Option<List<String>> bootstrap();
     }
 
     /// The design names no wire form for an exit (MARKED GUESS): one object whose `kind` is the variant, so no two variants

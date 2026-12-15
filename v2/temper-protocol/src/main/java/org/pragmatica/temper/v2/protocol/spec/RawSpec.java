@@ -4,8 +4,6 @@ import java.util.List;
 
 import org.pragmatica.lang.Option;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
-
 
 /// A submit as the CLI wrote it, before any check: every field is the caller's text. `Spec.parse` is the only reader.
 /// `args` are Maven arguments for `build` and argv for `exec`; `tests` and `its` are the structured selection lists of
@@ -24,7 +22,7 @@ public record RawSpec(String repo,
                       boolean exclusive,
                       String net,
                       Option<Integer> runDeadlineSeconds,
-                      @JsonInclude(JsonInclude.Include.NON_EMPTY) Option<List<String>> bootstrap) {
+                      Option<List<String>> bootstrap) {
     public static RawSpec rawSpec(String repo,
                                   String sha,
                                   String kind,

@@ -15,8 +15,6 @@ import org.pragmatica.lang.Verify;
 import org.pragmatica.temper.v2.protocol.spec.SpecError.Malformed;
 import org.pragmatica.temper.v2.protocol.check.Components;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
-
 import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.temper.v2.protocol.spec.RefusalReason.BUDGET_OVER_SCORE_BOUND;
 import static org.pragmatica.temper.v2.protocol.spec.RefusalReason.RAW_REPO_LOCAL;
@@ -51,7 +49,7 @@ public record Spec(String repo,
                    boolean exclusive,
                    NetMode net,
                    Option<Integer> runDeadlineSeconds,
-                   @JsonInclude(JsonInclude.Include.NON_EMPTY) Option<List<String>> bootstrap) {
+                   Option<List<String>> bootstrap) {
     private static final long GIB = 1L<< 30;
     private static final Pattern SHA = Pattern.compile("^[0-9a-f]{40}$");
     private static final Pattern REPO = Pattern.compile("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$");
