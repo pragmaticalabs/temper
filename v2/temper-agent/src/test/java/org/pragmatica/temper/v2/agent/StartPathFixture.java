@@ -49,6 +49,8 @@ final class StartPathFixture implements AutoCloseable {
     final List<String> started = new CopyOnWriteArrayList<>();
     /// The first git call waits here when a test holds it; `entered` counts down when one has reached the gate.
     final CountDownLatch entered = new CountDownLatch(1);
+    /// Counts down when the controller has been asked for the bundle (the prepare has reached its fetch).
+    final CountDownLatch fetched = new CountDownLatch(1);
     private volatile CountDownLatch gate = new CountDownLatch(0);
     /// A record `PUT` waits here when a test hangs the uploads; `recordEntered` counts down when one has reached the controller.
     final CountDownLatch recordEntered = new CountDownLatch(1);
@@ -71,6 +73,7 @@ final class StartPathFixture implements AutoCloseable {
         this.controller = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         controller.createContext("/agent/v1/sources/", exchange -> {
             exchange.getRequestBody().readAllBytes();
+            fetched.countDown();
             exchange.sendResponseHeaders(status, status == 200 ? served.length : -1);
             if (status == 200) {
                 exchange.getResponseBody().write(served);

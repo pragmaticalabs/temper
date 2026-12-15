@@ -8,7 +8,14 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
+import org.pragmatica.temper.v2.agent.entry.JobBook;
+import org.pragmatica.temper.v2.agent.entry.PollLoop;
+import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -50,7 +57,7 @@ class SourceIsPreparedAtStartTest {
         try (var path = new StartPathFixture(root).serving("not the bundle".getBytes())) {
             var wiring = path.wiring(state);
             var sent = new ArrayList<PollBody>();
-            var loop = path.loop(wiring, quiet, sent);
+            var loop = afterThePrepareEnds(path, path.loop(wiring, quiet, sent));
 
             wiring.grantedFrom(StartPathFixture.ID, StartPathFixture.SOURCE);
             StartPathFixture.pollsOnTime(loop, SECONDS);
@@ -111,5 +118,29 @@ class SourceIsPreparedAtStartTest {
             assertThat(wiring.has(StartPathFixture.ID, BookPaths.UNIT)).as("unit.json").isFalse();
             assertThat(path.git.size()).as("a sealed ticket that running[] still states is not prepared again").isEqualTo(calls);
         }
+    }
+
+    /// The fast path, forced: the poll's reconcile step (after the start step began the prepare, before the sweep) waits until the controller has served the bundle and the failed hash check has had time to end.
+    private static PollLoop afterThePrepareEnds(StartPathFixture path, PollLoop base) {
+        return PollLoop.pollLoop(base.source(), base.transport(), new JobBook() {
+            public Result<Unit> accept(Offer offer) { return base.book().accept(offer); }
+            public Result<Option<TicketId>> grant(TicketId id, long epoch, long answerSeq) { return base.book().grant(id, epoch, answerSeq); }
+            public Result<Unit> start(TicketId id) { return base.book().start(id); }
+            public Result<Unit> revoke(TicketId id) { return base.book().revoke(id); }
+            public Result<Unit> discardOlderThan(long epoch) { return base.book().discardOlderThan(epoch); }
+            public Result<Unit> sealEnded(long epoch) { return base.book().sealEnded(epoch); }
+            public Result<Unit> reconcile(List<TicketId> running) { return settled(path).flatMap(done -> base.book().reconcile(running)); }
+            public Result<Unit> retire() { return base.book().retire(); }
+        }, base.extras(), base.epochs(), base.hooks());
+    }
+
+    private static Result<Unit> settled(StartPathFixture path) {
+        try {
+            path.fetched.await(SECONDS, TimeUnit.SECONDS);
+            Thread.sleep(1000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return Result.success(Unit.unit());
     }
 }
