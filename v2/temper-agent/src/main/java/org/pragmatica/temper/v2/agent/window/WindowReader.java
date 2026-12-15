@@ -105,17 +105,7 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     private Result<Map<String, EventCounts>> pickedEvents(List<String> names, String level) {
         return allEvents(names.stream().filter(name -> !ComparisonCgroups.named(level + "/" + name)).toList(),
                          level).map(WindowReader::present)
-                        .flatMap(found -> keepFree(found, level));
-    }
-
-    private Result<Map<String, EventCounts>> keepFree(Map<String, EventCounts> found, String level) {
-        return ComparisonCgroups.picked(directories,
-                                        level,
-                                        List.copyOf(found.keySet()))
-                                .map(kept -> found.entrySet()
-                                                  .stream()
-                                                  .filter(entry -> kept.contains(entry.getKey()))
-                                                  .collect(Collectors.toMap(Entry::getKey, Entry::getValue)));
+                        .flatMap(found -> ComparisonCgroups.picked(directories, level, found));
     }
 
     /// The counters of each named cgroup under `holder` (`""` for the root); one that is gone by now is dropped, never read as zero.
@@ -140,10 +130,10 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
         return EventCounts.eventCounts(table).map(counts -> some(Map.entry(name, counts)));
     }
 
-    private static Map<String, EventCounts> present(List<Option<Entry<String, EventCounts>>> entries) {
-        return entries.stream()
-                      .flatMap(Option::stream)
-                      .collect(Collectors.toMap(Entry::getKey, Entry::getValue));
+    private static ComparisonCgroups.Candidates present(List<Option<Entry<String, EventCounts>>> entries) {
+        return ComparisonCgroups.Candidates.candidates(entries.stream()
+                                                              .flatMap(Option::stream)
+                                                              .collect(Collectors.toMap(Entry::getKey, Entry::getValue)));
     }
 
     private Result<Long> queueLocal() {

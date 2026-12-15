@@ -125,12 +125,25 @@ public record SealSweep(TicketStore tickets,
     }
 
     private Result<Unit> started(TicketId id, long epoch) {
-        return Result.all(identities.find(id),
-                          tickets.grantedAt(id))
-                     .flatMap((found, granted) -> granted.map(at -> found.isPresent()
-                                                                    ? read(id, epoch)
-                                                                    : unstarted(id, epoch, at))
-                                                         .or(() -> success(unit())));
+        return identities.find(id)
+                         .flatMap(found -> tickets.grantedAt(id)
+                                                  .fold(cause -> unparseableGrant(cause,
+                                                                                  found.isPresent(),
+                                                                                  id,
+                                                                                  epoch),
+                                                        granted -> granted.map(at -> found.isPresent()
+                                                                                     ? read(id, epoch)
+                                                                                     : unstarted(id, epoch, at))
+                                                                          .or(() -> success(unit()))));
+    }
+
+    /// F4 (#364), FER (degrade forward): a started unit whose `grant.json` does not parse (an old agent's shape) is read and sealed ONCE, now, like any ended unit: the seal reads the window from that same `grant.json`,
+    /// fails with the same named cause (`GrantUnparseable`), and `Sealer` absorbs it as an `unreadable` window that carries the cause in the record. What this earns: one terminal record, no alarm on every poll, the ticket
+    /// settled (the sweep skips it). A ticket with no unit (nothing to seal against) and any other grant failure stay the ticket's alarm, as before. Pinned by `UnparseableGrantSealsOnceTest`.
+    private Result<Unit> unparseableGrant(Cause cause, boolean unitStarted, TicketId id, long epoch) {
+        return cause instanceof TicketStore.GrantUnparseable && unitStarted
+               ? read(id, epoch)
+               : cause.result();
     }
 
     /// A ticket with an `accept.json` and no `grant.json` (the grant fails on every poll, or has not been written yet) is left to the controller (#329, v331 F1+F3): its row is RUNNING

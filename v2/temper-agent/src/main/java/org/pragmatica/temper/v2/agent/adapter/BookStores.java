@@ -119,7 +119,8 @@ public sealed interface BookStores {
     }
 
     private static Result<Option<UtcInstant>> grantedAtOf(Option<String> text) {
-        return text.map(body -> grantRecord(body).map(grant -> Option.some(grant.baseline().at())))
+        return text.map(body -> grantRecord(body).fold(parse -> TicketStore.GrantUnparseable.grantUnparseable(parse).<Option<UtcInstant>> result(),
+                                                       grant -> success(Option.some(grant.baseline().at()))))
                    .or(success(none()));
     }
 
