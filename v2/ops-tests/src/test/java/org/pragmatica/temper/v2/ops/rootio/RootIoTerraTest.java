@@ -14,7 +14,7 @@ import org.pragmatica.temper.v2.ops.provision.TerraFixture;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// #361 b: `root-io install-terra --pin SHA40 --digest sha256:HEX --tar PATH DEST`, and its read verbs `terra-sha256` and `terra-check`. DEST is /srv/temper/m2-seed-terra-<pin12> and PATH
+/// #361 b: `root-io install-terra --pin SHA40 --digest sha256:HEX --tar PATH DEST`, and its read verb `terra-sha256`. DEST is /srv/temper/m2-seed-terra-<pin12> and PATH
 /// /srv/temper/incoming/terra-<pin12>.tar, nothing else; the tar's digest, SOURCE-SHA and every jar against SHA256SUMS are checked before DEST has its name, and an existing DEST is never replaced.
 class RootIoTerraTest {
     static final int OK = 0;
@@ -67,14 +67,13 @@ class RootIoTerraTest {
     }
 
     @Test
-    void aGoodTarIsInstalledReadOnlyAndTheCheckVerbPassesIt() throws Exception {
+    void aGoodTarIsInstalledReadOnly() throws Exception {
         var digest = stage(TerraFixture.tar(PIN, "JAR-BYTES", "JAR-BYTES"));
         var out = install(digest, DEST);
 
         assertThat(out.rc()).as(out.err()).isEqualTo(OK);
         assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(temper.resolve("m2-seed-terra-" + P12)))).isEqualTo("r-xr-xr-x");
         assertThat(names()).containsExactly("incoming", "m2-seed-terra-" + P12);
-        assertThat(fx.call().run("terra-check", "--pin", PIN, DEST).rc()).isEqualTo(OK);
         assertThat(fx.call().run("terra-sha256", "--pin", PIN, "--tar", TAR).out()).isEqualTo(digest + "\n");
     }
 
@@ -146,25 +145,40 @@ class RootIoTerraTest {
         assertThat(names()).containsExactly("incoming");
     }
 
+    private List<String> everything() throws IOException {
+        try (var all = Files.walk(fx.root)) {
+            return all.map(p -> fx.root.relativize(p).toString()).sorted().toList();
+        }
+    }
+
+    private static final String[][] HOSTILE = {
+        {"/etc/cron.d/x", "0", ""},
+        {"../../escape", "0", ""},
+        {"org/../../escape", "0", ""},
+        {"link", "2", "/etc"},
+        {"hard", "1", "SOURCE-SHA"},
+        {"chr", "3", ""},
+        {"blk", "4", ""},
+        {"fifo", "6", ""},
+    };
+
+    /// F1 of v383a: the member list is the only guard against writing outside DEST as root, so it is checked WHOLE before the first extraction: one bad member, first or after good ones,
+    /// refuses the tar and writes nothing anywhere under the root.
     @Test
-    void theCheckVerbRefusesADirWithAWritableFileAndAnUnlistedJar() throws Exception {
-        var digest = stage(TerraFixture.tar(PIN, "JAR-BYTES", "JAR-BYTES"));
+    void aTarWithAnyHostileMemberIsRefusedWholeAndNothingIsWrittenAnywhere() throws Exception {
+        for (var h : HOSTILE) {
+            for (var afterGood : new boolean[] {false, true}) {
+                var what = h[0] + " type " + h[1] + (afterGood ? " after good members" : " first");
+                var digest = stage(TerraFixture.tarWithMember(PIN, h[0], h[1].charAt(0), h[2].isEmpty() ? null : h[2], afterGood));
+                var before = everything();
+                var out = install(digest, DEST);
 
-        assertThat(install(digest, DEST).rc()).isEqualTo(OK);
-
-        var dir = temper.resolve("m2-seed-terra-" + P12);
-
-        Files.setPosixFilePermissions(dir.resolve("SOURCE-SHA"), PosixFilePermissions.fromString("rw-r--r--"));
-        assertThat(fx.call().run("terra-check", "--pin", PIN, DEST).err()).contains("file mode 644, not 0444");
-        Files.setPosixFilePermissions(dir.resolve("SOURCE-SHA"), PosixFilePermissions.fromString("r--r--r--"));
-        Files.setPosixFilePermissions(dir.resolve("org"), PosixFilePermissions.fromString("rwxr-xr-x"));
-        Files.writeString(dir.resolve("org/stray.jar"), "x");
-        Files.setPosixFilePermissions(dir.resolve("org/stray.jar"), PosixFilePermissions.fromString("r--r--r--"));
-        Files.setPosixFilePermissions(dir.resolve("org"), PosixFilePermissions.fromString("r-xr-xr-x"));
-
-        var out = fx.call().run("terra-check", "--pin", PIN, DEST);
-
-        assertThat(out.rc()).isEqualTo(REFUSE);
-        assertThat(out.err()).contains("stray.jar is a jar that SHA256SUMS does not list");
+                assertThat(out.rc()).as(what + ": " + out.err()).isEqualTo(REFUSE);
+                assertThat(out.err()).as(what).contains("the terra tar");
+                assertThat(everything()).as(what + ": <<the target tree is untouched>>").isEqualTo(before);
+                assertThat(names()).as(what).containsExactly("incoming");
+                assertThat(fx.call().run("terra-sha256", "--pin", PIN, "--tar", TAR).rc()).as(what + ": <<the read verb refuses it too>>").isEqualTo(REFUSE);
+            }
+        }
     }
 }

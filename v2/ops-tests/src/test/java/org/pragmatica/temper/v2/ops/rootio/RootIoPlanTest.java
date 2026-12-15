@@ -93,7 +93,7 @@ class RootIoPlanTest {
             verbs.add(m.group(1));
         }
 
-        var known = new java.util.TreeSet<>(java.util.List.of("canon", "read", "show-from-commit", "host-read", "is-ancestor", "checkout-state", "terra-sha256", "terra-check"));
+        var known = new java.util.TreeSet<>(java.util.List.of("canon", "read", "show-from-commit", "host-read", "is-ancestor", "checkout-state", "terra-sha256"));
 
         writingVerbs().forEach(v -> known.add(v.get(0)));
 

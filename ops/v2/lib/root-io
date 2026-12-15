@@ -51,7 +51,7 @@ subprocess and never imports it.
                                               nothing else. REFUSED (named cause, nothing written, the link of the caller untouched) unless the tar's sha256 is HEX, DEST does not exist, every entry is a
                                               directory or a regular file without an execute bit with a plain name, SOURCE-SHA holds the pin, and every jar of the tree matches SHA256SUMS (none unlisted,
                                               none missing). Unpacked beside DEST, verified there (dirs 0555, files 0444), then renamed: DEST is whole and verified or absent
-  terra-sha256 --pin SHA40 --tar PATH         READ: the sha256 of the staged terra tar (same PATH rule), printed only after its content passed: SOURCE-SHA, SHA256SUMS, every jar; terra-check --pin SHA40 DIR  READ: the verify of install-terra on an existing DIR (the adopt rule)
+  terra-sha256 --pin SHA40 --tar PATH         READ: the sha256 of the staged terra tar (same PATH rule), printed only after its content passed: SOURCE-SHA, SHA256SUMS, every jar
   ledger-append [--utc STAMP] LEDGER FIELD...  one line `<UTC> FIELD...` (single spaces, UTC from root-io's clock unless --utc) appended to the change
                                               ledger; the line and the ledger's last line must fit the ledger grammar or nothing is written (REFUSE)
   host-read -- /abs/cmd ARGS                  a host command's answer: rc 0 READ, its absent code from the table here ABSENT, else UNREADABLE
@@ -59,7 +59,7 @@ subprocess and never imports it.
                                               ONE runner of temper-install; C-STK-R1: each slot a literal or a member of a named set PINS); anything else is REFUSED, nothing run
 
 PLAN MODE (--plan, C-SWITCH-R3 3): every verb that writes is REFUSED (rc 12, nothing changed, no ledger line) and host-read runs only an argv that equals, whole, one exact template of PLAN_READS (C-SWITCH-R7). The
-verbs: canon read show-from-commit host-read terra-sha256 terra-check READ; write mkdir install-from-commit host-exec ledger-append remove symlink install-archive install-tarball install-terra WRITE (host-exec is a runner of acts, so it is
+verbs: canon read show-from-commit host-read terra-sha256 READ; write mkdir install-from-commit host-exec ledger-append remove symlink install-archive install-tarball install-terra WRITE (host-exec is a runner of acts, so it is
 WRITE whatever the template). A verb in neither list is WRITE: a new verb is refused under --plan until it is classified. The switch is here, in the one writer: a caller
 that forgets it on one path (or runs a tool itself) is the caller's bug, and a caller that passes it on every call cannot write through root-io.
 
@@ -1593,8 +1593,8 @@ def cmd_install_tarball(c, args):
 
 
 # `install-terra` makes exactly one kind of directory (#361 part b, C-361b): /srv/temper/m2-seed-terra-<pin12>, the frozen Terra repository, from the release's terra-<pin12>.tar (a plain tar of
-# a maven repository root plus SHA256SUMS and SOURCE-SHA, made by v2/ci/terra-build.sh) staged root-owned at /srv/temper/incoming/terra-<pin12>.tar. `terra-sha256` and `terra-check` are the read
-# verbs beside it (plan mode runs them). One verifier (terra_tree_check) serves install-terra (before the rename) and terra-check (an existing dir: the adopt rule).
+# a maven repository root plus SHA256SUMS and SOURCE-SHA, made by v2/ci/terra-build.sh) staged root-owned at /srv/temper/incoming/terra-<pin12>.tar. `terra-sha256` is the read
+# verb beside it (plan mode runs it). The verifier terra_tree_check gates install-terra before the rename; no verb adopts an existing dir (C-361c).
 TERRA_DEST = re.compile(r"m2-seed-terra-([0-9a-f]{12})")
 TERRA_PIN = re.compile(r"[0-9a-f]{40}")
 TERRA_PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~-]*")
@@ -1754,7 +1754,7 @@ def terra_walk(c, fd, base, rel, files):
 
 
 def terra_tree_check(c, root_fd, base, pin):
-    """The adopt rule and the install gate in one: the tree below `root_fd` (host path `base`) is root-owned (walker), every directory 0555 and every file 0444 (so no link, no
+    """The install gate: the tree below `root_fd` (host path `base`) is root-owned (walker), every directory 0555 and every file 0444 (so no link, no
     other type), SOURCE-SHA holds exactly the pin, SHA256SUMS lists every jar of the tree and no other, and every jar hashes to its line. REFUSED naming the first bad path."""
     files = {}
     terra_walk(c, root_fd, base, [], files)
@@ -1815,17 +1815,6 @@ def cmd_terra_sha256(c, args):
     finally:
         os.close(fd)
     sys.stdout.write(digest + "\n")
-    return OK
-
-
-def cmd_terra_check(c, args):
-    opts, dest, pin = terra_args(args, "terra-check --pin SHA40 DIR", False)
-    fd = c.walker.open_dirs(terra_dest(c, dest, pin))
-    try:
-        n = terra_tree_check(c, fd, dest, pin)
-    finally:
-        os.close(fd)
-    sys.stdout.write("ok %d jars\n" % n)
     return OK
 
 
@@ -2309,12 +2298,12 @@ def cmd_host_exec(c, args):
 
 
 COMMANDS = {"canon": cmd_canon, "read": cmd_read, "write": cmd_write, "mkdir": cmd_mkdir, "install-from-commit": cmd_install, "show-from-commit": cmd_show,
-            "host-read": cmd_host_read, "host-exec": cmd_host_exec, "ledger-append": cmd_ledger_append, "remove": cmd_remove, "symlink": cmd_symlink, "install-archive": cmd_install_archive, "install-terra": cmd_install_terra, "terra-sha256": cmd_terra_sha256, "terra-check": cmd_terra_check, "install-tarball": cmd_install_tarball,
+            "host-read": cmd_host_read, "host-exec": cmd_host_exec, "ledger-append": cmd_ledger_append, "remove": cmd_remove, "symlink": cmd_symlink, "install-archive": cmd_install_archive, "install-terra": cmd_install_terra, "terra-sha256": cmd_terra_sha256, "install-tarball": cmd_install_tarball,
             "is-ancestor": cmd_is_ancestor, "exchange": cmd_exchange, "checkout-state": cmd_checkout_state}
 
 
 # PLAN MODE (C-SWITCH-R3 3). The verbs that only read; every other verb of COMMANDS is a write under --plan (the default is the refusal).
-READ_VERBS = {"canon", "read", "show-from-commit", "host-read", "is-ancestor", "checkout-state", "terra-sha256", "terra-check"}
+READ_VERBS = {"canon", "read", "show-from-commit", "host-read", "is-ancestor", "checkout-state", "terra-sha256"}
 # host-read runs any absolute tool, so under --plan it runs only an argv that EQUALS one entry of PLAN_READS, token for token (C-SWITCH-R7). An entry is a closed
 # template: a literal token matches itself, a slot matches one token by its own type (Rx: a whole-token regex; RootPath: one fixed path under --root). The length must be the
 # template's: no token before, inside or after it is ever skipped, and no suffix, prefix or substring test exists in the table. The tool itself is exact: in production its

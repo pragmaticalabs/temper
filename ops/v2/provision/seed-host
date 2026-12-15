@@ -31,8 +31,8 @@ writing verb (rc 12) and every host-read that is not a read argv; a tool this sc
 
 THE FROZEN TERRA (#361b, C-361b): every host gets rows w21 (/srv/temper/m2-seed-terra-<pin12>, root-io install-terra) and w22 (the link /srv/temper/m2-seed-terra) (no opt-out: a missing --src, --terra-tar or --release-record is a REFUSE in apply and an `unchecked` wait line in plan). The pin is read from
 the commit at --tip (--src, v2/ci/terra-pin), never from the host; the expected sha256 of the tar is the RELEASE record's `artifact` line (--release-record; its `sha` line must be --tip). A tar that does
-not match the record, a jar that does not match SHA256SUMS, or a record of another tip is a REFUSE before any write, so the link never moves to bytes that were not checked. An existing dir is ADOPTED
-(SKIP) only when root-io terra-check passes it (owner, modes, SOURCE-SHA == the pin, SHA256SUMS). A pin bump makes a new dir and switches the link; the old dir stays (no pruning). unseed removes the link, never the dir.
+not match the record, a jar that does not match SHA256SUMS, or a record of another tip is a REFUSE before any write, so the link never moves to bytes that were not checked. There is no adopt step (C-361c): every host, bigboy too, gets its dir from the release tar, so the bytes are identical everywhere. A dir already at the pin's name is only ever one this row installed (root-io
+install-terra renames it whole into place), so it is SKIP; an older or interim dir under another name is left as it is (read-only, never pruned) and the link moves off it. A pin bump makes a new dir and switches the link; the old dir stays (no pruning). unseed removes the link, never the dir.
 
 Terms and the live MemTotal are read ONLY through temper-terms (`check`, `get`): this script holds no terms parser and no /proc reader of its own.
 
@@ -620,14 +620,9 @@ def terra_inputs(ctx):
 
 
 def terra_state(ctx, row):
-    """absent -> DO; present -> the adopt rule: root-owned, dirs 0555, files 0444, SOURCE-SHA == the pin at --tip, every jar == SHA256SUMS (root-io terra-check); else REFUSE.
-    The bytes are not compared with the tar: a copy made on this host (bigboy's interim) is the same source, not the same bytes."""
+    """absent -> DO; present -> SKIP (a dir at the pin's name is made only by root-io install-terra, whole or not at all; no adopt rule, C-361c)."""
     terra_inputs(ctx)  # the tar and the record are checked whether or not the dir exists
-    path = ctx.path(row)
-    if listdir(ctx, path) is None:
-        return "DO"
-    check(ctx, rio(ctx, "terra-check", "--pin", terra_inputs(ctx)[0], path), "terra-check " + path)
-    return "SKIP"
+    return "DO" if listdir(ctx, ctx.path(row)) is None else "SKIP"
 
 
 # ---- apply -----------------------------------------------------------------------------------------------------------------------------

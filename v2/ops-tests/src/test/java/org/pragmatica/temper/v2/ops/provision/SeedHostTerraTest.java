@@ -295,7 +295,7 @@ class SeedHostTerraTest {
     }
 
     @Test
-    void anExistingCorrectDirIsAdoptedAndOnlyTheLinkIsWritten() throws Exception {
+    void anExistingDirFromAnEarlierRunIsKeptAndOnlyTheLinkIsWritten() throws Exception {
         TerraFixture.stage(fx, TerraFixture.tar(PIN), PIN, commit, null);
         assertThat(apply(commit, PIN).rc()).isZero();
         fx.reboot();  // a reboot ends the live state (the user manager slice) that unseed names with rc 6 while it persists
@@ -313,44 +313,25 @@ class SeedHostTerraTest {
         assertThat(Files.readSymbolicLink(link())).isEqualTo(Path.of("m2-seed-terra-" + P12));
     }
 
+    /// C-361c: no adopt rule. A host holding an interim dir (a copy not made from the tar, under another name) with the link on it gets the tar's dir installed and the link moved; the
+    /// interim dir is left exactly as it was (read-only, never pruned or touched).
     @Test
-    void anAdoptedDirAtTheWrongPinIsRefused() throws Exception {
-        // the dir at the commit's pin's name holds SOURCE-SHA of another pin (an owner copy made from another source)
-        var wrong = TerraFixture.tar(TerraFixture.OTHER_PIN, "JAR-BYTES", "JAR-BYTES");
-
+    void aHostWithAnInterimDirGetsTheTarsDirInstalledAndTheLinkMoved() throws Exception {
         TerraFixture.stage(fx, TerraFixture.tar(PIN), PIN, commit, null);
-        plantDir(dir(PIN), wrong);
 
-        var before = fx.snapshot();
+        var interim = dir(PIN).resolveSibling("m2-seed-terra-interim");
+
+        plantDir(interim, TerraFixture.tar(TerraFixture.OTHER_PIN));
+        Files.createSymbolicLink(link(), Path.of("m2-seed-terra-interim"));
+
         var out = apply(commit, PIN);
 
-        assertThat(out.out()).contains("SOURCE-SHA is not the pin " + PIN);
-        fx.assertRefused(out, before);
-    }
-
-    @Test
-    void anAdoptedDirWithAJarThatDoesNotMatchItsSumsIsRefused() throws Exception {
-        TerraFixture.stage(fx, TerraFixture.tar(PIN), PIN, commit, null);
-        plantDir(dir(PIN), TerraFixture.tar(PIN, "ALTERED-BYTES", "JAR-BYTES"));
-
-        var before = fx.snapshot();
-        var out = apply(commit, PIN);
-
-        assertThat(out.out()).contains("core-1.0.jar does not match SHA256SUMS");
-        fx.assertRefused(out, before);
-    }
-
-    @Test
-    void anAdoptedDirWithAWritableFileIsRefused() throws Exception {
-        TerraFixture.stage(fx, TerraFixture.tar(PIN), PIN, commit, null);
-        plantDir(dir(PIN), TerraFixture.tar(PIN));
-        Files.setPosixFilePermissions(dir(PIN).resolve("SHA256SUMS"), PosixFilePermissions.fromString("rw-r--r--"));
-
-        var before = fx.snapshot();
-        var out = apply(commit, PIN);
-
-        assertThat(out.out()).contains("file mode 644, not 0444");
-        fx.assertRefused(out, before);
+        assertThat(out.rc()).as(out.out()).isZero();
+        assertThat(fx.writeCalls(0)).anyMatch(c -> c.startsWith("install-terra --pin " + PIN + " "));
+        assertThat(fx.writeCalls(0)).noneMatch(c -> c.startsWith("remove /srv/temper/m2-seed-terra-interim"));
+        assertThat(Files.readSymbolicLink(link())).isEqualTo(Path.of("m2-seed-terra-" + P12));
+        assertThat(Files.readString(dir(PIN).resolve("SOURCE-SHA"))).isEqualTo(PIN + "\n");
+        assertThat(Files.readString(interim.resolve("SOURCE-SHA"))).isEqualTo(TerraFixture.OTHER_PIN + "\n");
     }
 
     @Test

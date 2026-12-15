@@ -43,11 +43,37 @@ public final class TerraFixture {
         return out.toByteArray();
     }
 
+    /// A good tar plus ONE hostile member: `type` is the ustar typeflag ('0' file, '2' symlink, '1' hardlink, '3' char device, '4' block device, '6' fifo), `link` its link name. The member
+    /// comes first, or last when `afterGood` (after every good entry, so a filter that only looks at the head of the list is caught).
+    public static byte[] tarWithMember(String pin, String name, char type, String link, boolean afterGood) throws Exception {
+        var out = new ByteArrayOutputStream();
+        var good = tar(pin);
+        var data = type == '0' ? "x".getBytes(StandardCharsets.UTF_8) : null;
+
+        if (!afterGood) {
+            entry(out, name, data, type, link);
+        }
+
+        out.write(good, 0, good.length - 1024);
+
+        if (afterGood) {
+            entry(out, name, data, type, link);
+        }
+
+        out.write(new byte[1024]);
+
+        return out.toByteArray();
+    }
+
     public static byte[] tar(String pin) throws Exception {
         return tar(pin, "JAR-BYTES", "JAR-BYTES");
     }
 
     private static void entry(ByteArrayOutputStream out, String name, byte[] data) throws IOException {
+        entry(out, name, data, data == null ? '5' : '0', null);
+    }
+
+    private static void entry(ByteArrayOutputStream out, String name, byte[] data, char type, String link) throws IOException {
         var header = new byte[512];
 
         put(header, 0, name, 100);
@@ -57,7 +83,10 @@ public final class TerraFixture {
         put(header, 124, String.format("%011o", data == null ? 0 : data.length), 12);
         put(header, 136, "00000000000", 12);
         java.util.Arrays.fill(header, 148, 156, (byte) ' ');
-        header[156] = (byte) (data == null ? '5' : '0');
+        header[156] = (byte) type;
+        if (link != null) {
+            put(header, 157, link, 100);
+        }
         put(header, 257, "ustar", 6);
         put(header, 263, "00", 2);
 
