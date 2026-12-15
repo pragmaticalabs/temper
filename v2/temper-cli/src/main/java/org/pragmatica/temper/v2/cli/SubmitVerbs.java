@@ -23,7 +23,7 @@ import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 /// no agent version: VR8's key takes the fleet's, which the controller stamps.
 /// `mutate` (C-MUTATE-WIRE) submits kind `mutate`: `--spec` is the definitions file, which must be `.temper/mutants.json` of `--src` (`MutantsFile`); its ids are the spec's `mutantIds`; the Maven arguments follow `--`.
 public sealed interface SubmitVerbs {
-    long CAP = 64L << 20;
+    long CAP = 64L<< 20;
     String DEFAULT_BASE = "origin/main";
     String SEPARATOR = "--";
     String SHA256 = "[0-9a-f]{64}";
