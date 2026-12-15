@@ -171,7 +171,9 @@ exit 0
 EOF
 w runuser <<'EOF'
 #!/bin/sh
-D=$(cd "$(dirname "$0")/.." && pwd); echo "runuser $1 $2" >> "$D/state/install.log"
+D=$(cd "$(dirname "$0")/.." && pwd)
+# install.log records the runuser of the INSTALL (agent-install); the user-manager queries (systemctl --user: the drain gate's stop/start/is-active, the load state, the InvocationID) are in agent.log's and the tools' own lines
+case "$*" in *systemctl*) ;; *) echo "runuser $1 $2" >> "$D/state/install.log";; esac
 shift 3; exec "$@"
 EOF
 w journalctl <<'EOF'
