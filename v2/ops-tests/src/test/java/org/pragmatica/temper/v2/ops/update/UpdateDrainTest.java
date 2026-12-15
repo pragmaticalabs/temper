@@ -1,0 +1,131 @@
+package org.pragmatica.temper.v2.ops.update;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// The drain gate of `temper-update` (#366, enforcer DRAIN: drain_gate): the #364 agent cannot read the window baselines an older agent wrote, so no ticket may be RUNNING or OFFERED on the host
+/// when the agent is replaced. The gate stops the agent first, reads the book, and refuses (rc 3, nothing installed) naming each ticket; a refusal restores the agent as it was.
+class UpdateDrainTest {
+    @TempDir
+    Path tmp;
+
+    @Test
+    void aRunningTicketRefusesNamingItWithTheDrainLinesAndInstallsNothing() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.ticket("aaaaaaaaaaaa", "accept.json", "grant.json", "unit.json");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<running rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<names the ticket and its state>>").contains("REFUSED: in-flight: aaaaaaaaaaaa RUNNING")
+            .as("<<the drain lines>>").contains("temper queue").contains("temper cancel <id> --lane <lane>").contains("wait for it to seal").contains("nothing was installed");
+        assertThat(fx.log("install.log")).as("<<nothing installed>>").isEmpty();
+    }
+
+    @Test
+    void anOfferedTicketThatIsAcceptedAndNotStartedRefuses() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.ticket("bbbbbbbbbbbb", "accept.json");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<offered rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<offered named>>").contains("in-flight: bbbbbbbbbbbb OFFERED");
+        assertThat(fx.log("install.log")).as("<<nothing installed>>").isEmpty();
+    }
+
+    @Test
+    void everyInFlightTicketIsNamedAndASealedOrEmptyOneIsNot() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.ticket("cccccccccccc", "accept.json", "grant.json");
+        fx.ticket("dddddddddddd", "accept.json");
+        fx.ticket("eeeeeeeeeeee", "accept.json", "grant.json", "record.json", "record.durable");
+        fx.ticket("ffffffffffff");
+        fx.ticket("not-a-ticket-id", "accept.json", "grant.json");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<several rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<both named, in id order>>").contains("in-flight: cccccccccccc RUNNING, dddddddddddd OFFERED\n")
+            .as("<<sealed, empty and non-id entries are not in flight>>").doesNotContain("eeeeeeeeeeee").doesNotContain("ffffffffffff").doesNotContain("not-a-ticket-id");
+    }
+
+    @Test
+    void anEmptyBookAnAbsentBookAndOnlySealedTicketsPass() throws Exception {
+        for (var how : new String[] {"absent", "empty", "sealed"}) {
+            var fx = new UpdateFixture(tmp.resolve(how), false);
+
+            switch (how) {
+                case "empty" -> Files.createDirectories(fx.root.resolve("home/temper/.temper/tickets"));
+                case "sealed" -> fx.ticket("aaaaaaaaaaaa", "accept.json", "grant.json", "record.json", "record.durable");
+                default -> { }
+            }
+
+            var r = fx.run(fx.main());
+
+            assertThat(r.rc()).as("<<%s book rc>> %s", how, r.out()).isZero();
+            assertThat(r.out()).as("<<%s book done>>", how).contains("DONE " + fx.main());
+            assertThat(fx.log("install.log")).as("<<%s book installs>>", how).contains("agent-install ");
+        }
+    }
+
+    @Test
+    void theAgentIsStoppedBeforeTheBookIsReadAndRestoredWhenTheGateRefuses() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.ticket("aaaaaaaaaaaa", "accept.json", "grant.json");
+
+        var r = fx.run(fx.main());
+        var agent = fx.log("agent.log");
+
+        assertThat(r.rc()).as("<<refused rc>> %s", r.out()).isEqualTo(3);
+        assertThat(agent.lines().filter(l -> !l.equals("agent is-active")).toList()).as("<<stopped, then started again, never installed>>").containsExactly("agent stop", "agent start");
+        assertThat(Files.exists(fx.state.resolve("agent-stopped"))).as("<<the agent runs again>>").isFalse();
+        assertThat(fx.buildUsers()).as("<<no build user remains>>").isEmpty();
+        assertThat(fx.workEntries()).as("<<no run directory remains>>").isEmpty();
+    }
+
+    @Test
+    void theAgentIsStoppedBeforeTheInstallWhenTheGatePasses() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+        var r = fx.run(fx.main());
+        var agent = fx.log("agent.log").lines().filter(l -> !l.equals("agent is-active")).toList();
+
+        assertThat(r.rc()).as("<<pass rc>> %s", r.out()).isZero();
+        assertThat(agent).as("<<stopped first, then the install restarts it; the cleanup's start is a no-op on a running unit>>").startsWith("agent stop", "agent-install restart");
+    }
+
+    @Test
+    void aFailedStopOfTheAgentRefusesNothingIsReadAsEmpty() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.on("stop-fail");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<stop fails rc>> %s", r.out()).isEqualTo(4);
+        assertThat(fx.log("install.log")).as("<<nothing installed>>").doesNotContain("agent-install ").doesNotContain("temper-provision");
+    }
+
+    @Test
+    void anUnreadableBookRefusesAndRestoresTheAgent() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+        var tickets = fx.root.resolve("home/temper/.temper/tickets");
+
+        Files.createSymbolicLink(tickets, tmp.resolve("elsewhere"));
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<link rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<book unreadable named>>").contains("the host's ticket book cannot be read");
+        assertThat(fx.log("agent.log")).as("<<agent restored>>").contains("agent start");
+    }
+}

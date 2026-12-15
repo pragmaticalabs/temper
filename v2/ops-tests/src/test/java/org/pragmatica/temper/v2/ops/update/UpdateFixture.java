@@ -109,6 +109,16 @@ final class UpdateFixture {
         Files.setPosixFilePermissions(root.resolve("var/lib/temper-update"), java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
     }
 
+    /// a ticket directory of the temper account's book, `~/.temper/tickets/<id>/`, holding the named (empty) files
+    void ticket(String id, String... files) throws IOException {
+        var dir = root.resolve("home/temper/.temper/tickets").resolve(id);
+
+        Files.createDirectories(dir);
+        for (var f : files) {
+            Files.writeString(dir.resolve(f), "");
+        }
+    }
+
     void on(String switchName) throws IOException {
         Files.writeString(state.resolve(switchName), "1\n");
     }

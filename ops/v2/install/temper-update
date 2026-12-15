@@ -24,9 +24,11 @@ Order (every step before `install` writes only under STATE; nothing is installed
                  confined). Before the account exists /etc/cron.allow and /etc/at.allow must exist and not name it (enforcer SCHEDULERS: schedulers_deny).
                  The unit's cgroup is killed, then root copies the four artifacts through open file descriptors (O_NOFOLLOW, fstat: a regular file, ONE link,
                  owned by the build user: enforcer COPY) into the fresh root-created `out` directory, and the user is removed (enforcer BUILDUSER: build_user_*, cleanup)
- 10 install      root installs ONLY from `out`: temper-provision --live (LIB, terms, seed-host), temper-install controller, temper-install temperd + restart,
+ 10 drain gate   the agent is stopped (its polling and with it every accept and start end; its job units live on), then the host's ticket book is read: a ticket RUNNING (grant.json, not sealed) or
+                 OFFERED (accept.json only, accepted and not started) refuses with its id and state, the drain lines, and the agent restored as it was (enforcer DRAIN: drain_gate; #366). Refuse, never wait.
+ 11 install      root installs ONLY from `out`: temper-provision --live (LIB, terms, seed-host), temper-install controller, temper-install temperd + restart,
                  agent-install as uid temper
- 11 verify       ledger line names SHA, links point at SHA, units active, the running processes hold SHA's jars, the agent logs no failed poll
+ 12 verify       ledger line names SHA, links point at SHA, units active, the running processes hold SHA's jars, the agent logs no failed poll
 
 Exit: 0 done, 2 usage, 3 refused (nothing installed), 4 failed. Test seam: TEMPER_UPDATE_SEAM names a JSON file; honoured ONLY when euid != 0, so a root
 run (the real one) never reads it.
@@ -67,6 +69,8 @@ UNITS = ("build", "terra")  # the transient units a run starts, named <user>-<ki
 NEVER = ("root", "aether", "temper", "temperd", "tpc")  # the build user is none of these, shares no uid or gid with any of them
 SHA = re.compile(r"[0-9a-f]{40}")
 BAD_ENV = re.compile(r"^(PYTHON.*|LD_.*|BASH_ENV|ENV|GCONV_PATH|IFS|PERL5?LIB|GIT_.*|MAVEN_.*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS)$")
+TICKET_ID = re.compile(r"[0-9a-z]{12}")  # TicketId's format; the agent skips any other entry of its tickets directory, so does the gate
+AGENT_UNIT = "temper-agent.service"
 HEALTH = "http://127.0.0.1:8443/__terra/health/ready"
 BUILD_SECONDS = 3600
 READY_SECONDS = 120
@@ -648,6 +652,67 @@ def agent_env(ctx):
     return ["HOME=" + ctx.p(home), "XDG_RUNTIME_DIR=%s/run/user/%d" % (ctx.root, uid), "PATH=" + FIXED_PATH, "LC_ALL=C"]
 
 
+def agent_activity(ctx):
+    """`is-active` of the agent unit (rc 3 inactive/failed, 4 not found are answers, not failures)."""
+    return run(ctx, user_systemctl(ctx) + ["is-active", AGENT_UNIT], ok=(0, 3, 4), what="reading the agent's activity").stdout.decode().strip()
+
+
+def in_flight(ctx):
+    """DRAIN: the tickets of the host's own book (`~/.temper/tickets/<id>/`, the agent's, JobBook's rule): sealed (record.durable) is out; a grant.json is RUNNING; else an accept.json is OFFERED
+    (accepted, not started: no grant.json yet). Read below the temper account's home with O_NOFOLLOW at every step; an absent `tickets` is an empty book (an agent that accepted nothing), anything
+    unreadable refuses. A directory with none of these files is not in the book. Returns [(id, state)] sorted by id."""
+    uid, home = temper_account(ctx)
+    fd = os.open(ctx.root or "/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    parts = [c for c in home.split("/") if c] + [".temper", "tickets"]
+    try:
+        for name in parts:
+            nxt = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        found = []
+        for name in sorted(os.listdir(fd)):
+            if not TICKET_ID.fullmatch(name):
+                continue
+            tfd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+            try:
+                present = set(os.listdir(tfd))
+            finally:
+                os.close(tfd)
+            if "record.durable" in present:
+                continue
+            if "grant.json" in present:
+                found.append((name, "RUNNING"))
+            elif "accept.json" in present:
+                found.append((name, "OFFERED"))
+        return found
+    except FileNotFoundError:
+        return []
+    except OSError as e:
+        raise Refuse("the host's ticket book cannot be read (%s: %s), so no ticket is proven absent" % ("/".join(parts), e.strerror))
+    finally:
+        os.close(fd)
+
+
+def drain_gate(ctx):
+    """DRAIN: stop the agent FIRST (no accept and no start can follow: only the agent starts a job, and `stop` returns when it has exited; the job units live on, the unit says so), THEN read the book,
+    so the answer holds until the agent is installed. The agent is restored on every exit that leaves it stopped (a cleanup, so also a refusal and a later failure), only if it was running; starting a
+    running unit is a no-op, so the install's own restart is unaffected. While it is stopped the controller sees the host silent (HostSilence: derived, nothing is sealed on silence)."""
+    stage("drain gate")
+    if not any(l[0] == "temper" for l in accounts(ctx)):
+        return  # a first install: there is no agent and no book yet; the LIB move creates the account
+    was = agent_activity(ctx)
+    if was in ("active", "activating", "reloading"):
+        def restore():
+            run(ctx, user_systemctl(ctx) + ["start", AGENT_UNIT], what="restoring the agent after the drain gate")
+            stage("agent restored")
+        ctx.cleanups.append(restore)
+        run(ctx, user_systemctl(ctx) + ["stop", AGENT_UNIT], what="stopping the agent for the drain gate")
+    flight = in_flight(ctx)
+    if flight:
+        raise Refuse("in-flight: %s\n  drain: `temper queue` lists them; `temper cancel <id> --lane <lane>` cancels one; or wait for it to seal, then run temper-update again" %
+                     ", ".join("%s %s" % f for f in flight))
+
+
 def install(ctx, conf, sha, out):
     """INSTALL: temper-provision from root's checkout, then LIB's own temper-install and agent-install, from `out` only."""
     env = install_env(ctx)
@@ -872,6 +937,7 @@ def execute(ctx, argv, env, sha):
         state_trusted(ctx)
         sweep(ctx)
         out = built(ctx, sha, prepare(ctx, sha, conf))
+        drain_gate(ctx)
     except (Refuse, OSError) as e:
         print("REFUSED: %s; nothing was installed" % e)
         return 3

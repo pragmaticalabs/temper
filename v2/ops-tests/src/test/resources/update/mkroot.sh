@@ -73,6 +73,7 @@ say=0 newid=0
 [ -f "$ST/first-install" ] && { say=0; newid=1; echo loaded > "$ST/load-agent"; }
 [ -f "$ST/restart-same-id" ] && { say=1; newid=0; }
 [ -f "$ST/silent-restart" ] && { say=0; newid=1; }
+rm -f "$ST/agent-stopped"; echo "agent-install restart" >> "$ST/agent.log"
 echo "did: enable --now temper-agent.service"
 [ $say = 1 ] && echo "did: restart temper-agent.service"
 if [ $newid = 1 ]; then
@@ -157,6 +158,10 @@ EOF
 w systemctl <<'EOF'
 #!/bin/sh
 D=$(cd "$(dirname "$0")/.." && pwd)
+# the agent's user unit: stop/start are logged in agent.log (a stopped agent is a state switch the fake agent-install clears, as the real enable --now starts it)
+case "$*" in *"--user"*"stop temper-agent.service") echo "agent stop" >> "$D/state/agent.log"; : > "$D/state/agent-stopped"; [ -f "$D/state/stop-fail" ] && exit 1; exit 0;;
+  *"--user"*"start temper-agent.service") echo "agent start" >> "$D/state/agent.log"; rm -f "$D/state/agent-stopped"; exit 0;;
+  *"--user"*is-active*) echo "agent is-active" >> "$D/state/agent.log"; [ -f "$D/state/agent-stopped" ] && { echo inactive; exit 3; }; [ -f "$D/state/inactive" ] && { echo inactive; exit 3; }; echo active; exit 0;; esac
 case "$1" in stop|kill) echo "systemctl $*" >> "$D/state/tools.log"; for a; do u=$a; done
   [ -f "$D/state/units/$u" ] || exit 5
   kill -KILL "$(cat "$D/state/units/$u")" 2>/dev/null; rm -f "$D/state/units/$u"; exit 0;; esac
