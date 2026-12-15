@@ -340,8 +340,13 @@ final class SeedHostFixture {
         org.assertj.core.api.Assertions.assertThat(writingDrops(0)).as("a refused run runs only read-only commands as temper").isEmpty();
     }
 
-    /// `seed-host table [--through S]`: the one write table, `id stage kind path` per line (`<T>`, `<home>` and `<docker-root>` unexpanded).
+    /// The rows of a run without `--terra-tar`: the table less the frozen Terra rows w21 and w22 (SeedHostTerraTest runs those, with their own table).
     List<String[]> table(String... extra) throws IOException, InterruptedException {
+        return tableAll(extra).stream().filter(r -> !List.of("w21", "w22").contains(r[0])).toList();
+    }
+
+    /// `seed-host table [--through S]`: the one write table, `id stage kind path` per line (`<T>`, `<home>` and `<docker-root>` unexpanded).
+    List<String[]> tableAll(String... extra) throws IOException, InterruptedException {
         var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "table"));
 
         command.addAll(List.of(extra));
@@ -420,7 +425,7 @@ final class SeedHostFixture {
         for (var i = from; i < lines.length; i++) {
             var sub = lines[i].split(" ", 2)[0];
 
-            if (List.of("write", "mkdir", "symlink", "remove", "ledger-append", "install-from-commit").contains(sub)) {
+            if (List.of("write", "mkdir", "symlink", "remove", "ledger-append", "install-from-commit", "install-terra").contains(sub)) {
                 calls.add(lines[i]);
             }
         }

@@ -38,7 +38,7 @@ class SeedHostWriteTableTest {
         var table = fx.table("--through", "S2");
         var ids = table.stream().map(r -> r[0]).toList();
 
-        assertThat(ids).containsExactlyInAnyOrder("w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "wp1", "wp2", "w12");
+        assertThat(ids).containsExactlyInAnyOrder("w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w20", "wp1", "wp2", "w12");
         assertWrites(table, "--through", "S2");
         assertThat(fx.physical("/etc/systemd/system/user.slice.d/90-temper.conf")).doesNotExist();
         assertThat(fx.physical("/etc/systemd/system/system.slice.d/90-temper.conf")).doesNotExist();
@@ -49,7 +49,7 @@ class SeedHostWriteTableTest {
     void bareApplyWritesTheCutoverSet() throws Exception {
         var table = fx.table();
 
-        assertThat(table.stream().map(r -> r[0]).toList()).containsExactlyInAnyOrder("w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w13", "w14", "w18", "wp1", "wp2", "w12");
+        assertThat(table.stream().map(r -> r[0]).toList()).containsExactlyInAnyOrder("w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w20", "w13", "w14", "w18", "wp1", "wp2", "w12");
         assertWrites(table);
         assertThat(fx.table("--through", "S3")).usingRecursiveComparison().isEqualTo(table);
     }
@@ -59,7 +59,7 @@ class SeedHostWriteTableTest {
         for (var row : fx.table()) {
             assertThat(row).hasSize(4);
             assertThat(row[1]).isIn("S2", "S3");
-            assertThat(row[2]).isIn("file", "dir", "link", "tdir", "odir", "ledger");
+            assertThat(row[2]).isIn("file", "dir", "link", "tdir", "odir", "terra", "ledger");
             assertThat(row[3]).matches("(/|<home>/|<docker-root>).*").doesNotContain("..");
         }
     }

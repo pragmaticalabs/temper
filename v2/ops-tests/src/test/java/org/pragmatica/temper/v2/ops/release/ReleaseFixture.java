@@ -69,7 +69,14 @@ final class ReleaseFixture {
         git("add", "-A");
         git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "fixture");
         this.sha = git("rev-parse", "HEAD").out().trim();
-        Files.createDirectories(remote.resolve("work/terra-" + Files.readString(PIN).trim().substring(0, 12)));
+        var pin = Files.readString(PIN).trim();
+        var tail = Files.createDirectories(remote.resolve("work/terra-" + pin.substring(0, 12)));
+
+        Files.createDirectories(tail.resolve("org/pragmatica-lite/core/1.0"));
+        Files.writeString(tail.resolve("org/pragmatica-lite/core/1.0/core-1.0.jar"), "JAR-BYTES\n");
+        Files.writeString(tail.resolve("SHA256SUMS"), java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest("JAR-BYTES\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                                                 + "  org/pragmatica-lite/core/1.0/core-1.0.jar\n");
+        Files.writeString(tail.resolve("SOURCE-SHA"), pin + "\n");
         tool(remote.resolve("tools/maven/bin/mvn"), MVN);
         tool(remote.resolve("tools/mkzip.py"), MKZIP);
         tool(bin.resolve("gh"), GH);
@@ -218,6 +225,24 @@ final class ReleaseFixture {
         return exec(command, Map.of("FAKE_GH", gh.toString(), "FAKE_REMOTE", remote.toString(), "FAKE_TRACE", trace.toString(), "FAKE_MVN_MODE", mvnMode,
                                     "RELEASE_SMOKE_TIMEOUT", "3", "PATH", bin + ":/usr/bin:/bin"));
     }
+
+    /// The frozen Terra repository of the build host (what terra-build.sh made): the one jar of the fixture, to be altered by an attack
+    Path terraTail() throws IOException {
+        return remote.resolve("work/terra-" + Files.readString(PIN).trim().substring(0, 12));
+    }
+
+    /// A second release: a new commit on main, gated green (run `runId`), then released. The pin file is unchanged unless the caller changed it before.
+    Out releaseNext(long runId) throws Exception {
+        var next = moveTip();
+
+        list(run(runId, next, "push", "main", "completed", "success"));
+        view(runId, view(runId, next, "push", "main", "completed", "success", jobs(Map.of())));
+        tip(next);
+        lastSha = next;
+        return release("--sha", next, "--wait", "0", "--poll", "0");
+    }
+
+    String lastSha;
 
     Out releaseSha(String... more) throws Exception {
         var args = new ArrayList<>(List.of("--sha", sha, "--wait", "0", "--poll", "0"));

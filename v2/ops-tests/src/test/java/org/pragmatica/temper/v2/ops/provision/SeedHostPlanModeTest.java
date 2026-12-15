@@ -292,4 +292,55 @@ class SeedHostPlanModeTest {
                                                                                           "systemctl is-active --user", "systemctl list-units");
         assertThat(shapes).anyMatch(x -> x.startsWith("readlink /"));
     }
+
+    private String pinCommit() throws Exception {
+        Files.createDirectories(repo.resolve("v2/ci"));
+        Files.writeString(repo.resolve("v2/ci/terra-pin"), TerraFixture.PIN + "\n");
+        git("add", "-A");
+        git("commit", "-q", "-m", "pin");
+
+        return git("rev-parse", "HEAD");
+    }
+
+    private SeedHostFixture.Out planTerra(String tip) throws Exception {
+        commit = tip;
+
+        return plan("--src", repo.toString(), "--terra-tar", "/srv/temper/incoming/" + TerraFixture.name(TerraFixture.PIN), "--release-record", "/srv/temper/incoming/RELEASE-RECORD");
+    }
+
+    @Test
+    void planWithTheTerraTarChecksItReadOnlyAndShowsTheTerraRowsAsDo() throws Exception {
+        var tip = pinCommit();
+
+        TerraFixture.stage(fx, TerraFixture.tar(TerraFixture.PIN), TerraFixture.PIN, tip, null);
+
+        var before = fx.snapshot();
+        var out = planTerra(tip);
+
+        assertThat(out.rc()).as(out.out()).isZero();
+        assertThat(out.out()).containsPattern("plan w21 +DO ").containsPattern("plan w22 +DO ");
+        assertNothingWritten(before);
+        assertThat(fx.rioLog()).contains("terra-sha256 --pin " + TerraFixture.PIN).doesNotContain("install-terra");
+    }
+
+    @Test
+    void planWithATarWhoseJarIsAlteredRefusesWithTheNamedCauseAndWritesNothing() throws Exception {
+        var tip = pinCommit();
+
+        TerraFixture.stage(fx, TerraFixture.tar(TerraFixture.PIN, "ALTERED", "JAR-BYTES"), TerraFixture.PIN, tip, null);
+
+        var before = fx.snapshot();
+        var out = planTerra(tip);
+
+        assertThat(out.rc()).as(out.out()).isEqualTo(3);
+        assertThat(out.out()).contains("core-1.0.jar does not match SHA256SUMS");
+        assertNothingWritten(before);
+    }
+
+    @Test
+    void planWithoutTheTerraTarSaysTheTerraRowsAreNotInThePlan() throws Exception {
+        var out = plan();
+
+        assertThat(out.out()).contains("skip w21 w22 no --terra-tar");
+    }
 }

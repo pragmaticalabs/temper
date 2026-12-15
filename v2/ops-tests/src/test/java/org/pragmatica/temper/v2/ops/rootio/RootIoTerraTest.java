@@ -1,0 +1,170 @@
+package org.pragmatica.temper.v2.ops.rootio;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.List;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.ops.provision.TerraFixture;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// #361 b: `root-io install-terra --pin SHA40 --digest sha256:HEX --tar PATH DEST`, and its read verbs `terra-sha256` and `terra-check`. DEST is /srv/temper/m2-seed-terra-<pin12> and PATH
+/// /srv/temper/incoming/terra-<pin12>.tar, nothing else; the tar's digest, SOURCE-SHA and every jar against SHA256SUMS are checked before DEST has its name, and an existing DEST is never replaced.
+class RootIoTerraTest {
+    static final int OK = 0;
+    static final int REFUSE = 12;
+    static final String PIN = TerraFixture.PIN;
+    static final String P12 = PIN.substring(0, 12);
+    static final String TAR = "/srv/temper/incoming/terra-" + P12 + ".tar";
+    static final String DEST = "/srv/temper/m2-seed-terra-" + P12;
+
+    @TempDir
+    Path tmp;
+
+    RootIoFixture fx;
+    Path temper;
+
+    @BeforeEach
+    void fixture() throws Exception {
+        fx = new RootIoFixture(tmp);
+        RootIoFixture.dir(fx.root.resolve("srv"), "rwxr-xr-x");
+        temper = RootIoFixture.dir(fx.root.resolve("srv/temper"), "rwxr-xr-x");
+        RootIoFixture.dir(fx.root.resolve("srv/temper/incoming"), "rwxr-xr-x");
+    }
+
+    @AfterEach
+    void makeWritable() throws IOException {
+        try (var all = Files.walk(tmp)) {
+            for (var p : all.filter(Files::isDirectory).toList()) {
+                if (!Files.isSymbolicLink(p)) {
+                    Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
+                }
+            }
+        }
+    }
+
+    private String stage(byte[] tar) throws Exception {
+        Files.write(fx.root.resolve("srv/temper/incoming/terra-" + P12 + ".tar"), tar);
+        Files.setPosixFilePermissions(fx.root.resolve("srv/temper/incoming/terra-" + P12 + ".tar"), PosixFilePermissions.fromString("rw-r--r--"));
+
+        return TerraFixture.sha256(tar);
+    }
+
+    private RootIoFixture.Out install(String digest, String dest) throws Exception {
+        return fx.call().run("install-terra", "--pin", PIN, "--digest", "sha256:" + digest, "--tar", TAR, dest);
+    }
+
+    private List<String> names() throws IOException {
+        try (var list = Files.list(temper)) {
+            return list.map(p -> p.getFileName().toString()).sorted().toList();
+        }
+    }
+
+    @Test
+    void aGoodTarIsInstalledReadOnlyAndTheCheckVerbPassesIt() throws Exception {
+        var digest = stage(TerraFixture.tar(PIN, "JAR-BYTES", "JAR-BYTES"));
+        var out = install(digest, DEST);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(temper.resolve("m2-seed-terra-" + P12)))).isEqualTo("r-xr-xr-x");
+        assertThat(names()).containsExactly("incoming", "m2-seed-terra-" + P12);
+        assertThat(fx.call().run("terra-check", "--pin", PIN, DEST).rc()).isEqualTo(OK);
+        assertThat(fx.call().run("terra-sha256", "--pin", PIN, "--tar", TAR).out()).isEqualTo(digest + "\n");
+    }
+
+    @Test
+    void aTarWhoseSha256IsNotTheStatedOneIsRefusedAndNothingIsWritten() throws Exception {
+        stage(TerraFixture.tar(PIN, "JAR-BYTES", "JAR-BYTES"));
+
+        var out = install("1".repeat(64), DEST);
+
+        assertThat(out.rc()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("the sha256 of " + TAR).contains(", not " + "1".repeat(64));
+        assertThat(names()).containsExactly("incoming");
+    }
+
+    @Test
+    void aTarWithOneAlteredJarIsRefusedAndNothingIsWritten() throws Exception {
+        var digest = stage(TerraFixture.tar(PIN, "ALTERED", "JAR-BYTES"));
+        var out = install(digest, DEST);
+
+        assertThat(out.rc()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("core-1.0.jar does not match SHA256SUMS");
+        assertThat(names()).containsExactly("incoming");
+        assertThat(fx.call().run("terra-sha256", "--pin", PIN, "--tar", TAR).rc()).as("<<the read verb refuses it too>>").isEqualTo(REFUSE);
+    }
+
+    @Test
+    void aTarWhoseSourceShaIsAnotherPinIsRefused() throws Exception {
+        var digest = stage(TerraFixture.tar(TerraFixture.OTHER_PIN, "JAR-BYTES", "JAR-BYTES"));
+        var out = install(digest, DEST);
+
+        assertThat(out.rc()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("SOURCE-SHA is not the pin");
+        assertThat(names()).containsExactly("incoming");
+    }
+
+    @Test
+    void anExistingDestIsNeverReplaced() throws Exception {
+        var digest = stage(TerraFixture.tar(PIN, "JAR-BYTES", "JAR-BYTES"));
+
+        assertThat(install(digest, DEST).rc()).isEqualTo(OK);
+
+        var again = install(digest, DEST);
+
+        assertThat(again.rc()).isEqualTo(REFUSE);
+        assertThat(again.err()).contains("exists: install-terra never replaces");
+    }
+
+    @Test
+    void aDestOrTarOffThePatternIsRefusedBeforeAnythingIsRead() throws Exception {
+        var digest = stage(TerraFixture.tar(PIN, "JAR-BYTES", "JAR-BYTES"));
+
+        assertThat(install(digest, "/srv/temper/m2-seed-terra-" + "f".repeat(12)).rc()).as("<<another pin12 than the pin's>>").isEqualTo(REFUSE);
+        assertThat(install(digest, "/srv/temper/elsewhere").rc()).isEqualTo(REFUSE);
+        assertThat(install(digest, "/usr/local/lib/m2-seed-terra-" + P12).rc()).isEqualTo(REFUSE);
+        assertThat(fx.call().run("install-terra", "--pin", PIN, "--digest", "sha256:" + digest, "--tar", "/srv/temper/incoming/other.tar", DEST).rc()).isEqualTo(REFUSE);
+        assertThat(names()).containsExactly("incoming");
+    }
+
+    @Test
+    void planModeRunsTheReadVerbsAndRefusesTheWriteVerb() throws Exception {
+        var digest = stage(TerraFixture.tar(PIN, "JAR-BYTES", "JAR-BYTES"));
+
+        assertThat(fx.call().run("--plan", "terra-sha256", "--pin", PIN, "--tar", TAR).rc()).isEqualTo(OK);
+
+        var write = fx.call().run("--plan", "install-terra", "--pin", PIN, "--digest", "sha256:" + digest, "--tar", TAR, DEST);
+
+        assertThat(write.rc()).isEqualTo(REFUSE);
+        assertThat(write.err()).contains("plan mode refuses install-terra");
+        assertThat(names()).containsExactly("incoming");
+    }
+
+    @Test
+    void theCheckVerbRefusesADirWithAWritableFileAndAnUnlistedJar() throws Exception {
+        var digest = stage(TerraFixture.tar(PIN, "JAR-BYTES", "JAR-BYTES"));
+
+        assertThat(install(digest, DEST).rc()).isEqualTo(OK);
+
+        var dir = temper.resolve("m2-seed-terra-" + P12);
+
+        Files.setPosixFilePermissions(dir.resolve("SOURCE-SHA"), PosixFilePermissions.fromString("rw-r--r--"));
+        assertThat(fx.call().run("terra-check", "--pin", PIN, DEST).err()).contains("file mode 644, not 0444");
+        Files.setPosixFilePermissions(dir.resolve("SOURCE-SHA"), PosixFilePermissions.fromString("r--r--r--"));
+        Files.setPosixFilePermissions(dir.resolve("org"), PosixFilePermissions.fromString("rwxr-xr-x"));
+        Files.writeString(dir.resolve("org/stray.jar"), "x");
+        Files.setPosixFilePermissions(dir.resolve("org/stray.jar"), PosixFilePermissions.fromString("r--r--r--"));
+        Files.setPosixFilePermissions(dir.resolve("org"), PosixFilePermissions.fromString("r-xr-xr-x"));
+
+        var out = fx.call().run("terra-check", "--pin", PIN, DEST);
+
+        assertThat(out.rc()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("stray.jar is a jar that SHA256SUMS does not list");
+    }
+}

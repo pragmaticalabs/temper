@@ -9,7 +9,8 @@
 #      bundle's agent.jar answers exactly SHA to `--version`; the bundle's temper-terms derives `agent xmx` from ops/v2/release/smoke-terms.toml
 #      (host release-smoke, a non-production target; the derive agent-install makes) over a meminfo whose MemTotal is that file's memtotal;
 #      temperd-terra.zip passes unzip -t, holds the archive's entries, its SHA256SUMS matches lib/, and temperd's jar in it says SHA.
-#  Publish: the four artifacts and RELEASE-RECORD (gate.txt plus what (b) and (c) saw) are staged in ~/work/release/SHA.part and renamed to
+#      terra-<pin12>.tar (#361 b): the frozen Terra repository, checked against its SHA256SUMS and SOURCE-SHA == the pin, REUSED from the previous release while the pin is unchanged.
+#  Publish: the five artifacts and RELEASE-RECORD (gate.txt plus what (b) and (c) saw) are staged in ~/work/release/SHA.part and renamed to
 #  ~/work/release/SHA in one mv; nothing is written there before every check passed, and an existing ~/work/release/SHA is never replaced.
 # Exit: 0 published, 3 REFUSE.
 set -u
@@ -104,21 +105,90 @@ print("%d entries, temperd jar version %s" % (len(names), version))
 PY
 ) || fail "$zipcheck"
 
+# ---- the frozen Terra (#361 b, C-361b): terra-<pin12>.tar, the SAME bytes in every release at one pin ---------------------------------------------------
+# The tar is the host-frozen Terra repository $tail (terra-build.sh at v2/ci/terra-pin: org/pragmatica-lite/**, SHA256SUMS, SOURCE-SHA), checked here (SOURCE-SHA is the pin, every jar is
+# its SHA256SUMS line, no jar unlisted) and tarred in a fixed order with fixed owner and mtime. While the pin is unchanged the previous release's tar is REUSED, keyed by pin12 AND that tar's
+# sha256 in its RELEASE-RECORD (a tar whose bytes no longer hash to its record is not reused), so every host installs identical bytes across releases; only a pin bump makes a new tar.
+terra_py() {
+  python3 -I - "$@" <<'PY'
+import hashlib, os, re, sys, tarfile
+mode, pin, where = sys.argv[1], sys.argv[2], sys.argv[3]
+def fail(why):
+    print(why); sys.exit(1)
+def check(files):
+    """files: {relative path: bytes}; SOURCE-SHA is the pin and SHA256SUMS lists exactly the jars, each with its hash"""
+    if files.get("SOURCE-SHA") != (pin + "\n").encode(): fail("SOURCE-SHA is not the pin %s" % pin)
+    if "SHA256SUMS" not in files: fail("no SHA256SUMS")
+    listed = {}
+    for line in files["SHA256SUMS"].decode("utf-8", "replace").splitlines():
+        m = re.fullmatch(r"([0-9a-f]{64})  (\S+)", line)
+        if not m or m.group(2) in listed: fail("SHA256SUMS has an unreadable or repeated line %r" % line)
+        listed[m.group(2)] = m.group(1)
+    jars = {n: hashlib.sha256(d).hexdigest() for n, d in files.items() if n.endswith(".jar")}
+    if set(jars) != set(listed): fail("SHA256SUMS and the jars differ: %s" % sorted(set(jars) ^ set(listed))[:3])
+    bad = sorted(n for n in jars if jars[n] != listed[n])
+    if bad: fail("%s does not match SHA256SUMS" % bad[0])
+    return len(jars)
+if mode == "make":  # make TAIL OUT: check the tree, write the fixed-order tar
+    files, dirs = {}, set()
+    for root, ds, fs in os.walk(where):
+        for d in ds: dirs.add(os.path.relpath(os.path.join(root, d), where))
+        for f in fs:
+            path = os.path.join(root, f)
+            if os.path.islink(path): fail("%s is a link" % path)
+            files[os.path.relpath(path, where)] = open(path, "rb").read()
+    n = check(files)
+    with tarfile.open(sys.argv[4], "w", format=tarfile.GNU_FORMAT) as t:
+        for name in sorted(dirs | set(files)):
+            ti = tarfile.TarInfo(name); ti.uid = ti.gid = 0; ti.uname = ti.gname = ""; ti.mtime = 0
+            if name in files:
+                ti.size, ti.mode = len(files[name]), 0o644
+                import io; t.addfile(ti, io.BytesIO(files[name]))
+            else:
+                ti.type, ti.mode = tarfile.DIRTYPE, 0o755; t.addfile(ti)
+else:  # check TAR: the tar's own bytes
+    t = tarfile.open(where, "r:")
+    files = {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isreg()}
+    n = check(files)
+print("%d jars match SHA256SUMS at pin %s" % (n, pin[:12]))
+PY
+}
+pin12=${pin:0:12}
+terra_name=terra-$pin12.tar
+reused=
+for prev in $(ls -1dt "$HOME"/work/release/*/ 2>/dev/null); do
+  prev=${prev%/}
+  case $prev in *.part) continue;; esac
+  [ -f "$prev/$terra_name" ] && [ -f "$prev/RELEASE-RECORD" ] || continue
+  want=$(sed -n "s/^artifact \([0-9a-f]\{64\}\)  $terra_name\$/\1/p" "$prev/RELEASE-RECORD")
+  [ -n "$want" ] && [ "$(sum256 "$prev/$terra_name" | cut -d' ' -f1)" = "$want" ] || continue
+  reused=$prev; break
+done
+[ -f "$tail/SOURCE-SHA" ] || [ -n "$reused" ] || fail "$tail holds no SOURCE-SHA: it is not a terra-build.sh repository (the pin at $sha)"
+if [ -n "$reused" ]; then
+  terra_how="reused from $(basename "$reused")"; terra_src=$reused/$terra_name
+else
+  terra_how="made from $tail"; terra_src=$in/$terra_name
+  terra_py make "$pin" "$tail" "$terra_src" > "$in/terra.out" 2>&1 || fail "the frozen Terra at $tail cannot be tarred: $(head -3 "$in/terra.out")"
+fi
+terra_say=$(terra_py check "$pin" "$terra_src" 2>&1) || fail "$terra_name does not hold the pin's repository: $terra_say"
+
 # ---- publish: one rename --------------------------------------------------------------------------------------------------------------------
 mkdir -p "$HOME/work/release" || fail "no $HOME/work/release"
 part=$rel.part
 rm -rf "$part" && mkdir "$part" || fail "cannot stage $part"
-cp "$bundle" "$bundle.sha256" "$release_dir/RELEASE-$sha.sha256" "$release_dir/temperd-terra.zip" "$part/" || fail "cannot stage the artifacts"
+cp "$bundle" "$bundle.sha256" "$release_dir/RELEASE-$sha.sha256" "$release_dir/temperd-terra.zip" "$terra_src" "$part/" || fail "cannot stage the artifacts"
 {
   cat "$in/gate.txt"
   echo "built-at $(date -u +%Y-%m-%dT%H:%M:%SZ) host $(uname -n) user $(id -un)"
   echo "checkout $wd from bundle ref rel-tip"
   echo "checkout head $sha clean"
   echo "build mvn ${build[*]}"
-  (cd "$part" && sum256 "agent-$sha.tar" temperd-terra.zip) | sed 's/^/artifact /'
+  (cd "$part" && sum256 "agent-$sha.tar" temperd-terra.zip "$terra_name") | sed 's/^/artifact /'
   echo "smoke version $version"
   echo "smoke zip temperd-terra.zip unzip -t ok"
   echo "smoke zip ${zipcheck#*, }"
+  echo "smoke terra $terra_name $terra_say ($terra_how)"
   echo "smoke terms derive agent xmx $xmx (ops/v2/release/smoke-terms.toml, host release-smoke)"
 } > "$part/RELEASE-RECORD" || fail "cannot write the record"
 [ ! -e "$rel" ] || fail "$rel appeared during the build"
