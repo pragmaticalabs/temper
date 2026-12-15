@@ -40,7 +40,11 @@ public record RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agen
     }
 
     /// A window that reads the job unit's own counters from the copy its unit left in `out` (`<out>/<id>/own-memory.events`), waiting for it by `clock` (`OwnSnapshot`).
-    public static RunWindow runWindow(TicketFiles files, WindowReader reader, AgentCgroup agent, String out, Clock clock) {
+    public static RunWindow runWindow(TicketFiles files,
+                                      WindowReader reader,
+                                      AgentCgroup agent,
+                                      String out,
+                                      Clock clock) {
         return new RunWindow(files, reader, agent, out, OwnSnapshot.ownSnapshot(reader, clock));
     }
 

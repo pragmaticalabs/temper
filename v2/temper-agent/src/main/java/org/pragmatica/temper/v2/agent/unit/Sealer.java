@@ -292,7 +292,10 @@ public record Sealer(CommandRunner runner,
     }
 
     private Result<SealFacts> closed(SealJob job, UnitStatus status, Exit exit) {
-        return window(job, status, exit).map(window -> SealFacts.sealFacts(exit, startedAt(status), endedAt(status), window));
+        return window(job, status, exit).map(window -> SealFacts.sealFacts(exit,
+                                                                           startedAt(status),
+                                                                           endedAt(status),
+                                                                           window));
     }
 
     private Result<Window> window(SealJob job, UnitStatus status, Exit exit) {

@@ -23,7 +23,6 @@ public record AgentCgroup(String unit, String parent) {
     /// The name every job unit starts with, and the name every isolated job's slice starts with: `ComparisonCgroups` refuses a cgroup so named, so the two are spelled once, here.
     public static final String JOB_UNIT_PREFIX = "temper-job-";
     public static final String ISO_SLICE_PREFIX = "temper-iso-";
-
     private static final String UNDER_QUEUE = Cgroups.QUEUE + "/";
 
     public AgentCgroup(String unit, String parent) {

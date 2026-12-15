@@ -59,14 +59,14 @@ public record WindowSample(UtcInstant at,
                           Counter.since(baseline.queueOomLocal, queueOomLocal),
                           docker.oomKillSince(baseline.docker))
                      .map((vmstatKills, rootChildren, queueKills, dockerKills) -> WindowDeltas.windowDeltas(vmstatKills,
-                                                                                                                          rootChildren,
-                                                                                                                          queueKills,
-                                                                                                                          own.oom(),
-                                                                                                                          own.oomKill(),
-                                                                                                                          dockerKills,
-                                                                                                                          besideKills(baseline),
-                                                                                                                          docker.restartedSince(baseline.docker),
-                                                                                                                          journalGlobalKill));
+                                                                                                            rootChildren,
+                                                                                                            queueKills,
+                                                                                                            own.oom(),
+                                                                                                            own.oomKill(),
+                                                                                                            dockerKills,
+                                                                                                            besideKills(baseline),
+                                                                                                            docker.restartedSince(baseline.docker),
+                                                                                                            journalGlobalKill));
     }
 
     /// The kills beside the docker unit since the baseline: each cgroup read at the end counts its delta, a cgroup with no baseline entry (a container that began in the window) counts all it holds, and one that was in the
@@ -74,9 +74,11 @@ public record WindowSample(UtcInstant at,
     /// happened after, so its end is its delta (MARKED GUESS, the rule `DockerMark.oomKillSince` has for the docker unit).
     private long besideKills(WindowSample baseline) {
         return beside.entrySet()
-                               .stream()
-                               .mapToLong(entry -> besideDelta(entry.getValue().oomKill(),
-                                                               baseline.beside.getOrDefault(entry.getKey(), EventCounts.eventCounts(0, 0)).oomKill()))
+                     .stream()
+                     .mapToLong(entry -> besideDelta(entry.getValue().oomKill(),
+                                                     baseline.beside.getOrDefault(entry.getKey(),
+                                                                                  EventCounts.eventCounts(0, 0))
+                                                                    .oomKill()))
                      .sum();
     }
 

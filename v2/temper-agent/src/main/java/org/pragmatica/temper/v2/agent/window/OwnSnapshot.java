@@ -61,19 +61,22 @@ public record OwnSnapshot(WindowReader reader, Clock clock) {
     private Result<EventCounts> job(String copy, Option<UtcInstant> endedAt) {
         return reader.files()
                      .find(copy)
-                     .flatMap(found -> found.fold(() -> missing(copy, endedAt), OwnSnapshot::counted));
+                     .flatMap(found -> found.fold(() -> missing(copy, endedAt),
+                                                  OwnSnapshot::counted));
     }
 
     private Result<EventCounts> missing(String copy, Option<UtcInstant> endedAt) {
         return waiting(endedAt)
                ? Pending.pending(copy).<EventCounts> result()
                : HostError.Unreadable.unreadable(copy,
-                                                 "no copy of the unit's memory.events within " + BOUND.toSeconds() + " s of its end")
+                                                 "no copy of the unit's memory.events within " + BOUND.toSeconds()
+                                                + " s of its end")
                                      .<EventCounts> result();
     }
 
     private boolean waiting(Option<UtcInstant> endedAt) {
-        return endedAt.map(ended -> clock.instant().isBefore(ended.value().plus(BOUND)))
+        return endedAt.map(ended -> clock.instant()
+                                         .isBefore(ended.value().plus(BOUND)))
                       .or(false);
     }
 

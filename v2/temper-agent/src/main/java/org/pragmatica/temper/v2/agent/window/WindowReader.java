@@ -60,8 +60,11 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     /// would read it as oomd). The end sample and the journal are read AFTER `own` is had (I-W1: the seal is ordered after the snapshot), so a snapshot that is not there yet (`OwnSnapshot.Pending`) is the failure, never a
     /// failed sample.
     public Result<Window> close(WindowSample baseline, Result<EventCounts> own, Exit exit) {
-        return own.flatMap(ownCounts -> Result.all(sample(), journalGlobalKill(baseline))
-                                              .flatMap((end, journal) -> closed(baseline, end, ownCounts, journal, exit)));
+        return own.flatMap(ownCounts -> Result.all(sample(), journalGlobalKill(baseline)).flatMap((end, journal) -> closed(baseline,
+                                                                                                                           end,
+                                                                                                                           ownCounts,
+                                                                                                                           journal,
+                                                                                                                           exit)));
     }
 
     private Result<Window> closed(WindowSample baseline,
@@ -83,7 +86,12 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
                           roots(),
                           queueLocal(),
                           docker())
-                     .map((at, vmstat, roots, queue, docker) -> WindowSample.windowSample(at, vmstat, roots, queue, docker.mark(), docker.beside()));
+                     .map((at, vmstat, roots, queue, docker) -> WindowSample.windowSample(at,
+                                                                                          vmstat,
+                                                                                          roots,
+                                                                                          queue,
+                                                                                          docker.mark(),
+                                                                                          docker.beside()));
     }
 
     /// The root children that hold no job unit (`ComparisonCgroups`): `temper.slice` is not one of them.
@@ -104,7 +112,12 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     }
 
     private Result<Option<Entry<String, EventCounts>>> childEvents(String name, String holder) {
-        return HostText.find(files, HostPath.CGROUP_MEMORY_EVENTS, holder.isEmpty() ? name : holder + "/" + name).flatMap(found -> named(name, found));
+        return HostText.find(files,
+                             HostPath.CGROUP_MEMORY_EVENTS,
+                             holder.isEmpty()
+                             ? name
+                             : holder + "/" + name)
+                       .flatMap(found -> named(name, found));
     }
 
     private static Result<Option<Entry<String, EventCounts>>> named(String name, Option<HostTable> found) {
@@ -181,8 +194,7 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     private Result<Map<String, EventCounts>> beside(String controlGroup) {
         return controlGroup.isBlank()
                ? success(Map.of())
-               : ComparisonCgroups.holder(controlGroup)
-                                  .flatMap(holder -> besideIn(holder, controlGroup));
+               : ComparisonCgroups.holder(controlGroup).flatMap(holder -> besideIn(holder, controlGroup));
     }
 
     private Result<Map<String, EventCounts>> besideIn(String holder, String controlGroup) {
