@@ -95,8 +95,18 @@ final class SeedHostFixture {
         writeTools();
         writeTerms();
         writeMeminfo(MEMTOTAL);
-        makeTerraSource();
-        TerraFixture.stage(this, TerraFixture.tar(TerraFixture.PIN), TerraFixture.PIN, TIP, null);
+        try {
+            makeTerraSource();
+            TerraFixture.stage(this, TerraFixture.tar(TerraFixture.PIN), TerraFixture.PIN, TIP, null);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException(e);
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException(e);
+        }
+
         tighten();
     }
 
