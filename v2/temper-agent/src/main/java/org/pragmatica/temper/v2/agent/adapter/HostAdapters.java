@@ -255,13 +255,6 @@ public sealed interface HostAdapters {
         return streamed(file, failure);
     }
 
-    /// The bytes of a file as written, by an open that does not follow a link in its last name, with the caller's own failure: for the
-    /// archive's `reports.xml`, whose entries are the report files the run wrote (a link is never read). It sits here beside `bytes`
-    /// because a stream's `readAllBytes` is refused anywhere else outside the seam (the access gate names this adapter file).
-    static Result<byte[]> bytesNoFollow(Path file, Fn1<Cause, Throwable> failure) {
-        return streamed(file, failure, LinkOption.NOFOLLOW_LINKS);
-    }
-
     /// The bytes of a file appended to the target stream, by an open that does not follow a link in its last name: the file streams
     /// through and is never held whole (the archive's `log-tail.txt` is the whole build log).
     static Result<Unit> appendedNoFollow(Path file, OutputStream target, Fn1<Cause, Throwable> failure) {
