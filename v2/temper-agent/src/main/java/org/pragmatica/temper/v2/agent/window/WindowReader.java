@@ -88,21 +88,21 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
                           docker())
                      .map((at, vmstat, roots, queue, docker) -> WindowSample.windowSample(at,
                                                                                           vmstat,
-                                                                                          roots,
+                                                                                          roots.counters(),
                                                                                           queue,
                                                                                           docker.mark(),
-                                                                                          docker.beside()));
+                                                                                          docker.beside().counters()));
     }
 
     /// The root children that hold no job unit (`ComparisonCgroups`): `temper.slice` is not one of them.
-    private Result<Map<String, EventCounts>> roots() {
+    private Result<ComparisonCgroups.Picked> roots() {
         return directories.subdirectories(HostPath.cgroupRoot())
                           .flatMap(names -> pickedEvents(names, ""));
     }
 
     /// The counters of the candidates that are not job-holding by name, then the ones whose subtree holds a job unit dropped (`ComparisonCgroups.picked`). A counter that cannot be read fails first; a subtree that cannot be
     /// walked fails the read, never reads as "holds no job unit".
-    private Result<Map<String, EventCounts>> pickedEvents(List<String> names, String level) {
+    private Result<ComparisonCgroups.Picked> pickedEvents(List<String> names, String level) {
         return allEvents(names.stream().filter(name -> !ComparisonCgroups.named(level + "/" + name)).toList(),
                          level).map(WindowReader::present)
                         .flatMap(found -> ComparisonCgroups.picked(directories, level, found));
@@ -130,10 +130,10 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
         return EventCounts.eventCounts(table).map(counts -> some(Map.entry(name, counts)));
     }
 
-    private static ComparisonCgroups.Candidates present(List<Option<Entry<String, EventCounts>>> entries) {
-        return ComparisonCgroups.Candidates.candidates(entries.stream()
-                                                              .flatMap(Option::stream)
-                                                              .collect(Collectors.toMap(Entry::getKey, Entry::getValue)));
+    private static Map<String, EventCounts> present(List<Option<Entry<String, EventCounts>>> entries) {
+        return entries.stream()
+                      .flatMap(Option::stream)
+                      .collect(Collectors.toMap(Entry::getKey, Entry::getValue));
     }
 
     private Result<Long> queueLocal() {
@@ -158,9 +158,9 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     }
 
     /// What the docker unit gives: its mark, and the kills of the cgroups beside it that hold no job unit.
-    private record Docker(DockerMark mark, Map<String, EventCounts> beside) {}
+    private record Docker(DockerMark mark, ComparisonCgroups.Picked beside) {}
 
-    private record Observed(long unitKills, Map<String, EventCounts> beside) {}
+    private record Observed(long unitKills, ComparisonCgroups.Picked beside) {}
 
     private Result<Docker> docker() {
         return dockerOf(DockerUnit.dockerUnit(runner));
@@ -193,49 +193,34 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     /// outside the holder. `ComparisonCgroups` picks. A container whose cgroup is gone before the read took its counter with it, and its kill is not seen here (the holder's hierarchical counter that kept it is refused). A unit
     /// whose `ControlGroup` has no usable holder (no parent, or directly under `temper.slice`) fails the close, never reads its own cgroup. Lapses when #256 (the systemd cgroup driver) puts the containers under a unit this
     /// window already reads.
-    private Result<Map<String, EventCounts>> beside(String controlGroup) {
+    private Result<ComparisonCgroups.Picked> beside(String controlGroup) {
         return controlGroup.isBlank()
-               ? success(Map.of())
+               ? success(ComparisonCgroups.Picked.nothing())
                : ComparisonCgroups.holder(controlGroup).flatMap(holder -> besideIn(holder, controlGroup));
     }
 
     /// The exact complement below the root (C-364 ruling): at every level of the path from the root to the docker unit (the root's own children are `roots`), every sibling of the path that holds no job unit. A child on the path
     /// (a prefix of the unit's `ControlGroup`, the docker unit itself at the last level) is not a sibling. Keys are the child's name at the holder's level and its path from the root above it (leading slash).
-    private Result<Map<String, EventCounts>> besideIn(String holder, String controlGroup) {
+    private Result<ComparisonCgroups.Picked> besideIn(String holder, String controlGroup) {
         return Result.allOf(HostText.levels(holder)
                                     .stream()
                                     .map(level -> siblings(level, holder, controlGroup))
-                                    .toList()).map(WindowReader::merged);
+                                    .toList()).map(ComparisonCgroups.Picked::merged);
     }
 
-    private Result<Map<String, EventCounts>> siblings(String level, String holder, String controlGroup) {
+    private Result<ComparisonCgroups.Picked> siblings(String level, String holder, String controlGroup) {
         return directories.subdirectories(HostPath.cgroupRoot() + level)
                           .map(names -> names.stream()
                                              .filter(name -> !onThePath(level + "/" + name, controlGroup))
                                              .toList())
                           .flatMap(names -> pickedEvents(names, level))
-                          .map(found -> keyed(found,
-                                              level.equals(holder)
-                                              ? ""
-                                              : level + "/"));
+                          .map(found -> found.prefixed(level.equals(holder)
+                                                       ? ""
+                                                       : level + "/"));
     }
 
     private static boolean onThePath(String cgroup, String controlGroup) {
         return controlGroup.equals(cgroup) || controlGroup.startsWith(cgroup + "/");
-    }
-
-    private static Map<String, EventCounts> keyed(Map<String, EventCounts> found, String prefix) {
-        return found.entrySet()
-                    .stream()
-                    .collect(Collectors.toMap(entry -> prefix + entry.getKey(),
-                                              Entry::getValue));
-    }
-
-    private static Map<String, EventCounts> merged(List<Map<String, EventCounts>> levels) {
-        return levels.stream()
-                     .flatMap(level -> level.entrySet()
-                                            .stream())
-                     .collect(Collectors.toMap(Entry::getKey, Entry::getValue));
     }
 
     /// The journal is a tie-break that may only add `host-oom` (D837-838), but a read of it that fails is not "no line": uid

@@ -20,6 +20,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.pragmatica.temper.v2.agent.DeniedHost.denied;
+import static org.pragmatica.temper.v2.agent.DeniedHost.listingDenied;
 import static org.pragmatica.temper.v2.agent.DeniedHost.message;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
@@ -379,6 +380,19 @@ class WindowReaderTest {
                                                 .baseline());
 
         assertUnreadable(read, HostPath.cgroupRoot() + "/user.slice/inner");
+    }
+
+    /// F-A: the root child's `memory.events` reads fine and ONLY the listing of its subdirectories is denied, so the walk (`ComparisonCgroups.holdsJobUnit`) is the one failure there is. It is unreadable, never "holds no job unit"
+    /// (the mutant that reads a failed walk as job-free turns this red).
+    @Test
+    void aRootChildWhoseEventsReadButWhoseSubtreeListingIsDeniedIsUnreadableNeverJobFree(@TempDir Path root) {
+        var fixture = host(root);
+        var read = listingDenied(fixture.onDisk(HostPath.cgroupRoot() + "/user.slice"),
+                                 fixture.onDisk(HostPath.CGROUP_MEMORY_EVENTS.in("user.slice").unwrap()),
+                                 () -> fixture.reader()
+                                              .baseline());
+
+        assertUnreadable(read, HostPath.cgroupRoot() + "/user.slice");
     }
 
     @Test

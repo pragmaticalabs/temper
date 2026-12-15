@@ -16,13 +16,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// I-W1 (order): at seal time ONLY `OwnSnapshot` reads the job's own cgroup files (the copy the unit made, or the iso slice live), as ONE snapshot the seal is handed. The seal's adapter (`RunWindow`) and every other class read
 /// no `memory.events` counter at all: a second reader is a second timing.
 ///
-/// I-W2 (scope): ONLY `ComparisonCgroups` produces the comparison set. The reader hands the counters it read as `Candidates`, a type whose one way out (`read`) only the picker calls, so a comparison root or sibling that skips
-/// the picker is a call to `read` outside it, which is red. `host-oom` never reads the global counter `V` (`WindowDeltas.vmstatOomKill`): it stays for `none` versus `other` (`WindowTable.nothingKilled`) alone.
+/// I-W2 (scope): ONLY `ComparisonCgroups` produces the comparison set. The reader hands the counters on as `Picked`, a type only the picker can construct (private constructor), so a comparison root or sibling that skips
+/// the picker does not compile; the sample's own constructor and factory are called by the reader alone (rule). `host-oom` never reads the global counter `V` (`WindowDeltas.vmstatOomKill`): it stays for `none` versus `other` (`WindowTable.nothingKilled`) alone.
 @AnalyzeClasses(packages = "org.pragmatica.temper.v2", importOptions = ImportOption.DoNotIncludeTests.class)
 class WindowInvariantsArchTest {
     private static final String WINDOW_PKG = "org.pragmatica.temper.v2.agent.window.";
     private static final String PICKER = WINDOW_PKG + "ComparisonCgroups";
-    private static final String CANDIDATES = PICKER + "$Candidates";
+    private static final String SAMPLE = WINDOW_PKG + "WindowSample";
+    private static final String[] SAMPLE_PARAMS = {"org.pragmatica.temper.v2.protocol.time.UtcInstant", "long", "java.util.Map", "long", WINDOW_PKG + "DockerMark", "java.util.Map"};
     private static final String READERS = ".*\\.window\\.(OwnSnapshot|WindowReader|EventCounts)(\\$.*)?";
     private static final String EVENT_COUNTS = WINDOW_PKG + "EventCounts";
     private static final String HOST_PATH = "org.pragmatica.temper.v2.agent.seam.HostPath";
@@ -72,14 +73,17 @@ class WindowInvariantsArchTest {
                  .check(classes);
     }
 
-    /// Every comparison root passes through the picker: the counters the reader reads leave the `Candidates` type only inside `ComparisonCgroups`.
+    /// A sample is built by the window reader alone (and by the grant's JSON codec, which reflects and reads a baseline the reader wrote). The comparison counters inside it are `ComparisonCgroups.Picked`, a type only the picker can make
+    /// (private constructor, so a root or sibling that skips the picker does not compile); this rule closes the sample's own public constructor and factory (I-W2, F-B).
     @ArchTest
-    static void onlyTheComparisonPickerTakesCountersOutOfCandidates(JavaClasses classes) {
+    static void onlyTheWindowReaderBuildsAWindowSample(JavaClasses classes) {
         noClasses().that()
-                 .haveNameNotMatching(PICKER.replace(".", "\\.") + "(\\$.*)?")
+                 .haveNameNotMatching(WINDOW_PKG.replace(".", "\\.") + "(WindowReader|WindowSample)(\\$.*)?")
                  .should()
-                 .callMethod(CANDIDATES, "read")
-                 .because("I-W2: the reader's counters are candidates until ComparisonCgroups.picked has refused every cgroup that holds a job unit")
+                 .callMethod(SAMPLE, "windowSample", SAMPLE_PARAMS)
+                 .orShould()
+                 .callConstructor(SAMPLE, SAMPLE_PARAMS)
+                 .because("I-W2: a sample's comparison counters come from the reader through the picker; a hand-built sample is a comparison that skipped it")
                  .check(classes);
     }
 
@@ -109,7 +113,8 @@ class WindowInvariantsArchTest {
     @ArchTest
     static void theNamedPlacesExistAndDoWhatTheRulesAssume(JavaClasses classes) {
         assertThat(classes.contain(PICKER)).as("the one picker of the comparison cgroups").isTrue();
-        assertThat(callTargets(classes, PICKER)).contains("holdingGroup", "read");
+        assertThat(callTargets(classes, PICKER)).contains("holdingGroup");
+        assertThat(callTargets(classes, WINDOW_PKG + "WindowReader")).contains("windowSample");
         assertThat(callTargets(classes, WINDOW_PKG + "OwnSnapshot")).contains("ownEvents");
             }
 

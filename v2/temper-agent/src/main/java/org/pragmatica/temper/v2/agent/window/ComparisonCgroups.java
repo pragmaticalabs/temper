@@ -26,25 +26,50 @@ import static org.pragmatica.lang.Result.success;
 /// holds the docker unit (`holder`) holds the job units too (they are units of the same user manager), so its own hierarchical counter is never read: only its children are, through `picked`. A kill that shows in a
 /// job-holding counter is the job's own whatever else it also is; a verdict that read it would seal an own kill as `host-oom` (#364 A, probe `ieqssk3bge2o`). The global counter `V` (`/proc/vmstat` `oom_kill`) is not a comparison counter: it counts the job units' kills too. It stays ONLY for `none` versus `other` (`WindowTable.nothingKilled`, which is what makes a container whose cgroup is gone read `other`, not `none`); `host-oom` never reads it (pinned by `WindowInvariantsArchTest`).
 public sealed interface ComparisonCgroups {
-    /// The counters of cgroups read as candidates, children of one level, before the picker has seen them. The reader cannot hand them on as comparison counters: the only way out of this type is `read`, which `ComparisonCgroups` alone calls
-    /// (`WindowInvariantsArchTest`), so a comparison root that skips the picker does not compile or goes red there.
-    record Candidates(Map<String, EventCounts> read) {
-        public static Candidates candidates(Map<String, EventCounts> read) {
-            return new Candidates(read);
+    /// The counters of the cgroups that were picked: the type that keeps `WindowReader` from handing a comparison counter to a sample without the picker (I-W2, structural). Its constructor is private to this file's nest, and
+    /// `picked` is the one place that calls it (with `prefixed`, `merged` and `nothing`, which only re-wrap counters that are already picked), so a comparison root or sibling that skips the picker does not compile.
+    final class Picked {
+        private final Map<String, EventCounts> counters;
+
+        private Picked(Map<String, EventCounts> counters) {
+            this.counters = Map.copyOf(counters);
+        }
+
+        public Map<String, EventCounts> counters() {
+            return counters;
+        }
+
+        /// The same counters, each key led by `prefix`.
+        public Picked prefixed(String prefix) {
+            return new Picked(counters.entrySet()
+                                      .stream()
+                                      .collect(Collectors.toMap(entry -> prefix + entry.getKey(),
+                                                                Entry::getValue)));
+        }
+
+        /// The union of picked levels (their keys are distinct: each is a path from the root).
+        public static Picked merged(List<Picked> levels) {
+            return new Picked(levels.stream()
+                                    .flatMap(level -> level.counters.entrySet()
+                                                                    .stream())
+                                    .collect(Collectors.toMap(Entry::getKey, Entry::getValue)));
+        }
+
+        /// No cgroup beside: nothing read, nothing picked.
+        public static Picked nothing() {
+            return new Picked(Map.of());
         }
     }
 
-    /// The counters of the candidates whose subtree holds no job unit, for the children of `level` (`""` for the cgroup root).
-    static Result<Map<String, EventCounts>> picked(HostDirectory directories, String level, Candidates candidates) {
-        var found = candidates.read();
-
+    /// The counters of the candidates whose subtree holds no job unit, for the children of `level` (`""` for the cgroup root). `found` is what the reader read; it leaves this method only as `Picked`.
+    static Result<Picked> picked(HostDirectory directories, String level, Map<String, EventCounts> found) {
         return free(directories,
                     level,
-                    List.copyOf(found.keySet())).map(kept -> found.entrySet()
-                                                                  .stream()
-                                                                  .filter(entry -> kept.contains(entry.getKey()))
-                                                                  .collect(Collectors.toMap(Entry::getKey,
-                                                                                            Entry::getValue)));
+                    List.copyOf(found.keySet())).map(kept -> new Picked(found.entrySet()
+                                                                             .stream()
+                                                                             .filter(entry -> kept.contains(entry.getKey()))
+                                                                             .collect(Collectors.toMap(Entry::getKey,
+                                                                                                       Entry::getValue))));
     }
 
     private static Result<List<String>> free(HostDirectory directories, String level, List<String> candidates) {
