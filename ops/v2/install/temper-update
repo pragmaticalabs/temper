@@ -58,6 +58,7 @@ WORK = STATE + "/work"
 PRAGMATICA = STATE + "/pragmatica.git"  # root-owned mirror of the Terra source repository, same discipline as MIRROR
 PRAGMATICA_REMOTE = "https://github.com/pragmaticalabs/pragmatica.git"
 TERRA_ROOT = STATE + "/terra"  # <40 hex of v2/ci/terra-pin>: the frozen Terra repository, BUILT here (ci/terra-build.sh, as the build user), root-owned, read-only for the build
+MARK_STATES = ("active", "activating", "deactivating", "reloading", "refreshing", "maintenance", "inactive", "failed")
 AGENT_MARK = STATE + "/agent-stopped"  # present while a temper-update holds the agent stopped (drain gate); the next run starts the agent first
 LOCK = "/run/temper-update.lock"
 CONF = "/etc/temper/update.conf"
@@ -720,11 +721,21 @@ def in_flight(ctx):
 def mark_stopped(ctx, was):
     """the stopped-by-update marker (STATE, root-owned): written BEFORE the agent is stopped and holding the agent's activity before the stop, removed when the run ends, so a temper-update killed
     in between (SIGKILL runs no cleanup) leaves a record the next run's sweep acts on: it starts the agent only if the agent was running then."""
-    fd = os.open(ctx.p(AGENT_MARK), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+    if was not in MARK_STATES:
+        was = "active"  # an activity systemd does not name counts as running, as in restore_agent
+    tmp = ctx.p(AGENT_MARK) + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
     try:
         os.write(fd, (was + "\n").encode())
+        os.fsync(fd)
     finally:
         os.close(fd)
+    os.rename(tmp, ctx.p(AGENT_MARK))  # atomic: a SIGKILL leaves the old marker or the whole new one, never a truncated one
+    dfd = os.open(os.path.dirname(ctx.p(AGENT_MARK)), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
 
 
 def clear_mark(ctx):
@@ -758,6 +769,9 @@ def recover_agent(ctx):
         was = os.read(fd, 64).decode("utf-8", "replace").strip()
     finally:
         os.close(fd)
+    if was not in MARK_STATES:
+        raise Refuse("%s holds %r, which names no agent activity (a run killed while writing it?); the agent is NOT started on a marker that cannot be read. "
+                     "Start the agent by hand if it should run as the temper user, then remove the file and run temper-update again" % (AGENT_MARK, was))
     if was in ("inactive", "failed"):
         clear_mark(ctx)
         return
