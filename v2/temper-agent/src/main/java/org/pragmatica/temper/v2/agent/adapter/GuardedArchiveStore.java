@@ -38,7 +38,7 @@ public sealed interface GuardedArchiveStore {
                 var ticket = tickets.resolve(id.value());
 
                 return counted(ticket).flatMap(attempt -> attempted(inner, id, attempt))
-                                      .flatMap(archive -> cleared(ticket).map(_ -> archive));
+                              .flatMap(archive -> cleared(ticket).map(_ -> archive));
             }
 
             @Override
