@@ -38,7 +38,7 @@ public sealed interface GuardedArchiveStore {
                 var ticket = tickets.resolve(id.value());
 
                 return counted(ticket).flatMap(attempt -> attempted(inner, id, attempt))
-                              .flatMap(archive -> cleared(ticket).map(_ -> archive));
+                              .flatMap(archive -> kept(ticket, archive));
             }
 
             @Override
@@ -68,6 +68,11 @@ public sealed interface GuardedArchiveStore {
                                                              cause.message())
                                            .result()
                : cause.result();
+    }
+
+    /// The archive that was made, once its count is cleared.
+    private static Result<Archive> kept(Path ticket, Archive archive) {
+        return cleared(ticket).map(_ -> archive);
     }
 
     /// A successful assemble clears the count durably before the seal goes on: the count is of CONSECUTIVE failed attempts of the current archive, so an archive that was made and a seal
