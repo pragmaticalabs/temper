@@ -18,11 +18,6 @@ final class WorkingSources {
             public Result<String> definitions(String directory, String spec) {
                 return GitSources.GIT.definitions(directory, spec);
             }
-
-            @Override
-            public Result<Pom> pom(String directory, String dir) {
-                return GitSources.GIT.pom(directory, dir);
-            }
         };
     }
 }

@@ -35,20 +35,14 @@ public sealed interface SubmitVerbs {
                String lane,
                Option<String> pin,
                Option<String> definitions,
-               Fn2<RawSpec, String, List<String>> spec,
-               String kind,
-               List<String> command,
-               boolean allowPl) {
+               Fn2<RawSpec, String, List<String>> spec) {
         public static Ask ask(String src,
                               String base,
                               String lane,
                               Option<String> pin,
                               Option<String> definitions,
-                              Fn2<RawSpec, String, List<String>> spec,
-                              String kind,
-                              List<String> command,
-                              boolean allowPl) {
-            return new Ask(src, base, lane, pin, definitions, spec, kind, command, allowPl);
+                              Fn2<RawSpec, String, List<String>> spec) {
+            return new Ask(src, base, lane, pin, definitions, spec);
         }
     }
 
@@ -92,7 +86,7 @@ public sealed interface SubmitVerbs {
 
         return Flags.parse(flagArgs,
                            valued(kind),
-                           Set.of("--exclusive", "--fresh", ReactorCheck.ALLOW))
+                           Set.of("--exclusive", "--fresh"))
                     .flatMap(flags -> sourced(kind, flags, command))
                     .flatMap(ask -> submitted(ask, env))
                     .fold(Cli::failed, SubmitVerbs::printed);
@@ -139,10 +133,7 @@ public sealed interface SubmitVerbs {
                                                                                                                                                         argv,
                                                                                                                                                         ids,
                                                                                                                                                         flags,
-                                                                                                                                                        options),
-                                                                                                                                     kind,
-                                                                                                                                     argv,
-                                                                                                                                     flags.has(ReactorCheck.ALLOW))));
+                                                                                                                                                        options))));
     }
 
     /// A commit named by `--sha` has no bundle; for a mutate, whose definitions travel in the bundle of `--src`, the two flags together are refused by name.
@@ -193,7 +184,7 @@ public sealed interface SubmitVerbs {
                ? Refusal.usage(kind + (kind.equals("exec")
                                        ? " needs an argv after --"
                                        : " needs the Maven arguments after --")).result()
-               : Result.success(List.copyOf(command));
+               : ReactorCheck.check(kind, List.copyOf(command));
     }
 
     private static Result<Options> options(Flags flags) {
@@ -224,29 +215,18 @@ public sealed interface SubmitVerbs {
                                        .mapError(cause -> Refusal.usage(name + " " + raw + ": " + cause.message())));
     }
 
-    private static Result<Sent> submitted(Ask ask, Env env) {
+    private static Result<SubmitAnswer> submitted(Ask ask, Env env) {
         return ids(ask, env).flatMap(mutantIds -> env.sources()
                                                      .bundle(ask.src(),
                                                              ask.base())
                                                      .flatMap(SubmitVerbs::withinCap)
-                                                     .flatMap(bundle -> reactorChecked(ask, env).flatMap(note -> uploaded(bundle,
-                                                                                                                          env).flatMap(blob -> body(ask,
-                                                                                                                                                    bundle.head(),
-                                                                                                                                                    mutantIds,
-                                                                                                                                                    blob,
-                                                                                                                                                    env))
-                                                                                                                         .flatMap(env.wire()::submit)
-                                                                                                                         .flatMap(env.codec()::read)
-                                                                                                                         .map(answer -> new Sent(answer,
-                                                                                                                                                 note)))));
-    }
-
-    /// An answer and what the CLI has to say beside it: the note of a `-pl` check that could not be made (empty when it was made).
-    record Sent(SubmitAnswer answer, Option<String> note) {}
-
-    /// The `-pl` without `-am` check (#372), after the bundle has proven the tree clean and before any byte is uploaded.
-    private static Result<Option<String>> reactorChecked(Ask ask, Env env) {
-        return ReactorCheck.check(ask.kind(), ask.command(), ask.allowPl(), ask.src(), env.sources());
+                                                     .flatMap(bundle -> uploaded(bundle, env).flatMap(blob -> body(ask,
+                                                                                                                   bundle.head(),
+                                                                                                                   mutantIds,
+                                                                                                                   blob,
+                                                                                                                   env))))
+                  .flatMap(env.wire()::submit)
+                  .flatMap(env.codec()::read);
     }
 
     /// The ids of the definitions a mutate names, read (and checked) before anything is bundled or uploaded; none for the other kinds.
@@ -289,10 +269,8 @@ public sealed interface SubmitVerbs {
                                                      ask.pin()));
     }
 
-    private static Cli.Answer printed(Sent sent) {
-        return Cli.Answer.answer(0,
-                                 sent.answer().text() + "\n",
-                                 sent.note().map(text -> text + "\n").or(""));
+    private static Cli.Answer printed(SubmitAnswer answer) {
+        return Cli.Answer.answer(0, answer.text() + "\n", "");
     }
 
     record unused() implements SubmitVerbs {}

@@ -1,11 +1,13 @@
 package org.pragmatica.temper.v2.cli;
 
-import java.net.URISyntaxException;
-import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -16,135 +18,80 @@ import org.pragmatica.temper.v2.cli.wait.TicketReading;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// `-pl` without `-am` is refused at submit when a selected module depends on its own reactor (#372): the verbs `build`, `exec` and
-/// `mutate` read the poms of `--src` (fixtures under `reactor/`) after the bundle and before the upload, and a refusal is exit 30
-/// that sends nothing. `--tests` exempts nothing; `--allow-pl` and `-am`/`--also-make` pass.
+/// A project selection without `-am` is refused at submit (#372, C-372b): an argv check, no pom read. Every selector spelling without
+/// `-am`/`--also-make` is exit 30 that sends nothing; with either present, or with no selector at all, the submit goes through.
 class ReactorCheckTest {
     private static final String HEAD = "0123456789abcdef0123456789abcdef01234567";
     private static final String BLOB = "b".repeat(64);
 
     private final List<String> calls = new ArrayList<>();
-    private final List<String> reads = new ArrayList<>();
 
-    @Test
-    void aSelectedModuleThatDependsOnAReactorModule_isRefusedNamingTheModuleTheDependencyAndTheFix() {
-        var answer = build("basic", "-pl", "b");
+    static Stream<Arguments> selections() {
+        return Stream.of(List.of("-pl", "x"),
+                         List.of("-plx"),
+                         List.of("-pl=x"),
+                         List.of("--projects", "x"),
+                         List.of("--projects=x"),
+                         List.of("-rf", "x"),
+                         List.of("-rfx"),
+                         List.of("-rf=x"),
+                         List.of("--resume-from", "x"),
+                         List.of("--resume-from=x"),
+                         List.of("-pl", "!x"),
+                         List.of("-pl", "a", "-pl", "b"),
+                         List.of("-f", "v2/pom.xml", "-pl", "x"),
+                         List.of("-pl", "x", "-amd", "-Dteam=1"))
+                     .map(Arguments::of);
+    }
+
+    @ParameterizedTest
+    @MethodSource("selections")
+    void everySelectorSpellingWithoutAlsoMake_isRefusedNamingTheFix(List<String> selection) {
+        var answer = build(selection);
 
         assertThat(answer.code()).isEqualTo(30);
-        assertThat(answer.err()).contains("fx:b").contains("fx:a").contains("add -am").contains("--allow-pl").contains("1.0.0");
+        assertThat(answer.err()).contains("add -am").contains("--also-make");
         assertThat(calls).isEmpty();
     }
 
-    @Test
-    void anAlsoMakeFlagLetsItPass_inBothSpellings() {
-        assertThat(build("basic", "-pl", "b", "-am").code()).isZero();
-        assertThat(build("basic", "--projects", "b", "--also-make").code()).isZero();
-        assertThat(build("basic", "-pl", "b", "-amd").code()).as("-amd builds dependents, not dependencies").isEqualTo(30);
+    @ParameterizedTest
+    @MethodSource("selections")
+    void everySelectorSpellingWithAlsoMake_passes(List<String> selection) {
+        assertThat(build(withExtra(selection, "-am")).code()).isZero();
+        assertThat(build(withExtra(selection, "--also-make")).code()).isZero();
     }
 
     @Test
-    void theOverrideLetsItPass() {
-        var answer = run("basic", "build", List.of("--allow-pl"), "-pl", "b");
+    void aWholeReactorBuild_passes() {
+        var answer = build(List.of("verify", "-DskipTests"));
 
         assertThat(answer.code()).as(answer.err()).isZero();
         assertThat(calls).containsExactly("upload", "submit");
     }
 
     @Test
-    void aModuleWithoutReactorDependencies_orWithAnExternalOne_passes() {
-        assertThat(build("basic", "-pl", "a").code()).isZero();
-        assertThat(build("basic", "-pl", "c").code()).isZero();
-        assertThat(build("basic", "-pl", "a,c").code()).isZero();
+    void execIsCheckedToo() {
+        assertThat(run("exec", List.of("mvn", "-pl", "x")).code()).isEqualTo(30);
+        assertThat(run("exec", List.of("mvn", "-pl", "x", "-am")).code()).isZero();
     }
 
-    @Test
-    void aDependencyOnTheSameGaAtAReleasedVersion_passes() {
-        assertThat(build("released", "-pl", "b").code()).isZero();
+    private static List<String> withExtra(List<String> selection, String extra) {
+        var all = new ArrayList<String>(selection);
+
+        all.add(extra);
+        return all;
     }
 
-    @Test
-    void aDependencyOnAModuleSelectedByTheSameSwitch_passes_becauseTheJobsReactorHoldsBoth() {
-        assertThat(build("basic", "-pl", "a,b").code()).isZero();
+    private Cli.Answer build(List<String> command) {
+        return run("build", command);
     }
 
-    @Test
-    void theSelectorForms_byArtifactId_byGroupAndArtifact_byPathWithDots_andEquals() {
-        assertThat(build("basic", "-pl", ":b").code()).isEqualTo(30);
-        assertThat(build("basic", "-pl", "fx:b").code()).isEqualTo(30);
-        assertThat(build("basic", "-pl", "./b/").code()).isEqualTo(30);
-        assertThat(build("basic", "-pl=b").code()).isEqualTo(30);
-        assertThat(build("basic", "--projects=b").code()).isEqualTo(30);
-        assertThat(build("basic", "-pl", "!b").code()).as("an exclusion selects nothing").isZero();
-    }
+    private Cli.Answer run(String kind, List<String> command) {
+        var args = new ArrayList<String>(List.of(kind, "--src", "/src", "--repo", "o/r", "--lane", "lane-a", "--"));
 
-    @Test
-    void aNestedReactor_withAManagedVersionlessDependencyAndARevisionProperty_isRefused() {
-        var answer = build("nested", "-pl", "mods/y");
-
-        assertThat(answer.code()).as(answer.err()).isEqualTo(30);
-        assertThat(answer.err()).contains("fx:y").contains("fx:x").contains("2.0.0");
-        assertThat(build("nested", "-pl", "mods/x").code()).isZero();
-        assertThat(build("nested", "-pl", ":y", "-am").code()).isZero();
-    }
-
-    @Test
-    void noSwitchAtAll_readsNoPom() {
-        assertThat(build("basic", "verify").code()).isZero();
-        assertThat(reads).isEmpty();
-    }
-
-    @Test
-    void theTestsFlagExemptsNothing() {
-        var answer = run("basic", "build", List.of("--tests", "FooTest"), "-pl", "b");
-
-        assertThat(answer.code()).isEqualTo(30);
-        assertThat(calls).isEmpty();
-    }
-
-    @Test
-    void execAndMutateApplyTheSameRule() {
-        var exec = run("basic", "exec", List.of(), "mvn", "-pl", "b");
-        var mutate = run("basic", "mutate", List.of("--spec", fixture("basic") + "/.temper/mutants.json"), "-pl", "b");
-
-        assertThat(exec.code()).isEqualTo(30);
-        assertThat(exec.err()).startsWith("exec:");
-        assertThat(mutate.code()).isEqualTo(30);
-        assertThat(mutate.err()).startsWith("mutate:");
-        assertThat(calls).isEmpty();
-        assertThat(run("basic", "mutate", List.of("--spec", fixture("basic") + "/.temper/mutants.json"), "-pl", "b", "-am").code()).isZero();
-    }
-
-    @Test
-    void aSourceThatCannotBeRead_saysTheCheckCouldNotBeMade_andTheSubmitProceeds() {
-        var answer = build("missing", "-pl", "b");
-
-        assertThat(answer.code()).as(answer.err()).isZero();
-        assertThat(answer.err()).contains("the -pl check could not be made");
-        assertThat(calls).containsExactly("upload", "submit");
-    }
-
-    private Cli.Answer build(String fixture, String... command) {
-        return run(fixture, "build", List.of(), command);
-    }
-
-    private Cli.Answer run(String fixture, String kind, List<String> extra, String... command) {
-        var args = new ArrayList<String>(List.of(kind, "--src", fixture(fixture), "--repo", "o/r", "--lane", "lane-a"));
-
-        args.addAll(extra);
-        args.add("--");
-        args.addAll(List.of(command));
+        args.addAll(command);
         calls.clear();
         return Cli.run(args, Result.success(env()));
-    }
-
-    private static String fixture(String name) {
-        try {
-            return Path.of(ReactorCheckTest.class.getResource("/reactor/" + name).toURI()).toString();
-        } catch (NullPointerException missing) {
-            return "/nonexistent/reactor/" + name;
-        } catch (URISyntaxException bad) {
-            throw new AssertionError(bad);
-        }
     }
 
     private Env env() {
@@ -226,12 +173,6 @@ class ReactorCheckTest {
                                return sources.definitions(directory, spec);
                            }
 
-                           @Override
-                           public Result<Pom> pom(String directory, String dir) {
-                               reads.add(dir);
-
-                               return sources.pom(directory, dir);
-                           }
                        },
                        ProtocolSubmitCodec.PROTOCOL);
     }

@@ -13,7 +13,6 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.cli.MutantsFile;
-import org.pragmatica.temper.v2.cli.Pom;
 import org.pragmatica.temper.v2.cli.Refusal;
 import org.pragmatica.temper.v2.cli.Sources;
 
@@ -42,11 +41,6 @@ public sealed interface GitSources {
         @Override
         public Result<String> definitions(String directory, String spec) {
             return fixed(directory, spec).flatMap(GitSources::readText);
-        }
-
-        @Override
-        public Result<Pom> pom(String directory, String dir) {
-            return PomFile.read(Path.of(directory).resolve(dir).resolve("pom.xml"));
         }
     }
 

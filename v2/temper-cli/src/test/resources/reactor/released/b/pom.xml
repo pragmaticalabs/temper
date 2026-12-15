@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0">
-<parent><groupId>fx</groupId><artifactId>root</artifactId><version>1.0.0</version></parent><artifactId>b</artifactId>
-<dependencies><dependency><groupId>fx</groupId><artifactId>a</artifactId><version>0.9.0</version></dependency></dependencies>
-</project>

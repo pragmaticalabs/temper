@@ -15,11 +15,6 @@ public interface Sources {
         return Refusal.usage("mutate: this source reads no definitions file").result();
     }
 
-    /// The pom at `<directory>/<dir>/pom.xml` (`dir` is empty for the root), read for the `-pl` check (#372). The tree is proven clean by `bundle`, so the disk is the committed `HEAD`. A source that reads no files refuses; the check then says it could not be made.
-    default Result<Pom> pom(String directory, String dir) {
-        return Refusal.usage("this source reads no poms").result();
-    }
-
     /// The commit the bundle ends on and the bundle's bytes.
     record Bundle(String head, byte[] content) {
         public static Bundle bundle(String head, byte[] content) {
