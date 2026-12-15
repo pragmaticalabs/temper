@@ -147,6 +147,7 @@ class RootIoTerraTest {
         var other = RootIoFixture.dir(temper.resolve("m2-seed-terra-" + P12), "rwxr-xr-x");
 
         Files.writeString(other.resolve("FROM-TAR"), "0".repeat(64) + "\n");
+        Files.setPosixFilePermissions(other.resolve("FROM-TAR"), PosixFilePermissions.fromString("r--r--r--"));  // a stamp the trust walk accepts: the refusal under test is the NAME of the tar
 
         var out = install(digest, DEST);
 
