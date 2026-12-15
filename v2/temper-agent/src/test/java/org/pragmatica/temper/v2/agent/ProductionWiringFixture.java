@@ -18,6 +18,7 @@ import org.pragmatica.temper.v2.agent.adapter.AgentMain;
 import org.pragmatica.temper.v2.agent.adapter.AgentSeams;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.unit.FindingsSource;
+import org.pragmatica.temper.v2.agent.unit.Preparations;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import org.pragmatica.temper.v2.agent.adapter.HostPollSource;
 import org.pragmatica.temper.v2.agent.entry.JobBook;
@@ -99,14 +100,20 @@ final class ProductionWiringFixture {
 
     /// The same wiring whose controller is at `controller` and whose prepare of a source is given up after `prepareDeadline`.
     ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, String controller, Duration prepareDeadline) {
-        this(dir, runner, windowHost, Option.some((FindingsSource) (id, spec) -> Result.success(SealFixture.FINDINGS)), controller, prepareDeadline);
+        this(dir, runner, windowHost, Option.some((FindingsSource) (id, spec) -> Result.success(SealFixture.FINDINGS)), controller, prepareDeadline, Option.none());
     }
 
     private ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, Option<FindingsSource> findings, String controller) {
-        this(dir, runner, windowHost, findings, controller, AgentSeams.PREPARE_DEADLINE);
+        this(dir, runner, windowHost, findings, controller, AgentSeams.PREPARE_DEADLINE, Option.none());
     }
 
-    private ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, Option<FindingsSource> findings, String controller, Duration prepareDeadline) {
+    /// The same wiring whose controller is at `controller` and whose source step is `preparations` (a test's wrapper of the production `JobSources`).
+    ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, String controller, Preparations preparations) {
+        this(dir, runner, windowHost, Option.some((FindingsSource) (id, spec) -> Result.success(SealFixture.FINDINGS)), controller, AgentSeams.PREPARE_DEADLINE, Option.some(preparations));
+    }
+
+    private ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, Option<FindingsSource> findings, String controller, Duration prepareDeadline,
+                                    Option<Preparations> preparations) {
         var held = new PollLoop[1];
         var env = new java.util.HashMap<>(Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "cloudbb-9", "TEMPER_AGENT_DIR", STATE,
                                                  "TEMPER_AGENT_UID", "1001", "TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh"));
@@ -114,7 +121,7 @@ final class ProductionWiringFixture {
         env.put("TEMPER_AGENT_CONTROLLER_URL", controller == null ? QuietController.url() : controller);
 
         this.root = MountFixture.clean(windowHost);
-        AgentMain.run(env, root, seamsOver(runner, findings, controller, prepareDeadline), duration -> Result.success(unit()), () -> false, loop -> {
+        AgentMain.run(env, root, seamsOver(runner, findings, controller, prepareDeadline, preparations), duration -> Result.success(unit()), () -> false, loop -> {
             held[0] = loop;
             return loop;
         }).unwrap();
@@ -123,14 +130,15 @@ final class ProductionWiringFixture {
 
     /// Every workspace is already made unless the test gives a controller: a test that fills none is about something other than the source of a job, and the
     /// source step (`JobSources`, driven by `SourceIsPreparedAtStartTest`) is the production one only where a controller can serve the bundle.
-    private AgentSeams seamsOver(CommandRunner runner, Option<FindingsSource> findings, String controller, Duration prepareDeadline) {
+    private AgentSeams seamsOver(CommandRunner runner, Option<FindingsSource> findings, String controller, Duration prepareDeadline,
+                                  Option<Preparations> preparations) {
         return AgentSeams.agentSeams(runner,
                                      runner,
                                      real -> stop,
                                      alarms::add,
                                      findings,
                                      prepareDeadline,
-                                     controller == null ? Option.some(new ReadyPreparations()) : Option.none());
+                                     controller == null ? Option.some(new ReadyPreparations()) : preparations);
     }
 
     private static final String STATE = "/state";
