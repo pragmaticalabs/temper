@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+
 /// A real git repository, a bare mirror, a bundle of the commit and a stub `mvn` that records what it was called with; job.sh runs
 /// from the module's source tree under `bash` (G6).
 final class JobFixture {
@@ -42,12 +43,15 @@ final class JobFixture {
         write(base.resolve(".gitignore"), "target/\n.m2-local/\n");
         write(base.resolve("a.txt"), "aaa\n");
         for (var file : files.entrySet()) {
-            write(base.resolve(file.getKey()), file.getValue());
+            write(base.resolve(file.getKey()),
+                  file.getValue());
         }
+
         git(base, "add", "-A");
         git(base, "commit", "-q", "-m", "c1");
         sha = git(base, "rev-parse", "HEAD").trim();
-        write(bin.resolve("mvn"), """
+        write(bin.resolve("mvn"),
+              """
             #!/usr/bin/env bash
             echo "MAVEN_ARGS=$MAVEN_ARGS ARGS=$* CWD=$(pwd)" >> "$STUB_CALLS"
             for a in "$@"; do case $a in -Doutput=*) o=${a#-Doutput=}; [ "${STUB_POM_FAIL:-0}" = 1 ] && exit 3; mkdir -p "$(dirname "$o")"; echo "<projects/>" > "$o";; esac; done
@@ -61,7 +65,8 @@ final class JobFixture {
             exit 0
             """);
         bin.resolve("mvn").toFile().setExecutable(true);
-        write(bin.resolve("git"), """
+        write(bin.resolve("git"),
+              """
             #!/usr/bin/env bash
             case " $* " in *" rev-parse HEAD "*) [ -n "${FAKE_HEAD:-}" ] && { echo "$FAKE_HEAD"; exit 0; };; esac
             exec "$REAL_GIT" "$@"
@@ -72,11 +77,13 @@ final class JobFixture {
     JobFixture bundled() throws IOException {
         git(root, "init", "-q", "--bare", mirror.toString());
         git(base, "bundle", "create", bundle.toString(), "main");
+
         return this;
     }
 
     JobFixture mirrored() throws IOException {
         git(root, "clone", "-q", "--mirror", base.toString(), mirror.toString());
+
         return this;
     }
 
@@ -100,11 +107,24 @@ final class JobFixture {
     }
 
     Done phase(String phase, String shaArg, Map<String, String> env, String... extra) throws IOException, InterruptedException {
-        var command = new ArrayList<>(List.of("bash", JOB.toString(), "--phase", phase, "--ws", ws.toString(), "--out", out.toString(),
-                                              "--sha", shaArg, "--mirror", mirror.toString(), "--maven-args",
-                                              MavenArgs.forWorkspace(ws.toString(), org.pragmatica.lang.Option.some(tail.toString()))));
+        var command = new ArrayList<>(List.of("bash",
+                                              JOB.toString(),
+                                              "--phase",
+                                              phase,
+                                              "--ws",
+                                              ws.toString(),
+                                              "--out",
+                                              out.toString(),
+                                              "--sha",
+                                              shaArg,
+                                              "--mirror",
+                                              mirror.toString(),
+                                              "--maven-args",
+                                              MavenArgs.forWorkspace(ws.toString(), tail.toString())));
+
         command.addAll(List.of(extra));
         var builder = new ProcessBuilder(command).redirectErrorStream(true);
+
         builder.environment().put("PATH", bin + ":" + System.getenv("PATH"));
         builder.environment().put("STUB_CALLS", calls.toString());
         builder.environment().put("REAL_GIT", "/usr/bin/git");
@@ -119,6 +139,7 @@ final class JobFixture {
     String everything() throws IOException {
         try (var files = Files.walk(out)) {
             var all = new StringBuilder();
+
             for (var file : files.filter(Files::isRegularFile).toList()) {
                 all.append(Files.readString(file));
             }
@@ -130,11 +151,15 @@ final class JobFixture {
     String file(String name) throws IOException {
         var path = out.resolve(name);
 
-        return Files.exists(path) ? Files.readString(path) : "";
+        return Files.exists(path)
+               ? Files.readString(path)
+               : "";
     }
 
     List<String> calls() throws IOException {
-        return Files.exists(calls) ? Files.readAllLines(calls) : List.of();
+        return Files.exists(calls)
+               ? Files.readAllLines(calls)
+               : List.of();
     }
 
     record Done(int exit, String output, SourceOutcome verdict) {
@@ -149,11 +174,21 @@ final class JobFixture {
     }
 
     static String git(Path dir, String... args) throws IOException {
-        var command = new ArrayList<String>(List.of("git", "-C", dir.toString(),
-                                                                // #288: no background git (maintenance, gc --auto) in a fixture repo
-                                                                "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "gc.autoDetach=false"));
+        var command = new ArrayList<String>(List.of("git",
+                                                    "-C",
+                                                    dir.toString(),
+
+        // #288: no background git (maintenance, gc --auto) in a fixture repo
+        "-c",
+                                                    "gc.auto=0",
+                                                    "-c",
+                                                    "maintenance.auto=false",
+                                                    "-c",
+                                                    "gc.autoDetach=false"));
+
         command.addAll(List.of(args));
         var builder = new ProcessBuilder(command).redirectErrorStream(true);
+
         builder.environment().keySet().removeIf(key -> key.startsWith("GIT_"));
         var process = builder.start();
         var text = new String(process.getInputStream().readAllBytes());

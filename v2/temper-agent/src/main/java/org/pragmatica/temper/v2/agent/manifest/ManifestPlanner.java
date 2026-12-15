@@ -9,6 +9,7 @@ import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.source.MavenArgs;
+import org.pragmatica.temper.v2.agent.source.SeedTails;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.Arguments;
 import org.pragmatica.temper.v2.protocol.spec.Arguments.Applied;
@@ -38,7 +39,7 @@ public sealed interface ManifestPlanner {
     static Option<ManifestSpec> plan(Spec spec, TicketId id) {
         var arguments = Arguments.arguments(spec.mavenArguments());
 
-        return reach(arguments).map(reach -> ManifestSpec.manifestSpec(pomArgs(arguments, id),
+        return reach(arguments).map(reach -> ManifestSpec.manifestSpec(pomArgs(arguments, id, spec.repo()),
                                                                        reach,
                                                                        userProperties(arguments),
                                                                        property(arguments, "test"),
@@ -53,7 +54,7 @@ public sealed interface ManifestPlanner {
                  : none();
     }
 
-    private static List<String> pomArgs(Arguments arguments, TicketId id) {
+    private static List<String> pomArgs(Arguments arguments, TicketId id, String repo) {
         return Stream.of(Stream.of("-B",
                                    ManifestSpec.EFFECTIVE_POM_GOAL,
                                    OUTPUT + id.value() + ".xml"),
@@ -62,7 +63,7 @@ public sealed interface ManifestPlanner {
                                   .filter(applied -> SELECTION.contains(applied.option()))
                                   .flatMap(ManifestPlanner::rendered),
                          Arrays.stream(MavenArgs.forWorkspace(WORKSPACE,
-                                                              none()).split(" ")))
+                                                              SeedTails.forRepo(repo)).split(" ")))
                      .flatMap(part -> part)
                      .toList();
     }
