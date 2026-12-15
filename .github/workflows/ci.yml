@@ -61,7 +61,7 @@ jobs:
       # The jar check inside the v2 build compares CI-built jars with this directory's own SHA256SUMS: self-consistent, it
       # proves the same source (above), not the hosts' bytes.
       - name: Build and test v2
-        run: mvn -B -ntp -f v2/pom.xml install -pl '!ops-tests' -Dmaven.repo.local.tail="$RUNNER_TEMP/terra-repo"
+        run: mvn -B -ntp -Dmaven.repo.local=.m2-local -f v2/pom.xml install -pl '!ops-tests' -Dmaven.repo.local.tail="$RUNNER_TEMP/terra-repo"
 
       # The v1 Docker canary is gone (C-CI-V1-FROZEN-G2-AMEND): the v2 Testcontainers tests (temperd, e2e-tests) must FAIL, never skip, when Docker is
       # missing. Fails on `disabledWithoutDocker`, `DockerClientFactory`, an assume*/abort statement naming docker, or an @EnabledIf*/@DisabledIf*
@@ -141,7 +141,7 @@ jobs:
 
       - name: Build and test v2 ops-tests (shard ${{ matrix.shard }})
         run: >-
-          mvn -B -ntp -f v2/pom.xml install -pl ops-tests -Dmaven.repo.local.tail="$RUNNER_TEMP/terra-repo"
+          mvn -B -ntp -Dmaven.repo.local=.m2-local -f v2/pom.xml install -pl ops-tests -Dmaven.repo.local.tail="$RUNNER_TEMP/terra-repo"
           -Dtest="${{ steps.shard.outputs.test }}" -Dit.test="${{ steps.shard.outputs.it }}"
           -Dsurefire.failIfNoSpecifiedTests=false -Dfailsafe.failIfNoSpecifiedTests=false
 

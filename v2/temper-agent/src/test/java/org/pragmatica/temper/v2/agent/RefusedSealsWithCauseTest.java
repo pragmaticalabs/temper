@@ -1,0 +1,68 @@
+package org.pragmatica.temper.v2.agent;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.adapter.BookStores;
+import org.pragmatica.temper.v2.agent.book.BookPaths;
+import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.verdict.Verdict;
+import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// #360: a job that ended at `job.sh`'s refusal (exit 3, `<out>/refused` naming the reason) seals terminal with the reason as the named cause in `TicketRecord.cause` (the record is what `temper result` and
+/// `temper wait` hand the user), so a tracked `.mvn/maven.config` that sets `maven.repo.local` reads `repo-local-in-config`, not only rc 3. A build that ended rc 3 and left no `refused` file, and any other exit, carry no
+/// such cause. The verdict never reads the cause.
+class RefusedSealsWithCauseTest {
+    private static final TicketId ID = SealFixture.TICKET;
+    private static final String FAILED_RC3 = UnitShowFixture.shown("failed", "failed", "exit-code", "exited", 3);
+    private static final String FAILED_RC5 = UnitShowFixture.shown("failed", "failed", "exit-code", "exited", 5);
+
+    private static TicketRecord sealed(Path root, Path state, String shown, String refused) throws Exception {
+        var host = SealFixture.of(root, shown);
+        var wiring = new ProductionWiringFixture(state, host.runner(), host.root(), Option.none());
+        var out = wiring.ticket(ID).getParent().getParent().resolve("out").resolve(ID.value());
+
+        Files.createDirectories(out);
+        if (refused != null) {
+            Files.writeString(out.resolve("refused"), refused);
+        }
+        wiring.started(ID, host.windows().baseline().unwrap());
+
+        var loop = wiring.loopReplying(ProductionWiringFixture.running(List.of(ID)));
+
+        for (int poll = 0; poll < 4 && !wiring.has(ID, BookPaths.DURABLE); poll++) {
+            loop.pollOnce();
+        }
+        assertThat(wiring.has(ID, BookPaths.DURABLE)).as("record.durable within 4 polls").isTrue();
+
+        return BookStores.MAPPER.readString(Files.readString(wiring.ticket(ID).resolve(BookPaths.SEALED), StandardCharsets.UTF_8), TicketRecord.class).unwrap();
+    }
+
+    @Test
+    void exit3SealsTerminalWithTheRefusalNamedInTheCause(@TempDir Path root, @TempDir Path state) throws Exception {
+        var record = sealed(root, state, FAILED_RC3, "repo-local-in-config\n");
+
+        assertThat(record.exit()).isEqualTo(Exit.Exited.exited(3));
+        assertThat(record.cause()).isEqualTo(Option.some("repo-local-in-config"));
+        assertThat(VerdictRules.verdict(record).unwrap()).as("the verdict never reads the cause").isInstanceOf(Verdict.Failed.class);
+    }
+
+    @Test
+    void exit3WithoutTheRefusedFileHasNoRefusalCause(@TempDir Path root, @TempDir Path state) throws Exception {
+        assertThat(sealed(root, state, FAILED_RC3, null).cause().or("")).doesNotContain("repo-local-in-config");
+    }
+
+    @Test
+    void anotherExitCarriesNoRefusalCauseEvenWithTheFilePresent(@TempDir Path root, @TempDir Path state) throws Exception {
+        assertThat(sealed(root, state, FAILED_RC5, "repo-local-in-config\n").cause().or("")).doesNotContain("repo-local-in-config");
+    }
+}
