@@ -55,6 +55,8 @@ final class JobFixture {
             #!/usr/bin/env bash
             echo "MAVEN_ARGS=$MAVEN_ARGS ARGS=$* CWD=$(pwd)" >> "$STUB_CALLS"
             for a in "$@"; do case $a in -Doutput=*) o=${a#-Doutput=}; [ "${STUB_POM_FAIL:-0}" = 1 ] && exit 3; mkdir -p "$(dirname "$o")"; echo "<projects/>" > "$o";; esac; done
+            [ -n "${STUB_FAIL_ON:-}" ] && case " $* " in *" $STUB_FAIL_ON "*) echo "stub mvn: failing on $STUB_FAIL_ON"; exit 1;; esac
+            if [ -n "${STUB_REPORT_ON:-}" ]; then case " $* " in *" $STUB_REPORT_ON "*) mkdir -p target/surefire-reports; echo '<testsuite name="b.B" tests="1"><testcase name="a" classname="b.B"/></testsuite>' > target/surefire-reports/TEST-b.B.xml; sleep 0.1;; esac; fi
             [ "${STUB_TOUCH_TRACKED:-0}" = 1 ] && echo x >> a.txt
             [ -n "${STUB_TAIL_WRITE:-}" ] && { touch "$STUB_TAIL_WRITE/x" || exit 7; }
             if [ -n "${STUB_REPORT_FAIL_RUN:-}" ]; then

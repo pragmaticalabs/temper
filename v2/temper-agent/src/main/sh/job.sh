@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # The job's source phase (WP4; the step order is SourcePlan's, every step is traced to <out>/trace).
 #   job.sh --phase prepare|run --ws DIR --out DIR --sha SHA(40 lowercase hex) --mirror DIR [--bundle FILE] --maven-args STR
-#          [--runs N] [--pom-arg TOKEN]... [--mutate-budget BYTES --mutate-need BYTES] -- <mvn args>
+#          [--runs N] [--bootstrap MODULES] [--pom-arg TOKEN]... [--mutate-budget BYTES --mutate-need BYTES] -- <mvn args>
 # Two phases, ONE verdict authority (lead, 2026-12-04): job.sh reports facts, SourceCheckReader alone decides. `prepare` fetches or
 # unbundles, adds the worktree and writes the facts (<out>/source-head: the `git rev-parse HEAD` line; <out>/source-dirty: how many lines `git status --porcelain` printed; source-status: those lines) and exits
 # 0 whatever they show; the agent reads them with SourceCheckReader and starts `run` only on `ok`. `run` is config-check, the effective-POM step (below), the mvn runs and
 # the final status. The one rule job.sh keeps is its own refusal (repo-local-in-config, a job-level refusal the record carries): it is checked in `run`, because the unit
 # the agent starts (C-S4H-WIRING) runs only `--phase run` in a workspace the agent prepared in Java; `prepare` is not called by it.
+# The bootstrap pre-step (#379, ruling C-379; `--bootstrap a,b`, the spec's validated module list): before the effective-POM step and the runs, ONE `mvn -B install -DskipTests -pl <modules> -am` made here, never from a caller's words, with the
+# same `-Dmaven.repo.local` and repo tail (`--maven-args`) as the main run, so a plugin only the reactor builds resolves from the job's own repo. Its output is <out>/bootstrap.log and its exit <out>/bootstrap-exit, apart from the runs' logs; a failure
+# is exit 8 and the main run never starts. The selection, the effective-POM probe, the reports and the findings are the main run's alone: the launch marker is rewritten when the pre-step is done. It runs in the same unit, so the unit's deadline covers both.
 # Exit: 0 done, 2 usage (incl. a --sha that is not 40 lowercase hex, before any git call), 3 refused (<out>/refused),
-# 4 source failed (<out>/source-failed = fetch-failed), 7 toolchain missing (<out>/toolchain-missing names the commands), 6 a run's mvn exited non-zero (after every run and the final status are recorded; the
+# 4 source failed (<out>/source-failed = fetch-failed), 8 the bootstrap pre-step failed (<out>/bootstrap-exit, <out>/bootstrap.log), 7 toolchain missing (<out>/toolchain-missing names the commands), 6 a run's mvn exited non-zero (after every run and the final status are recorded; the
 # unit's exit is read from the unit alone, so a failed run must not read as exited 0).
 # No gate (CTO 2026-12-12): a job runs exactly the goals its ticket names; the repository's own CI is its gate, and a lane that wants `jbct:check` names it in its spec.
 # The effective-POM step (C-S4H-GC-POM item 2): the agent never runs source-supplied code, so the `mvn help:effective-pom` the manifest is computed from runs here, in the confined unit, as ONE mvn call
@@ -23,7 +26,7 @@
 # Output files: marker (the run's launch epoch in ns), trace, source-head, source-dirty, source-status, refused, pom-exit, pom.log, tree-changed (true|false), runs/<i>/exit, runs/<i>/reports/<ws path> (the reports of run i, kept before run i+1; the last run's stay in the workspace).
 set -u
 for v in $(compgen -e | grep '^GIT_'); do unset "$v"; done
-phase= ws= out= sha= mirror= bundle= margs= runs=1 pom=() mbudget= mneed=
+phase= ws= out= sha= mirror= bundle= margs= runs=1 pom=() mbudget= mneed= bootstrap=
 usage() { echo "job.sh: $1" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -35,6 +38,7 @@ while [ $# -gt 0 ]; do
     --bundle) bundle=${2:?}; shift 2;;
     --maven-args) margs=${2:?}; shift 2;;
     --runs) runs=${2:?}; shift 2;;
+    --bootstrap) bootstrap=${2:?}; shift 2;;
     --pom-arg) pom+=("${2:?}"); shift 2;;
     --mutate-budget) mbudget=${2:?}; shift 2;;
     --mutate-need) mneed=${2:?}; shift 2;;
@@ -45,6 +49,8 @@ done
 [ -n "$ws" ] && [ -n "$out" ] && [ -n "$sha" ] && [ -n "$mirror" ] && [ -n "$margs" ] || usage "missing argument"
 [[ $sha =~ ^[0-9a-f]{40}$ ]] || usage "--sha is not 40 lowercase hex"
 if [ -n "$mbudget$mneed" ]; then [[ $mbudget =~ ^[0-9]+$ && $mneed =~ ^[0-9]+$ ]] || usage "--mutate-budget and --mutate-need are both whole numbers of bytes"; fi
+mod='[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*'
+if [ -n "$bootstrap" ]; then [[ $bootstrap =~ ^$mod(,$mod)*$ && $bootstrap != *..* ]] || usage "--bootstrap is not a comma-separated list of relative module paths"; fi
 case "$phase" in prepare|run) ;; *) usage "--phase is prepare or run";; esac
 mkdir -p "$out"; [ "$phase" = run ] || : > "$out/trace"
 step() { echo "$1" >> "$out/trace"; }
@@ -106,6 +112,15 @@ if [ -f "$ws/.mvn/maven.config" ] && grep -q 'maven\.repo\.local' "$ws/.mvn/mave
 fi
 
 [ -z "$mbudget" ] || mutate_exec "$@"
+
+if [ -n "$bootstrap" ]; then
+  step bootstrap
+  mvn_in_ws install -DskipTests -pl "$bootstrap" -am > "$out/bootstrap.log" 2>&1
+  brc=$?
+  echo $brc > "$out/bootstrap-exit"
+  [ "$brc" = 0 ] || exit 8
+  date +%s%N > "$out/marker"
+fi
 
 if [ "${#pom[@]}" -gt 0 ]; then
   step pom
