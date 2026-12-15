@@ -21,7 +21,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// no number is parsed), because the restart of an agent that an attempt killed IS the loop: an in-memory count would start again at zero on every restart. The first
 /// attempt that fails is the ticket's failure like any seal failure (its local alarm, the next poll tries again). The second that fails, and any attempt found already
 /// counted twice by a restart, is `ArchiveAbandoned`: the seal then writes `LOST(archive-failed)` with an archive of no parts, and the archive is never attempted again.
-/// An attempt is made under `Result.lift`, which catches `Throwable`: an `Error` of the archive (a heap that ran out) is that ticket's failure and the agent goes on serving the
+/// An attempt is made under a `catch` of `Throwable` (`Result.lift` rethrows the fatal ones): an `Error` of the archive (a heap that ran out) is that ticket's failure and the agent goes on serving the
 /// others. Recovery: FER (degrade forward). The guarantee is that a ticket whose archive fails costs the host two attempts and then a sealed record without an archive, never a
 /// loop and never a stopped agent; the mechanism is the durable attempt count. A JVM that dies WITHIN an attempt (an `Error` that is not delivered, a kill) leaves the count
 /// begun, so the restart counts it as a failed attempt. MARKED GUESS: the count of two attempts (the ruling names "twice"), and the file in the ticket's directory rather than
@@ -56,11 +56,7 @@ public sealed interface GuardedArchiveStore {
                ? UnitError.ArchiveAbandoned.archiveAbandoned(id.value(),
                                                              "begun " + (attempt - 1) + " times already")
                                            .result()
-               : Result.lift(GuardedArchiveStore::thrown,
-                             () -> inner.assemble(id))
-                       .flatMap(result -> result)
-                       .fold(cause -> finalFailure(id, attempt, cause),
-                             archive -> Result.success(archive));
+               : attempt(inner, id).fold(cause -> finalFailure(id, attempt, cause), archive -> Result.success(archive));
     }
 
     private static Result<Archive> finalFailure(TicketId id, long attempt, Cause cause) {
@@ -87,8 +83,15 @@ public sealed interface GuardedArchiveStore {
                                                (ThrowingFn0<Long>)() -> Files.size(file)));
     }
 
-    private static Cause thrown(Throwable thrown) {
-        return Causes.fromThrowable(thrown);
+    /// The one `catch` of `Throwable` of the archive's path, written by hand because `Result.lift` does not do it: it rethrows the fatal ones (`Causes.rethrowIfFatal`: an
+    /// `OutOfMemoryError` is the very failure of #378), so a `lift` here would let the `Error` out to the agent's main thread, which is the JVM's exit. What the attempt held is garbage
+    /// once its frames are gone, so the agent that catches the `Error` here has its heap back and goes on with the next ticket.
+    private static Result<Archive> attempt(ArchiveStore inner, TicketId id) {
+        try {
+            return inner.assemble(id);
+        } catch (Throwable thrown) {
+            return Causes.fromThrowable(thrown).result();
+        }
     }
 
     private static Fn1<Cause, Throwable> unusable(Path path) {

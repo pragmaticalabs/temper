@@ -275,7 +275,7 @@ public sealed interface HostAdapters {
     /// What one bounded pass over a file found: `from`, where the content starts (the caller's function of the file's first `HEAD` bytes), the file's whole size, and whether any needle occurs in it.
     record Scanned(int from, long size, boolean found) {
         static Scanned scanned(int from, long size, boolean found) {
-            return Scanned.scanned(from, size, found);
+            return new Scanned(from, size, found);
         }
     }
 
