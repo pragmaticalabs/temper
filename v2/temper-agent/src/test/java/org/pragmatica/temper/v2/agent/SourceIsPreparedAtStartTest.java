@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -57,11 +58,10 @@ class SourceIsPreparedAtStartTest {
         try (var path = new StartPathFixture(root).serving("not the bundle".getBytes())) {
             var wiring = path.wiring(state);
             var sent = new ArrayList<PollBody>();
-            var loop = afterThePrepareEnds(path, path.loop(wiring, quiet, sent));
+            var loop = path.loop(wiring, quiet, sent);
 
             wiring.grantedFrom(StartPathFixture.ID, StartPathFixture.SOURCE);
             StartPathFixture.pollsOnTime(loop, SECONDS);
-            assertThat(wiring.has(StartPathFixture.ID, BookPaths.SEALED)).as("the poll that begins the prepare seals nothing").isFalse();
             assertThat(StartPathFixture.pollsUntil(loop, () -> wiring.has(StartPathFixture.ID, BookPaths.DURABLE), SECONDS)).as("a later poll seals the ticket, durably").isTrue();
             var record = StartPathFixture.recordOf(wiring);
 
@@ -72,6 +72,26 @@ class SourceIsPreparedAtStartTest {
             assertThat(sent.getLast().sealed().stream().map(sealed -> sealed.id())).as("sealed[] of the next poll").contains(StartPathFixture.ID);
             assertThat(wiring.alarms.stream().map(alarm -> alarm.line())).as("the SourceError is the cause the operator reads").anyMatch(line -> line.contains(StartPathFixture.ID.value()) && line.contains("hashes to"));
             assertThat(path.git).as("a bundle that is not the named one never reaches git").noneMatch(call -> call.startsWith("bundle") || call.startsWith("worktree add"));
+        }
+    }
+
+    /// A prepare that fails before the poll that began it reaches its sweep is sealed by that same poll: a valid outcome (the sweep seals what it finds ended, as it does for an accept with no spec), provided the seal is terminal, durable and written once.
+    @Test
+    void aDeterministicFailureThatEndsWithinItsOwnPoll_isSealedByThatPoll_terminalDurableAndOnce(@TempDir Path root, @TempDir Path state, @TempDir Path quiet) throws Exception {
+        try (var path = new StartPathFixture(root).serving("not the bundle".getBytes())) {
+            var wiring = path.wiring(state);
+            var loop = afterThePrepareEnds(path, path.loop(wiring, quiet, new ArrayList<>()));
+
+            wiring.grantedFrom(StartPathFixture.ID, StartPathFixture.SOURCE);
+            StartPathFixture.pollsOnTime(loop, SECONDS);
+            assertThat(wiring.has(StartPathFixture.ID, BookPaths.DURABLE)).as("sealed durably by the poll that began the prepare").isTrue();
+            var sealed = Files.readString(wiring.ticket(StartPathFixture.ID).resolve(BookPaths.SEALED));
+
+            assertThat(StartPathFixture.verdictOf(StartPathFixture.recordOf(wiring))).as("terminal").isEqualTo("REFUSED(agent-failed)");
+            StartPathFixture.pollsOnTime(loop, SECONDS);
+            StartPathFixture.pollsOnTime(loop, SECONDS);
+            assertThat(Files.readString(wiring.ticket(StartPathFixture.ID).resolve(BookPaths.SEALED))).as("sealed once: later polls leave the record as it was").isEqualTo(sealed);
+            assertThat(path.started).as("no unit").isEmpty();
         }
     }
 
