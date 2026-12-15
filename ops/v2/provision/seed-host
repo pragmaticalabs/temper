@@ -2,6 +2,7 @@
 """seed-host: lays down the temper partition on a provisioned host (bigbang-plan section 2 S5, G5), and takes it back out. Standard library only; run as root.
 
   seed-host apply --tip SHA --rev MD5 --q0 SIZE [--through S2|S3] [--move] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
+  (apply and plan also take --terra-tar /srv/temper/incoming/terra-<pin12>.tar --release-record PATH and, for apply, --src DIR: the frozen Terra rows w21 w22, #361b; apply refuses without them)
   seed-host unseed [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
   seed-host plan --tip SHA --host NAME --src DIR --q0 SIZE [--through S2|S3] [--move] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
   seed-host table [--through S2|S3]      the one write table, `id stage kind path` per line: reads nothing, writes nothing
@@ -27,6 +28,10 @@ PLAN (C-SWITCH-R3 3): `plan` does every host read of `apply` and writes nothing,
 provisioner creates (uid temper, /etc/temper, LIB) is a `wait` line, not a refusal. It COLLECTS every refusal (a `refuse` line each, then `REFUSED: N refusals`) and still prints a
 `plan` line per row. Exit 0 with none, 3 with some; nothing is written either way. The enforcer is root-io: every root-io call carries `--plan`, under which root-io refuses every
 writing verb (rc 12) and every host-read that is not a read argv; a tool this script would run itself (ctx.run, as_temper) is refused here in plan mode, except the as-temper `test` and `cat` reads.
+
+THE FROZEN TERRA (#361b, C-361b): every host gets rows w21 (/srv/temper/m2-seed-terra-<pin12>, root-io install-terra) and w22 (the link /srv/temper/m2-seed-terra) (no opt-out: a missing --src, --terra-tar or --release-record is a REFUSE in apply and an `unchecked` wait line in plan). The pin is read from
+the commit at --tip (--src, v2/ci/terra-pin), never from the host; the expected sha256 of the tar is the RELEASE record's `artifact` line (--release-record; its `sha` line must be --tip). A tar that does
+not match the record, a jar that does not match SHA256SUMS, or a record of another tip is a REFUSE before any write, so the link never moves to bytes that were not checked. There is no adopt step (C-361c): every host, bigboy too, gets its dir from the release tar, so the bytes are identical everywhere. A dir at the pin's name is kept (SKIP) only when its FROM-TAR stamp, written by install-terra, names the release tar's sha256; a dir WITHOUT the stamp (an interim copy) is swapped for the tar's dir in one atomic step and kept beside it as <name>.interim-<UTC> (read-only, never pruned), the link valid throughout; a stamp naming another tar is a REFUSE. A pin bump makes a new dir and switches the link; the old dir stays (no pruning). unseed removes the link, never the dir.
 
 Terms and the live MemTotal are read ONLY through temper-terms (`check`, `get`): this script holds no terms parser and no /proc reader of its own.
 
@@ -72,6 +77,7 @@ STAGES = ("S2", "S3")
 # the two port ranges (C-R1-TC-PORTS-2): the kernel's outgoing ports (host sysctl) and docker's published ports (the child network namespace) never overlap
 HOST_RANGE, DOCKER_RANGE = (49152, 60999), (32768, 49151)
 RANGE_KEY = "net.ipv4.ip_local_port_range"
+TERRA_INCOMING = "/srv/temper/incoming"  # where the owner stages terra-<pin12>.tar and the RELEASE record (row w20)
 PORTS_CONF = "/etc/sysctl.d/90-temper-ports.conf"
 LEDGER_FORM = "/usr/local/lib/temper-v2/gate/lib/ledger_form.py"  # LIB code (ops/v2/gate/lib/ledger_form.py): its rows_digest is field 3 (C-SWITCH-R10c1); read, never written
 WRAPPER = "/usr/local/lib/temper-v2/lib/dockerd-narrow"  # LIB code (ops/v2/lib/dockerd-narrow), installed by the installer: referenced here, never written or removed
@@ -110,6 +116,9 @@ ROWS = [
     Row("w7", "S2", "dir", "/srv/temper", mode=0o755),
     Row("w8", "S2", "dir", "/srv/temper/m2-seed-empty", mode=0o555),
     Row("w9", "S2", "link", "/srv/temper/m2-seed", arg="m2-seed-empty"),
+    Row("w20", "S2", "dir", "/srv/temper/incoming", mode=0o755),
+    Row("w21", "S2", "terra", "/srv/temper/m2-seed-terra-<pin12>", mode=0o555),
+    Row("w22", "S2", "link", "/srv/temper/m2-seed-terra", arg="m2-seed-terra-<pin12>"),
     Row("w13", "S3", "file", SYSTEM + "/user.slice.d/90-temper.conf", derived=True, arg="login-cap"),
     Row("w14", "S3", "file", SYSTEM + "/system.slice.d/90-temper.conf", derived=True, arg="standing-cap"),
     Row("w18", "S3", "file", SYSTEM + "/user-<T>.slice.d/90-temper.conf", derived=True, arg="uid-cap"),
@@ -120,6 +129,10 @@ ROWS = [
 LEDGER_ROW = ROWS[-1]
 # the cap rows: id -> (cgroup below /sys/fs/cgroup, the term or --q0 the cap is)
 CAPS = {"w1": ("temper.slice", "Q"), "w13": ("user.slice", "L"), "w14": ("system.slice", "S"), "w18": ("user.slice/user-<T>.slice", "t_L")}
+
+
+TERRA_ROWS = ("w21", "w22")  # the frozen Terra (#361b): every host gets it; the run needs --src, --terra-tar and --release-record, and refuses (plan: waits) without them
+TERRA_LINK_TARGET = re.compile(r"m2-seed-terra-[0-9a-f]{12}")
 
 
 def selected(through):
@@ -178,6 +191,7 @@ class Ctx:
         self.waits = []
         self.rio_opts = (["--plan"] if self.plan else []) + ["--root", args.root] + (["--seam-anchor", args.seam_anchor, "--seam-uid", args.seam_uid] if self.seam else [])
         self.uid_t = self.home = self.docker_root = None
+        self.terra = None  # (pin, expected sha256, tar path) once checked: the commit's pin, the RELEASE record's digest for it
         self.landed = []  # the ids of the rows written so far
         self.acting = False  # set when the first write is about to be made: a refused read is a REFUSE before it, a FAIL after it
 
@@ -211,8 +225,14 @@ class Ctx:
             raise Failed("%s %s: rc %d: %s" % (name, " ".join(argv[:3]), r.returncode, (r.stderr or r.stdout).strip()[:200]))
         return r
 
+    def with_pin(self, text):
+        return text.replace("<pin12>", terra_inputs(self)[0][:12]) if "<pin12>" in text else text
+
+    def arg(self, row):
+        return self.with_pin(row.arg)
+
     def path(self, row):
-        path = row.path.replace("<T>", self.uid_t or "<T>").replace("<home>", self.home or "<home>")
+        path = self.with_pin(row.path).replace("<T>", self.uid_t or "<T>").replace("<home>", self.home or "<home>")
         return docker_root(self) if path == "<docker-root>" else path
 
 
@@ -306,7 +326,10 @@ def land(ctx, row, v=None, rio_fields=None):
         check(ctx, rio(ctx, "mkdir", "-p", "--mode", "%04o" % row.mode, path), "mkdir " + path)
     elif row.kind == "link":
         make_parent(ctx, path)
-        check(ctx, rio(ctx, "symlink", row.arg, path), "symlink " + path)
+        check(ctx, rio(ctx, "symlink", ctx.arg(row), path), "symlink " + path)
+    elif row.kind == "terra":
+        pin, digest, tar = terra_inputs(ctx)
+        check(ctx, rio(ctx, "install-terra", "--pin", pin, "--digest", "sha256:" + digest, "--tar", tar, path), "install-terra " + path)
     elif row.kind == "tdir":
         as_temper(ctx, "mkdir", "-p", "-m", "%04o" % row.mode, ctx.p(path))
     elif row.kind == "odir":
@@ -509,8 +532,10 @@ def link_state(ctx, row):
     have = link_target(ctx, row)
     if have is None:
         return "DO"
-    if have != row.arg:
-        raise Refuse("%s points at %r, not %r" % (ctx.path(row), have, row.arg))
+    if row.id == "w22" and have != ctx.arg(row) and TERRA_LINK_TARGET.fullmatch(have):
+        return "DO"  # a pin bump: the new dir is made first (w21), then the link switches to it; the old dir stays
+    if have != ctx.arg(row):
+        raise Refuse("%s points at %r, not %r" % (ctx.path(row), have, ctx.arg(row)))
     return "SKIP"
 
 
@@ -548,9 +573,64 @@ def state(ctx, row, v):
         return dir_state(ctx, row)
     if row.kind == "link":
         return link_state(ctx, row)
+    if row.kind == "terra":
+        return terra_state(ctx, row)
     if row.kind == "odir":
         return odir_state(ctx, row)
     return tdir_state(ctx, row)
+
+
+def terra_missing(a):
+    """the names of the frozen Terra arguments that were not given"""
+    return [n for n, v in (("--src", a.src), ("--terra-tar", a.terra_tar), ("--release-record", a.release_record)) if not v]
+
+
+def terra_inputs(ctx):
+    """(pin, sha256, tar path) of the frozen Terra: the pin from the commit at --tip (v2/ci/terra-pin, never from the host), the digest from the RELEASE record's one `artifact` line
+    for terra-<pin12>.tar (the record's `sha` line must be --tip), and the staged tar must hash to it (root-io terra-sha256, a read). Any mismatch is a REFUSE, before any write."""
+    if ctx.terra is not None:
+        return ctx.terra
+    a = ctx.args
+    missing = terra_missing(a)
+    if missing:
+        raise Refuse("%s missing: every host gets the frozen Terra, so seed-host needs --src (the pin is read from the commit), --terra-tar and --release-record (the digest is read from it)" % ", ".join(missing))
+    r = rio(ctx, "show-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", "v2/ci", "terra-pin")
+    if r.returncode == 10:
+        raise Refuse("the commit holds no v2/ci/terra-pin")
+    pin = check(ctx, r, "commit file v2/ci/terra-pin").stdout.decode("utf-8", "replace").split("\n")[0].strip()
+    if not is_hex(pin, 40):
+        raise Refuse("v2/ci/terra-pin is not a 40-hex sha: %r" % pin)
+    tar = TERRA_INCOMING + "/terra-%s.tar" % pin[:12]
+    if a.terra_tar != tar:
+        raise Refuse("--terra-tar is %s, not %s (the tar of the commit's pin)" % (a.terra_tar, tar))
+    record = (read_bytes(ctx, a.release_record) or b"").decode("utf-8", "replace").splitlines()
+    if ["sha " + a.tip] != [l for l in record if l.startswith("sha ")]:
+        raise Refuse("%s is not the RELEASE record of --tip %s (its sha line)" % (a.release_record, a.tip))
+    lines = [l.split() for l in record if re.fullmatch(r"artifact [0-9a-f]{64}  terra-%s\.tar" % pin[:12], l)]
+    if len(lines) != 1:
+        raise Refuse("%s has %d artifact lines for terra-%s.tar, not one" % (a.release_record, len(lines), pin[:12]))
+    digest = lines[0][1]
+    present = rio(ctx, "terra-sha256", "--pin", pin, "--tar", tar)
+    got = check(ctx, present, "terra-sha256 " + tar).stdout.decode("ascii", "replace").strip()
+    if got != digest:
+        raise Refuse("the sha256 of %s is %s, not %s as the RELEASE record says" % (tar, got, digest))
+    ctx.terra = (pin, digest, tar)
+    return ctx.terra
+
+
+def terra_state(ctx, row):
+    """absent -> DO; present with the FROM-TAR stamp of the release tar -> SKIP; present WITHOUT a stamp (an interim copy) -> DO: root-io install-terra swaps the tar's dir in atomically and keeps
+    the old one as <name>.interim-<UTC>, read-only, so the link never dangles (C-361c: identical bytes on every host, no adopt, no owner step); a stamp naming ANOTHER tar -> REFUSE."""
+    digest = terra_inputs(ctx)[1]
+    path = ctx.path(row)
+    if listdir(ctx, path) is None:
+        return "DO"
+    r = rio(ctx, "read", path + "/FROM-TAR")
+    if r.returncode != 0:
+        return "DO"
+    if r.stdout.decode("ascii", "replace").strip() != digest:
+        raise Refuse("%s has a FROM-TAR stamp naming another tar than sha256 %s: never replaced" % (path, digest))
+    return "SKIP"
 
 
 # ---- apply -----------------------------------------------------------------------------------------------------------------------------
@@ -711,6 +791,8 @@ def plan_row(ctx, row, v):
     """(state word, path) of one row: DO, SKIP, REFUSE, or ?? when what the state needs does not exist yet"""
     if ("<T>" in row.path or "<home>" in row.path or row.kind == "odir") and ctx.uid_t is None:
         return "??", row.path
+    if row.id in TERRA_ROWS and terra_missing(ctx.args):
+        return "??", row.path
     if v is None and row.derived and read_bytes(ctx, ctx.path(row)) is not None:
         return "??", ctx.path(row)
     st = attempt(ctx, state, ctx, row, v if v is not None else {"Q": 0, "L": 0, "S": 0, "S_min": 0, "t_L": 0})  # no terms: a derived row that exists was answered ?? above, so these zeros are never compared
@@ -752,6 +834,10 @@ def plan(ctx):
     if digests:
         print("plan src  rows %s terms %s (commit %s, host %s)" % (digests[0], digests[1], a.tip, a.host))
     changed = []
+    missing = terra_missing(a)
+    if missing:  # the provisioner supplies them when it runs: not a refusal, and the checks that need them are named as skipped
+        ctx.waits.append("terra inputs")
+        print("%-9s [provisioner step release-stage] NOT checked: %s missing, so the frozen Terra rows w21 w22 (the pin of the commit, the RELEASE record's sha256, the tar, the jars) are not read" % ("unchecked", ", ".join(missing)))
     for row in selected(a.through):
         if row is LEDGER_ROW:
             continue
@@ -797,7 +883,7 @@ def unseed_state(ctx, row):
         have = link_target(ctx, row)
         if have is None:
             return "SKIP"
-        if have != row.arg:
+        if have != row.arg and not (row.id == "w22" and TERRA_LINK_TARGET.fullmatch(have)):
             raise Refuse("%s points at %r: not seed-host's link" % (path, have))
         return "DO"
     have = read_bytes(ctx, path)
@@ -861,12 +947,16 @@ def parse(argv):
         p.add_argument("--tools", default=None)
         p.add_argument("--seam-anchor", default=None)
         p.add_argument("--seam-uid", default=None)
+        if name != "unseed":
+            p.add_argument("--terra-tar", default=None)
+            p.add_argument("--release-record", default=None)
         if name == "apply":
             p.add_argument("--tip", required=True)
             p.add_argument("--rev", required=True)
             p.add_argument("--q0", required=True)
             p.add_argument("--through", default=STAGES[-1])
             p.add_argument("--move", action="store_true")
+            p.add_argument("--src", default=None)
         if name == "plan":
             p.add_argument("--tip", required=True)
             p.add_argument("--host", required=True)

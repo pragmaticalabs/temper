@@ -147,6 +147,8 @@ final class ProvisionFixture {
             Files.setPosixFilePermissions(exe, PosixFilePermissions.fromString("rwxr-xr-x"));
         }
 
+        Files.createDirectories(src.resolve("v2/ci"));
+        Files.writeString(src.resolve("v2/ci/terra-pin"), TerraFixture.PIN + "\n");
         git("init", "-q", "-b", "main");
         // #288: no background git (maintenance, gc --auto) may run in the fixture repo: it creates and deletes files under .git while a test walks the tree.
         git("config", "gc.auto", "0");

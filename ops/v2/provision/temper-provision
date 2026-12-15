@@ -1352,14 +1352,15 @@ def stage_set(ctx):
 
 
 def stage_record(ctx):
-    """the file's content after a seed-host apply: this run's stage set."""
-    return (stage_set(ctx) + "\n").encode()
+    """the file's content after a seed-host apply: this run's stage set and the frozen Terra it installed (the tar's name carries the pin), so a pin bump alone is not skipped."""
+    return ("%s %s\n" % (stage_set(ctx), terra_stage(ctx)[0].rsplit("/", 1)[1])).encode()
 
 
 def plan_seed(ctx, s):
     """C-SH-PLAN 4: apply runs on every provisioner run; seed-host's idempotence (I8) makes an unchanged rerun free. The one skip: the LAST seed-host line's
     terms md5 (`<utc> seed-host <md5 rows> <md5 terms> <rev> <tip>`, field 4) is the md5 of the terms this run installs (the etc-temper step, just before,
     makes the installed terms the tip's), so a new Q reaches temper.slice. [guess] An `unseed` line after it voids the skip: unseed removed what seed-host wrote."""
+    terra_stage(ctx)  # a commit that names no pin is refused here, before the first write of a live run
     last = act_lines(ctx, "seed-host", "unseed")[-1:]
     if last and last[0][1] == "seed-host" and len(last[0]) > 3 and last[0][3] == md5(s["terms"]):
         if read_bytes(ctx, STAGE_PATH) == stage_record(ctx):  # C-V276-R1 3: the same terms AND the same stage set as the last apply
@@ -1368,10 +1369,26 @@ def plan_seed(ctx, s):
     return "DO", SEED_HOST + " apply", "seed-host's own inverse (S2)"
 
 
+TERRA_INCOMING = "/srv/temper/incoming"  # where the owner stages the release's terra-<pin12>.tar and RELEASE-RECORD (root:root), beside the agent bundle's staging (#361 b)
+
+
+def terra_stage(ctx):
+    """(tar path, record path) seed-host is given for the frozen Terra: the tar is named by the pin the COMMIT carries (v2/ci/terra-pin, never the host's), the record is the release's RELEASE-RECORD.
+    seed-host checks both against the tar's sha256 and the jars before its first write."""
+    r = rio(ctx, "show-from-commit", "--src", ctx.args.src, "--commit", ctx.args.tip, "--subdir", "v2/ci", "terra-pin")
+    if r.returncode == 10:
+        raise Refuse("the commit holds no v2/ci/terra-pin: the frozen Terra cannot be named")
+    pin = check(ctx, r, "commit file v2/ci/terra-pin").stdout.decode("utf-8", "replace").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", pin):
+        raise Refuse("v2/ci/terra-pin is not a 40-hex sha: %r" % pin)
+    return "%s/terra-%s.tar" % (TERRA_INCOMING, pin[:12]), TERRA_INCOMING + "/RELEASE-RECORD"
+
+
 def seed_argv(ctx, s):
     """C-SH-PLAN 3, 5, 13, 15: apply --tip --rev --q0 [--through] [--move], and the seam as argv (seed-host reads no environment variable)."""
     a = ctx.args
-    argv = [ctx.p(SEED_HOST), "apply", "--tip", a.tip, "--rev", rows_revision(s), "--q0", a.q0]
+    tar, record = terra_stage(ctx)
+    argv = [ctx.p(SEED_HOST), "apply", "--tip", a.tip, "--rev", rows_revision(s), "--q0", a.q0, "--src", a.src, "--terra-tar", tar, "--release-record", record]
     if a.through is not None:
         argv += ["--through", a.through]
     if a.move:

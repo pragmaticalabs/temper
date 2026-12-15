@@ -125,4 +125,107 @@ class ReleaseRemoteTest {
         assertThat(java.nio.file.Files.readString(f.released(f.sha).resolve("RELEASE-RECORD"))).contains("smoke zip temperd-terra.zip unzip -t ok")
                                                                                                 .contains("smoke zip temperd jar version " + f.sha);
     }
+
+    private static String sha256(java.nio.file.Path file) throws Exception {
+        return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(java.nio.file.Files.readAllBytes(file)));
+    }
+
+    private static String terraName(ReleaseFixture f) throws Exception {
+        return "terra-" + java.nio.file.Files.readString(f.terraTail().resolve("SOURCE-SHA")).trim().substring(0, 12) + ".tar";
+    }
+
+    @Test
+    void theReleaseCarriesTheTerraTarAndItsSha256IsInTheRecord() throws Exception {
+        var r = f.releaseSha();
+        var name = terraName(f);
+
+        assertThat(r.rc()).as(r.out()).isZero();
+        assertThat(java.nio.file.Files.exists(f.released(f.sha).resolve(name))).isTrue();
+        assertThat(java.nio.file.Files.readString(f.released(f.sha).resolve("RELEASE-RECORD"))).contains("artifact " + sha256(f.released(f.sha).resolve(name)) + "  " + name)
+                                                                                                .contains("smoke terra " + name + " 1 jars match SHA256SUMS");
+    }
+
+    @Test
+    void twoReleasesAtTheSamePinCarryTheSameTerraSha256() throws Exception {
+        var first = f.releaseSha();
+        var name = terraName(f);
+
+        assertThat(first.rc()).as(first.out()).isZero();
+
+        var second = f.releaseNext(8);
+
+        assertThat(second.rc()).as(second.out()).isZero();
+        assertThat(sha256(f.released(f.lastSha).resolve(name))).as("<<every host keeps identical bytes across releases>>").isEqualTo(sha256(f.released(f.sha).resolve(name)));
+        assertThat(java.nio.file.Files.readString(f.released(f.lastSha).resolve("RELEASE-RECORD"))).contains("(reused from " + f.sha + ")");
+    }
+
+    @Test
+    void aPreviousTarWhoseBytesNoLongerMatchItsRecordIsNotReused() throws Exception {
+        assertThat(f.releaseSha().rc()).isZero();
+
+        var name = terraName(f);
+
+        java.nio.file.Files.writeString(f.released(f.sha).resolve(name), "altered", java.nio.file.StandardOpenOption.APPEND);
+
+        var second = f.releaseNext(8);
+
+        assertThat(second.rc()).as(second.out()).isZero();
+        assertThat(java.nio.file.Files.readString(f.released(f.lastSha).resolve("RELEASE-RECORD"))).contains("(made from ").doesNotContain("reused from");
+        assertThat(sha256(f.released(f.lastSha).resolve(name))).isNotEqualTo(sha256(f.released(f.sha).resolve(name)));
+    }
+
+    @Test
+    void aFrozenTerraWithAnAlteredJarIsRefusedAndNothingIsPublished() throws Exception {
+        java.nio.file.Files.writeString(f.terraTail().resolve("org/pragmatica-lite/core/1.0/core-1.0.jar"), "ALTERED\n");
+
+        var r = f.releaseSha();
+
+        assertThat(r.rc()).as(r.out()).isEqualTo(3);
+        assertThat(r.out()).contains("does not match SHA256SUMS");
+        assertThat(f.published()).isEmpty();
+    }
+
+    @Test
+    void aFrozenTerraAtAnotherPinIsRefused() throws Exception {
+        java.nio.file.Files.writeString(f.terraTail().resolve("SOURCE-SHA"), "1".repeat(40) + "\n");
+
+        var r = f.releaseSha();
+
+        assertThat(r.rc()).as(r.out()).isEqualTo(3);
+        assertThat(r.out()).contains("SOURCE-SHA is not the pin");
+        assertThat(f.published()).isEmpty();
+    }
+
+    private static void removeTree(java.nio.file.Path root) throws Exception {
+        try (var all = java.nio.file.Files.walk(root)) {
+            for (var p : all.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                java.nio.file.Files.delete(p);
+            }
+        }
+    }
+
+    @Test
+    void aHostWithNoFrozenTerraForThePinBuildsItWithTerraBuildAndPublishesItsTar() throws Exception {
+        removeTree(f.terraTail());
+
+        var r = f.releaseSha();
+
+        assertThat(r.rc()).as(r.out()).isZero();
+        assertThat(f.traceText()).contains("terra-build ").contains("/v2/ci/terra-pin ");
+        assertThat(java.nio.file.Files.exists(f.released(f.sha).resolve(terraName(f)))).isTrue();
+        assertThat(java.nio.file.Files.readString(f.released(f.sha).resolve("RELEASE-RECORD"))).contains("(made from ");
+    }
+
+    @Test
+    void aTerraBuildThatFailsRefusesTheReleaseLoudlyAndLeavesNoTailBehind() throws Exception {
+        removeTree(f.terraTail());
+        java.nio.file.Files.writeString(f.remote.resolve("terra-build.fail"), "x");
+
+        var r = f.releaseSha();
+
+        assertThat(r.rc()).as(r.out()).isEqualTo(3);
+        assertThat(r.out()).contains("terra-build.sh failed for the pin");
+        assertThat(f.published()).isEmpty();
+        assertThat(java.nio.file.Files.exists(f.terraTail())).isFalse();
+    }
 }

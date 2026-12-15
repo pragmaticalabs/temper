@@ -42,7 +42,7 @@ final class ProvisionSeedScenarios {
     private static String seedArgv(ProvisionFixture f, String tip, String through) throws Exception {
         var rows = Files.readString(f.src.resolve("ops/v2/gate/rows/host-gates.rows"));
 
-        return "apply --tip " + tip + " --rev " + ProvisionScenarios.md5(rows) + " --q0 " + ProvisionFixture.Q0 + through + " --root " + f.root + " --tools " + f.tools
+        return "apply --tip " + tip + " --rev " + ProvisionScenarios.md5(rows) + " --q0 " + ProvisionFixture.Q0 + " --src " + f.src + " --terra-tar /srv/temper/incoming/" + TerraFixture.name(TerraFixture.PIN) + " --release-record /srv/temper/incoming/RELEASE-RECORD" + through + " --root " + f.root + " --tools " + f.tools
                + " --seam-anchor " + f.work + " --seam-uid " + ProvisionFixture.uid();
     }
 
@@ -70,6 +70,34 @@ final class ProvisionSeedScenarios {
 
         assertThat(r.rc()).as("<<RUN-CRASH through rc>> %s", r.out()).isZero();
         assertThat(Files.readAllLines(work.resolve("seed-argv.log"))).as("<<through argv>>").containsExactly(seedArgv(f, tip, " --through S2 --move"));
+    }
+
+    /// a provisioner run reaches the frozen Terra rows: seed-host is given the commit's checkout, the tar named by the COMMIT's pin and the release record (so seed-host's w21 and w22 run)
+    static void theTerraTarIsNamedByTheCommitsPinNotTheHosts(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        java.nio.file.Files.writeString(f.src.resolve("v2/ci/terra-pin"), TerraFixture.OTHER_PIN + "\n");
+        f.srcGit("add", "-A");
+        f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "pin bump");
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<terra pin rc>> %s", r.out()).isZero();
+        assertThat(Files.readAllLines(work.resolve("seed-argv.log")).get(0)).contains(" --src " + f.src + " --terra-tar /srv/temper/incoming/" + TerraFixture.name(TerraFixture.OTHER_PIN)
+                                                                                      + " --release-record /srv/temper/incoming/RELEASE-RECORD");
+    }
+
+    static void aCommitWithoutAPinIsRefusedBeforeAnyWrite(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.srcGit("rm", "-q", "v2/ci/terra-pin");
+        f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "no pin");
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<no pin rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).containsPattern("plan seed-host +REFUSE commit file v2/ci/terra-pin");
+        assertThat(Files.exists(work.resolve("seed-argv.log"))).as("<<no pin: seed-host not called>>").isFalse();
     }
 
     static void aThroughThatIsNotAStageNameIsAUsageError(Path script, Path work) throws Exception {

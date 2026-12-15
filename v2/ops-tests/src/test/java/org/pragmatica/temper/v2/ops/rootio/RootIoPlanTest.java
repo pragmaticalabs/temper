@@ -44,6 +44,8 @@ class RootIoPlanTest {
                          List.of("ledger-append", "/etc/temper/ledger", "seed-host", "a".repeat(32), "b".repeat(32), "c".repeat(32), "d".repeat(40)),
                          List.of("install-archive", "--sha256", "0".repeat(64), "/srv/temper/controller-" + "a".repeat(40)),
                          List.of("install-tarball", "--digest", "sha256:" + "0".repeat(64), "/usr/local/lib/temper-tools/apache-maven-3.9.12"),
+                         List.of("install-terra", "--pin", "0".repeat(40), "--digest", "sha256:" + "0".repeat(64), "--tar", "/srv/temper/incoming/terra-" + "0".repeat(12) + ".tar",
+                                 "/srv/temper/m2-seed-terra-" + "0".repeat(12)),
                          List.of("install-from-commit", "--src", "/nowhere", "--commit", "a".repeat(40), "--dest", "/usr/local/lib/temper-v2"),
                          List.of("exchange", "/usr/local/lib/temper-v2.prev", "/usr/local/lib/temper-v2"),
                          List.of("host-exec", "--", "/usr/bin/systemctl", "daemon-reload"));
@@ -85,13 +87,13 @@ class RootIoPlanTest {
         var start = text.indexOf("COMMANDS = {");
         var table = text.substring(start, text.indexOf("}", start));
         var verbs = new java.util.TreeSet<String>();
-        var m = java.util.regex.Pattern.compile("\"([a-z-]+)\": cmd_").matcher(table);
+        var m = java.util.regex.Pattern.compile("\"([a-z0-9-]+)\": cmd_").matcher(table);
 
         while (m.find()) {
             verbs.add(m.group(1));
         }
 
-        var known = new java.util.TreeSet<>(java.util.List.of("canon", "read", "show-from-commit", "host-read", "is-ancestor", "checkout-state"));
+        var known = new java.util.TreeSet<>(java.util.List.of("canon", "read", "show-from-commit", "host-read", "is-ancestor", "checkout-state", "terra-sha256"));
 
         writingVerbs().forEach(v -> known.add(v.get(0)));
 
