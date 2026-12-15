@@ -37,7 +37,7 @@ class UnparseableGrantSealsOnceTest {
         wiring.loopReplying(answer).pollOnce();
 
         assertThat(wiring.has(id, BookPaths.DURABLE)).as("record.durable").isTrue();
-        assertThat(first).as("the record names the cause").contains("grant.json does not parse").contains("unreadable");
+        assertThat(first).as("the record names the cause").contains("window unreadable").contains("beside");
         assertThat(Files.readString(wiring.ticket(id).resolve(BookPaths.SEALED))).as("sealed once: the second poll writes nothing").isEqualTo(first);
         assertThat(wiring.alarms).as("no alarm on any poll").isEmpty();
     }
