@@ -18,6 +18,11 @@ final class WorkingSources {
             public Result<String> definitions(String directory, String spec) {
                 return GitSources.GIT.definitions(directory, spec);
             }
+
+            @Override
+            public Result<String> file(String directory, String path) {
+                return GitSources.GIT.file(directory, path);
+            }
         };
     }
 }

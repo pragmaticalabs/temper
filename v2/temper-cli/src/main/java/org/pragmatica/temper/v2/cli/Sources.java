@@ -15,6 +15,11 @@ public interface Sources {
         return Refusal.usage("mutate: this source reads no definitions file").result();
     }
 
+    /// The text of the file `path` (relative to the checkout) of the working directory `directory`, read for the `-pl` check (#372). The tree is proven clean by `bundle`, so the disk is the committed `HEAD`. A source that reads no files refuses; the check then says it could not be made.
+    default Result<String> file(String directory, String path) {
+        return Refusal.usage("this source reads no files").result();
+    }
+
     /// The commit the bundle ends on and the bundle's bytes.
     record Bundle(String head, byte[] content) {
         public static Bundle bundle(String head, byte[] content) {

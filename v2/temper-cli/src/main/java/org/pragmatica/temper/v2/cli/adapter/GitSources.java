@@ -42,6 +42,12 @@ public sealed interface GitSources {
         public Result<String> definitions(String directory, String spec) {
             return fixed(directory, spec).flatMap(GitSources::readText);
         }
+
+        @Override
+        public Result<String> file(String directory, String path) {
+            return Result.lift(failure -> Refusal.usage("cannot read " + path + ": " + failure.getMessage()),
+                               () -> Files.readString(Path.of(directory).resolve(path)));
+        }
     }
 
     private static Result<Path> fixed(String directory, String spec) {

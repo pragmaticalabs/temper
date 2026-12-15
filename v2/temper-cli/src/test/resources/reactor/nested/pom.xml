@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+<modelVersion>4.0.0</modelVersion><groupId>fx</groupId><artifactId>root</artifactId><version>${revision}</version><packaging>pom</packaging>
+<properties><revision>2.0.0</revision></properties>
+<modules><module>mods</module></modules>
+<dependencyManagement><dependencies><dependency><groupId>fx</groupId><artifactId>x</artifactId><version>${project.version}</version></dependency></dependencies></dependencyManagement>
+</project>
