@@ -487,16 +487,17 @@ class UpdateInstallTest {
     }
 
     @Test
-    void anInvocationIdThatChangesWithoutAnyRestartReportFailsTheRun() throws Exception {
+    void anAgentTheGateStoppedWhoseInvocationIdDoesNotChangeFailsTheRun() throws Exception {
         var fx = new UpdateFixture(tmp, false);
 
+        // nothing said of a restart and the unit not restarted either: the gate stopped the agent, so a start must have happened, and a start is a new InvocationID
         Files.writeString(fx.state.resolve("no-restart"), "");
-        Files.writeString(fx.state.resolve("silent-restart"), "");
+        Files.writeString(fx.state.resolve("no-start"), "");
 
         var r = fx.run(fx.main());
 
-        assertThat(r.rc()).as("<<anInvocationIdThatChangesWithoutAnyRestartReportFailsTheRun rc>> %s", r.out()).isEqualTo(4);
-        assertThat(r.out()).as("<<anInvocationIdThatChangesWithoutAnyRestartReportFailsTheRun named>>").contains("unexpected restart");
+        assertThat(r.rc()).as("<<anAgentTheGateStoppedWhoseInvocationIdDoesNotChangeFailsTheRun rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<anAgentTheGateStoppedWhoseInvocationIdDoesNotChangeFailsTheRun named>>").contains("did not happen");
     }
 
     @Test
