@@ -7,6 +7,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -92,7 +93,7 @@ public final class SealedRealRun {
         }
 
         private PollLoop looping(ProductionWiringFixture over) {
-            return over.loopSending(WiredFixture.quiet(hostRoot), new ArrayList<PollBody>(), ProductionWiringFixture.running(List.of(StartPathFixture.ID)), ProductionWiringFixture.running(List.of(StartPathFixture.ID)));
+            return over.loopSending(WiredFixture.quiet(hostRoot), new ArrayList<PollBody>(), Collections.nCopies(8, ProductionWiringFixture.running(List.of(StartPathFixture.ID))));
         }
 
         /// One poll of the loop: a pending seal writes nothing, a ready one seals.
