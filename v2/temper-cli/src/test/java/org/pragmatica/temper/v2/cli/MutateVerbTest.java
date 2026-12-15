@@ -52,7 +52,7 @@ class MutateVerbTest {
 
     @Test
     void mutate_submitsAMutateSpec_whoseMutantIdsAreTheFilesIds() {
-        var answer = run("mutate", "--src", src, "--spec", spec, "--repo", "pragmaticalabs/temper", "--lane", "lane-a", "--mem", "8", "--deadline", "30", "--", "verify", "-pl", "v2");
+        var answer = run("mutate", "--src", src, "--spec", spec, "--repo", "pragmaticalabs/temper", "--lane", "lane-a", "--mem", "8", "--deadline", "30", "--", "verify", "-pl", "v2", "-am");
 
         assertThat(answer.code()).as(answer.err()).isZero();
         assertThat(calls).containsExactly("upload 3", "submit");
@@ -61,7 +61,7 @@ class MutateVerbTest {
 
         assertThat(body.spec().kind()).isEqualTo("mutate");
         assertThat(body.spec().mutantIds()).containsExactly("m1", "m2");
-        assertThat(body.spec().args()).containsExactly("verify", "-pl", "v2");
+        assertThat(body.spec().args()).containsExactly("verify", "-pl", "v2", "-am");
         assertThat(body.spec().sha()).isEqualTo(HEAD);
         assertThat(body.source()).isEqualTo(BLOB);
         assertThat(body.spec().memGiB()).isEqualTo(Option.some(8));
