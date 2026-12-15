@@ -48,9 +48,8 @@ public sealed interface BookStores {
 
     /// The reading `grantText` inverts.
     static Result<GrantRecord> grantRecord(String text) {
-        return GRANT_MAPPER.readString(text, GrantRecord.class)
-                           .fold(parse -> TicketStore.GrantUnparseable.grantUnparseable(parse).<GrantRecord> result(),
-                                 Result::success);
+        return GRANT_MAPPER.readString(text, GrantRecord.class).fold(parse -> TicketStore.GrantUnparseable.grantUnparseable(parse).<GrantRecord> result(),
+                                                                     Result::success);
     }
 
     /// The budget of a `grant.json`; the other fields are ignored.
