@@ -8,7 +8,6 @@ import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
-import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noCodeUnits;
 import static org.assertj.core.api.Assertions.assertThat;
 
 
@@ -28,6 +27,7 @@ class WindowInvariantsArchTest {
     private static final String EVENT_COUNTS = WINDOW_PKG + "EventCounts";
     private static final String HOST_PATH = "org.pragmatica.temper.v2.agent.seam.HostPath";
 
+    private static final String WINDOW_DELTAS = "org.pragmatica.temper.v2.protocol.record.WindowDeltas";
     private static final String NOTHING_KILLED = WINDOW_PKG
                                                + "WindowTable.nothingKilled(org.pragmatica.temper.v2.protocol.record.WindowDeltas)";
 
@@ -96,12 +96,13 @@ class WindowInvariantsArchTest {
     /// F3: `V` counts the job units' kills too, so it is no evidence of a host kill. Its one reader is the `none` versus `other` row.
     @ArchTest
     static void hostOomNeverReadsTheGlobalKillCounter(JavaClasses classes) {
-        noCodeUnits().that()
-                   .doNotHaveFullyQualifiedName(NOTHING_KILLED)
-                   .should()
-                   .callMethod("org.pragmatica.temper.v2.protocol.record.WindowDeltas", "vmstatOomKill")
-                   .because("I-W2: host-oom is derived from job-free comparison cgroups and the journal; V stays for none versus other")
-                   .check(classes);
+        var readers = classes.stream()
+                             .flatMap(type -> type.getMethodCallsFromSelf().stream())
+                             .filter(call -> call.getTarget().getOwner().getName().equals(WINDOW_DELTAS) && call.getTarget().getName().equals("vmstatOomKill"))
+                             .map(call -> call.getOrigin().getFullName())
+                             .toList();
+
+        assertThat(readers).as("I-W2: host-oom is derived from job-free comparison cgroups and the journal; V stays for none versus other, read by this one method").containsExactly(NOTHING_KILLED);
     }
 
     /// Instrument check: the classes the rules above name exist and do what the rules assume, so no rule is green for want of a class.
@@ -110,8 +111,7 @@ class WindowInvariantsArchTest {
         assertThat(classes.contain(PICKER)).as("the one picker of the comparison cgroups").isTrue();
         assertThat(callTargets(classes, PICKER)).contains("holdingGroup", "read");
         assertThat(callTargets(classes, WINDOW_PKG + "OwnSnapshot")).contains("ownEvents");
-        assertThat(callTargets(classes, WINDOW_PKG + "WindowTable")).contains("vmstatOomKill");
-    }
+            }
 
     private static Stream<String> callTargets(JavaClasses classes, String owner) {
         return classes.get(owner)
