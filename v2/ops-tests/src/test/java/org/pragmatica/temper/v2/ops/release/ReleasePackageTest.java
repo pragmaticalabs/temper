@@ -42,7 +42,8 @@ class ReleasePackageTest {
                                                   f.sha + "/RELEASE-RECORD",
                                                   f.sha + "/agent-" + f.sha + ".tar",
                                                   f.sha + "/agent-" + f.sha + ".tar.sha256",
-                                                  f.sha + "/temperd-terra.zip");
+                                                  f.sha + "/temperd-terra.zip",
+                                                  f.sha + "/terra-" + java.nio.file.Files.readString(f.terraTail().resolve("SOURCE-SHA")).trim().substring(0, 12) + ".tar");
 
         var record = Files.readString(f.released(f.sha).resolve("RELEASE-RECORD"));
 

@@ -62,6 +62,8 @@ final class ReleaseFixture {
         copy(OPS.resolve("release/smoke-terms.toml"), "ops/v2/release/smoke-terms.toml");
         copy(TERMS, "v2/temper-terms/src/main/python/temper-terms");
         copy(PIN, "v2/ci/terra-pin");
+        Files.createDirectories(src.resolve("v2/ci"));
+        tool(src.resolve("v2/ci/terra-build.sh"), TERRA_BUILD);
         git("init", "-q", "-b", "main");
         git("config", "gc.auto", "0");
         git("config", "maintenance.auto", "false");
@@ -69,7 +71,14 @@ final class ReleaseFixture {
         git("add", "-A");
         git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "fixture");
         this.sha = git("rev-parse", "HEAD").out().trim();
-        Files.createDirectories(remote.resolve("work/terra-" + Files.readString(PIN).trim().substring(0, 12)));
+        var pin = Files.readString(PIN).trim();
+        var tail = Files.createDirectories(remote.resolve("work/terra-" + pin.substring(0, 12)));
+
+        Files.createDirectories(tail.resolve("org/pragmatica-lite/core/1.0"));
+        Files.writeString(tail.resolve("org/pragmatica-lite/core/1.0/core-1.0.jar"), "JAR-BYTES\n");
+        Files.writeString(tail.resolve("SHA256SUMS"), java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest("JAR-BYTES\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                                                 + "  org/pragmatica-lite/core/1.0/core-1.0.jar\n");
+        Files.writeString(tail.resolve("SOURCE-SHA"), pin + "\n");
         tool(remote.resolve("tools/maven/bin/mvn"), MVN);
         tool(remote.resolve("tools/mkzip.py"), MKZIP);
         tool(bin.resolve("gh"), GH);
@@ -219,6 +228,24 @@ final class ReleaseFixture {
                                     "RELEASE_SMOKE_TIMEOUT", "3", "PATH", bin + ":/usr/bin:/bin"));
     }
 
+    /// The frozen Terra repository of the build host (what terra-build.sh made): the one jar of the fixture, to be altered by an attack
+    Path terraTail() throws IOException {
+        return remote.resolve("work/terra-" + Files.readString(PIN).trim().substring(0, 12));
+    }
+
+    /// A second release: a new commit on main, gated green (run `runId`), then released. The pin file is unchanged unless the caller changed it before.
+    Out releaseNext(long runId) throws Exception {
+        var next = moveTip();
+
+        list(run(runId, next, "push", "main", "completed", "success"));
+        view(runId, view(runId, next, "push", "main", "completed", "success", jobs(Map.of())));
+        tip(next);
+        lastSha = next;
+        return release("--sha", next, "--wait", "0", "--poll", "0");
+    }
+
+    String lastSha;
+
     Out releaseSha(String... more) throws Exception {
         var args = new ArrayList<>(List.of("--sha", sha, "--wait", "0", "--poll", "0"));
 
@@ -318,6 +345,17 @@ final class ReleaseFixture {
     /// names it by the checkout's commit). Modes: good; fail (the build is red); other-version (the jar answers another SHA); broken-jar (the jar
     /// is not runnable); slow-jar (the jar takes 8 s to answer); broken-terms (the bundle's temper-terms fails); move-head (the build commits);
     /// touch-tracked (the build edits a tracked file); two-releases (a second RELEASE-*.sha256 beside the right one); zip-* (mkzip.py's modes).
+    /// The committed v2/ci/terra-build.sh, stood in for (the real one fetches the pragmatica repository): writes a repository dir at the given output, or fails when ~/terra-build.fail exists.
+    static final String TERRA_BUILD = """
+        #!/bin/bash
+        echo "terra-build $*" >> "$FAKE_TRACE"
+        [ -e "$HOME/terra-build.fail" ] && { echo "terra-build: boom" >&2; exit 1; }
+        out=$2; mkdir -p "$out/org/pragmatica-lite/core/1.0"
+        printf 'JAR-BYTES\\n' > "$out/org/pragmatica-lite/core/1.0/core-1.0.jar"
+        (cd "$out" && sha256sum org/pragmatica-lite/core/1.0/core-1.0.jar > SHA256SUMS)
+        head -n 1 "$1" | tr -d '[:space:]' > "$out/SOURCE-SHA"; echo >> "$out/SOURCE-SHA"
+        """;
+
     static final String MVN = """
         #!/bin/bash
         echo "mvn $*" >> "$FAKE_TRACE"

@@ -65,6 +65,7 @@ class AgentCgroupFromTheKernelTest {
                                              Refusals.refusals(),
                                              Unknowns.unknowns(),
                                              Failures.failures(),
+                                             WiredFixture.quietRestarts(),
                                              WiredFixture.quietDrift(),
                                              alarm -> {});
     }
@@ -128,6 +129,7 @@ class AgentCgroupFromTheKernelTest {
                                              Refusals.refusals(),
                                              Unknowns.unknowns(),
                                              Failures.failures(),
+                                             WiredFixture.quietRestarts(),
                                              WiredFixture.quietDrift(),
                                              alarm -> {});
     }

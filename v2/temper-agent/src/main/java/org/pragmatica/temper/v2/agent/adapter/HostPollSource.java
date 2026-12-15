@@ -49,6 +49,7 @@ public record HostPollSource(HostFiles files,
                              Refusals refusals,
                              Unknowns unknowns,
                              Failures failures,
+                             Restarts restarts,
                              DriftSource drift,
                              Consumer<Alarm> alarms) implements PollSource {
     public static final String AGENT_VERSION = "v2-s2wp9";
@@ -62,6 +63,7 @@ public record HostPollSource(HostFiles files,
                           Refusals refusals,
                           Unknowns unknowns,
                           Failures failures,
+                          Restarts restarts,
                           DriftSource drift,
                           Consumer<Alarm> alarms) {
         this.files = files;
@@ -73,6 +75,7 @@ public record HostPollSource(HostFiles files,
         this.refusals = refusals;
         this.unknowns = unknowns;
         this.failures = failures;
+        this.restarts = restarts;
         this.drift = drift;
         this.alarms = alarms;
         Components.nonNull(this);
@@ -87,6 +90,7 @@ public record HostPollSource(HostFiles files,
                                                 Refusals refusals,
                                                 Unknowns unknowns,
                                                 Failures failures,
+                                                Restarts restarts,
                                                 DriftSource drift,
                                                 Consumer<Alarm> alarms) {
         return new HostPollSource(files,
@@ -98,6 +102,7 @@ public record HostPollSource(HostFiles files,
                                   refusals,
                                   unknowns,
                                   failures,
+                                  restarts,
                                   drift,
                                   alarms);
     }
@@ -176,8 +181,10 @@ public record HostPollSource(HostFiles files,
                             refusals.listed(),
                             unknowns.listed(),
                             sealed,
-                            Stream.concat(alarmTexts(guards, drifted, capacity).stream(),
-                                          failures.listed().stream())
+                            Stream.of(alarmTexts(guards, drifted, capacity),
+                                      restarts.alarms(),
+                                      failures.listed())
+                                  .flatMap(List::stream)
                                   .toList());
     }
 
@@ -220,7 +227,7 @@ public record HostPollSource(HostFiles files,
     }
 
     /// One journal line, at most `Failures.WIDTH` characters: the controller writes an alarm name to its journal as it is.
-    private static String oneLine(String text) {
+    static String oneLine(String text) {
         var flat = text.replace('\n', ' ').replace('\r', ' ');
 
         return flat.length() <= Failures.WIDTH

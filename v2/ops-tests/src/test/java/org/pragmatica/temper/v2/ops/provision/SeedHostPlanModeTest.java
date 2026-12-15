@@ -45,9 +45,12 @@ class SeedHostPlanModeTest {
         Files.writeString(repo.resolve("ops/v2/gate/rows/host-gates.rows"), ROWS);
         Files.writeString(repo.resolve("ops/v2/provision/terms/" + HOST + ".toml"), SeedHostFixture.termsText(java.util.Map.of()));
         Files.writeString(repo.resolve("ops/v2/provision/docker-root"), Files.readString(SeedHostFixture.DOCKER_ROOT_SOURCE));
+        Files.createDirectories(repo.resolve("v2/ci"));
+        Files.writeString(repo.resolve("v2/ci/terra-pin"), TerraFixture.PIN + "\n");
         git("add", "-A");
         git("commit", "-q", "-m", "c1");
         commit = git("rev-parse", "HEAD");
+        TerraFixture.stage(fx, TerraFixture.tar(TerraFixture.PIN), TerraFixture.PIN, commit, null);
     }
 
     @AfterEach
@@ -90,7 +93,8 @@ class SeedHostPlanModeTest {
 
     private SeedHostFixture.Out plan(String... extra) throws Exception {
         var command = new ArrayList<String>(List.of(fx.install(SeedHostFixture.SCRIPT).toString(), "plan", "--tip", commit, "--host", HOST, "--src", repo.toString(),
-                                                    "--q0", SeedHostFixture.Q0));
+                                                    "--q0", SeedHostFixture.Q0, "--terra-tar", "/srv/temper/incoming/" + TerraFixture.name(TerraFixture.PIN),
+                                                    "--release-record", "/srv/temper/incoming/RELEASE-RECORD"));
 
         command.addAll(fx.seam());
         command.addAll(List.of(extra));
@@ -291,5 +295,42 @@ class SeedHostPlanModeTest {
                                                                                           "sysctl -n", "nsenter -t", "temper-terms check", "temper-terms get", "systemctl show",
                                                                                           "systemctl is-active --user", "systemctl list-units");
         assertThat(shapes).anyMatch(x -> x.startsWith("readlink /"));
+    }
+
+    @Test
+    void planWithTheTerraTarChecksItReadOnlyAndShowsTheTerraRowsAsDo() throws Exception {
+        var before = fx.snapshot();
+        var out = plan();
+
+        assertThat(out.rc()).as(out.out()).isZero();
+        assertThat(out.out()).containsPattern("plan w21 +DO ").containsPattern("plan w22 +DO ");
+        assertNothingWritten(before);
+        assertThat(fx.rioLog()).contains("terra-sha256 --pin " + TerraFixture.PIN).doesNotContain("install-terra");
+    }
+
+    @Test
+    void planWithATarWhoseJarIsAlteredRefusesWithTheNamedCauseAndWritesNothing() throws Exception {
+        TerraFixture.stage(fx, TerraFixture.tar(TerraFixture.PIN, "ALTERED", "JAR-BYTES"), TerraFixture.PIN, commit, null);
+
+        var before = fx.snapshot();
+        var out = plan();
+
+        assertThat(out.rc()).as(out.out()).isEqualTo(3);
+        assertThat(out.out()).contains("core-1.0.jar does not match SHA256SUMS");
+        assertNothingWritten(before);
+    }
+
+    @Test
+    void planWithoutTheTerraArgumentsSaysTheyAreUncheckedAndWaitsForTheProvisioner() throws Exception {
+        var command = new ArrayList<String>(List.of(fx.install(SeedHostFixture.SCRIPT).toString(), "plan", "--tip", commit, "--host", HOST, "--src", repo.toString(), "--q0", SeedHostFixture.Q0));
+
+        command.addAll(fx.seam());
+        fx.tighten();
+
+        var out = SeedHostFixture.run(command);
+
+        assertThat(out.rc()).as(out.out()).isEqualTo(7);
+        assertThat(out.out()).containsPattern("(?m)^unchecked +\\[provisioner step release-stage\\].*--terra-tar, --release-record missing").containsPattern("plan w21 +\\?\\?");
+        assertThat(out.out()).doesNotContain("REFUSED");
     }
 }

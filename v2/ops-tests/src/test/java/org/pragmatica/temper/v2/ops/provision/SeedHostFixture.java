@@ -28,7 +28,8 @@ final class SeedHostFixture {
     /// the one terms reader seed-host asks (C-V284-R1 1): the real program, behind a fake-root wrapper
     static final Path TERMS_PROGRAM = Path.of("..", "temper-terms", "src", "main", "python", "temper-terms").toAbsolutePath().normalize();
     static final Path ROOT_IO = Path.of("..", "..", "ops", "v2", "lib", "root-io").toAbsolutePath().normalize();
-    static final String TIP = "ab".repeat(20);
+    /// The commit of the fixture's terra source (a one-file repo holding v2/ci/terra-pin = TerraFixture.PIN, made with fixed names and dates, so its sha is a constant): --tip of every apply
+    static final String TIP = "8b47bd29c1662b06975e7e30053f4f37f0334eff";
     static final String REV = "cd".repeat(16);
     static final String Q0 = "8G";
     static final long GIB = 1L << 30;
@@ -58,6 +59,7 @@ final class SeedHostFixture {
     final Path rioLog;
     final Path drops;
     final Path trace;
+    final Path terraSrc;
     String terms = termsText(Map.of());
 
     SeedHostFixture(Path work) throws IOException {
@@ -67,6 +69,7 @@ final class SeedHostFixture {
         this.rioLog = work.resolve("rio.log");
         this.drops = work.resolve("drops.log");
         this.trace = work.resolve("trace.log");
+        this.terraSrc = work.resolve("terra-src");
         Files.createDirectories(tools);
         Files.writeString(rioLog, "");
         Files.writeString(drops, "");
@@ -92,7 +95,53 @@ final class SeedHostFixture {
         writeTools();
         writeTerms();
         writeMeminfo(MEMTOTAL);
+        try {
+            makeTerraSource();
+            TerraFixture.stage(this, TerraFixture.tar(TerraFixture.PIN), TerraFixture.PIN, TIP, null);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException(e);
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException(e);
+        }
+
         tighten();
+    }
+
+    private void makeTerraSource() throws IOException, InterruptedException {
+        Files.createDirectories(terraSrc.resolve("v2/ci"));
+        Files.writeString(terraSrc.resolve("v2/ci/terra-pin"), TerraFixture.PIN + "\n");
+
+        var env = List.of("/usr/bin/env", "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t", "GIT_AUTHOR_DATE=2026-01-01T00:00:00Z",
+                          "GIT_COMMITTER_DATE=2026-01-01T00:00:00Z", "/usr/bin/git", "-c", "commit.gpgsign=false", "-C", terraSrc.toString());
+
+        for (var args : List.of(List.of("init", "-q", "-b", "main"), List.of("config", "gc.auto", "0"), List.of("config", "maintenance.auto", "false"), List.of("config", "gc.autoDetach", "false"), List.of("add", "-A"), List.of("commit", "-q", "-m", "terra pin fixture"))) {
+            var command = new ArrayList<>(env);
+
+            command.addAll(args);
+
+            var out = run(command);
+
+            if (out.rc() != 0) {
+                throw new AssertionError("git " + args + ": " + out);
+            }
+        }
+
+        var head = run(List.of("/usr/bin/git", "-C", terraSrc.toString(), "rev-parse", "HEAD")).out().strip();
+
+        if (!head.equals(TIP)) {
+            throw new AssertionError("the terra source commit is " + head + ", not the constant TIP " + TIP + ": update SeedHostFixture.TIP");
+        }
+
+        try (var all = Files.walk(terraSrc)) {
+            for (var p : (Iterable<Path>) all::iterator) {
+                if (!Files.isSymbolicLink(p)) {
+                    strip(p);
+                }
+            }
+        }
     }
 
     /// The terms file of a fixture host: the fixture's numbers, with `replacements` (a whole-line `key = value` or a `[terms.X]` value) swapped in.
@@ -313,7 +362,8 @@ final class SeedHostFixture {
 
     /// `seed-host apply` with the fixture's tip, rev and q0 and the seam; `extra` follows, so a repeated option overrides (the last one wins).
     Out apply(String... extra) throws IOException, InterruptedException {
-        var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "apply", "--tip", TIP, "--rev", REV, "--q0", Q0));
+        var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "apply", "--tip", TIP, "--rev", REV, "--q0", Q0, "--src", terraSrc.toString(), "--terra-tar",
+                                                    "/srv/temper/incoming/" + TerraFixture.name(TerraFixture.PIN), "--release-record", "/srv/temper/incoming/RELEASE-RECORD"));
 
         command.addAll(seam());
         command.addAll(List.of(extra));
@@ -324,6 +374,17 @@ final class SeedHostFixture {
 
     Out unseed(String... extra) throws IOException, InterruptedException {
         var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "unseed"));
+
+        command.addAll(seam());
+        command.addAll(List.of(extra));
+        tighten();
+
+        return run(command);
+    }
+
+    /// `seed-host apply` WITHOUT the frozen Terra arguments: what a caller that forgot them runs
+    Out applyBare(String... extra) throws IOException, InterruptedException {
+        var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "apply", "--tip", TIP, "--rev", REV, "--q0", Q0));
 
         command.addAll(seam());
         command.addAll(List.of(extra));
@@ -374,7 +435,7 @@ final class SeedHostFixture {
 
     /// the physical path of a table path: `<T>` the fixture's uid, `<home>` its home, below the fake root
     Path physical(String logical) {
-        return root.resolve(logical.replace("<T>", UID_T).replace("<home>", HOME).replace("<docker-root>", dockerRoot()).substring(1));
+        return root.resolve(logical.replace("<pin12>", TerraFixture.PIN.substring(0, 12)).replace("<T>", UID_T).replace("<home>", HOME).replace("<docker-root>", dockerRoot()).substring(1));
     }
 
     /// the data root's one definition, as the fixture's LIB holds it
@@ -387,7 +448,7 @@ final class SeedHostFixture {
     }
 
     String logical(String tablePath) {
-        return tablePath.replace("<T>", UID_T).replace("<home>", HOME).replace("<docker-root>", dockerRoot());
+        return tablePath.replace("<pin12>", TerraFixture.PIN.substring(0, 12)).replace("<T>", UID_T).replace("<home>", HOME).replace("<docker-root>", dockerRoot());
     }
 
     /// the expanded logical paths of table rows, one per row
@@ -420,7 +481,7 @@ final class SeedHostFixture {
         for (var i = from; i < lines.length; i++) {
             var sub = lines[i].split(" ", 2)[0];
 
-            if (List.of("write", "mkdir", "symlink", "remove", "ledger-append", "install-from-commit").contains(sub)) {
+            if (List.of("write", "mkdir", "symlink", "remove", "ledger-append", "install-from-commit", "install-terra").contains(sub)) {
                 calls.add(lines[i]);
             }
         }

@@ -32,7 +32,8 @@ class DedupKeyCoversEveryComponentTest {
                                                                           Map.entry("mutantIds", List.of("m2")),
                                                                           Map.entry("exclusive", true),
                                                                           Map.entry("net", NetMode.ISOLATED),
-                                                                          Map.entry("runDeadlineSeconds", Option.some(900)));
+                                                                          Map.entry("runDeadlineSeconds", Option.some(900)),
+                                                                          Map.entry("bootstrap", Option.some(List.of("jbct/jbct-maven-plugin"))));
 
     private static Spec baseline(JobKind kind, List<String> mutantIds) {
         return Spec.spec("pragmaticalabs/temper", SHA, kind, List.of("verify"), List.of(), List.of(), Option.none(), 1, false, mutantIds, false, NetMode.HOST, Option.none())

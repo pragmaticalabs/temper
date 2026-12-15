@@ -34,7 +34,7 @@ import static org.pragmatica.temper.v2.protocol.spec.SpecError.Refused.refused;
 /// A selection is structured: `tests` and `its` are lists of classes and methods, and `mavenArguments()` is the only place
 /// that writes `-Dtest`, `-Dit.test` and the failIfNoSpecifiedTests flags.
 /// S1.1: `exclusive` (D402, D774), `net` (D1351, D1354) and `runDeadlineSeconds`, the run's bound that feeds `RuntimeMaxSec`
-/// (D784). The design never says the Offer's `deadline` is the same value (it reads as the queue's expiry, D773, D934), so the
+/// (D784). #379: `bootstrap` is the module list of `--bootstrap` (`BootstrapModules`), the one validated list of the pre-step `install -DskipTests -pl <modules> -am`; it is not part of `mavenArguments()`, which is the main run's alone. The design never says the Offer's `deadline` is the same value (it reads as the queue's expiry, D773, D934), so the
 /// run deadline is a field of its own (MARKED GUESSES: seconds, optional, positive; the design names no unit, default or bound).
 public record Spec(String repo,
                    String sha,
@@ -48,7 +48,8 @@ public record Spec(String repo,
                    List<String> mutantIds,
                    boolean exclusive,
                    NetMode net,
-                   Option<Integer> runDeadlineSeconds) {
+                   Option<Integer> runDeadlineSeconds,
+                   Option<List<String>> bootstrap) {
     private static final long GIB = 1L<< 30;
     private static final Pattern SHA = Pattern.compile("^[0-9a-f]{40}$");
     private static final Pattern REPO = Pattern.compile("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$");
@@ -69,7 +70,8 @@ public record Spec(String repo,
                 List<String> mutantIds,
                 boolean exclusive,
                 NetMode net,
-                Option<Integer> runDeadlineSeconds) {
+                Option<Integer> runDeadlineSeconds,
+                Option<List<String>> bootstrap) {
         admissible(raw(repo,
                        sha,
                        kind,
@@ -82,11 +84,13 @@ public record Spec(String repo,
                        mutantIds,
                        exclusive,
                        net,
-                       runDeadlineSeconds)).unwrap();
+                       runDeadlineSeconds,
+                       bootstrap)).unwrap();
         args = List.copyOf(args);
         tests = List.copyOf(tests);
         its = List.copyOf(its);
         mutantIds = List.copyOf(mutantIds);
+        bootstrap = bootstrap.map(List::copyOf);
         this.repo = repo;
         this.sha = sha;
         this.kind = kind;
@@ -100,6 +104,7 @@ public record Spec(String repo,
         this.exclusive = exclusive;
         this.net = net;
         this.runDeadlineSeconds = runDeadlineSeconds;
+        this.bootstrap = bootstrap;
         Components.nonNull(this);
     }
 
@@ -117,7 +122,8 @@ public record Spec(String repo,
                                     List<String> mutantIds,
                                     boolean exclusive,
                                     NetMode net,
-                                    Option<Integer> runDeadlineSeconds) {
+                                    Option<Integer> runDeadlineSeconds,
+                                    Option<List<String>> bootstrap) {
         return admissible(raw(repo,
                               sha,
                               kind,
@@ -130,19 +136,51 @@ public record Spec(String repo,
                               mutantIds,
                               exclusive,
                               net,
-                              runDeadlineSeconds)).map(_ -> new Spec(repo,
-                                                                     sha,
-                                                                     kind,
-                                                                     args,
-                                                                     tests,
-                                                                     its,
-                                                                     memGiB,
-                                                                     repeat,
-                                                                     fresh,
-                                                                     mutantIds,
-                                                                     exclusive,
-                                                                     net,
-                                                                     runDeadlineSeconds));
+                              runDeadlineSeconds,
+                              bootstrap)).map(_ -> new Spec(repo,
+                                                            sha,
+                                                            kind,
+                                                            args,
+                                                            tests,
+                                                            its,
+                                                            memGiB,
+                                                            repeat,
+                                                            fresh,
+                                                            mutantIds,
+                                                            exclusive,
+                                                            net,
+                                                            runDeadlineSeconds,
+                                                            bootstrap));
+    }
+
+    /// A spec with no bootstrap: the shape every spec had before `--bootstrap` (#379).
+    public static Result<Spec> spec(String repo,
+                                    String sha,
+                                    JobKind kind,
+                                    List<String> args,
+                                    List<String> tests,
+                                    List<String> its,
+                                    Option<Integer> memGiB,
+                                    int repeat,
+                                    boolean fresh,
+                                    List<String> mutantIds,
+                                    boolean exclusive,
+                                    NetMode net,
+                                    Option<Integer> runDeadlineSeconds) {
+        return spec(repo,
+                    sha,
+                    kind,
+                    args,
+                    tests,
+                    its,
+                    memGiB,
+                    repeat,
+                    fresh,
+                    mutantIds,
+                    exclusive,
+                    net,
+                    runDeadlineSeconds,
+                    Option.none());
     }
 
     /// VR4 and the shape checks. `memTotalBytes` is the target host's `MemTotal`: `--mem` is refused above `0.75·MemTotal`.
@@ -235,11 +273,13 @@ public record Spec(String repo,
                          raw.memGiB(),
                          raw.mutantIds(),
                          raw.net(),
-                         raw.runDeadlineSeconds())
+                         raw.runDeadlineSeconds(),
+                         raw.bootstrap())
                      .allMatch(Objects::nonNull) && Stream.of(raw.args(),
                                                               raw.tests(),
                                                               raw.its(),
-                                                              raw.mutantIds())
+                                                              raw.mutantIds(),
+                                                              raw.bootstrap().or(List.of()))
                                                           .flatMap(List::stream)
                                                           .noneMatch(Objects::isNull);
     }
@@ -280,7 +320,8 @@ public record Spec(String repo,
                                                 raw.mutantIds(),
                                                 raw.exclusive(),
                                                 net,
-                                                raw.runDeadlineSeconds()));
+                                                raw.runDeadlineSeconds(),
+                                                raw.bootstrap()));
     }
 
     /// Everything `parse` checks but the budget, on the raw parts: what the constructor and `spec` ask of every way in.
@@ -306,12 +347,13 @@ public record Spec(String repo,
                                    raw.repeat()),
                           memory(raw.memGiB()),
                           netMode(raw),
-                          runDeadline(raw.runDeadlineSeconds()))
-                     .flatMap((_, _, kind, _, _, _, _, _, _) -> Verify.ensure(raw.mutantIds(),
-                                                                              ids -> mutantIdsFit(kind, ids),
-                                                                              malformed("mutantIds",
-                                                                                        "a mutate spec lists its distinct mutant ids without whitespace; no other kind lists any"))
-                                                                      .map(_ -> kind));
+                          runDeadline(raw.runDeadlineSeconds()),
+                          bootstrapModules(raw))
+                     .flatMap((_, _, kind, _, _, _, _, _, _, _) -> Verify.ensure(raw.mutantIds(),
+                                                                                 ids -> mutantIdsFit(kind, ids),
+                                                                                 malformed("mutantIds",
+                                                                                           "a mutate spec lists its distinct mutant ids without whitespace; no other kind lists any"))
+                                                                         .map(_ -> kind));
     }
 
     private static RawSpec raw(String repo,
@@ -326,7 +368,8 @@ public record Spec(String repo,
                                List<String> mutantIds,
                                boolean exclusive,
                                NetMode net,
-                               Option<Integer> runDeadlineSeconds) {
+                               Option<Integer> runDeadlineSeconds,
+                               Option<List<String>> bootstrap) {
         return RawSpec.rawSpec(repo,
                                sha,
                                Option.option(kind).fold(() -> null, JobKind::text),
@@ -339,7 +382,8 @@ public record Spec(String repo,
                                mutantIds,
                                exclusive,
                                Option.option(net).fold(() -> null, NetMode::text),
-                               runDeadlineSeconds);
+                               runDeadlineSeconds,
+                               bootstrap);
     }
 
     private static Result<String> matching(String field, String value, Pattern pattern) {
@@ -361,6 +405,23 @@ public record Spec(String repo,
     /// The run's bound, `RuntimeMaxSec` of D784 (not the Offer's `deadline`, the queue's expiry, D773 and D934): absent or at least one.
     private static Result<Option<Integer>> runDeadline(Option<Integer> seconds) {
         return Verify.ensureOption(seconds, Verify.Is::positive, malformed("runDeadlineSeconds", "must be positive"));
+    }
+
+    /// #379: the modules of `--bootstrap` (`BootstrapModules`, the one rule the CLI applies too): absent, or a non-empty list of valid entries; only a `build` has a pre-step.
+    private static Result<Option<List<String>>> bootstrapModules(RawSpec raw) {
+        return raw.bootstrap()
+                  .fold(() -> success(Option.<List<String>> none()),
+                        modules -> bootstrapOf(raw.kind(),
+                                               modules));
+    }
+
+    private static Result<Option<List<String>>> bootstrapOf(String kind, List<String> modules) {
+        return Verify.ensure(modules,
+                             listed -> !listed.isEmpty() && JobKind.BUILD.text().equals(kind),
+                             malformed(BootstrapModules.FIELD,
+                                       "a build lists at least one module; no other kind has a bootstrap"))
+                     .flatMap(listed -> Result.allOf(listed.stream().map(BootstrapModules::module).toList()))
+                     .map(Option::some);
     }
 
     private static Result<NetMode> netMode(RawSpec raw) {

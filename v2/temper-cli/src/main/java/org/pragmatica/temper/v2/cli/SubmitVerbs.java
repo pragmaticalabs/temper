@@ -12,6 +12,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.parse.Number;
 import org.pragmatica.temper.v2.cli.wait.ReadFailure;
+import org.pragmatica.temper.v2.protocol.spec.BootstrapModules;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 
 
@@ -52,14 +53,16 @@ public sealed interface SubmitVerbs {
                    Option<Integer> mem,
                    int repeat,
                    String net,
-                   Option<Integer> deadlineSeconds) {
+                   Option<Integer> deadlineSeconds,
+                   Option<List<String>> bootstrap) {
         public static Options options(List<String> tests,
                                       List<String> its,
                                       Option<Integer> mem,
                                       int repeat,
                                       String net,
-                                      Option<Integer> deadlineSeconds) {
-            return new Options(tests, its, mem, repeat, net, deadlineSeconds);
+                                      Option<Integer> deadlineSeconds,
+                                      Option<List<String>> bootstrap) {
+            return new Options(tests, its, mem, repeat, net, deadlineSeconds, bootstrap);
         }
     }
 
@@ -106,11 +109,11 @@ public sealed interface SubmitVerbs {
                             "--sha",
                             "--repeat");
 
-        return kind.equals("mutate")
-               ? Stream.concat(common.stream(),
-                               Stream.of("--spec"))
-                       .collect(Collectors.toSet())
-               : common;
+        return switch (kind) {
+            case "mutate" -> Stream.concat(common.stream(), Stream.of("--spec")).collect(Collectors.toSet());
+            case "build" -> Stream.concat(common.stream(), Stream.of("--bootstrap")).collect(Collectors.toSet());
+            default -> common;
+        };
     }
 
     private static Result<Ask> sourced(String kind, Flags flags, List<String> command) {
@@ -171,7 +174,8 @@ public sealed interface SubmitVerbs {
                                mutantIds,
                                flags.has("--exclusive"),
                                options.net(),
-                               options.deadlineSeconds());
+                               options.deadlineSeconds(),
+                               options.bootstrap());
     }
 
     private static Result<String> required(String kind, Flags flags, String name) {
@@ -193,7 +197,8 @@ public sealed interface SubmitVerbs {
                           positive(flags, "--mem"),
                           positive(flags, "--repeat").map(count -> count.or(1)),
                           Result.success(flags.value("--net").or("host")),
-                          positive(flags, "--deadline").map(minutes -> minutes.map(value -> value * 60)))
+                          positive(flags, "--deadline").map(minutes -> minutes.map(value -> value * 60)),
+                          bootstrap(flags))
                      .map(Options::options);
     }
 
@@ -203,6 +208,15 @@ public sealed interface SubmitVerbs {
                                          raw -> Arrays.stream(raw.split(","))
                                                       .filter(item -> !item.isBlank())
                                                       .toList()));
+    }
+
+    /// #379: `--bootstrap MODULES`, the one rule of `BootstrapModules` (the controller applies it to the spec too); a refusal names the bad entry.
+    private static Result<Option<List<String>>> bootstrap(Flags flags) {
+        return flags.value("--bootstrap")
+                    .fold(() -> Result.success(Option.<List<String>> none()),
+                          raw -> BootstrapModules.modules(raw)
+                                                 .map(Option::some)
+                                                 .mapError(cause -> Refusal.usage("--bootstrap: " + cause.message())));
     }
 
     private static Result<Option<Integer>> positive(Flags flags, String name) {

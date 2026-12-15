@@ -20,6 +20,7 @@ import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.lang.io.FileOps;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.report.LaunchMarker;
 import org.pragmatica.temper.v2.agent.seam.HostError.Absent;
@@ -45,6 +46,9 @@ import static org.pragmatica.lang.Unit.unit;
 /// "the report XML" and names nothing more. A unit that never ran (no launch marker) leaves no reports part; a part that cannot be written is a failure, never an empty part.
 public sealed interface ArchiveParts {
     String BUILD_LOG = "mvn.log";
+    /// #379: the `--bootstrap` pre-step's own log and exit (`job.sh`), kept apart from the runs'. Only a FAILED pre-step puts its log into the log tail: the main run never started, so it is the only log the ticket has.
+    String BOOTSTRAP_LOG = "bootstrap.log";
+    String BOOTSTRAP_EXIT = "bootstrap-exit";
     String ROOT = "reports";
     String ENTRY = "report";
 
@@ -103,6 +107,25 @@ public sealed interface ArchiveParts {
 
     /// Each run's log by number: regular files only, a link is not followed (the unit wrote them).
     private static Result<List<Path>> logs(Path run) {
+        return failedBootstrapLog(run).flatMap(bootstrap -> runLogs(run).map(runs -> Stream.concat(bootstrap.stream(),
+                                                                                                   runs.stream())
+                                                                                           .toList()));
+    }
+
+    /// The log of the bootstrap pre-step when its exit file says it failed (anything but `0`); none when there was no pre-step or it passed.
+    private static Result<Option<Path>> failedBootstrapLog(Path run) {
+        return failedBootstrap(run)
+               ? regularFile(run.resolve(BOOTSTRAP_LOG))
+               : success(Option.<Path> none());
+    }
+
+    private static boolean failedBootstrap(Path run) {
+        return FileOps.readBytes(run.resolve(BOOTSTRAP_EXIT)).fold(_ -> false,
+                                                                   bytes -> !new String(bytes, StandardCharsets.UTF_8).trim()
+                                                                                                                      .equals("0"));
+    }
+
+    private static Result<List<Path>> runLogs(Path run) {
         var runs = run.resolve(ReportFindings.RUNS);
 
         return directory(runs).flatMap(there -> there

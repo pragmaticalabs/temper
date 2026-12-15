@@ -61,6 +61,7 @@ class ProtocolWireRoundTripTest {
                                                                       Map.entry("Selection", "an in-process rendering of Spec's selection"),
                                                                       Map.entry("ExitCodes", "a function table, no value"),
                                                                       Map.entry("CauseTable", "a function table, no value"),
+                                                                      Map.entry("BootstrapModules", "the --bootstrap module rule, a function table, no value"),
                                                                       Map.entry("VerdictRules", "a function table, no value"),
                                                                       Map.entry("ProtocolJson", "the mapper holder"),
                                                                       Map.entry("Components", "the one non-null check, no value"),
@@ -76,6 +77,13 @@ class ProtocolWireRoundTripTest {
                    .unwrap();
     }
 
+    /// #379: a build with a bootstrap pre-step; the other samples carry none, so the wire shape is round-tripped with and without the field.
+    private static Spec bootstrapSpec() {
+        return Spec.parse(RawSpec.rawSpec("pragmaticalabs/pragmatica", Raw.SHA, "build", List.of("-pl", "core", "-am", "verify"), List.of(), List.of(), Option.none(), 1, false, List.of(), false, "host", Option.none(),
+                                          some(List.of("jbct/jbct-maven-plugin", "jbct/slice-processor"))),
+                          64 * Raw.GIB).unwrap();
+    }
+
     private static Spec mutateSpec() {
         return Spec.parse(Raw.mutate(List.of("m1", "m2")), 64 * Raw.GIB).unwrap();
     }
@@ -83,7 +91,7 @@ class ProtocolWireRoundTripTest {
     static Map<Class<?>, List<Object>> samples() {
         var samples = new LinkedHashMap<Class<?>, List<Object>>();
         var at = Rec.T;
-        samples.put(Spec.class, List.of(spec(), mutateSpec()));
+        samples.put(Spec.class, List.of(spec(), mutateSpec(), bootstrapSpec()));
         samples.put(RawSpec.class, List.of(Raw.build(List.of("verify", "-Dtest=X"))));
         samples.put(TicketRecord.class, List.of(Rec.rec().build(), Rec.rec().exited(3).build(), withSpec(), Rec.rec().findingsAbsent("unreadable: reports.xml is cut off").build()));
         samples.put(ArchiveRef.class, List.of(ArchiveRef.archiveRef("0".repeat(64), 0).unwrap(), ArchiveRef.archiveRef("ab".repeat(32), 2_097_152).unwrap(),

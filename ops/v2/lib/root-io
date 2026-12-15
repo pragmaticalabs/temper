@@ -47,6 +47,11 @@ subprocess and never imports it.
                                               every entry is under the archive's one top directory (named like DEST) and is a directory, a regular file or a RELATIVE symlink that stays inside
                                               the tree (a hard link, device, FIFO, absolute or escaping link, `..`, a backslash is REFUSED, the archive whole). Built beside DEST and renamed into place
                                               (whole or absent); files and directories end a-w (an executable stays executable, no setuid)
+  install-terra --pin SHA40 --digest sha256:HEX --tar PATH DEST   (#361b) the frozen Terra: DEST is /srv/temper/m2-seed-terra-<first 12 of the pin> and PATH /srv/temper/incoming/terra-<same 12>.tar,
+                                              nothing else. REFUSED (named cause, nothing written, the link of the caller untouched) unless the tar's sha256 is HEX, DEST is absent or an interim dir WITHOUT a FROM-TAR stamp (swapped atomically by renameat2 and kept as DEST.interim-<UTC>; a stamped DEST is never replaced), every entry is a
+                                              directory or a regular file without an execute bit with a plain name, SOURCE-SHA holds the pin, and every jar of the tree matches SHA256SUMS (none unlisted,
+                                              none missing). Unpacked beside DEST, verified there (dirs 0555, files 0444), then renamed: DEST is whole and verified or absent
+  terra-sha256 --pin SHA40 --tar PATH         READ: the sha256 of the staged terra tar (same PATH rule), printed only after its content passed: SOURCE-SHA, SHA256SUMS, every jar
   ledger-append [--utc STAMP] LEDGER FIELD...  one line `<UTC> FIELD...` (single spaces, UTC from root-io's clock unless --utc) appended to the change
                                               ledger; the line and the ledger's last line must fit the ledger grammar or nothing is written (REFUSE)
   host-read -- /abs/cmd ARGS                  a host command's answer: rc 0 READ, its absent code from the table here ABSENT, else UNREADABLE
@@ -54,7 +59,7 @@ subprocess and never imports it.
                                               ONE runner of temper-install; C-STK-R1: each slot a literal or a member of a named set PINS); anything else is REFUSED, nothing run
 
 PLAN MODE (--plan, C-SWITCH-R3 3): every verb that writes is REFUSED (rc 12, nothing changed, no ledger line) and host-read runs only an argv that equals, whole, one exact template of PLAN_READS (C-SWITCH-R7). The
-verbs: canon read show-from-commit host-read READ; write mkdir install-from-commit host-exec ledger-append remove symlink install-archive install-tarball WRITE (host-exec is a runner of acts, so it is
+verbs: canon read show-from-commit host-read terra-sha256 READ; write mkdir install-from-commit host-exec ledger-append remove symlink install-archive install-tarball install-terra WRITE (host-exec is a runner of acts, so it is
 WRITE whatever the template). A verb in neither list is WRITE: a new verb is refused under --plan until it is classified. The switch is here, in the one writer: a caller
 that forgets it on one path (or runs a tool itself) is the caller's bug, and a caller that passes it on every call cannot write through root-io.
 
@@ -260,12 +265,13 @@ CONTROLLER_TARGET = re.compile(r"controller-[0-9a-f]{40}")
 # INSTALL's controller link points at one `controller-<40 hex>` sibling, the directory `install-archive` makes.
 SYMLINKS = {("etc", "systemd", "user", "default.target.wants", "temper-docker.service"): lambda target: target == WANTS_TARGET,
             ("srv", "temper", "m2-seed"): plain_name,
+            ("srv", "temper", "m2-seed-terra"): lambda target: re.fullmatch(r"m2-seed-terra-[0-9a-f]{12}", target) is not None,
             ("srv", "temper", "controller"): lambda target: CONTROLLER_TARGET.fullmatch(target) is not None}
 
 
 # `remove` also unlinks a symlink leaf, but only these (lead interface 2): W4 and W9. The controller link and every other link stay refused.
 REMOVABLE_LINKS = (("etc", "systemd", "user", "default.target.wants", "temper-docker.service"),
-                   ("srv", "temper", "m2-seed"))
+                   ("srv", "temper", "m2-seed"), ("srv", "temper", "m2-seed-terra"))
 
 
 def listed(table, comps):
@@ -1586,6 +1592,343 @@ def cmd_install_tarball(c, args):
     return OK
 
 
+# `install-terra` makes exactly one kind of directory (#361 part b, C-361b): /srv/temper/m2-seed-terra-<pin12>, the frozen Terra repository, from the release's terra-<pin12>.tar (a plain tar of
+# a maven repository root plus SHA256SUMS and SOURCE-SHA, made by v2/ci/terra-build.sh) staged root-owned at /srv/temper/incoming/terra-<pin12>.tar. `terra-sha256` is the read
+# verb beside it (plan mode runs it). The verifier terra_tree_check gates install-terra before the rename; no verb adopts an existing dir (C-361c).
+TERRA_DEST = re.compile(r"m2-seed-terra-([0-9a-f]{12})")
+TERRA_PIN = re.compile(r"[0-9a-f]{40}")
+TERRA_PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~-]*")
+TERRA_STAMP = "FROM-TAR"  # written by install-terra into the dir: the sha256 of the tar it came from; seed-host keeps a dir only when this matches
+TERRA_MAX_ENTRIES = 200000
+TERRA_MAX_BYTES = 4 << 30
+
+
+def terra_tar_comps(c, tar, pin12):
+    """the tar's path components, REFUSED unless it is /srv/temper/incoming/terra-<pin12>.tar (before any walk)"""
+    comps = file_target(c, tar)
+    if components(tar, "path") != ["srv", "temper", "incoming", "terra-%s.tar" % pin12]:
+        refuse("%s is not /srv/temper/incoming/terra-%s.tar, the one tar install-terra reads" % (tar, pin12))
+    return comps
+
+
+def terra_tar_open(c, comps, shown):
+    """(fd of the tar, its sha256): a regular file, root-owned, not group/other-writable, in a directory that is the same"""
+    parent = c.walker.open_dirs(comps[:-1])
+    try:
+        fd = c.walker.open_at(parent, comps[-1], shown, 0, False)
+    finally:
+        os.close(parent)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            refuse("%s is not a regular file" % shown)
+        import hashlib
+        h = hashlib.sha256()
+        while True:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            h.update(chunk)
+        os.lseek(fd, 0, os.SEEK_SET)
+        return fd, h.hexdigest()
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def terra_plan(fileobj):
+    """[(member, parts, kind)] of the plain tar, in the shape unpack_tarball takes (parts start with a top name): only directories and regular files without an execute bit, plain
+    relative names (a leading ./ is dropped), no name twice, within the caps; REFUSED, the archive whole, otherwise"""
+    import tarfile
+    try:
+        tf = tarfile.open(fileobj=fileobj, mode="r:")
+        members = tf.getmembers()
+    except (tarfile.TarError, OSError, EOFError) as e:
+        refuse("the terra tar cannot be read: %s" % e)
+    if len(members) > TERRA_MAX_ENTRIES or sum(m.size for m in members if m.isreg()) > TERRA_MAX_BYTES:
+        refuse("the terra tar holds more than %d entries or %d bytes" % (TERRA_MAX_ENTRIES, TERRA_MAX_BYTES))
+    plan, seen = [], set()
+    for m in members:
+        name = m.name[2:] if m.name.startswith("./") else m.name
+        if name in ("", "."):
+            continue
+        parts = name.split("/")
+        if not all(TERRA_PART.fullmatch(p) and p not in (".", "..") for p in parts):
+            refuse("the terra tar has an entry named %r: not a plain relative name" % m.name)
+        if m.isdir():
+            kind = "dir"
+        elif m.isreg() and not m.mode & 0o111:
+            kind = "file"
+        else:
+            refuse("the terra tar entry %s is not a directory or a regular file without an execute bit" % m.name)
+        if tuple(parts) in seen:
+            refuse("the terra tar names %s twice" % m.name)
+        seen.add(tuple(parts))
+        plan.append((m, ["terra"] + parts, kind))
+    return tf, plan
+
+
+def terra_tar_verify(tf, plan, pin, shown):
+    """The tar's own content, read and not written: SOURCE-SHA holds the pin, SHA256SUMS lists every jar of the tar and no other, and each jar streams to its line. REFUSED naming the first bad
+    entry. install-terra runs the same rule again on the unpacked tree; this one lets a caller refuse BEFORE its first write."""
+    import hashlib
+    small, jars = {}, {}
+    for m, parts, kind in plan:
+        name = "/".join(parts[1:])
+        if kind != "file":
+            continue
+        src = tf.extractfile(m)
+        if name in ("SHA256SUMS", "SOURCE-SHA"):
+            small[name] = src.read(1 << 24)
+        elif name.endswith(".jar"):
+            h = hashlib.sha256()
+            for chunk in iter(lambda: src.read(1 << 20), b""):
+                h.update(chunk)
+            jars[name] = h.hexdigest()
+    if small.get("SOURCE-SHA") != (pin + "\n").encode():
+        refuse("%s: SOURCE-SHA is not the pin %s" % (shown, pin))
+    if "SHA256SUMS" not in small:
+        refuse("%s lacks SHA256SUMS" % shown)
+    listed = {}
+    for line in small["SHA256SUMS"].decode("utf-8", "replace").splitlines():
+        m = re.fullmatch(r"([0-9a-f]{64})  (\S+)", line)
+        if m is None or m.group(2) in listed:
+            refuse("%s: SHA256SUMS has an unreadable or repeated line %r" % (shown, line))
+        listed[m.group(2)] = m.group(1)
+    for name in sorted(set(jars) - set(listed)):
+        refuse("%s: %s is a jar that SHA256SUMS does not list" % (shown, name))
+    for name in sorted(listed):
+        if name not in jars:
+            refuse("%s: SHA256SUMS lists %s, which the tar lacks" % (shown, name))
+        if jars[name] != listed[name]:
+            refuse("%s: %s does not match SHA256SUMS" % (shown, name))
+
+
+def open_text(c, root_fd, base, rel):
+    """the small file `rel` below root_fd, as text"""
+    parts = rel.split("/")
+    fd = os.dup(root_fd)
+    try:
+        for d in parts[:-1]:
+            nxt = c.walker.open_at(fd, d, base + "/" + d, 0, True)
+            os.close(fd)
+            fd = nxt
+        f = c.walker.open_at(fd, parts[-1], base + "/" + rel, 0, False)
+        try:
+            return os.read(f, 1 << 24).decode("utf-8", "replace")
+        finally:
+            os.close(f)
+    finally:
+        os.close(fd)
+
+
+def terra_walk(c, fd, base, rel, files):
+    """every file below `fd` into `files` as relative path -> sha256; directories must be 0555 and files 0444 (the walker already demands root-owned, not group/other-writable)"""
+    import hashlib
+    mode = stat.S_IMODE(os.fstat(fd).st_mode)
+    if mode != 0o555:
+        refuse("%s/%s: directory mode %o, not 0555" % (base, "/".join(rel), mode))
+    for name in sorted(os.listdir(fd)):
+        label = base + "/" + "/".join(rel + [name])
+        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if stat.S_ISDIR(st.st_mode):
+            sub = c.walker.open_at(fd, name, label, 0, True)
+            try:
+                terra_walk(c, sub, base, rel + [name], files)
+            finally:
+                os.close(sub)
+        elif stat.S_ISREG(st.st_mode):
+            f = c.walker.open_at(fd, name, label, 0, False)
+            try:
+                if stat.S_IMODE(os.fstat(f).st_mode) != 0o444:
+                    refuse("%s: file mode %o, not 0444" % (label, stat.S_IMODE(os.fstat(f).st_mode)))
+                h = hashlib.sha256()
+                while True:
+                    chunk = os.read(f, 1 << 20)
+                    if not chunk:
+                        break
+                    h.update(chunk)
+                files["/".join(rel + [name])] = h.hexdigest()
+            finally:
+                os.close(f)
+        else:
+            refuse("%s is not a directory or a regular file" % label)
+
+
+def terra_tree_check(c, root_fd, base, pin):
+    """The install gate: the tree below `root_fd` (host path `base`) is root-owned (walker), every directory 0555 and every file 0444 (so no link, no
+    other type), SOURCE-SHA holds exactly the pin, SHA256SUMS lists every jar of the tree and no other, and every jar hashes to its line. REFUSED naming the first bad path."""
+    files = {}
+    terra_walk(c, root_fd, base, [], files)
+    if "SHA256SUMS" not in files or "SOURCE-SHA" not in files:
+        refuse("%s lacks SHA256SUMS or SOURCE-SHA" % base)
+    if open_text(c, root_fd, base, "SOURCE-SHA") != pin + "\n":
+        refuse("%s/SOURCE-SHA is not the pin %s" % (base, pin))
+    listed_jars = {}
+    for line in open_text(c, root_fd, base, "SHA256SUMS").splitlines():
+        m = re.fullmatch(r"([0-9a-f]{64})  (\S+)", line)
+        if m is None or m.group(2) in listed_jars:
+            refuse("%s/SHA256SUMS has an unreadable or repeated line %r" % (base, line))
+        listed_jars[m.group(2)] = m.group(1)
+    jars = {n: d for n, d in files.items() if n.endswith(".jar")}
+    for name in sorted(set(jars) - set(listed_jars)):
+        refuse("%s/%s is a jar that SHA256SUMS does not list" % (base, name))
+    for name in sorted(listed_jars):
+        if name not in jars:
+            refuse("%s/SHA256SUMS lists %s, which the tree lacks" % (base, name))
+        if jars[name] != listed_jars[name]:
+            refuse("%s/%s does not match SHA256SUMS" % (base, name))
+    return len(jars)
+
+
+def terra_args(args, usage_text, with_tar):
+    """(options, the one positional, pin): --pin SHA40 always; --tar and --digest together when `with_tar`"""
+    opts, rest, i = {}, [], 0
+    while i < len(args):
+        if args[i] in ("--pin", "--tar", "--digest") and i + 1 < len(args) and args[i] not in opts:
+            opts[args[i]] = args[i + 1]
+            i += 2
+        else:
+            rest.append(args[i])
+            i += 1
+    want = {"--pin", "--tar", "--digest"} if with_tar else {"--pin"}
+    if set(opts) != want or len(rest) != 1 or not TERRA_PIN.fullmatch(opts["--pin"]):
+        usage(usage_text)
+    return opts, rest[0], opts["--pin"]
+
+
+def terra_dest(c, shown, pin):
+    """the path components of DEST, REFUSED unless it is /srv/temper/m2-seed-terra-<first 12 of the pin>"""
+    comps = file_target(c, shown)
+    logical = components(shown, "path")
+    m = TERRA_DEST.fullmatch(logical[-1]) if len(logical) == 3 else None
+    if not (m and logical[:2] == ["srv", "temper"] and pin.startswith(m.group(1))):
+        refuse("%s is not /srv/temper/m2-seed-terra-%s, the one directory install-terra makes" % (shown, pin[:12]))
+    return comps
+
+
+def cmd_terra_sha256(c, args):
+    if len(args) != 4 or args[0] != "--pin" or args[2] != "--tar" or not TERRA_PIN.fullmatch(args[1]):
+        usage("terra-sha256 --pin SHA40 --tar /srv/temper/incoming/terra-<first 12 of the pin>.tar")
+    fd, digest = terra_tar_open(c, terra_tar_comps(c, args[3], args[1][:12]), args[3])
+    try:
+        tf, plan = terra_plan(os.fdopen(os.dup(fd), "rb"))
+        terra_tar_verify(tf, plan, args[1], args[3])  # the content too: a tar that cannot be installed is refused here, before the caller's first write
+    finally:
+        os.close(fd)
+    sys.stdout.write(digest + "\n")
+    return OK
+
+
+def terra_exchange(parent, a, b):
+    """renameat2(RENAME_EXCHANGE): `a` and `b` (names in the directory `parent`) swap in one atomic step; REFUSED where the kernel or libc lacks it"""
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    fn = getattr(libc, "renameat2", None)
+    if fn is None:
+        refuse("this host's libc has no renameat2: an interim terra dir cannot be swapped in atomically")
+    if fn(parent, os.fsencode(a), parent, os.fsencode(b), 2) != 0:
+        e = ctypes.get_errno()
+        raise OSError(e, os.strerror(e))
+
+
+def terra_interim(c, parent, name, dest, digest):
+    """None when `name` is absent in `parent`. A directory there with no FROM-TAR stamp is an interim dir (not made by install-terra): the name it is to move aside to, <name>.interim-<UTC>,
+    which must be free. REFUSED: a stamped dir (already installed, or from another tar), anything that is not a directory, a taken aside name."""
+    try:
+        os.stat(name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    try:
+        dfd = c.walker.open_at(parent, name, dest, 0, True)
+    except NotDir:
+        refuse("%s exists and is not a directory: install-terra never replaces it" % dest)
+    try:
+        try:
+            sfd = c.walker.open_at(dfd, TERRA_STAMP, dest + "/" + TERRA_STAMP, 0, False)
+        except Gone:
+            sfd = None
+        if sfd is not None:
+            try:
+                have = os.read(sfd, 200).decode("ascii", "replace")
+            finally:
+                os.close(sfd)
+            refuse("%s exists: install-terra never replaces or writes into it (%s)" % (dest, "installed from this tar" if have == digest + "\n" else "its %s names another tar" % TERRA_STAMP))
+    finally:
+        os.close(dfd)
+    aside = "%s.interim-%s" % (name, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()))
+    try:
+        os.stat(aside, dir_fd=parent, follow_symlinks=False)
+        refuse("%s.interim-... is taken: %s exists" % (dest, aside))
+    except FileNotFoundError:
+        return aside
+
+
+def cmd_install_terra(c, args):
+    opts, dest, pin = terra_args(args, "install-terra --pin SHA40 --digest sha256:HEX --tar PATH DEST", True)
+    want = re.fullmatch(r"sha256:([0-9a-f]{64})", opts["--digest"])
+    if want is None:
+        usage("--digest must be sha256: with 64 lowercase hex digits")
+    comps = terra_dest(c, dest, pin)
+    tar_fd, got = terra_tar_open(c, terra_tar_comps(c, opts["--tar"], pin[:12]), opts["--tar"])
+    parent, n = None, 0
+    try:
+        if got != want.group(1):
+            refuse("the sha256 of %s is %s, not %s" % (opts["--tar"], got, want.group(1)))
+        tf, plan = terra_plan(os.fdopen(os.dup(tar_fd), "rb"))
+        terra_tar_verify(tf, plan, pin, opts["--tar"])
+        parent = open_parent(c, comps)
+        tmp = ".root-io.%d.dir" % os.getpid()
+        base = dest.rsplit("/", 1)[0] + "/" + tmp
+        aside = terra_interim(c, parent, comps[-1], dest, got)  # None: DEST absent; else the name the unstamped dir at DEST moves to (C-361c); a stamped dir is REFUSED
+        what = changing("new directory %s" % base)
+        try:
+            os.mkdir(tmp, 0o700, dir_fd=parent)
+        except FileExistsError:
+            unchanged(what)
+            refuse("%s already exists (left by an earlier killed run?); root-io never writes through or over it" % base)
+        root_fd = c.walker.open_at(parent, tmp, base, 0, True)
+        made = tmp
+        try:
+            unpack_tarball(c, tf, plan, root_fd, base)
+            stamp = os.open(TERRA_STAMP, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=root_fd)  # the dir says it came from THIS tar (C-361c)
+            try:
+                os.write(stamp, (got + "\n").encode("ascii"))
+                os.fchmod(stamp, 0o444)
+                os.fsync(stamp)
+            finally:
+                os.close(stamp)
+            os.fchmod(root_fd, 0o555)
+            n = terra_tree_check(c, root_fd, base, pin)  # the verify is BEFORE the rename: a bad tree never has the name, so no link row can reach it
+            if aside is None:
+                changing("installed %s" % dest)
+                os.rename(tmp, comps[-1], src_dir_fd=parent, dst_dir_fd=parent)
+                made = None
+            else:
+                changing("installed %s, the interim dir kept as %s" % (dest, aside))
+                terra_exchange(parent, tmp, comps[-1])  # one atomic step: DEST is the old dir, then the new one, never absent, so a link to it never dangles
+                made = None  # `tmp` now holds the OLD dir: never wiped, only renamed
+                os.rename(tmp, aside, src_dir_fd=parent, dst_dir_fd=parent)
+            os.fsync(parent)
+        except BaseException:
+            if made is not None:
+                try:
+                    wipe_writable(c.walker, root_fd)
+                    os.rmdir(tmp, dir_fd=parent)
+                except OSError:
+                    pass
+            raise
+        finally:
+            os.close(root_fd)
+    except OSError as e:
+        raise Done(FAIL, "FAIL: cannot install %s: %s" % (dest, e.strerror))
+    finally:
+        os.close(tar_fd)
+        if parent is not None:
+            os.close(parent)
+    sys.stdout.write("installed %d jars into %s\n" % (n, dest))
+    return OK
+
+
 def cmd_show(c, args):
     opts = {"--src": None, "--commit": None, "--subdir": None}
     listing, rest, i = False, [], 0
@@ -2009,12 +2352,12 @@ def cmd_host_exec(c, args):
 
 
 COMMANDS = {"canon": cmd_canon, "read": cmd_read, "write": cmd_write, "mkdir": cmd_mkdir, "install-from-commit": cmd_install, "show-from-commit": cmd_show,
-            "host-read": cmd_host_read, "host-exec": cmd_host_exec, "ledger-append": cmd_ledger_append, "remove": cmd_remove, "symlink": cmd_symlink, "install-archive": cmd_install_archive, "install-tarball": cmd_install_tarball,
+            "host-read": cmd_host_read, "host-exec": cmd_host_exec, "ledger-append": cmd_ledger_append, "remove": cmd_remove, "symlink": cmd_symlink, "install-archive": cmd_install_archive, "install-terra": cmd_install_terra, "terra-sha256": cmd_terra_sha256, "install-tarball": cmd_install_tarball,
             "is-ancestor": cmd_is_ancestor, "exchange": cmd_exchange, "checkout-state": cmd_checkout_state}
 
 
 # PLAN MODE (C-SWITCH-R3 3). The verbs that only read; every other verb of COMMANDS is a write under --plan (the default is the refusal).
-READ_VERBS = {"canon", "read", "show-from-commit", "host-read", "is-ancestor", "checkout-state"}
+READ_VERBS = {"canon", "read", "show-from-commit", "host-read", "is-ancestor", "checkout-state", "terra-sha256"}
 # host-read runs any absolute tool, so under --plan it runs only an argv that EQUALS one entry of PLAN_READS, token for token (C-SWITCH-R7). An entry is a closed
 # template: a literal token matches itself, a slot matches one token by its own type (Rx: a whole-token regex; RootPath: one fixed path under --root). The length must be the
 # template's: no token before, inside or after it is ever skipped, and no suffix, prefix or substring test exists in the table. The tool itself is exact: in production its
