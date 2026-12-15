@@ -88,8 +88,11 @@ class SourceIsPreparedAtStartTest {
             var sealed = Files.readString(wiring.ticket(StartPathFixture.ID).resolve(BookPaths.SEALED));
 
             assertThat(StartPathFixture.verdictOf(StartPathFixture.recordOf(wiring))).as("terminal").isEqualTo("REFUSED(agent-failed)");
+            var alarms = wiring.alarms.size();
+
             StartPathFixture.pollsOnTime(loop, SECONDS);
             StartPathFixture.pollsOnTime(loop, SECONDS);
+            assertThat(wiring.alarms).as("a second poll adds no alarm").hasSize(alarms);
             assertThat(Files.readString(wiring.ticket(StartPathFixture.ID).resolve(BookPaths.SEALED))).as("sealed once: later polls leave the record as it was").isEqualTo(sealed);
             assertThat(path.started).as("no unit").isEmpty();
         }
