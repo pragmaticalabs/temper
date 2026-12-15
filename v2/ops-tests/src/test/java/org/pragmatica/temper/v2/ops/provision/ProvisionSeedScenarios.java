@@ -619,11 +619,12 @@ final class ProvisionSeedScenarios {
 
         assertThat(f.live(script).rc()).as("<<RUN-CRASH seedBytes setup>>").isZero();
 
-        var stage = f.root.resolve("etc/temper/seed-stage");
-        var words = Files.readString(stage).trim().split(" ");
+        // a new commit whose seed-host differs by one comment line: same terms, same stage set, other seed-host bytes
+        var seed = f.src.resolve("ops/v2/provision/seed-host");
 
-        words[words.length - 1] = "0".repeat(32);
-        Files.writeString(stage, String.join(" ", words) + "\n");
+        Files.writeString(seed, Files.readString(seed) + "# a changed row\n");
+        f.srcGit("add", "ops/v2/provision/seed-host");
+        f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "seed-host changes");
 
         var r = f.live(script);
 
