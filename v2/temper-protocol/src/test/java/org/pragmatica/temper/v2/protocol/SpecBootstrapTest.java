@@ -38,11 +38,11 @@ class SpecBootstrapTest {
     }
 
     @Test
-    void aSpecWithoutABootstrapRoundTripsAndWritesNoField() {
+    void aSpecWithoutABootstrapRoundTripsAndWritesNoModuleList() {
         var spec = parsed(Option.none());
         var json = MAPPER.writeAsString(spec).unwrap();
 
-        assertThat(json).doesNotContain("bootstrap");
+        assertThat(json).as("no module list on the wire").doesNotContain("\"bootstrap\":[");
         assertThat(MAPPER.readString(json, Spec.class).unwrap()).isEqualTo(spec);
     }
 

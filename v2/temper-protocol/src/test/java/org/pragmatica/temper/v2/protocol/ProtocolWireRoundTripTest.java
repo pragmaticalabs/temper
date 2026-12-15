@@ -61,6 +61,7 @@ class ProtocolWireRoundTripTest {
                                                                       Map.entry("Selection", "an in-process rendering of Spec's selection"),
                                                                       Map.entry("ExitCodes", "a function table, no value"),
                                                                       Map.entry("CauseTable", "a function table, no value"),
+                                                                      Map.entry("BootstrapModules", "the --bootstrap module rule, a function table, no value"),
                                                                       Map.entry("VerdictRules", "a function table, no value"),
                                                                       Map.entry("ProtocolJson", "the mapper holder"),
                                                                       Map.entry("Components", "the one non-null check, no value"),
