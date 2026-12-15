@@ -8,7 +8,7 @@ import org.pragmatica.temper.v2.protocol.wire.WireName;
 
 
 /// VR9's `cause`: why a ticket is red or not finished. The infrastructure classes are `oom`, `docker-restart`, `orphaned`,
-/// `killed` and `disk`; `product` is the default of a red verdict nothing else explains.
+/// `killed` and `disk`; `archive-failed` (C-378) names a ticket whose report archive failed twice, so it was sealed without one: the agent's own failure, never taken for an orphan; `product` is the default of a red verdict nothing else explains.
 public enum TicketCause implements WireName {
     HOST_SILENT("host-silent"),
     REFUSED("refused"),
@@ -17,6 +17,7 @@ public enum TicketCause implements WireName {
     OOM("oom"),
     DOCKER_RESTART("docker-restart"),
     ORPHANED("orphaned"),
+    ARCHIVE_FAILED("archive-failed"),
     KILLED("killed"),
     TIMEOUT("timeout"),
     OOM_OWN("oom-own"),
