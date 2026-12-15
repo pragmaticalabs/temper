@@ -38,6 +38,16 @@ public enum RefusalReason implements WireName {
     public String text() {
         return text;
     }
+    /// An offer refused for this reason is refused by every agent on every later poll: the reason reads the spec alone (`no-run-deadline`, `run-deadline-over-max`,
+    /// `net-isolated-unsupported`), so no host and no later poll can admit it and the controller seals the ticket (#352). Every other reason reads the host, the book or the
+    /// agent's own failure, and the offer returns to `WAITING`. MARKED GUESS: `run-deadline-over-max` and `net-isolated-unsupported` are one constant on every agent of the fleet
+    /// (`Admission.DEADLINE_MAX_SECONDS`, the `--net host` build); settle: CTO, if an agent version may ever admit what another refuses.
+    public boolean permanent() {
+        return switch (this) {
+            case NO_RUN_DEADLINE, RUN_DEADLINE_OVER_MAX, NET_ISOLATED_UNSUPPORTED -> true;
+            default -> false;
+        };
+    }
     public static Result<RefusalReason> refusalReason(String text) {
         return WireName.parse(values(), text, UNKNOWN);
     }

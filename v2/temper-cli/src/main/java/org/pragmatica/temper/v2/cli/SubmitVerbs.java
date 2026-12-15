@@ -121,19 +121,19 @@ public sealed interface SubmitVerbs {
                             required(kind, flags, "--repo"),
                             required(kind, flags, "--lane"),
                             commandOf(kind, command),
-                            options(flags)).flatMap((src, repo, lane, argv, options) -> definitions(kind, flags).map(file -> Ask.ask(src,
-                                                                                                                                     flags.value("--base")
-                                                                                                                                          .or(DEFAULT_BASE),
-                                                                                                                                     lane,
-                                                                                                                                     flags.value("--host"),
-                                                                                                                                     file,
-                                                                                                                                     (sha, ids) -> spec(kind,
-                                                                                                                                                        repo,
-                                                                                                                                                        sha,
-                                                                                                                                                        argv,
-                                                                                                                                                        ids,
-                                                                                                                                                        flags,
-                                                                                                                                                        options))));
+                            options(kind, flags)).flatMap((src, repo, lane, argv, options) -> definitions(kind, flags).map(file -> Ask.ask(src,
+                                                                                                                                           flags.value("--base")
+                                                                                                                                                .or(DEFAULT_BASE),
+                                                                                                                                           lane,
+                                                                                                                                           flags.value("--host"),
+                                                                                                                                           file,
+                                                                                                                                           (sha, ids) -> spec(kind,
+                                                                                                                                                              repo,
+                                                                                                                                                              sha,
+                                                                                                                                                              argv,
+                                                                                                                                                              ids,
+                                                                                                                                                              flags,
+                                                                                                                                                              options))));
     }
 
     /// A commit named by `--sha` has no bundle; for a mutate, whose definitions travel in the bundle of `--src`, the two flags together are refused by name.
@@ -187,14 +187,23 @@ public sealed interface SubmitVerbs {
                : ReactorCheck.check(kind, List.copyOf(command));
     }
 
-    private static Result<Options> options(Flags flags) {
+    private static Result<Options> options(String kind, Flags flags) {
         return Result.all(list(flags, "--tests"),
                           list(flags, "--its"),
                           positive(flags, "--mem"),
                           positive(flags, "--repeat").map(count -> count.or(1)),
                           Result.success(flags.value("--net").or("host")),
-                          positive(flags, "--deadline").map(minutes -> minutes.map(value -> value * 60)))
+                          deadline(kind, flags))
                      .map(Options::options);
+    }
+
+    /// `--deadline` in minutes, as seconds: required, because the agent refuses a spec with no run deadline (C-S11-DEADLINE, `NO_RUN_DEADLINE`) on every offer and the ticket would
+    /// wait out its 24 h life with no signal (#352). There is no default: the bound is the caller's to state.
+    private static Result<Option<Integer>> deadline(String kind, Flags flags) {
+        return flags.value("--deadline")
+                    .toResult(Refusal.usage(kind + " needs --deadline <min>: the agent refuses a run with no deadline"))
+                    .flatMap(_ -> positive(flags, "--deadline"))
+                    .map(minutes -> minutes.map(value -> value * 60));
     }
 
     private static Result<List<String>> list(Flags flags, String name) {

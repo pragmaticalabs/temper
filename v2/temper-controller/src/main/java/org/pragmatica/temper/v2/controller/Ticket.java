@@ -15,6 +15,7 @@ import org.pragmatica.temper.v2.controller.TicketState.Sealed;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.SealBound;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
@@ -110,11 +111,19 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
                : this;
     }
 
-    /// `refused[]` from the offer's epoch: `OFFERED -> WAITING`, alarm `offer-refused` (AD10).
+    /// `refused[]` from the offer's epoch: `OFFERED -> WAITING`, alarm `offer-refused` (AD10). A reason no host or later poll can cure
+    /// (`RefusalReason.permanent`) seals the ticket `REFUSED(<reason>)` instead (#352), which `show` prints and no poll offers again.
     public Ticket refusedBy(HostName host, long epoch, String reason, UtcInstant at) {
         return isOfferedTo(host, epoch)
-               ? withState(Waiting.waitingAfterRefusal(reason, at))
+               ? permanentRefusal(reason).fold(() -> withState(Waiting.waitingAfterRefusal(reason, at)),
+                                               cause -> withState(Sealed.sealed(Verdict.Refused.refused(cause), at)))
                : this;
+    }
+
+    private static Option<RefusalReason> permanentRefusal(String reason) {
+        return RefusalReason.refusalReason(reason)
+                            .option()
+                            .filter(RefusalReason::permanent);
     }
 
     /// The id in that epoch's `unknown[]`: `RUNNING -> SEALED(LOST: agent-unknown)` (IB2); a row whose cancel was requested (`cancel_requested`) is `SEALED(CANCELLED)`: the agent that
