@@ -12,8 +12,7 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.controller.Fixtures.*;
 
-/// #352: an offer the agent refuses for a reason no host or later poll can cure (`RefusalReason.permanent`: `no-run-deadline`,
-/// `run-deadline-over-max`, `net-isolated-unsupported`) seals the ticket `REFUSED(<reason>)`, so `show` names the cause and no later
+/// #352: an offer the agent refuses for a reason no host or later poll can cure (`RefusalReason.permanent`: `no-run-deadline`) seals the ticket `REFUSED(<reason>)`, so `show` names the cause and no later
 /// poll offers it. A reason that reads the host, the book or the agent's failure still returns the offer to `WAITING`.
 class PermanentRefusalSealsCoreTest {
     private final Host h1 = active("h1", 10, 1, 0);
@@ -26,8 +25,8 @@ class PermanentRefusalSealsCoreTest {
     }
 
     @Test
-    void everyPermanentReason_sealsRefusedWithItsNamedCause() {
-        for (var reason : List.of("no-run-deadline", "run-deadline-over-max", "net-isolated-unsupported")) {
+    void aPermanentReason_sealsRefusedWithItsNamedCause() {
+        for (var reason : List.of("no-run-deadline")) {
             var sealed = offer.refusedBy(host("h1"), 1, reason, at(5));
 
             assertThat(sealed.state()).as(reason).isInstanceOf(Sealed.class);
@@ -48,7 +47,7 @@ class PermanentRefusalSealsCoreTest {
 
     @Test
     void everyTransientReason_returnsTheOfferToWaiting() {
-        for (var reason : List.of("exclusive-needs-empty-book", "non-positive-budget", "budget-over-score-bound", "over-headroom", "id-in-book", "disk-low", "agent-failed", "an-unknown-spelling")) {
+        for (var reason : List.of("run-deadline-over-max", "net-isolated-unsupported", "exclusive-needs-empty-book", "non-positive-budget", "budget-over-score-bound", "over-headroom", "id-in-book", "disk-low", "agent-failed", "an-unknown-spelling")) {
             var waiting = offer.refusedBy(host("h1"), 1, reason, at(5));
 
             assertThat(waiting.state()).as(reason).isEqualTo(Waiting.waitingAfterRefusal(reason, at(5)));

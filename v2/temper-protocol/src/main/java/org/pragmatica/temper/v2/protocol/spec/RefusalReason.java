@@ -38,13 +38,14 @@ public enum RefusalReason implements WireName {
     public String text() {
         return text;
     }
-    /// An offer refused for this reason is refused by every agent on every later poll: the reason reads the spec alone (`no-run-deadline`, `run-deadline-over-max`,
-    /// `net-isolated-unsupported`), so no host and no later poll can admit it and the controller seals the ticket (#352). Every other reason reads the host, the book or the
-    /// agent's own failure, and the offer returns to `WAITING`. MARKED GUESS: `run-deadline-over-max` and `net-isolated-unsupported` are one constant on every agent of the fleet
-    /// (`Admission.DEADLINE_MAX_SECONDS`, the `--net host` build); settle: CTO, if an agent version may ever admit what another refuses.
+    /// An offer refused for this reason is refused by every agent of every version on every later poll: only `no-run-deadline`, which reads the spec alone and is the rule of
+    /// C-S11-DEADLINE (every unit starts bounded), so the controller seals the ticket (#352). `run-deadline-over-max` (`Admission.DEADLINE_MAX_SECONDS`, a compile-time constant of each agent
+    /// build, Admission.java:29,86) and `net-isolated-unsupported` (the unconditional `--net host` check, Admission.java:76-77) are the same on every agent of ONE version, and a deploy runs
+    /// mixed versions, so a newer agent may admit what an older one refused: they are transient. MARKED GUESS: that choice; the alternative is to seal them when every ACTIVE host has refused the
+    /// ticket (needs per-ticket refusal tracking); settle: CTO. Every other reason reads the host, the book or the agent's own failure.
     public boolean permanent() {
         return switch (this) {
-            case NO_RUN_DEADLINE, RUN_DEADLINE_OVER_MAX, NET_ISOLATED_UNSUPPORTED -> true;
+            case NO_RUN_DEADLINE -> true;
             default -> false;
         };
     }
