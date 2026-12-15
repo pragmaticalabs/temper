@@ -313,25 +313,14 @@ class SeedHostTerraTest {
         assertThat(Files.readSymbolicLink(link())).isEqualTo(Path.of("m2-seed-terra-" + P12));
     }
 
-    /// C-361c, bigboy's exact case: an interim dir AT THE PIN'S NAME, made from the same source but not by install-terra (so no FROM-TAR stamp), the link on it. It is neither adopted nor
-    /// replaced: the run is REFUSED naming the owner step and writes nothing; after that step (the dir moved aside) a rerun installs the tar's dir, moves the link, and leaves the moved dir as it was.
+    /// C-361c, bigboy's exact case: an interim dir AT THE PIN'S NAME, made from the same source but not by install-terra (no FROM-TAR stamp), the link on it. ONE run, no owner step: the tar's
+    /// dir takes the name (an atomic exchange, so the link never dangles), the interim dir is kept beside it as <name>.interim-<UTC> exactly as it was.
     @Test
-    void anInterimDirAtThePinsNameIsRefusedNotAdoptedAndAfterItIsMovedAsideTheTarsDirIsInstalled() throws Exception {
+    void anInterimDirAtThePinsNameIsReplacedByTheTarsDirAndKeptAsideInOneRun() throws Exception {
         TerraFixture.stage(fx, TerraFixture.tar(PIN), PIN, commit, null);
         plantDir(dir(PIN), TerraFixture.tar(PIN));
         Files.createSymbolicLink(link(), Path.of("m2-seed-terra-" + P12));
         fx.resetLogs();
-
-        var refused = apply(commit, PIN);
-
-        assertThat(refused.rc()).as(refused.out()).isNotZero();
-        assertThat(refused.out()).contains("FROM-TAR").contains("move it aside");
-        assertThat(fx.writeCalls(0)).noneMatch(c -> c.startsWith("install-terra"));
-        assertThat(Files.exists(dir(PIN).resolve("FROM-TAR"))).isFalse();
-
-        var aside = dir(PIN).resolveSibling("m2-seed-terra-" + P12 + ".interim");
-
-        Files.move(dir(PIN), aside);
 
         var out = apply(commit, PIN);
 
@@ -339,8 +328,18 @@ class SeedHostTerraTest {
         assertThat(fx.writeCalls(0)).anyMatch(c -> c.startsWith("install-terra --pin " + PIN + " "));
         assertThat(Files.readString(dir(PIN).resolve("FROM-TAR"))).isEqualTo(TerraFixture.sha256(TerraFixture.tar(PIN)) + "\n");
         assertThat(Files.readSymbolicLink(link())).isEqualTo(Path.of("m2-seed-terra-" + P12));
-        assertThat(aside.resolve("SOURCE-SHA")).exists();
-        assertThat(aside.resolve("FROM-TAR")).doesNotExist();
+        assertThat(Files.exists(link())).as("<<the link resolves>>").isTrue();
+
+        try (var names = Files.list(dir(PIN).getParent())) {
+            var asides = names.filter(p -> p.getFileName().toString().startsWith("m2-seed-terra-" + P12 + ".interim-")).toList();
+
+            assertThat(asides).hasSize(1);
+            assertThat(asides.get(0).resolve("SOURCE-SHA")).exists();
+            assertThat(asides.get(0).resolve("FROM-TAR")).doesNotExist();
+            assertThat(modes(asides.get(0))).isEqualTo("r-xr-xr-x");
+        }
+
+        assertThat(fx.writeCalls(0)).noneMatch(c -> c.startsWith("remove"));
     }
 
     @Test

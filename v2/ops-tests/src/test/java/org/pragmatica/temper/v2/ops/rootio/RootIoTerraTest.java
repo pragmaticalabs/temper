@@ -123,6 +123,39 @@ class RootIoTerraTest {
     }
 
     @Test
+    void anUnstampedDestIsSwappedForTheTarsDirAndKeptAside() throws Exception {
+        var digest = stage(TerraFixture.tar(PIN, "JAR-BYTES", "JAR-BYTES"));
+        var interim = RootIoFixture.dir(temper.resolve("m2-seed-terra-" + P12), "rwxr-xr-x");
+
+        Files.writeString(interim.resolve("SOURCE-SHA"), "interim\n");
+
+        var out = install(digest, DEST);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(Files.readString(temper.resolve("m2-seed-terra-" + P12 + "/FROM-TAR"))).isEqualTo(digest + "\n");
+
+        var aside = names().stream().filter(n -> n.startsWith("m2-seed-terra-" + P12 + ".interim-")).toList();
+
+        assertThat(aside).hasSize(1);
+        assertThat(Files.readString(temper.resolve(aside.get(0)).resolve("SOURCE-SHA"))).isEqualTo("interim\n");
+        assertThat(names()).hasSize(3);
+    }
+
+    @Test
+    void aDestStampedForAnotherTarIsNeverReplaced() throws Exception {
+        var digest = stage(TerraFixture.tar(PIN, "JAR-BYTES", "JAR-BYTES"));
+        var other = RootIoFixture.dir(temper.resolve("m2-seed-terra-" + P12), "rwxr-xr-x");
+
+        Files.writeString(other.resolve("FROM-TAR"), "0".repeat(64) + "\n");
+
+        var out = install(digest, DEST);
+
+        assertThat(out.rc()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("names another tar");
+        assertThat(names()).containsExactly("incoming", "m2-seed-terra-" + P12);
+    }
+
+    @Test
     void aDestOrTarOffThePatternIsRefusedBeforeAnythingIsRead() throws Exception {
         var digest = stage(TerraFixture.tar(PIN, "JAR-BYTES", "JAR-BYTES"));
 

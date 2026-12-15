@@ -31,7 +31,7 @@ writing verb (rc 12) and every host-read that is not a read argv; a tool this sc
 
 THE FROZEN TERRA (#361b, C-361b): every host gets rows w21 (/srv/temper/m2-seed-terra-<pin12>, root-io install-terra) and w22 (the link /srv/temper/m2-seed-terra) (no opt-out: a missing --src, --terra-tar or --release-record is a REFUSE in apply and an `unchecked` wait line in plan). The pin is read from
 the commit at --tip (--src, v2/ci/terra-pin), never from the host; the expected sha256 of the tar is the RELEASE record's `artifact` line (--release-record; its `sha` line must be --tip). A tar that does
-not match the record, a jar that does not match SHA256SUMS, or a record of another tip is a REFUSE before any write, so the link never moves to bytes that were not checked. There is no adopt step (C-361c): every host, bigboy too, gets its dir from the release tar, so the bytes are identical everywhere. A dir at the pin's name is kept (SKIP) only when its FROM-TAR stamp, written by install-terra, names the release tar's sha256; any other (an interim copy) is a REFUSE naming the owner step (move it aside, rerun); a dir under another name is left as it is (read-only, never pruned) and the link moves off it. A pin bump makes a new dir and switches the link; the old dir stays (no pruning). unseed removes the link, never the dir.
+not match the record, a jar that does not match SHA256SUMS, or a record of another tip is a REFUSE before any write, so the link never moves to bytes that were not checked. There is no adopt step (C-361c): every host, bigboy too, gets its dir from the release tar, so the bytes are identical everywhere. A dir at the pin's name is kept (SKIP) only when its FROM-TAR stamp, written by install-terra, names the release tar's sha256; a dir WITHOUT the stamp (an interim copy) is swapped for the tar's dir in one atomic step and kept beside it as <name>.interim-<UTC> (read-only, never pruned), the link valid throughout; a stamp naming another tar is a REFUSE. A pin bump makes a new dir and switches the link; the old dir stays (no pruning). unseed removes the link, never the dir.
 
 Terms and the live MemTotal are read ONLY through temper-terms (`check`, `get`): this script holds no terms parser and no /proc reader of its own.
 
@@ -619,15 +619,17 @@ def terra_inputs(ctx):
 
 
 def terra_state(ctx, row):
-    """absent -> DO; present -> SKIP only when its FROM-TAR stamp (written by root-io install-terra) names the release tar's sha256; any other dir at the pin's name (an interim copy, an older
-    install) is a REFUSE naming the one owner step: move it aside, then a rerun installs the tar's dir and moves the link (C-361c: identical bytes on every host, no adopt)."""
+    """absent -> DO; present with the FROM-TAR stamp of the release tar -> SKIP; present WITHOUT a stamp (an interim copy) -> DO: root-io install-terra swaps the tar's dir in atomically and keeps
+    the old one as <name>.interim-<UTC>, read-only, so the link never dangles (C-361c: identical bytes on every host, no adopt, no owner step); a stamp naming ANOTHER tar -> REFUSE."""
     digest = terra_inputs(ctx)[1]
     path = ctx.path(row)
     if listdir(ctx, path) is None:
         return "DO"
     r = rio(ctx, "read", path + "/FROM-TAR")
-    if r.returncode != 0 or r.stdout.decode("ascii", "replace").strip() != digest:
-        raise Refuse("%s was not installed from the release tar (no FROM-TAR stamp for sha256 %s): move it aside (mv %s %s.interim) and rerun, which installs the tar's dir and moves the link; seed-host never adopts or replaces it" % (path, digest, path, path))
+    if r.returncode != 0:
+        return "DO"
+    if r.stdout.decode("ascii", "replace").strip() != digest:
+        raise Refuse("%s has a FROM-TAR stamp naming another tar than sha256 %s: never replaced" % (path, digest))
     return "SKIP"
 
 
