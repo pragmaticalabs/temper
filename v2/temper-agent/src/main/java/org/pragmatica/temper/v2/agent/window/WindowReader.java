@@ -56,20 +56,12 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
         return sample();
     }
 
-    /// The end, read at seal before the release, and the window it gives. `own` are the cgroups of the run's own subtree
-    /// (the job unit's, and the iso slice's for an isolated job); a cgroup that is gone is a failure, never zero kills (row 3
-    /// would read it as oomd).
-    public Result<Window> close(WindowSample baseline, List<String> own, Exit exit) {
-        return close(baseline, ownEvents(own), exit);
-    }
-
-    /// The same close over the run's own counters already read: `own` is the sum of the run's own cgroups' `memory.events`, taken where the cgroup still existed (#354).
+    /// The end, read at seal before the release, and the window it gives. `own` is the run's own counters (`OwnSnapshot`: the job unit's snapshot and the iso slice's), a failure when they cannot be had: never zero kills (row 3
+    /// would read it as oomd). The end sample and the journal are read AFTER `own` is had (I-W1: the seal is ordered after the snapshot), so a snapshot that is not there yet (`OwnSnapshot.Pending`) is the failure, never a
+    /// failed sample.
     public Result<Window> close(WindowSample baseline, Result<EventCounts> own, Exit exit) {
-        return Result.all(sample(), own, journalGlobalKill(baseline)).flatMap((end, ownCounts, journal) -> closed(baseline,
-                                                                                                                  end,
-                                                                                                                  ownCounts,
-                                                                                                                  journal,
-                                                                                                                  exit));
+        return own.flatMap(ownCounts -> Result.all(sample(), journalGlobalKill(baseline))
+                                              .flatMap((end, journal) -> closed(baseline, end, ownCounts, journal, exit)));
     }
 
     private Result<Window> closed(WindowSample baseline,
@@ -91,21 +83,28 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
                           roots(),
                           queueLocal(),
                           docker())
-                     .map(WindowSample::windowSample);
+                     .map((at, vmstat, roots, queue, docker) -> WindowSample.windowSample(at, vmstat, roots, queue, docker.mark(), docker.beside()));
     }
 
+    /// The root children that hold no job unit (`ComparisonCgroups`): `temper.slice` is not one of them.
     private Result<Map<String, EventCounts>> roots() {
         return directories.subdirectories(HostPath.cgroupRoot())
+                          .map(ComparisonCgroups::picked)
                           .flatMap(this::allRootEvents)
                           .map(WindowReader::present);
     }
 
     private Result<List<Option<Entry<String, EventCounts>>>> allRootEvents(List<String> names) {
-        return Result.allOf(names.stream().map(this::rootEvents).toList());
+        return allEvents(names, "");
     }
 
-    private Result<Option<Entry<String, EventCounts>>> rootEvents(String name) {
-        return HostText.find(files, HostPath.CGROUP_MEMORY_EVENTS, name).flatMap(found -> named(name, found));
+    /// The counters of each named cgroup under `holder` (`""` for the root); one that is gone by now is dropped, never read as zero.
+    private Result<List<Option<Entry<String, EventCounts>>>> allEvents(List<String> names, String holder) {
+        return Result.allOf(names.stream().map(name -> childEvents(name, holder)).toList());
+    }
+
+    private Result<Option<Entry<String, EventCounts>>> childEvents(String name, String holder) {
+        return HostText.find(files, HostPath.CGROUP_MEMORY_EVENTS, holder.isEmpty() ? name : holder + "/" + name).flatMap(found -> named(name, found));
     }
 
     private static Result<Option<Entry<String, EventCounts>>> named(String name, Option<HostTable> found) {
@@ -132,8 +131,8 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
         return EventCounts.eventCounts(files, entry, cgroup);
     }
 
-    /// The counters of cgroups read now: a cgroup that is gone is a failure.
-    public Result<EventCounts> ownEvents(List<String> cgroups) {
+    /// The counters of cgroups read now: a cgroup that is gone is a failure. Package-private: the window package alone reads a cgroup live (I-W1; the job unit is never read so, `OwnSnapshot` reads the iso slice).
+    Result<EventCounts> ownEvents(List<String> cgroups) {
         return Result.allOf(cgroups.stream().map(cgroup -> events(cgroup, HostPath.CGROUP_MEMORY_EVENTS)).toList()).map(WindowReader::total);
     }
 
@@ -143,24 +142,27 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
                             EventCounts::plus);
     }
 
-    private Result<DockerMark> docker() {
-        return dockerMark(DockerUnit.dockerUnit(runner));
+    /// What the docker unit gives: its mark, and the kills of the cgroups beside it that hold no job unit.
+    private record Docker(DockerMark mark, Map<String, EventCounts> beside) {}
+
+    private record Observed(long unitKills, Map<String, EventCounts> beside) {}
+
+    private Result<Docker> docker() {
+        return dockerOf(DockerUnit.dockerUnit(runner));
     }
 
-    private Result<DockerMark> dockerMark(DockerUnit unit) {
-        return Result.all(unit.controlGroup().flatMap(this::unitAndServiceKills),
+    private Result<Docker> dockerOf(DockerUnit unit) {
+        return Result.all(unit.controlGroup().flatMap(this::unitAndBeside),
                           unit.restarts(),
                           unit.activeEnter())
-                     .map((kills, restarts, activeEnter) -> DockerMark.dockerMark(kills.unit(),
-                                                                                  kills.service(),
-                                                                                  restarts,
-                                                                                  activeEnter));
+                     .map((observed, restarts, activeEnter) -> new Docker(DockerMark.dockerMark(observed.unitKills(),
+                                                                                                restarts,
+                                                                                                activeEnter),
+                                                                          observed.beside()));
     }
 
-    private record Kills(long unit, long service) {}
-
-    private Result<Kills> unitAndServiceKills(String controlGroup) {
-        return Result.all(unitKills(controlGroup), serviceKills(controlGroup)).map(Kills::new);
+    private Result<Observed> unitAndBeside(String controlGroup) {
+        return Result.all(unitKills(controlGroup), beside(controlGroup)).map(Observed::new);
     }
 
     private Result<Long> unitKills(String controlGroup) {
@@ -169,20 +171,27 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
                : events(controlGroup, HostPath.CGROUP_MEMORY_EVENTS).map(EventCounts::oomKill);
     }
 
-    /// C-R1-OOM-ATTRIB. Counted: the `oom_kill` of the cgroup that holds the docker unit, the parent of the unit's `ControlGroup`
-    /// as `systemctl --user show` reports it (`app.slice` of the docker user service), never a literal path or uid. With rootless
-    /// docker on the cgroupfs driver the job containers sit in `app.slice/<container id>`, beside the unit and not inside it (r1,
-    /// `oom_memcg=/temper.slice task_memcg=.../app.slice/<id>`), so the unit's own cgroup misses them; the parent counts the unit,
-    /// every container and any other unit in it. Not counted: a cgroup outside that parent (the user manager's other slices), and
-    /// the job's own unit (`temper.slice/temper-job-<id>.service`), which is read as `own` and is not under the user manager.
-    /// A unit whose `ControlGroup` has no usable holder (no parent, or directly under `temper.slice`) fails the close, never reads its own cgroup. Lapses when #256 (the systemd cgroup driver) puts the
-    /// containers under a unit this window already reads.
-    private Result<Long> serviceKills(String controlGroup) {
+    /// C-R1-OOM-ATTRIB, restated by I-W2. Counted: the `oom_kill` of each cgroup beside the docker unit in the cgroup that holds it (the parent of the unit's `ControlGroup` as `systemctl --user show` reports it, never a
+    /// literal path or uid): with rootless docker on the cgroupfs driver the job containers sit in `app.slice/<container id>`, beside the unit and not inside it (r1, `oom_memcg=/temper.slice task_memcg=.../app.slice/<id>`). Not
+    /// counted: the docker unit's own cgroup (it is `dep`, row 4), the holder's own counter (the holder holds every job unit, so a job's own kill shows in it: #364 A), a job unit or an iso slice in the holder, and a cgroup
+    /// outside the holder. `ComparisonCgroups` picks. A container whose cgroup is gone before the read took its counter with it, and its kill is not seen here (the holder's hierarchical counter that kept it is refused). A unit
+    /// whose `ControlGroup` has no usable holder (no parent, or directly under `temper.slice`) fails the close, never reads its own cgroup. Lapses when #256 (the systemd cgroup driver) puts the containers under a unit this
+    /// window already reads.
+    private Result<Map<String, EventCounts>> beside(String controlGroup) {
         return controlGroup.isBlank()
-               ? success(0L)
-               : HostText.holdingGroup(controlGroup)
-                         .flatMap(holder -> events(holder, HostPath.CGROUP_MEMORY_EVENTS))
-                         .map(EventCounts::oomKill);
+               ? success(Map.of())
+               : ComparisonCgroups.holder(controlGroup)
+                                  .flatMap(holder -> besideIn(holder, controlGroup));
+    }
+
+    private Result<Map<String, EventCounts>> besideIn(String holder, String controlGroup) {
+        return directories.subdirectories(HostPath.cgroupRoot() + holder)
+                          .map(names -> ComparisonCgroups.picked(names)
+                                                         .stream()
+                                                         .filter(name -> !controlGroup.endsWith("/" + name))
+                                                         .toList())
+                          .flatMap(names -> allEvents(names, holder))
+                          .map(WindowReader::present);
     }
 
     /// The journal is a tie-break that may only add `host-oom` (D837-838), but a read of it that fails is not "no line": uid

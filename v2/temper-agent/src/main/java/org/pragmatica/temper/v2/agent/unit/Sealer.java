@@ -16,6 +16,7 @@ import org.pragmatica.temper.v2.agent.report.ReportUnreadable;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.Loaded;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.NotLoaded;
+import org.pragmatica.temper.v2.agent.window.OwnSnapshot;
 import org.pragmatica.temper.v2.agent.window.Window;
 import org.pragmatica.temper.v2.agent.window.SealWindow;
 import org.pragmatica.temper.v2.protocol.check.Components;
@@ -291,13 +292,13 @@ public record Sealer(CommandRunner runner,
     }
 
     private Result<SealFacts> closed(SealJob job, UnitStatus status, Exit exit) {
-        return window(job, exit).map(window -> SealFacts.sealFacts(exit, startedAt(status), endedAt(status), window));
+        return window(job, status, exit).map(window -> SealFacts.sealFacts(exit, startedAt(status), endedAt(status), window));
     }
 
-    private Result<Window> window(SealJob job, Exit exit) {
+    private Result<Window> window(SealJob job, UnitStatus status, Exit exit) {
         return neverRan(exit)
                ? success(Window.window(WindowKills.NONE, WindowDeltas.quiet()))
-               : read(job, exit);
+               : read(job, status, exit);
     }
 
     /// #329, FER (degrade forward): a failed job's unit stays loaded but its own cgroup is gone, so the end read of the window fails on every poll and the ticket
@@ -305,12 +306,22 @@ public record Sealer(CommandRunner runner,
     /// the cause of the read (`cause`), and the window claims nothing (never a made-up zero: `VerdictRules` reads `oom` with an `unreadable` window as lost, never
     /// as the run's own limit, and a run that exited by itself keeps its own outcome whatever the window says, `WindowTable`). What this earns: a record for every ended job whatever
     /// its counters did. Pinned by `TicketTerminalTableTest`.
-    private Result<Window> read(SealJob job, Exit exit) {
+    ///
+    /// The one failure that is NOT absorbed is `OwnSnapshot.Pending` (I-W1): the unit's copy of its own counters is not there yet and its bound has not passed, so there is no window to read and the seal is not made; it
+    /// goes back to the sweep, which asks again on the next poll. After the bound the same read is `unreadable`, so the wait ends.
+    private Result<Window> read(SealJob job, UnitStatus status, Exit exit) {
         return window.atSeal(job.builder().id(),
                              job.isolated(),
-                             exit)
-                     .fold(cause -> success(Window.unreadable(cause)),
+                             exit,
+                             endedAt(status))
+                     .fold(Sealer::absorbed,
                            closed -> success(closed));
+    }
+
+    private static Result<Window> absorbed(Cause cause) {
+        return cause instanceof OwnSnapshot.Pending
+               ? cause.<Window> result()
+               : success(Window.unreadable(cause));
     }
 
     private static Option<UtcInstant> startedAt(UnitStatus status) {
