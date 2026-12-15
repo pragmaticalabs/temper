@@ -42,7 +42,7 @@ class SpecBootstrapTest {
         var spec = parsed(Option.none());
         var json = MAPPER.writeAsString(spec).unwrap();
 
-        assertThat(json).as("no module list on the wire").doesNotContain("\"bootstrap\":[");
+        assertThat(json).as("the wire shape without a bootstrap is the shape before the field existed").doesNotContain("bootstrap");
         assertThat(MAPPER.readString(json, Spec.class).unwrap()).isEqualTo(spec);
     }
 

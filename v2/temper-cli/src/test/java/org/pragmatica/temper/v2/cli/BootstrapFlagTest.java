@@ -65,7 +65,7 @@ class BootstrapFlagTest {
         var answer = Cli.run(List.of("build", "--src", "/src", "--repo", "o/r", "--lane", "lane-a", "--", "verify"), Result.success(env()));
 
         assertThat(answer.code()).as(answer.err()).isZero();
-        assertThat(bodies.getFirst()).as("no module list in the spec").doesNotContain("\"bootstrap\":[");
+        assertThat(bodies.getFirst()).as("the spec has no bootstrap key").doesNotContain("bootstrap");
     }
 
     @Test
