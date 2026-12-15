@@ -89,7 +89,10 @@ class SeedHostDockerUnitTest {
 
         var before = fx.snapshot();
 
-        fx.assertRefused(fx.apply(), before);
+        var refused = fx.apply();
+
+        assertThat(refused.rc()).as(refused.out()).isEqualTo(3);
+        assertThat(fx.snapshot()).isEqualTo(before);
         assertThat(dockerRestarts()).isEmpty();
         assertThat(fx.apply("--move").rc()).isZero();
         assertThat(dockerRestarts()).hasSize(1);

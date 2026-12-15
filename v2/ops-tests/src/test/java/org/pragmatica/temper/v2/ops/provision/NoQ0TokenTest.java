@@ -25,7 +25,8 @@ class NoQ0TokenTest {
         var found = new ArrayList<String>();
 
         try (Stream<Path> files = Files.walk(OPS)) {
-            for (var f : (Iterable<Path>) files.filter(Files::isRegularFile)::iterator) {
+            // the frozen-* directories are history (a recorded rows set), not a source of q
+            for (var f : (Iterable<Path>) files.filter(Files::isRegularFile).filter(x -> !x.toString().contains("/frozen-"))::iterator) {
                 scan(f, found);
             }
         }
