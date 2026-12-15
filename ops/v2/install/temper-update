@@ -930,6 +930,9 @@ def verify(ctx, sha, before):
         started = journal_after(ctx, cursor, "MESSAGE_ID=" + UNIT_STARTED, "USER_UNIT=temper-agent.service", "_UID=%d" % uid)
         if not started.strip() or "No entries" in started:
             raise Failed("the journal has no 'Started temper-agent.service' line after the agent's restart: nothing was read from the agent's start")
+        starts = [l for l in started.splitlines() if l.strip() and not l.startswith("--")]
+        if len(starts) > 1:  # this run causes ONE start (agent-install's, or the restore of the stopped agent); #371 item 1: a first install has no InvocationID from before a stop to compare, so the count of starts after the cursor is its check
+            raise Failed("the agent started %d times after the pre-install journal cursor, this run caused one: a restart it did not cause (a crash loop?)" % len(starts))
     log = journal_after(ctx, cursor, "_PID=%s" % apid, "_UID=%d" % uid)
     if "poll failed" in log:
         raise Failed("the agent logs a failed poll since its restart")

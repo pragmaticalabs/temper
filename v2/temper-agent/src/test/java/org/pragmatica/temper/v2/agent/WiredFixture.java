@@ -1,6 +1,9 @@
 package org.pragmatica.temper.v2.agent;
 
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -14,6 +17,7 @@ import org.pragmatica.temper.v2.agent.adapter.BookWriter;
 import org.pragmatica.temper.v2.agent.adapter.DriftSource;
 import org.pragmatica.temper.v2.agent.adapter.HostBook;
 import org.pragmatica.temper.v2.agent.adapter.HostPollSource;
+import org.pragmatica.temper.v2.agent.adapter.Restarts;
 import org.pragmatica.temper.v2.agent.adapter.Refusals;
 import org.pragmatica.temper.v2.agent.adapter.Failures;
 import org.pragmatica.temper.v2.agent.adapter.Unknowns;
@@ -80,7 +84,7 @@ final class WiredFixture {
 
     /// The production poll source over a store the caller built (a real ticket directory), quiet guards and drift.
     static HostPollSource source(FakeHost host, TicketStore store, TicketBytes bytes, Refusals refusals, Unknowns unknowns, Failures failures) {
-        return HostPollSource.hostPollSource(host.files(), store, bytes, BookFixture.AGENT_CG, PLENTY, terms(), refusals, unknowns, failures, quietDrift(), alarm -> {});
+        return HostPollSource.hostPollSource(host.files(), store, bytes, BookFixture.AGENT_CG, PLENTY, terms(), refusals, unknowns, failures, quietRestarts(), quietDrift(), alarm -> {});
     }
 
     static HostPollSource source(FakeHost host, FakeTickets tickets, DiskProbe disk, Refusals refusals, List<Alarm> raised) {
@@ -88,7 +92,19 @@ final class WiredFixture {
     }
 
     static HostPollSource source(FakeHost host, FakeTickets tickets, DiskProbe disk, Refusals refusals, DriftSource drift, List<Alarm> raised) {
-        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, disk, terms(), refusals, Unknowns.unknowns(), Failures.failures(), drift, raised::add);
+        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, disk, terms(), refusals, Unknowns.unknowns(), Failures.failures(), quietRestarts(), drift, raised::add);
+    }
+
+    /// The production poll source over a quiet host, with the start log the caller gives.
+    static HostPollSource source(FakeHost host, Restarts restarts) {
+        var tickets = FakeTickets.empty();
+
+        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, PLENTY, terms(), Refusals.refusals(), Unknowns.unknowns(), Failures.failures(), restarts, quietDrift(), alarm -> {});
+    }
+
+    /// The start log of an agent that has started once, long ago: no storm.
+    static Restarts quietRestarts() {
+        return Restarts.restarts(List.of(), Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
     }
 
     /// A drift guard that finds the host as its terms say.
