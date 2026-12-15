@@ -150,7 +150,8 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
     private Option<RefusalReason> refusedByAll(Fleet fleet) {
         var askable = fleet.hosts()
                            .stream()
-                           .filter(host -> host.state().live())
+                           .filter(host -> host.state()
+                                               .live())
                            .filter(host -> !submission.pinnedElsewhere(host.name()))
                            .toList();
 
