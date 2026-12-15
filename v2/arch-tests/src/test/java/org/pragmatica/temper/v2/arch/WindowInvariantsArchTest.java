@@ -28,12 +28,12 @@ class WindowInvariantsArchTest {
                    .check(classes);
     }
 
+    /// `UnitArgv.OWN_EVENTS` is a compile-time constant, inlined at its users, so a field-access rule on it cannot fail; the rule names the read itself: the seal adapter does not open the copy file.
     @ArchTest
-    static void onlyTheWindowPackageReadsTheUnitsCopyOfItsEvents(JavaClasses classes) {
-        noClasses().that().resideOutsideOfPackage(WINDOW)
-                   .and().doNotHaveFullyQualifiedName("org.pragmatica.temper.v2.agent.unit.UnitArgv")
-                   .should().accessField("org.pragmatica.temper.v2.agent.unit.UnitArgv", "OWN_EVENTS")
-                   .because("I-W1: the copy is read by the snapshot's one reader, in the window package")
+    static void theSealAdapterDoesNotOpenTheUnitsCopyOfItsEventsItself(JavaClasses classes) {
+        noClasses().that().haveFullyQualifiedName("org.pragmatica.temper.v2.agent.adapter.RunWindow")
+                   .should().callMethod("org.pragmatica.lang.io.FileOps", "readBytes", "java.nio.file.Path")
+                   .because("I-W1: the copy is read by the snapshot's one reader, in the window package, not by the seal adapter")
                    .check(classes);
     }
 
