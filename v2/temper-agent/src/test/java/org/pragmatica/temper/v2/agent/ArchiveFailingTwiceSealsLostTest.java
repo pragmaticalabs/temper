@@ -44,6 +44,10 @@ class ArchiveFailingTwiceSealsLostTest {
         private final ArchiveStore disk;
         private final Failure failure;
         final List<TicketId> calls = new ArrayList<>();
+        /// How many of the next `keep` calls fail (the seal's own failure after an archive that was made).
+        int keepsToFail;
+        /// When set, the poison ticket's archive is made (the disk's) instead of failing.
+        boolean archiveWorks;
 
         Inner(ArchiveStore disk, Failure failure) {
             this.disk = disk;
@@ -53,7 +57,7 @@ class ArchiveFailingTwiceSealsLostTest {
         @Override
         public Result<Archive> assemble(TicketId id) {
             calls.add(id);
-            if (!id.equals(POISON)) {
+            if (archiveWorks || !id.equals(POISON)) {
                 return disk.abandoned(id);
             }
             return switch (failure) {
@@ -70,7 +74,7 @@ class ArchiveFailingTwiceSealsLostTest {
 
         @Override
         public Result<Unit> keep(TicketId id, Archive archive) {
-            return disk.keep(id, archive);
+            return keepsToFail-- > 0 ? Causes.cause("keep failed (test)").result() : disk.keep(id, archive);
         }
 
         long callsFor(TicketId id) {
@@ -188,7 +192,52 @@ class ArchiveFailingTwiceSealsLostTest {
 
         assertThat(sealed.isSuccess()).as("%s", sealed).isTrue();
         assertThat(recordText(fixture)).doesNotContain("archive-failed");
-        assertThat(counted(tickets, POISON)).isEqualTo(1);
+        assertThat(tickets.resolve(POISON.value()).resolve(GuardedArchiveStore.ATTEMPTS)).as("a successful archive clears its count").doesNotExist();
+    }
+
+    /// F1 of the review of #382: archive OK, the seal fails twice after it, then the archive is made again: the count is of consecutive FAILED attempts, so the third retry is not `LOST(archive-failed)`.
+    @Test
+    void anArchiveThatSucceeded_isNotCountedAgainstTheRetriesOfASealThatFailedAfterIt(@TempDir Path root) throws IOException {
+        var tickets = root.resolve("tickets");
+        var inner = new Inner[1];
+        var fixture = SealFixture.of(root, SHOW);
+        var sealer = fixture.sealerArchiving(guarding(inner, Failure.RESULT, tickets));
+
+        inner[0].archiveWorks = true;
+        inner[0].keepsToFail = 2;
+
+        assertThat(sealed(sealer, fixture).isFailure()).as("the first seal fails at keep").isTrue();
+        assertThat(sealed(sealer, fixture).isFailure()).as("the second seal fails at keep").isTrue();
+
+        var third = sealed(sealer, fixture);
+
+        assertThat(third.isSuccess()).as("the third retry seals: %s", third).isTrue();
+        assertThat(recordText(fixture)).as("a real result, not a lost one").doesNotContain("archive-failed");
+        assertThat(inner[0].callsFor(POISON)).as("the archive was made on every retry").isEqualTo(3);
+    }
+
+    /// The cleared count does not forgive a later true double failure: the same ticket, once its archive fails twice in a row, is sealed `LOST(archive-failed)`.
+    @Test
+    void aClearedCount_stillLetsALaterTrueDoubleFailureSealLost(@TempDir Path root) throws IOException {
+        var tickets = root.resolve("tickets");
+        var inner = new Inner[1];
+        var fixture = SealFixture.of(root, SHOW);
+        var sealer = fixture.sealerArchiving(guarding(inner, Failure.RESULT, tickets));
+
+        inner[0].archiveWorks = true;
+        inner[0].keepsToFail = 1;
+
+        assertThat(sealed(sealer, fixture).isFailure()).as("archive made, keep failed").isTrue();
+        assertThat(tickets.resolve(POISON.value()).resolve(GuardedArchiveStore.ATTEMPTS)).as("cleared before the seal went on").doesNotExist();
+
+        inner[0].archiveWorks = false;
+
+        assertThat(sealed(sealer, fixture).isFailure()).as("first failure of the archive").isTrue();
+
+        var last = sealed(sealer, fixture);
+
+        assertThat(last.isSuccess()).as("second consecutive failure seals: %s", last).isTrue();
+        assertThat(recordText(fixture)).contains("archive-failed");
     }
 
     @Test

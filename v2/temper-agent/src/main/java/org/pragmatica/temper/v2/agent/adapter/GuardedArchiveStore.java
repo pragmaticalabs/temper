@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
+import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -7,6 +9,7 @@ import java.nio.file.StandardOpenOption;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.ThrowingFn0;
+import org.pragmatica.lang.Functions.ThrowingRunnable;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
@@ -22,7 +25,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// attempt that fails is the ticket's failure like any seal failure (its local alarm, the next poll tries again). The second that fails, and any attempt found already
 /// counted twice by a restart, is `ArchiveAbandoned`: the seal then writes `LOST(archive-failed)` with an archive of no parts, and the archive is never attempted again.
 /// An attempt is made under a `catch` of `Throwable` (`Result.lift` rethrows the fatal ones): an `Error` of the archive (a heap that ran out) is that ticket's failure and the agent goes on serving the
-/// others. Recovery: FER (degrade forward). The guarantee is that a ticket whose archive fails costs the host two attempts and then a sealed record without an archive, never a
+/// others. A successful assemble clears the count durably (`cleared`), so the count is of consecutive failed attempts only. Recovery: FER (degrade forward). The guarantee is that a ticket whose archive fails costs the host two attempts and then a sealed record without an archive, never a
 /// loop and never a stopped agent; the mechanism is the durable attempt count. A JVM that dies WITHIN an attempt (an `Error` that is not delivered, a kill) leaves the count
 /// begun, so the restart counts it as a failed attempt. MARKED GUESS: the count of two attempts (the ruling names "twice"), and the file in the ticket's directory rather than
 /// its `out` directory (the unit owns `out`; the ticket's directory is the agent's own and already holds the parts the archive is built from). Pinned by `ArchiveFailingTwiceSealsLostTest`.
@@ -35,7 +38,10 @@ public sealed interface GuardedArchiveStore {
         return new ArchiveStore() {
             @Override
             public Result<Archive> assemble(TicketId id) {
-                return counted(tickets.resolve(id.value())).flatMap(attempt -> attempted(inner, id, attempt));
+                var ticket = tickets.resolve(id.value());
+
+                return counted(ticket).flatMap(attempt -> attempted(inner, id, attempt))
+                                      .flatMap(archive -> cleared(ticket).map(_ -> archive));
             }
 
             @Override
@@ -65,6 +71,24 @@ public sealed interface GuardedArchiveStore {
                                                              cause.message())
                                            .result()
                : cause.result();
+    }
+
+    /// A successful assemble clears the count durably before the seal goes on: the count is of CONSECUTIVE failed attempts of the current archive, so an archive that was made and a seal
+    /// that then failed (`keep`, the record write) must not leave a count that the next retry's attempt adds to. The file is deleted and the ticket's directory is forced to the disk
+    /// (a directory `FileChannel` is forced, as `DiskRecordWriter` does). A failure to clear is the seal's failure, never ignored: the next poll assembles again.
+    private static Result<Unit> cleared(Path ticket) {
+        var file = ticket.resolve(ATTEMPTS);
+
+        return Result.lift(unusable(file),
+                           (ThrowingFn0<Boolean>)() -> Files.deleteIfExists(file))
+                     .flatMap(_ -> Result.lift(unusable(file),
+                                               (ThrowingRunnable)() -> synced(ticket)));
+    }
+
+    private static void synced(Path directory) throws IOException {
+        try (var channel = FileChannel.open(directory, StandardOpenOption.READ)) {
+            channel.force(true);
+        }
     }
 
     /// The attempt's number, after it is counted: one byte appended and forced, then the file's size.
