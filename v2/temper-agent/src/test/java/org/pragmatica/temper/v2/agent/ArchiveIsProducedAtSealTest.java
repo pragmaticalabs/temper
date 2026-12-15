@@ -76,8 +76,10 @@ class ArchiveIsProducedAtSealTest {
         ReportFixture.report(workspace, "m-b", "failsafe", "BIT", 1, ReportFixture.failure("p.BIT", "breaks", "expected 4 but was 5"));
         var loop = wiring.loopSending(WiredFixture.quiet(hostRoot), sent, ProductionWiringFixture.running(List.of(StartPathFixture.ID)), ProductionWiringFixture.running(List.of(StartPathFixture.ID)));
 
-        loop.pollOnce().unwrap();
         var ticket = wiring.ticket(StartPathFixture.ID);
+
+        Files.write(ticket.resolve("archive-attempts"), new byte[]{1});
+        loop.pollOnce().unwrap();
         var archive = Files.readAllBytes(ticket.resolve(UploadPaths.ARCHIVE));
         var members = ArchiveSealTest.Tar.members(archive);
         var log = text(members.get("log"));
@@ -90,5 +92,6 @@ class ArchiveIsProducedAtSealTest {
         assertThat(reports).as("reports.xml: every surefire and failsafe report of the run").contains("p.ATest", "one", "two").contains("p.BIT", "breaks", "expected 4 but was 5");
         assertThat(reports).as("a report older than the launch marker is not this run's").doesNotContain("committedLongAgo");
         assertThat(Files.readString(ticket.resolve(UploadPaths.LOG_TAIL))).as("the part the readers delete at ack and GC").isNotEmpty();
+        assertThat(ticket.resolve("archive-attempts")).as("the production wiring clears the count of a ticket whose archive was made (C-378): the guard is in the seal's path").doesNotExist();
     }
 }

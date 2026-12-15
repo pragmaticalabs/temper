@@ -37,7 +37,7 @@ public sealed interface CauseTable {
                              Row.row(2, CauseTable::unstarted),
                              Row.row(3, CauseTable::oom),
                              Row.row(4, CauseTable::dockerRestart),
-                             Row.row(5, CauseTable::orphaned),
+                             Row.row(5, CauseTable::orphanedOrNamed),
                              Row.row(6, CauseTable::killed),
                              Row.row(7, CauseTable::ownLimit),
                              Row.row(8, CauseTable::disk),
@@ -91,6 +91,13 @@ public sealed interface CauseTable {
 
     private static Option<TicketCause> dockerRestart(TicketRecord record, Verdict verdict) {
         return matching(lostFor(verdict, Set.of(LostReason.DOCKER_RESTART)), TicketCause.DOCKER_RESTART);
+    }
+
+    /// Row 5 holds the lost tickets the agent could not carry to a result: most are `orphaned`; one whose archive failed twice names itself, `archive-failed` (C-378: it was hidden as `orphaned` when #378 stopped a host for 2 h).
+    private static Option<TicketCause> orphanedOrNamed(TicketRecord record, Verdict verdict) {
+        return lostFor(verdict, Set.of(LostReason.ARCHIVE_FAILED))
+               ? some(TicketCause.ARCHIVE_FAILED)
+               : orphaned(record, verdict);
     }
 
     private static Option<TicketCause> orphaned(TicketRecord record, Verdict verdict) {

@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
-import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -52,6 +51,10 @@ public sealed interface ArchiveParts {
     String BOOTSTRAP_EXIT = "bootstrap-exit";
     String ROOT = "reports";
     String ENTRY = "report";
+
+    /// A report with a failure or an error holds one of these (a scan of the bytes: the same test the document has always made of the entry's text).
+    List<byte[]> FAILURE_MARKS = List.of("<failure".getBytes(StandardCharsets.ISO_8859_1),
+                                         "<error".getBytes(StandardCharsets.ISO_8859_1));
 
     /// A ticket the unit left no output for (it never started: no `<out>/<id>`) has nothing to write; the parts stay as they are, and a part proven absent reads as empty.
     /// "No output" is the three-way answer (`directory`): a run directory that cannot be seen fails the seal, it is never taken for an absent one.
@@ -232,43 +235,55 @@ public sealed interface ArchiveParts {
     private static Result<Unit> collected(Path target, Path workspace, Path run, LaunchMarker marker) {
         var kept = run.resolve(ReportFindings.RUNS);
 
-        return Result.allOf(Stream.of(workspace, kept)
-                                  .map(root -> entriesUnder(root,
-                                                            marker,
-                                                            root.equals(kept)))
-                                  .toList()).flatMap(parts -> document(target,
-                                                                       parts.stream().flatMap(List::stream).toList()));
+        return Result.allOf(Stream.of(workspace, kept).map(root -> partsUnder(root, marker, root.equals(kept))).toList()).flatMap(parts -> document(target,
+                                                                                                                                                    parts.stream()
+                                                                                                                                                         .flatMap(List::stream)
+                                                                                                                                                         .toList()));
     }
 
     /// A root that is not there holds no reports.
-    private static Result<List<byte[]>> entriesUnder(Path root, LaunchMarker marker, boolean keptRuns) {
+    private static Result<List<Part>> partsUnder(Path root, LaunchMarker marker, boolean keptRuns) {
         return directory(root).flatMap(there -> there
-                                                ? entries(root, marker, keptRuns)
-                                                : success(List.<byte[]> of()));
+                                                ? parts(root, marker, keptRuns)
+                                                : success(List.<Part> of()));
     }
 
-    private static Result<List<byte[]>> entries(Path root, LaunchMarker marker, boolean keptRuns) {
+    private static Result<List<Part>> parts(Path root, LaunchMarker marker, boolean keptRuns) {
         return ReportCounter.reports(root, marker).flatMap(files -> Result.allOf(files.stream()
-                                                                                      .map(file -> entry(root,
-                                                                                                         file,
-                                                                                                         keptRuns))
+                                                                                      .map(file -> part(root,
+                                                                                                        file,
+                                                                                                        keptRuns))
                                                                                       .toList()));
     }
 
-    private static Result<byte[]> entry(Path root, Path file, boolean keptRuns) {
-        return HostAdapters.bytesNoFollow(file, unusable(file)).map(xml -> entryOf(pathOf(root, file, keptRuns), xml));
+    /// One report file, read once in bounded chunks to learn what the document needs of it before any of it is written: where its content starts (past its XML declaration), how long it is, and whether it
+    /// holds a failure or an error. Only these few numbers are kept per file, never the file (C-378: the archive never holds more than one report in memory).
+    private static Result<Part> part(Path root, Path file, boolean keptRuns) {
+        return HostAdapters.scannedNoFollow(file, FAILURE_MARKS, ArchiveParts::afterDeclaration, unusable(file)).map(scanned -> Part.part(file,
+                                                                                                                                          pathOf(root,
+                                                                                                                                                 file,
+                                                                                                                                                 keptRuns),
+                                                                                                                                          scanned));
     }
 
-    /// One `<report>` entry: the file's bytes as written, less an XML declaration at the start (a second declaration inside the root would not be well formed).
-    private static byte[] entryOf(String path, byte[] xml) {
-        var out = new ByteArrayOutputStream();
-        var from = afterDeclaration(xml);
+    /// One report in the document: the entry's opening and closing text around the file's bytes as written, less an XML declaration at the start (a second declaration inside the root would not be well formed).
+    /// `length` is the entry's bytes in the document, the key the failing reports are ordered by.
+    record Part(Path file, String path, int from, long size, boolean failing) {
+        static Part part(Path file, String path, HostAdapters.Scanned scanned) {
+            return new Part(file, path, scanned.from(), scanned.size(), scanned.found());
+        }
 
-        out.writeBytes(("<" + ENTRY + " path=\"" + escaped(path) + "\">\n").getBytes(StandardCharsets.UTF_8));
-        out.write(xml, from, xml.length - from);
-        out.writeBytes(("\n</" + ENTRY + ">\n").getBytes(StandardCharsets.UTF_8));
+        byte[] opening() {
+            return ("<" + ENTRY + " path=\"" + escaped(path) + "\">\n").getBytes(StandardCharsets.UTF_8);
+        }
 
-        return out.toByteArray();
+        byte[] closing() {
+            return ("\n</" + ENTRY + ">\n").getBytes(StandardCharsets.UTF_8);
+        }
+
+        long length() {
+            return opening().length + (size - from) + closing().length;
+        }
     }
 
     /// Where the document starts once its XML declaration is dropped: after a byte-order mark and white space, `<?xml ... ?>` ends at the first `>`
@@ -352,33 +367,54 @@ public sealed interface ArchiveParts {
     }
 
     /// The reports with a failure or an error come first, the smaller ones before the larger (a stable sort: equal sizes keep their path order), then the passing reports in path order: the archive's bound cuts `reports.xml` from its back (C-V279-R2 item 2), so what it takes is passing reports, then the largest failing one, and a failure in a small report is never behind a huge one.
-    private static Stream<byte[]> failingFirst(List<byte[]> entries) {
-        return Stream.concat(entries.stream()
-                                    .filter(ArchiveParts::failing)
-                                    .sorted(Comparator.comparingInt(entry -> entry.length)),
-                             entries.stream().filter(entry -> !failing(entry)));
+    private static List<Part> failingFirst(List<Part> parts) {
+        return Stream.concat(parts.stream().filter(Part::failing).sorted(Comparator.comparingLong(Part::length)),
+                             parts.stream().filter(part -> !part.failing()))
+                     .toList();
     }
 
-    private static boolean failing(byte[] entry) {
-        var text = new String(entry, StandardCharsets.ISO_8859_1);
-
-        return text.contains("<failure") || text.contains("<error");
-    }
-
-    private static Result<Unit> document(Path target, List<byte[]> entries) {
-        var out = new ByteArrayOutputStream();
-
-        out.writeBytes(("<" + ROOT + ">\n").getBytes(StandardCharsets.UTF_8));
-        failingFirst(entries).forEach(out::writeBytes);
-        out.writeBytes(("</" + ROOT + ">\n").getBytes(StandardCharsets.UTF_8));
-
+    /// The document streamed to the target, one report at a time: the memory it takes is a copy buffer, whatever the size of the reports (C-378, the 253 MiB ticket that exhausted the agent's heap).
+    private static Result<Unit> document(Path target, List<Part> parts) {
         return Result.lift(unusable(target),
-                           (ThrowingFn0<Path>)() -> Files.write(target,
-                                                                out.toByteArray(),
-                                                                StandardOpenOption.CREATE,
-                                                                StandardOpenOption.TRUNCATE_EXISTING,
-                                                                StandardOpenOption.WRITE))
-                     .mapToUnit();
+                           (ThrowingFn0<OutputStream>)() -> Files.newOutputStream(target,
+                                                                                  StandardOpenOption.CREATE,
+                                                                                  StandardOpenOption.TRUNCATE_EXISTING,
+                                                                                  StandardOpenOption.WRITE))
+                     .flatMap(output -> closing(output,
+                                                streamed(output,
+                                                         failingFirst(parts),
+                                                         unusable(target)),
+                                                target));
+    }
+
+    private static Result<Unit> streamed(OutputStream output, List<Part> ordered, Fn1<Cause, Throwable> failure) {
+        return written(output,
+                       ("<" + ROOT + ">\n").getBytes(StandardCharsets.UTF_8),
+                       failure).flatMap(_ -> ordered.stream()
+                                                    .reduce(success(unit()),
+                                                            (done, part) -> done.flatMap(_ -> entryWritten(output,
+                                                                                                           part,
+                                                                                                           failure)),
+                                                            (left, right) -> left))
+                      .flatMap(_ -> written(output,
+                                            ("</" + ROOT + ">\n").getBytes(StandardCharsets.UTF_8),
+                                            failure));
+    }
+
+    private static Result<Unit> entryWritten(OutputStream output, Part part, Fn1<Cause, Throwable> failure) {
+        return written(output,
+                       part.opening(),
+                       failure).flatMap(_ -> HostAdapters.appendedFromNoFollow(part.file(),
+                                                                               part.from(),
+                                                                               output,
+                                                                               unusable(part.file())))
+                      .flatMap(_ -> written(output,
+                                            part.closing(),
+                                            failure));
+    }
+
+    private static Result<Unit> written(OutputStream output, byte[] bytes, Fn1<Cause, Throwable> failure) {
+        return Result.lift(failure, () -> output.write(bytes));
     }
 
     private static Fn1<Cause, Throwable> unusable(Path path) {

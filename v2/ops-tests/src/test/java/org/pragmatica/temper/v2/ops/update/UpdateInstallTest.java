@@ -553,4 +553,34 @@ class UpdateInstallTest {
         assertThat(r.rc()).as("<<anEmptyInvocationIdOnALoadedUnitFailsTheRun rc>> %s", r.out()).isEqualTo(4);
         assertThat(r.out()).as("<<anEmptyInvocationIdOnALoadedUnitFailsTheRun named>>").contains("unreadable before");
     }
+
+    private static final String SECOND_START = "Dec 13 systemd[88]: MESSAGE_ID=39f53479d3a045ac8e11786248231fbf USER_UNIT=temper-agent.service Started temper-agent.service\n";
+
+    @Test
+    void aFirstInstallWhoseAgentStartsAgainAfterTheCursorFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        // #371 item 1: a first install has no InvocationID from before a stop, so it cannot see a restart it did not cause that way; the starts counted after the cursor are its check
+        Files.writeString(fx.state.resolve("first-install"), "");
+        Files.writeString(fx.state.resolve("inv-agent"), "");
+        Files.writeString(fx.state.resolve("load-agent"), "not-found\n");
+        Files.writeString(fx.state.resolve("journal-after"), SECOND_START);
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<aFirstInstallWhoseAgentStartsAgainAfterTheCursorFailsTheRun rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<aFirstInstallWhoseAgentStartsAgainAfterTheCursorFailsTheRun named>>").contains("started 2 times", "a restart it did not cause");
+    }
+
+    @Test
+    void anInstallWhoseAgentStartsAgainAfterTheCursorFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("journal-after"), SECOND_START);
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<anInstallWhoseAgentStartsAgainAfterTheCursorFailsTheRun rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<anInstallWhoseAgentStartsAgainAfterTheCursorFailsTheRun named>>").contains("started 2 times", "a restart it did not cause");
+    }
 }

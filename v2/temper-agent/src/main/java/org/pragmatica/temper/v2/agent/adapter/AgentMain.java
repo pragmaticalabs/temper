@@ -178,6 +178,7 @@ public sealed interface AgentMain {
         var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop, agent);
         var unknowns = Unknowns.unknowns();
         var failures = Failures.failures();
+        var restarts = Restarts.restarts(dir, HostClock.system());
         Consumer<TicketAlarm> alarms = ((Consumer<TicketAlarm>) failures::record).andThen(seams.alarms());
         var sealer = Sealer.sealer(runner,
                                    argv.manager(),
@@ -192,9 +193,12 @@ public sealed interface AgentMain {
                                                                                 onHost(host,
                                                                                        dir.resolve("out")),
                                                                                 System.err::println)),
-                                   DiskArchiveStore.diskArchiveStore(onDisk,
-                                                                     onHost(host, dir.resolve("ws")),
-                                                                     onHost(host, dir.resolve("out"))));
+                                   GuardedArchiveStore.guarded(DiskArchiveStore.diskArchiveStore(onDisk,
+                                                                                                 onHost(host,
+                                                                                                        dir.resolve("ws")),
+                                                                                                 onHost(host,
+                                                                                                        dir.resolve("out"))),
+                                                               onDisk));
         var client = HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build();
         var uploads = worker("temper-agent-uploads");
         var prepares = worker("temper-agent-prepares");
@@ -243,6 +247,7 @@ public sealed interface AgentMain {
                                                                refusals,
                                                                unknowns,
                                                                failures,
+                                                               restarts,
                                                                LoggedDrift.loggedDrift(HostDrift.hostDrift(files,
                                                                                                            TreeAdapters.rootedTree(host),
                                                                                                            runner,

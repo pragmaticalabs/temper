@@ -59,6 +59,13 @@ class CauseTableTest {
         }
     }
 
+    /// C-378: a ticket whose archive failed twice is `archive-failed`, never `orphaned` (the name that hid #378).
+    @Test
+    void row5_archiveFailed_isNamedAndNotOrphaned() {
+        assertThat(cause(Verdict.Lost.lost(LostReason.ARCHIVE_FAILED))).isEqualTo(TicketCause.ARCHIVE_FAILED).isNotEqualTo(TicketCause.ORPHANED);
+        assertThat(cause(Verdict.Lost.lost(LostReason.ARCHIVE_FAILED), LOW)).as("low disk").isEqualTo(TicketCause.ARCHIVE_FAILED);
+    }
+
     /// A stop without `cancel_requested` is `killed`.
     @Test
     void row6_signal_isKilled() {

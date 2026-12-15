@@ -37,10 +37,21 @@ public sealed interface ArchiveTars {
 
     /// The log tail is the last bytes of a log of `logLength` bytes in all (the part on the disk is read from its end, never whole), so the cut the record names is exact.
     static Result<Archive> archive(byte[] logTail, long logLength, byte[] reports) {
+        return archive(logTail, logLength, reports, reports.length);
+    }
+
+    /// The same for reports that were read only as far as the tar has room (`reportsRoomAfter`): `reports` is their first bytes and `reportsLength` their whole length on the disk (C-378: a document of
+    /// hundreds of MiB is never read whole to be cut to what fits), so the cut the record names is exact here too.
+    static Result<Archive> archive(byte[] logTail, long logLength, byte[] reports, long reportsLength) {
         var log = lastOf(logTail, LOG_LIMIT);
         var kept = firstOf(reports, reportsRoom(log.length));
 
-        return archive(tar(log, kept), cuts(logLength - log.length, reports.length - kept.length));
+        return archive(tar(log, kept), cuts(logLength - log.length, reportsLength - kept.length));
+    }
+
+    /// The most reports bytes `archive` will keep after this log tail: the read of the reports part needs no more.
+    static int reportsRoomAfter(byte[] logTail) {
+        return reportsRoom(lastOf(logTail, LOG_LIMIT).length);
     }
 
     private static Result<Archive> archive(byte[] tar, List<Cut> cuts) {
