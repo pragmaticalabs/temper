@@ -76,7 +76,8 @@ public record WindowSample(UtcInstant at,
                      .entrySet()
                      .stream()
                      .mapToLong(entry -> besideDelta(entry.getValue().oomKill(),
-                                                     baseline.beside.counters().getOrDefault(entry.getKey(),
+                                                     baseline.beside.counters()
+                                                                    .getOrDefault(entry.getKey(),
                                                                                   EventCounts.eventCounts(0, 0))
                                                                     .oomKill()))
                      .sum();
