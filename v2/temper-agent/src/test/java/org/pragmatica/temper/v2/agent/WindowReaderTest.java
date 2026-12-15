@@ -382,17 +382,17 @@ class WindowReaderTest {
         assertUnreadable(read, HostPath.cgroupRoot() + "/user.slice/inner");
     }
 
-    /// F-A: the root child's `memory.events` reads fine and ONLY the listing of its subdirectories is denied, so the walk (`ComparisonCgroups.holdsJobUnit`) is the one failure there is. It is unreadable, never "holds no job unit"
+    /// F-A: the root child's `memory.events` reads fine and ONLY the listing of its subdirectories is denied, so the walk (`ComparisonCgroups.holdsJobUnit`) is the one failure there is. The child is not on the docker unit's path (`user.slice`): the holder's sibling walk lists that one too, and would fail first. It is unreadable, never "holds no job unit"
     /// (the mutant that reads a failed walk as job-free turns this red).
     @Test
     void aRootChildWhoseEventsReadButWhoseSubtreeListingIsDeniedIsUnreadableNeverJobFree(@TempDir Path root) {
-        var fixture = host(root);
-        var read = listingDenied(fixture.onDisk(HostPath.cgroupRoot() + "/user.slice"),
-                                 fixture.onDisk(HostPath.CGROUP_MEMORY_EVENTS.in("user.slice").unwrap()),
+        var fixture = host(root).root("system.slice", 0, 0);
+        var read = listingDenied(fixture.onDisk(HostPath.cgroupRoot() + "/system.slice"),
+                                 fixture.onDisk(HostPath.CGROUP_MEMORY_EVENTS.in("system.slice").unwrap()),
                                  () -> fixture.reader()
                                               .baseline());
 
-        assertUnreadable(read, HostPath.cgroupRoot() + "/user.slice");
+        assertUnreadable(read, HostPath.cgroupRoot() + "/system.slice");
     }
 
     @Test
