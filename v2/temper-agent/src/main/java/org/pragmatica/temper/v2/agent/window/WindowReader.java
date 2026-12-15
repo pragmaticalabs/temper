@@ -97,13 +97,25 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     /// The root children that hold no job unit (`ComparisonCgroups`): `temper.slice` is not one of them.
     private Result<Map<String, EventCounts>> roots() {
         return directories.subdirectories(HostPath.cgroupRoot())
-                          .flatMap(names -> ComparisonCgroups.picked(directories, "", names))
-                          .flatMap(this::allRootEvents)
-                          .map(WindowReader::present);
+                          .flatMap(names -> pickedEvents(names, ""));
     }
 
-    private Result<List<Option<Entry<String, EventCounts>>>> allRootEvents(List<String> names) {
-        return allEvents(names, "");
+    /// The counters of the candidates that are not job-holding by name, then the ones whose subtree holds a job unit dropped (`ComparisonCgroups.picked`). A counter that cannot be read fails first; a subtree that cannot be
+    /// walked fails the read, never reads as "holds no job unit".
+    private Result<Map<String, EventCounts>> pickedEvents(List<String> names, String level) {
+        return allEvents(names.stream().filter(name -> !ComparisonCgroups.named(level + "/" + name)).toList(),
+                         level).map(WindowReader::present)
+                        .flatMap(found -> keepFree(found, level));
+    }
+
+    private Result<Map<String, EventCounts>> keepFree(Map<String, EventCounts> found, String level) {
+        return ComparisonCgroups.picked(directories,
+                                        level,
+                                        List.copyOf(found.keySet()))
+                                .map(kept -> found.entrySet()
+                                                  .stream()
+                                                  .filter(entry -> kept.contains(entry.getKey()))
+                                                  .collect(Collectors.toMap(Entry::getKey, Entry::getValue)));
     }
 
     /// The counters of each named cgroup under `holder` (`""` for the root); one that is gone by now is dropped, never read as zero.
@@ -211,9 +223,7 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
                           .map(names -> names.stream()
                                              .filter(name -> !onThePath(level + "/" + name, controlGroup))
                                              .toList())
-                          .flatMap(names -> ComparisonCgroups.picked(directories, level, names))
-                          .flatMap(names -> allEvents(names, level))
-                          .map(WindowReader::present)
+                          .flatMap(names -> pickedEvents(names, level))
                           .map(found -> keyed(found,
                                               level.equals(holder)
                                               ? ""

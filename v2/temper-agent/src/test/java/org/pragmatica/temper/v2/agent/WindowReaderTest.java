@@ -368,6 +368,19 @@ class WindowReaderTest {
                          HostPath.CGROUP_MEMORY_EVENTS.in("user.slice").unwrap());
     }
 
+    /// I-W2 by containment: a root child whose subtree cannot be walked is unreadable, never taken as holding no job unit (and never dropped).
+    @Test
+    void aRootChildWhoseSubtreeCannotBeWalkedIsUnreadableNeverJobFree(@TempDir Path root) {
+        var fixture = host(root).own("user.slice/inner", 0, 0);
+        var inner = HostPath.CGROUP_MEMORY_EVENTS.in("user.slice/inner").unwrap();
+        var read = deniedDirectory(fixture,
+                                   inner,
+                                   () -> fixture.reader()
+                                                .baseline());
+
+        assertUnreadable(read, HostPath.cgroupRoot() + "/user.slice/inner");
+    }
+
     @Test
     void aQueueLocalEventsFileThatCannotBeReadIsUnreadableNotAbsent(@TempDir Path root) {
         var fixture = host(root);

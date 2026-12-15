@@ -63,7 +63,7 @@ public sealed interface ComparisonCgroups {
     }
 
     /// The path's own last name is the queue's slice, a job unit or an iso slice.
-    private static boolean named(String cgroup) {
+    static boolean named(String cgroup) {
         var name = cgroup.substring(cgroup.lastIndexOf('/') + 1);
 
         return name.equals(Cgroups.QUEUE) || name.startsWith(AgentCgroup.JOB_UNIT_PREFIX) || name.startsWith(AgentCgroup.ISO_SLICE_PREFIX);
