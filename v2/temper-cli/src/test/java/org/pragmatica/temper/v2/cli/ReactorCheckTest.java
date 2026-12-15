@@ -227,10 +227,10 @@ class ReactorCheckTest {
                            }
 
                            @Override
-                           public Result<String> file(String directory, String path) {
-                               reads.add(path);
+                           public Result<Pom> pom(String directory, String dir) {
+                               reads.add(dir);
 
-                               return sources.file(directory, path);
+                               return sources.pom(directory, dir);
                            }
                        },
                        ProtocolSubmitCodec.PROTOCOL);

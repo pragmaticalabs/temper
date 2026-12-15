@@ -20,8 +20,8 @@ final class WorkingSources {
             }
 
             @Override
-            public Result<String> file(String directory, String path) {
-                return GitSources.GIT.file(directory, path);
+            public Result<Pom> pom(String directory, String dir) {
+                return GitSources.GIT.pom(directory, dir);
             }
         };
     }

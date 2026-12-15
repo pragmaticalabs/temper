@@ -23,7 +23,7 @@ import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 /// no agent version: VR8's key takes the fleet's, which the controller stamps.
 /// `mutate` (C-MUTATE-WIRE) submits kind `mutate`: `--spec` is the definitions file, which must be `.temper/mutants.json` of `--src` (`MutantsFile`); its ids are the spec's `mutantIds`; the Maven arguments follow `--`.
 public sealed interface SubmitVerbs {
-    long CAP = 64L<< 20;
+    long CAP = 64L << 20;
     String DEFAULT_BASE = "origin/main";
     String SEPARATOR = "--";
     String SHA256 = "[0-9a-f]{64}";
@@ -140,9 +140,9 @@ public sealed interface SubmitVerbs {
                                                                                                                                                         ids,
                                                                                                                                                         flags,
                                                                                                                                                         options),
-                                                                     kind,
-                                                                     argv,
-                                                                     flags.has(ReactorCheck.ALLOW))));
+                                                                                                                                     kind,
+                                                                                                                                     argv,
+                                                                                                                                     flags.has(ReactorCheck.ALLOW))));
     }
 
     /// A commit named by `--sha` has no bundle; for a mutate, whose definitions travel in the bundle of `--src`, the two flags together are refused by name.
@@ -229,15 +229,16 @@ public sealed interface SubmitVerbs {
                                                      .bundle(ask.src(),
                                                              ask.base())
                                                      .flatMap(SubmitVerbs::withinCap)
-                                                     .flatMap(bundle -> reactorChecked(ask, env).flatMap(note -> uploaded(bundle, env).flatMap(blob -> body(ask,
-                                                                                                                                                         bundle.head(),
-                                                                                                                                                         mutantIds,
-                                                                                                                                                         blob,
-                                                                                                                                                         env))
-                                                                                                                                       .flatMap(env.wire()::submit)
-                                                                                                                                       .flatMap(env.codec()::read)
-                                                                                                                                       .map(answer -> new Sent(answer,
-                                                                                                                                                               note)))));
+                                                     .flatMap(bundle -> reactorChecked(ask, env).flatMap(note -> uploaded(bundle,
+                                                                                                                          env).flatMap(blob -> body(ask,
+                                                                                                                                                    bundle.head(),
+                                                                                                                                                    mutantIds,
+                                                                                                                                                    blob,
+                                                                                                                                                    env))
+                                                                                                                         .flatMap(env.wire()::submit)
+                                                                                                                         .flatMap(env.codec()::read)
+                                                                                                                         .map(answer -> new Sent(answer,
+                                                                                                                                                 note)))));
     }
 
     /// An answer and what the CLI has to say beside it: the note of a `-pl` check that could not be made (empty when it was made).
@@ -245,11 +246,7 @@ public sealed interface SubmitVerbs {
 
     /// The `-pl` without `-am` check (#372), after the bundle has proven the tree clean and before any byte is uploaded.
     private static Result<Option<String>> reactorChecked(Ask ask, Env env) {
-        return ReactorCheck.check(ask.kind(),
-                                  ask.command(),
-                                  ask.allowPl(),
-                                  ask.src(),
-                                  env.sources());
+        return ReactorCheck.check(ask.kind(), ask.command(), ask.allowPl(), ask.src(), env.sources());
     }
 
     /// The ids of the definitions a mutate names, read (and checked) before anything is bundled or uploaded; none for the other kinds.
@@ -295,9 +292,7 @@ public sealed interface SubmitVerbs {
     private static Cli.Answer printed(Sent sent) {
         return Cli.Answer.answer(0,
                                  sent.answer().text() + "\n",
-                                 sent.note()
-                                     .map(text -> text + "\n")
-                                     .or(""));
+                                 sent.note().map(text -> text + "\n").or(""));
     }
 
     record unused() implements SubmitVerbs {}

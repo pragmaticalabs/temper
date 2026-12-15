@@ -13,6 +13,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.cli.MutantsFile;
+import org.pragmatica.temper.v2.cli.Pom;
 import org.pragmatica.temper.v2.cli.Refusal;
 import org.pragmatica.temper.v2.cli.Sources;
 
@@ -44,9 +45,8 @@ public sealed interface GitSources {
         }
 
         @Override
-        public Result<String> file(String directory, String path) {
-            return Result.lift(failure -> Refusal.usage("cannot read " + path + ": " + failure.getMessage()),
-                               () -> Files.readString(Path.of(directory).resolve(path)));
+        public Result<Pom> pom(String directory, String dir) {
+            return PomFile.read(Path.of(directory).resolve(dir).resolve("pom.xml"));
         }
     }
 
