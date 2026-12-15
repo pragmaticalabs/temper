@@ -30,11 +30,18 @@ class WindowTableTest {
         assertThat(of(everything, OOM)).isEqualTo(WindowKills.DOCKER_RESTART);
     }
 
+    /// I-W2 (C-364): `V > sum k(X)` is gone. `V` is global and counts the job units' kills, and `temper.slice`, which holds them, is no comparison cgroup, so a kill that no counted root child shows is not host-oom by arithmetic; the
+    /// journal line (a global kill) and a kill without a limit event in a counted cgroup are what still say it.
     @Test
-    void row2AKillThatTheRootChildrenDoNotCountIsGlobal() {
-        var counters = DeltaFixture.quiet().vmstat(3).root("temper.slice", 1, 1).root("user.slice", 1, 1);
+    void row2VmstatBeyondTheCountedRootChildrenIsNotGlobalByArithmetic() {
+        var counters = DeltaFixture.quiet().vmstat(3).root("user.slice", 1, 1);
 
-        assertThat(of(counters, FAILED)).isEqualTo(WindowKills.HOST_OOM);
+        assertThat(of(counters, FAILED)).isEqualTo(WindowKills.OTHER);
+    }
+
+    @Test
+    void row2AKillBesideTheDockerUnitInACgroupHoldingNoJobUnitReadsHostOom() {
+        assertThat(of(DeltaFixture.quiet().beside(1), FAILED)).isEqualTo(WindowKills.HOST_OOM);
     }
 
     @Test
@@ -52,10 +59,10 @@ class WindowTableTest {
     }
 
     @Test
-    void row2AKillNoRootChildCountsIsGlobalEvenWhenTheirLimitEventsOutnumberIt() {
+    void row2ALimitEventWithoutAKillInACountedRootChildIsNotGlobal() {
         var counters = DeltaFixture.quiet().vmstat(1).root("user.slice", 0, 2);
 
-        assertThat(of(counters, FAILED)).isEqualTo(WindowKills.HOST_OOM);
+        assertThat(of(counters, FAILED)).isEqualTo(WindowKills.OTHER);
     }
 
     @Test

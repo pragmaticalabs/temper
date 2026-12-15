@@ -56,7 +56,7 @@ class PollStepsIsolateATicketTest {
     /// The baseline granted now: the run deadline of the grant has not passed, so the seal sweep leaves the unstarted ticket alone (a ticket past its
     /// deadline is sealed `start-failed`, `UnstartedTicketReachesATerminalRecordTest`) and A's only alarm is its start's.
     private static WindowSample now(WindowSample baseline) {
-        return WindowSample.windowSample(UtcInstant.utcInstant(Instant.now()).unwrap(), baseline.vmstat(), baseline.roots(), baseline.queueOomLocal(), baseline.docker());
+        return WindowSample.windowSample(UtcInstant.utcInstant(Instant.now()).unwrap(), baseline.vmstat(), baseline.roots(), baseline.queueOomLocal(), baseline.docker(), baseline.beside());
     }
 
     private static PollReply answer(List<TicketId> running, List<TicketId> revoked, List<TicketId> cancels) {

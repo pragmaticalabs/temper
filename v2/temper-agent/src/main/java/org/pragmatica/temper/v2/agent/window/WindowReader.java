@@ -161,8 +161,9 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
                                                                           observed.beside()));
     }
 
+    /// The unit's own cgroup is read first: its `ControlGroup` is checked there as a path of names, and only a name that passed is listed for the cgroups beside it.
     private Result<Observed> unitAndBeside(String controlGroup) {
-        return Result.all(unitKills(controlGroup), beside(controlGroup)).map(Observed::new);
+        return unitKills(controlGroup).flatMap(kills -> beside(controlGroup).map(found -> new Observed(kills, found)));
     }
 
     private Result<Long> unitKills(String controlGroup) {

@@ -60,9 +60,10 @@ class BaselineInvariantTest {
     }
 
     private static Map<String, Object> grant() {
-        var docker = map("oom_kill", 5, "service_oom_kill", 7, "restarts", 3, "active_enter", ENTER);
+        var docker = map("oom_kill", 5, "restarts", 3, "active_enter", ENTER);
+        var beside = map("c1", map("oom_kill", 7, "oom", 1));
         var roots = map("user.slice", map("oom_kill", 4, "oom", 0));
-        var baseline = map("at", "2026-12-03T10:00:00Z", "vmstat", 10, "roots", roots, "queue_oom_local", 2, "docker", docker);
+        var baseline = map("at", "2026-12-03T10:00:00Z", "vmstat", 10, "roots", roots, "queue_oom_local", 2, "docker", docker, "beside", beside);
 
         return map("epoch", 1, "answer_seq", 2, "b", 100, "baseline", baseline);
     }
@@ -113,7 +114,9 @@ class BaselineInvariantTest {
                 "baseline/queue_oom_local,queue_oom_local",
                 "baseline/docker,docker",
                 "baseline/docker/oom_kill,oom_kill",
-                "baseline/docker/service_oom_kill,service_oom_kill",
+                "baseline/beside,beside",
+                "baseline/beside/c1/oom_kill,oom_kill",
+                "baseline/beside/c1/oom,oom",
                 "baseline/docker/restarts,restarts",
                 "baseline/docker/active_enter,active_enter",
                 "baseline/roots/user.slice/oom_kill,oom_kill",
@@ -139,7 +142,7 @@ class BaselineInvariantTest {
                 "baseline/roots/user.slice/oom_kill,EventCounts.oomKill",
                 "baseline/roots/user.slice/oom,EventCounts.oom",
                 "baseline/docker/oom_kill,DockerMark.oomKill",
-                "baseline/docker/service_oom_kill,DockerMark.serviceOomKill",
+                "baseline/beside/c1/oom_kill,EventCounts.oomKill",
                 "baseline/docker/restarts,DockerMark.restarts"})
     void aNegativeCounterFailsTheReadNeverReadsAsALowerBaseline(String path, String named) {
         var read = BookStores.grantRecord(with(path, -5));
@@ -154,7 +157,7 @@ class BaselineInvariantTest {
                 "baseline/roots/user.slice/oom_kill",
                 "baseline/roots/user.slice/oom",
                 "baseline/docker/oom_kill",
-                "baseline/docker/service_oom_kill",
+                "baseline/beside/c1/oom_kill",
                 "baseline/docker/restarts",
                 "epoch",
                 "answer_seq",
@@ -166,7 +169,7 @@ class BaselineInvariantTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"baseline/vmstat", "baseline/roots/user.slice/oom_kill", "baseline/docker/service_oom_kill", "baseline/docker/restarts"})
+    @CsvSource({"baseline/vmstat", "baseline/roots/user.slice/oom_kill", "baseline/beside/c1/oom_kill", "baseline/docker/restarts"})
     void aCounterThatIsNotAnIntegerFailsTheRead(String path) {
         assertThat(BookStores.grantRecord(with(path, "10")).isFailure()).isTrue();
         assertThat(BookStores.grantRecord(with(path, 1.5)).isFailure()).isTrue();
@@ -186,14 +189,14 @@ class BaselineInvariantTest {
     @Test
     void everyBaselineRecordRefusesANegativeCounterAtConstruction() {
         var at = UtcInstant.utcInstant(WindowFixture.START).unwrap();
-        var docker = DockerMark.dockerMark(0, 0, 0, ENTER);
+        var docker = DockerMark.dockerMark(0, 0, ENTER);
 
         assertThatThrownBy(() -> EventCounts.eventCounts(-1, 0)).hasMessageContaining("EventCounts.oomKill");
         assertThatThrownBy(() -> EventCounts.eventCounts(0, -1)).hasMessageContaining("EventCounts.oom");
-        assertThatThrownBy(() -> DockerMark.dockerMark(-1, 0, 0, ENTER)).hasMessageContaining("DockerMark.oomKill");
-        assertThatThrownBy(() -> DockerMark.dockerMark(0, 0, -1, ENTER)).hasMessageContaining("DockerMark.restarts");
-        assertThatThrownBy(() -> WindowSample.windowSample(at, -1, Map.of(), 0, docker)).hasMessageContaining("WindowSample.vmstat");
-        assertThatThrownBy(() -> WindowSample.windowSample(at, 0, Map.of(), -1, docker)).hasMessageContaining("WindowSample.queueOomLocal");
+        assertThatThrownBy(() -> DockerMark.dockerMark(-1, 0, ENTER)).hasMessageContaining("DockerMark.oomKill");
+        assertThatThrownBy(() -> DockerMark.dockerMark(0, -1, ENTER)).hasMessageContaining("DockerMark.restarts");
+        assertThatThrownBy(() -> WindowSample.windowSample(at, -1, Map.of(), 0, docker, Map.of())).hasMessageContaining("WindowSample.vmstat");
+        assertThatThrownBy(() -> WindowSample.windowSample(at, 0, Map.of(), -1, docker, Map.of())).hasMessageContaining("WindowSample.queueOomLocal");
     }
 
     @Test
@@ -218,7 +221,7 @@ class BaselineInvariantTest {
     private static WindowFixture quiet(Path root) {
         return WindowFixture.under(root)
                             .vmstat(10)
-                            .root("user.slice", 4, 0)
+                            .root("user.slice", 4, 2)
                             .root("temper.slice", 1, 1)
                             .queueLocal(2)
                             .docker(3, ENTER, WindowFixture.DOCKER_GROUP, 5)
@@ -226,7 +229,7 @@ class BaselineInvariantTest {
     }
 
     private static boolean closeFails(WindowFixture fixture, WindowSample baseline) {
-        return fixture.reader().close(baseline, List.of(JOB), FAILED).isFailure();
+        return fixture.reader().close(baseline, fixture.ownOf(List.of(JOB)), FAILED).isFailure();
     }
 
     @Test
@@ -266,7 +269,7 @@ class BaselineInvariantTest {
         var fixture = quiet(root);
         var baseline = fixture.reader().baseline().unwrap();
 
-        assertThat(closeFails(fixture.root("temper.slice", 1, 0), baseline)).isTrue();
+        assertThat(closeFails(fixture.root("user.slice", 4, 1), baseline)).isTrue();
     }
 
     @Test
