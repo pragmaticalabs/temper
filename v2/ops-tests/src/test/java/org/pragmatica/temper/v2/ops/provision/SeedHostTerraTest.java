@@ -37,6 +37,8 @@ class SeedHostTerraTest {
         repo = Files.createDirectories(work.resolve("src"));
         git("init", "-q");
         git("config", "gc.auto", "0");
+        git("config", "maintenance.auto", "false");
+        git("config", "gc.autoDetach", "false");
         commit = commitPin(PIN);
     }
 

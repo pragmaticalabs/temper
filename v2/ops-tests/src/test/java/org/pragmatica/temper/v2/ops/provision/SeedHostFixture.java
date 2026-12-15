@@ -117,7 +117,7 @@ final class SeedHostFixture {
         var env = List.of("/usr/bin/env", "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t", "GIT_AUTHOR_DATE=2026-01-01T00:00:00Z",
                           "GIT_COMMITTER_DATE=2026-01-01T00:00:00Z", "/usr/bin/git", "-c", "commit.gpgsign=false", "-C", terraSrc.toString());
 
-        for (var args : List.of(List.of("init", "-q", "-b", "main"), List.of("config", "gc.auto", "0"), List.of("add", "-A"), List.of("commit", "-q", "-m", "terra pin fixture"))) {
+        for (var args : List.of(List.of("init", "-q", "-b", "main"), List.of("config", "gc.auto", "0"), List.of("config", "maintenance.auto", "false"), List.of("config", "gc.autoDetach", "false"), List.of("add", "-A"), List.of("commit", "-q", "-m", "terra pin fixture"))) {
             var command = new ArrayList<>(env);
 
             command.addAll(args);
