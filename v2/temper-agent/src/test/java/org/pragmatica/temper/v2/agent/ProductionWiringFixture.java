@@ -85,12 +85,12 @@ final class ProductionWiringFixture {
 
     /// The same wiring with the findings seam the test gives.
     ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, FindingsSource findings) {
-        this(dir, runner, windowHost, Option.some(findings), null);
+        this(dir, runner, windowHost, Option.some(findings), (String) null);
     }
 
     /// The same wiring with the findings seam of `AgentSeams.production()` (`none`: `AgentMain` makes the one that reads the workspaces' reports).
     ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, Option<FindingsSource> findings) {
-        this(dir, runner, windowHost, findings, null);
+        this(dir, runner, windowHost, findings, (String) null);
     }
 
     /// The same wiring whose controller is at `controller` (a loopback address: the source fetch and the record `PUT` of the production wiring go there).
