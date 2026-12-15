@@ -46,6 +46,12 @@ public sealed interface DiskArchiveStore {
                                    .flatMap(tail -> assembled(ticket, tail));
             }
 
+            /// The archive of a ticket whose archive failed twice: the tar of an empty log and empty reports (no cut: nothing was read).
+            @Override
+            public Result<Archive> abandoned(TicketId id) {
+                return ArchiveTars.archive(new byte[0], 0, new byte[0]);
+            }
+
             @Override
             public Result<Unit> keep(TicketId id, Archive archive) {
                 return kept(tickets.resolve(id.value()),
@@ -55,9 +61,11 @@ public sealed interface DiskArchiveStore {
     }
 
     private static Result<Archive> assembled(Path ticket, LogTail tail) {
-        return partOf(ticket, UploadPaths.REPORTS).flatMap(reports -> ArchiveTars.archive(tail.last(),
-                                                                                          tail.length(),
-                                                                                          reports));
+        return reportsOf(ticket,
+                         ArchiveTars.reportsRoomAfter(tail.last())).flatMap(reports -> ArchiveTars.archive(tail.last(),
+                                                                                                           tail.length(),
+                                                                                                           reports.first(),
+                                                                                                           reports.length()));
     }
 
     /// The last bytes of the log on the disk (at most the archive's bound) and the log's whole length; a log proven absent is empty.
@@ -92,16 +100,15 @@ public sealed interface DiskArchiveStore {
 
     record LogTail(byte[] last, long length) {}
 
-    private static Result<byte[]> partOf(Path ticket, String name) {
+    /// The first `room` bytes of the reports part and its whole length (a part proven absent is empty): the part is never read whole, it can be larger than the agent's heap (C-378).
+    private static Result<HostAdapters.Head> reportsOf(Path ticket, int room) {
         return HostAdapters.rootedFiles(ticket)
-                           .present("/" + name)
+                           .present("/" + UploadPaths.REPORTS)
                            .flatMap(there -> there
-                                             ? read(ticket.resolve(name))
-                                             : Result.success(new byte[0]));
-    }
-
-    private static Result<byte[]> read(Path file) {
-        return HostAdapters.bytes(file, unusable(file));
+                                             ? HostAdapters.headOf(ticket.resolve(UploadPaths.REPORTS),
+                                                                   room,
+                                                                   unusable(ticket.resolve(UploadPaths.REPORTS)))
+                                             : success(HostAdapters.Head.head(new byte[0], 0)));
     }
 
     private static Result<Unit> kept(Path ticket, byte[] tar) {

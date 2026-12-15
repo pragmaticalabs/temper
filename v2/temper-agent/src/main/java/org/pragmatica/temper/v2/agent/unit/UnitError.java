@@ -153,6 +153,23 @@ public sealed interface UnitError extends Cause {
         }
     }
 
+    /// The archive of a ticket failed its second attempt (or a restart found two already begun): it is never tried again, the seal is `LOST(archive-failed)` (C-378). `reason` is what the last attempt failed with.
+    record ArchiveAbandoned(String ticket, String reason, String message) implements UnitError {
+        public ArchiveAbandoned(String ticket, String reason, String message) {
+            this.ticket = ticket;
+            this.reason = reason;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<ArchiveAbandoned, String, String> FACTORY = Causes.forTwoValues("The archive of ticket %s failed twice and is not tried again: %s",
+                                                                                         ArchiveAbandoned::new);
+
+        public static ArchiveAbandoned archiveAbandoned(String ticket, String reason) {
+            return FACTORY.apply(ticket, reason);
+        }
+    }
+
     /// A release of a unit whose ticket has no `record.json` yet: seal, then release, never the other way round (D801).
     record NotSealed(String ticket, String message) implements UnitError {
         public NotSealed(String ticket, String message) {

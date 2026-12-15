@@ -90,5 +90,6 @@ class ArchiveIsProducedAtSealTest {
         assertThat(reports).as("reports.xml: every surefire and failsafe report of the run").contains("p.ATest", "one", "two").contains("p.BIT", "breaks", "expected 4 but was 5");
         assertThat(reports).as("a report older than the launch marker is not this run's").doesNotContain("committedLongAgo");
         assertThat(Files.readString(ticket.resolve(UploadPaths.LOG_TAIL))).as("the part the readers delete at ack and GC").isNotEmpty();
+        assertThat(Files.size(ticket.resolve("archive-attempts"))).as("the production wiring counts the archive's one attempt (C-378): the guard is in the seal's path").isEqualTo(1);
     }
 }

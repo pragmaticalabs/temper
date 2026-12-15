@@ -143,7 +143,24 @@ public record Sealer(CommandRunner runner,
     /// record is written, so a sealed record never exists without its archive.
     private Result<Sealed> archived(SealJob job, SealFacts facts) {
         return archives.assemble(job.builder().id())
-                       .flatMap(archive -> sealedWith(job, facts, archive));
+                       .fold(cause -> cause instanceof UnitError.ArchiveAbandoned
+                                      ? abandoned(job, facts, cause)
+                                      : cause.<Sealed> result(),
+                             archive -> sealedWith(job, facts, archive));
+    }
+
+    /// An archive that failed twice (C-378) is not tried a third time: the ticket is sealed `LOST(archive-failed)`, as a unit that never ran (no window, no findings, the cause as the reason), with the archive of no parts.
+    private Result<Sealed> abandoned(SealJob job, SealFacts facts, Cause cause) {
+        var lost = job.archiveFailed(cause);
+
+        return archives.abandoned(job.builder().id())
+                       .flatMap(archive -> sealedWith(lost,
+                                                      SealFacts.sealFacts(lost.unrun().or(facts.exit()),
+                                                                          facts.startedAt(),
+                                                                          facts.endedAt(),
+                                                                          Window.window(WindowKills.NONE,
+                                                                                        WindowDeltas.quiet())),
+                                                      archive));
     }
 
     private Result<Sealed> sealedWith(SealJob job, SealFacts facts, Archive archive) {

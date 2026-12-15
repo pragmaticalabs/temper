@@ -38,4 +38,12 @@ public record SealJob(RecordBuilder builder, boolean isolated, Option<Exit> unru
                            Option.some(PrepareExits.exitOf(cause)),
                            Option.some(cause));
     }
+
+    /// The same job for a ticket whose archive failed twice (C-378): its exit is `LOST(archive-failed)`, the cause is the reason in the record's absent findings.
+    public SealJob archiveFailed(Cause cause) {
+        return new SealJob(builder,
+                           isolated,
+                           Option.some(Exit.Lost.lost(LostReason.ARCHIVE_FAILED)),
+                           Option.some(cause));
+    }
 }

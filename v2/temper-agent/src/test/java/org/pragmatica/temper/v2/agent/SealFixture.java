@@ -37,6 +37,8 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import static org.pragmatica.lang.Unit.unit;
 import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.temper.v2.agent.adapter.DiskArchiveStore;
+import org.pragmatica.temper.v2.agent.unit.ArchiveStore;
+import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.temper.v2.agent.upload.UploadPaths;
 import org.pragmatica.temper.v2.agent.unit.FindingsSource;
 import org.pragmatica.temper.v2.agent.unit.RecordFindings;
@@ -237,7 +239,16 @@ final class SealFixture {
     }
 
     private Sealer sealerOver(RendersEnvironment commands) {
-        return Sealer.sealer(commands, MANAGER, window(), BookStores.jsonStore(files), codec, writer, stopper, findings, DiskArchiveStore.diskArchiveStore(archives, archives.resolveSibling("no-ws"), archives.resolveSibling("no-out")));
+        return sealerOver(commands, store -> store);
+    }
+
+    /// A sealer whose archive store is the production disk store as `wrap` decorates it (a test that fails the archive, or guards it as `AgentMain` does).
+    Sealer sealerArchiving(Fn1<ArchiveStore, ArchiveStore> wrap) {
+        return sealerOver(this::run, wrap);
+    }
+
+    private Sealer sealerOver(RendersEnvironment commands, Fn1<ArchiveStore, ArchiveStore> wrap) {
+        return Sealer.sealer(commands, MANAGER, window(), BookStores.jsonStore(files), codec, writer, stopper, findings, wrap.apply(DiskArchiveStore.diskArchiveStore(archives, archives.resolveSibling("no-ws"), archives.resolveSibling("no-out"))));
     }
 
     private Result<CommandOutput> underManager(String uid, List<String> argv) {

@@ -54,7 +54,7 @@ class CauseTableTest {
 
     @Test
     void row5_orphaned() {
-        for (var reason : new LostReason[]{LostReason.UNIT_VANISHED, LostReason.AGENT_UNKNOWN, LostReason.HOST_RETIRED, LostReason.START_FAILED, LostReason.FINDINGS_ABSENT, LostReason.HOST_UNSEALED}) {
+        for (var reason : new LostReason[]{LostReason.UNIT_VANISHED, LostReason.AGENT_UNKNOWN, LostReason.HOST_RETIRED, LostReason.START_FAILED, LostReason.FINDINGS_ABSENT, LostReason.HOST_UNSEALED, LostReason.ARCHIVE_FAILED}) {
             assertThat(cause(Verdict.Lost.lost(reason))).as(reason.text()).isEqualTo(TicketCause.ORPHANED);
         }
     }

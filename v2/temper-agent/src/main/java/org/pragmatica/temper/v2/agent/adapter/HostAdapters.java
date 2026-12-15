@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
@@ -11,9 +12,12 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.ToIntFunction;
+import java.util.stream.IntStream;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
@@ -266,6 +270,99 @@ public sealed interface HostAdapters {
                                                                                       () -> input.transferTo(target))
                                                                                 .mapToUnit(),
                                                                           failure));
+    }
+
+    /// What one bounded pass over a file found: `from`, where the content starts (the caller's function of the file's first `HEAD` bytes), the file's whole size, and whether any needle occurs in it.
+    record Scanned(int from, long size, boolean found) {
+        static Scanned scanned(int from, long size, boolean found) {
+            return Scanned.scanned(from, size, found);
+        }
+    }
+
+    /// What a file's first bytes are and how long the file is in all.
+    record Head(byte[] first, long length) {
+        static Head head(byte[] first, long length) {
+            return new Head(first, length);
+        }
+    }
+
+    int HEAD = 64<< 10;
+    int CHUNK = 64<< 10;
+
+    /// A file scanned in chunks of `CHUNK` bytes, by an open that does not follow a link in its last name: the file is never held, only its first `HEAD` bytes (handed to `offsetOf` and dropped), one chunk and
+    /// the last bytes of the chunk before it, so a needle that straddles two chunks is found.
+    static Result<Scanned> scannedNoFollow(Path file,
+                                           List<byte[]> needles,
+                                           ToIntFunction<byte[]> offsetOf,
+                                           Fn1<Cause, Throwable> failure) {
+        return openedNoFollow(file, failure).flatMap(input -> closedAfter(input,
+                                                                          Result.lift(failure,
+                                                                                      (ThrowingFn0<Scanned>)() -> scan(input,
+                                                                                                                       needles,
+                                                                                                                       offsetOf)),
+                                                                          failure));
+    }
+
+    private static Scanned scan(InputStream input, List<byte[]> needles, ToIntFunction<byte[]> offsetOf) throws IOException {
+        var keep = needles.stream().mapToInt(needle -> needle.length).max().orElse(1) - 1;
+        var head = input.readNBytes(HEAD);
+        var found = containsAny(head, head.length, needles);
+        var size = (long) head.length;
+        var carry = Arrays.copyOfRange(head, Math.max(0, head.length - keep), head.length);
+        var buffer = new byte[CHUNK + keep];
+        var from = offsetOf.applyAsInt(head);
+        var read = head.length < HEAD
+                   ? -1
+                   : 0;
+
+        while (read >= 0) {
+            System.arraycopy(carry, 0, buffer, 0, carry.length);
+            read = input.read(buffer, carry.length, CHUNK);
+            if (read > 0) {
+                size += read;
+                found = found || containsAny(buffer, carry.length + read, needles);
+                carry = Arrays.copyOfRange(buffer, Math.max(0, carry.length + read - keep), carry.length + read);
+            }
+        }
+
+        return Scanned.scanned(from, size, found);
+    }
+
+    private static boolean containsAny(byte[] bytes, int length, List<byte[]> needles) {
+        return needles.stream()
+                      .anyMatch(needle -> indexOf(bytes, length, needle) >= 0);
+    }
+
+    private static int indexOf(byte[] bytes, int length, byte[] needle) {
+        return IntStream.rangeClosed(0, length - needle.length)
+                        .filter(at -> Arrays.equals(bytes, at, at + needle.length, needle, 0, needle.length))
+                        .findFirst()
+                        .orElse(-1);
+    }
+
+    /// The bytes of a file from `skip` on appended to the target stream, by an open that does not follow a link in its last name: the file streams through and is never held.
+    static Result<Unit> appendedFromNoFollow(Path file, long skip, OutputStream target, Fn1<Cause, Throwable> failure) {
+        return openedNoFollow(file, failure).flatMap(input -> closedAfter(input,
+                                                                          Result.lift(failure,
+                                                                                      (ThrowingFn0<Long>)() -> skippedAndCopied(input,
+                                                                                                                                skip,
+                                                                                                                                target)).mapToUnit(),
+                                                                          failure));
+    }
+
+    private static long skippedAndCopied(InputStream input, long skip, OutputStream target) throws IOException {
+        input.skipNBytes(skip);
+
+        return input.transferTo(target);
+    }
+
+    /// The first `limit` bytes of a file and the file's whole length: a file longer than the limit is never read whole.
+    static Result<Head> headOf(Path file, int limit, Fn1<Cause, Throwable> failure) {
+        return opened(file, failure).flatMap(input -> closedAfter(input,
+                                                                  Result.lift(failure,
+                                                                              (ThrowingFn0<Head>)() -> Head.head(input.readNBytes(limit),
+                                                                                                                 Files.size(file))),
+                                                                  failure));
     }
 
     /// A file opened without following a link at the leaf: the host reads above, and the test reports `ReportCounter` counts (build output under a
