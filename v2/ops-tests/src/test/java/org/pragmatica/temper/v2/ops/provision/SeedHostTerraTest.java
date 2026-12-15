@@ -296,6 +296,7 @@ class SeedHostTerraTest {
     void anExistingCorrectDirIsAdoptedAndOnlyTheLinkIsWritten() throws Exception {
         TerraFixture.stage(fx, TerraFixture.tar(PIN), PIN, commit, null);
         assertThat(apply(commit, PIN).rc()).isZero();
+        fx.reboot();  // a reboot ends the live state (the user manager slice) that unseed names with rc 6 while it persists
         assertThat(fx.unseed().rc()).isZero();
         assertThat(Files.exists(link(), java.nio.file.LinkOption.NOFOLLOW_LINKS)).as("<<unseed removes the link>>").isFalse();
         assertThat(dir(PIN)).as("<<and keeps the dir>>").isDirectory();
@@ -367,6 +368,7 @@ class SeedHostTerraTest {
         assertThat(apply(commit, PIN).rc()).isZero();
         fx.resetLogs();
 
+        fx.reboot();  // a reboot ends the live state (the user manager slice) that unseed names with rc 6 while it persists
         assertThat(fx.unseed().rc()).isZero();
         assertThat(fx.writeCalls(0)).contains("remove /srv/temper/m2-seed-terra");
         assertThat(dir(PIN)).isDirectory();
