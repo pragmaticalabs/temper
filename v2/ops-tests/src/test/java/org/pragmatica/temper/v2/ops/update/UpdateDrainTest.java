@@ -128,4 +128,20 @@ class UpdateDrainTest {
         assertThat(r.out()).as("<<book unreadable named>>").contains("the host's ticket book cannot be read");
         assertThat(fx.log("agent.log")).as("<<agent restored>>").contains("agent start");
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"provision-fail", "install-fail-controller", "install-fail-temperd", "curl-fail"})
+    void aFailedInstallAfterTheGateLeavesTheAgentStartedOnTheOldBuildNeverStopped(String failure) throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.on(failure);
+
+        var r = fx.run(fx.main());
+        var agent = fx.log("agent.log").lines().filter(l -> !l.equals("agent is-active")).toList();
+
+        assertThat(r.rc()).as("<<%s rc>> %s", failure, r.out()).isEqualTo(4);
+        assertThat(agent).as("<<%s: stopped by the gate, started again by the cleanup, agent-install never ran>>", failure).containsExactly("agent stop", "agent start");
+        assertThat(Files.exists(fx.state.resolve("agent-stopped"))).as("<<%s: the agent is not left stopped>>", failure).isFalse();
+        assertThat(Files.exists(fx.root.resolve("home/temper/.temper/agent"))).as("<<%s: the agent link is untouched (the old build)>>", failure).isFalse();
+    }
 }
