@@ -164,6 +164,7 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
                                                          where.workspaces() + "/" + id.text()),
                                                  mutateStep(spec.kind(),
                                                             budget),
+                                                 bootstrapStep(spec),
                                                  Stream.of("--"),
                                                  spec.mavenArguments().stream())
                                              .flatMap(part -> part));
@@ -175,6 +176,14 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
         return kind == JobKind.MUTATE
                ? Stream.of("--mutate-budget", Long.toString(budget), "--mutate-need", Long.toString(MUTATE_DRIVER_NEED))
                : Stream.empty();
+    }
+
+    /// #379: `--bootstrap <modules>` (comma-joined, the spec's validated list) when the spec has one; the pre-step's argv is `job.sh`'s alone, so the flag carries nothing but the modules.
+    private static Stream<String> bootstrapStep(Spec spec) {
+        return spec.bootstrap()
+                   .stream()
+                   .flatMap(modules -> Stream.of("--bootstrap",
+                                                 String.join(",", modules)));
     }
 
     /// The effective-POM step as `--pom-arg <token>` pairs, `${ws}` replaced by the ticket's workspace; the program, `mvn`, is the unit's own call (`job.sh`).

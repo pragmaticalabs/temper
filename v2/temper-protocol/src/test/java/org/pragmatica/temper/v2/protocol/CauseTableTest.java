@@ -91,6 +91,16 @@ class CauseTableTest {
     }
 
     @Test
+    void row11_aRedRunSealedWithTheCauseBootstrap_isBootstrap_notProduct() {
+        var sealed = Rec.rec().cause("bootstrap").build();
+
+        assertThat(CauseTable.cause(sealed, Verdict.Failed.failed(FailureKind.RC))).isEqualTo(TicketCause.BOOTSTRAP);
+        assertThat(CauseTable.cause(Rec.rec().cause("repo-local-in-config").build(), Verdict.Failed.failed(FailureKind.RC))).isEqualTo(TicketCause.PRODUCT);
+        assertThat(CauseTable.cause(sealed, Verdict.Passed.passed())).as("a pass has no cause").isEqualTo(TicketCause.NONE);
+        assertThat(CauseTable.cause(Rec.rec().cause("bootstrap").disk(LOW).build(), Verdict.Failed.failed(FailureKind.RC))).as("a low disk reads first").isEqualTo(TicketCause.DISK);
+    }
+
+    @Test
     void row9_sameVerdictsOtherwise_isProduct() {
         assertThat(cause(Verdict.Failed.failed(FailureKind.RC), OK)).isEqualTo(TicketCause.PRODUCT);
         assertThat(cause(Verdict.Failed.failed(FailureKind.RC))).isEqualTo(TicketCause.PRODUCT);
@@ -106,8 +116,8 @@ class CauseTableTest {
     }
 
     @Test
-    void rowNumbers_areTenInOrder() {
-        assertThat(CauseTable.ROWS.stream().map(CauseTable.Row::number).toList()).containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+    void rowLabels_keepTheirCitedNumbers_andBootstrapIsRow11BeforeProduct() {
+        assertThat(CauseTable.ROWS.stream().map(CauseTable.Row::number).toList()).containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 11, 9, 10);
     }
 
     @Test
