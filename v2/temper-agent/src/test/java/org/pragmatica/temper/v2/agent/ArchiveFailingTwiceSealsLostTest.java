@@ -17,7 +17,9 @@ import org.pragmatica.temper.v2.agent.adapter.ArchiveTars;
 import org.pragmatica.temper.v2.agent.adapter.GuardedArchiveStore;
 import org.pragmatica.temper.v2.agent.unit.Archive;
 import org.pragmatica.temper.v2.agent.unit.ArchiveStore;
+import org.pragmatica.temper.v2.agent.unit.Sealer;
 import org.pragmatica.temper.v2.agent.unit.UnitError;
+import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -83,6 +85,16 @@ class ArchiveFailingTwiceSealsLostTest {
         };
     }
 
+    /// The seal as the agent's sweep calls it: whatever the archive throws, the call returns. An `Error` that leaves it is the agent's main thread dying (the 598 restarts of #378), so it is a named failure here
+    /// (JUnit itself would rethrow an `OutOfMemoryError` out of the test and take the fork down without naming the test).
+    private static Result<PollBody.Sealed> sealed(Sealer sealer, SealFixture fixture) {
+        try {
+            return sealer.seal(fixture.job(false));
+        } catch (Throwable escaped) {
+            throw new AssertionError("an Error of the archive left the seal and would end the agent: " + escaped, escaped);
+        }
+    }
+
     private static String recordText(SealFixture fixture) {
         return new String(fixture.written.getFirst().bytes(), StandardCharsets.UTF_8);
     }
@@ -97,13 +109,13 @@ class ArchiveFailingTwiceSealsLostTest {
         var fixture = SealFixture.of(root, SHOW);
         var sealer = fixture.sealerArchiving(guarding(inner, failure, tickets));
 
-        var first = sealer.seal(fixture.job(false));
+        var first = sealed(sealer, fixture);
 
         assertThat(first.isFailure()).as("the first attempt that fails is the seal's failure (the next poll tries again), %s", failure).isTrue();
         assertThat(fixture.written).as("no record yet").isEmpty();
         assertThat(counted(tickets, POISON)).as("the attempt is counted").isEqualTo(1);
 
-        var second = sealer.seal(fixture.job(false));
+        var second = sealed(sealer, fixture);
 
         assertThat(second.isSuccess()).as("the second failure seals the ticket, %s: %s", failure, second).isTrue();
         assertThat(recordText(fixture)).as("with the named reason").contains("archive-failed");
@@ -140,10 +152,10 @@ class ArchiveFailingTwiceSealsLostTest {
         var tickets = root.resolve("tickets");
         var fixture = SealFixture.of(root, SHOW);
         var before = new Inner[1];
-        var first = fixture.sealerArchiving(guarding(before, Failure.ERROR, tickets)).seal(fixture.job(false));
+        var first = sealed(fixture.sealerArchiving(guarding(before, Failure.ERROR, tickets)), fixture);
         var after = new Inner[1];
         var restarted = fixture.sealerArchiving(guarding(after, Failure.ERROR, tickets));
-        var second = restarted.seal(fixture.job(false));
+        var second = sealed(restarted, fixture);
 
         assertThat(first.isFailure()).isTrue();
         assertThat(second.isSuccess()).as("the restarted agent's first attempt is the ticket's second: %s", second).isTrue();
@@ -161,7 +173,7 @@ class ArchiveFailingTwiceSealsLostTest {
         Files.createDirectories(tickets.resolve(POISON.value()));
         Files.write(tickets.resolve(POISON.value()).resolve(GuardedArchiveStore.ATTEMPTS), new byte[]{1, 1});
 
-        var sealed = fixture.sealerArchiving(guarding(inner, Failure.ERROR, tickets)).seal(fixture.job(false));
+        var sealed = sealed(fixture.sealerArchiving(guarding(inner, Failure.ERROR, tickets)), fixture);
 
         assertThat(sealed.isSuccess()).as("sealed without an attempt: %s", sealed).isTrue();
         assertThat(inner[0].callsFor(POISON)).as("no attempt was made").isZero();
@@ -172,7 +184,7 @@ class ArchiveFailingTwiceSealsLostTest {
     void anArchiveThatSucceeds_isCountedAndSealsAsBefore(@TempDir Path root) throws IOException {
         var tickets = root.resolve("tickets");
         var fixture = SealFixture.of(root, SHOW);
-        var sealed = fixture.sealerArchiving(disk -> GuardedArchiveStore.guarded(disk, tickets)).seal(fixture.job(false));
+        var sealed = sealed(fixture.sealerArchiving(disk -> GuardedArchiveStore.guarded(disk, tickets)), fixture);
 
         assertThat(sealed.isSuccess()).as("%s", sealed).isTrue();
         assertThat(recordText(fixture)).doesNotContain("archive-failed");
