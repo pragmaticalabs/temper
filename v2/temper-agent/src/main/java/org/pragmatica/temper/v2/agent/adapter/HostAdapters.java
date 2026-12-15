@@ -297,35 +297,40 @@ public sealed interface HostAdapters {
                                            Fn1<Cause, Throwable> failure) {
         return openedNoFollow(file, failure).flatMap(input -> closedAfter(input,
                                                                           Result.lift(failure,
-                                                                                      (ThrowingFn0<Scanned>)() -> scan(input,
-                                                                                                                       needles,
-                                                                                                                       offsetOf)),
+                                                                                      (ThrowingFn0<Scanned>)() -> scanning(needles,
+                                                                                                                           offsetOf).apply(input)),
                                                                           failure));
     }
 
-    private static Scanned scan(InputStream input, List<byte[]> needles, ToIntFunction<byte[]> offsetOf) throws IOException {
-        var keep = needles.stream().mapToInt(needle -> needle.length).max().orElse(1) - 1;
-        var head = input.readNBytes(HEAD);
-        var found = containsAny(head, head.length, needles);
-        var size = (long) head.length;
-        var carry = Arrays.copyOfRange(head, Math.max(0, head.length - keep), head.length);
-        var buffer = new byte[CHUNK + keep];
-        var from = offsetOf.applyAsInt(head);
-        var read = head.length < HEAD
-                   ? -1
-                   : 0;
+    /// The scan as a throwing function of the stream, so the I/O it does stays inside the lift that calls it (no `throws` on a method).
+    private static ThrowingFn1<Scanned, InputStream> scanning(List<byte[]> needles, ToIntFunction<byte[]> offsetOf) {
+        return input -> {
+            var keep = needles.stream()
+                              .mapToInt(needle -> needle.length)
+                              .max()
+                              .orElse(1) - 1;
+            var head = input.readNBytes(HEAD);
+            var found = containsAny(head, head.length, needles);
+            var size = (long) head.length;
+            var carry = Arrays.copyOfRange(head, Math.max(0, head.length - keep), head.length);
+            var buffer = new byte[CHUNK + keep];
+            var from = offsetOf.applyAsInt(head);
+            var read = head.length < HEAD
+                       ? -1
+                       : 0;
 
-        while (read >= 0) {
-            System.arraycopy(carry, 0, buffer, 0, carry.length);
-            read = input.read(buffer, carry.length, CHUNK);
-            if (read > 0) {
-                size += read;
-                found = found || containsAny(buffer, carry.length + read, needles);
-                carry = Arrays.copyOfRange(buffer, Math.max(0, carry.length + read - keep), carry.length + read);
+            while (read >= 0) {
+                System.arraycopy(carry, 0, buffer, 0, carry.length);
+                read = input.read(buffer, carry.length, CHUNK);
+                if (read > 0) {
+                    size += read;
+                    found = found || containsAny(buffer, carry.length + read, needles);
+                    carry = Arrays.copyOfRange(buffer, Math.max(0, carry.length + read - keep), carry.length + read);
+                }
             }
-        }
 
-        return Scanned.scanned(from, size, found);
+            return Scanned.scanned(from, size, found);
+        };
     }
 
     private static boolean containsAny(byte[] bytes, int length, List<byte[]> needles) {
@@ -344,16 +349,11 @@ public sealed interface HostAdapters {
     static Result<Unit> appendedFromNoFollow(Path file, long skip, OutputStream target, Fn1<Cause, Throwable> failure) {
         return openedNoFollow(file, failure).flatMap(input -> closedAfter(input,
                                                                           Result.lift(failure,
-                                                                                      (ThrowingFn0<Long>)() -> skippedAndCopied(input,
-                                                                                                                                skip,
-                                                                                                                                target)).mapToUnit(),
+                                                                                      () -> input.skipNBytes(skip))
+                                                                                .flatMap(_ -> Result.lift(failure,
+                                                                                                          (ThrowingFn0<Long>)() -> input.transferTo(target)))
+                                                                                .mapToUnit(),
                                                                           failure));
-    }
-
-    private static long skippedAndCopied(InputStream input, long skip, OutputStream target) throws IOException {
-        input.skipNBytes(skip);
-
-        return input.transferTo(target);
     }
 
     /// The first `limit` bytes of a file and the file's whole length: a file longer than the limit is never read whole.
