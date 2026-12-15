@@ -256,4 +256,35 @@ class UpdateDrainTest {
         assertThat(agent).as("<<no recovery start (the agent was not running); the gate sees it inactive: stopped, never restored>>").containsExactly("agent stop");
         assertThat(Files.exists(state.resolve("agent-stopped"))).as("<<the marker is cleared>>").isFalse();
     }
+
+    @Test
+    void aMarkerThatCannotBeParsedNeverStartsTheAgentAndTheRunRefusesNamingTheFile() throws Exception {
+        for (var content : new String[]{"", "garbage\n"}) {
+            var dir = Files.createDirectories(tmp.resolve(content.isEmpty() ? "empty" : "garbage"));
+            var fx = new UpdateFixture(dir, false);
+            var state = fx.root.resolve("var/lib/temper-update");
+
+            Files.createDirectories(state);
+            Files.writeString(state.resolve("agent-stopped"), content);  // a SIGKILL between truncate and write leaves the empty one
+            fx.trustState();
+            fx.on("agent-stopped");
+
+            var r = fx.run(fx.main());
+
+            assertThat(r.rc()).as("<<refused>> %s", r.out()).isNotZero();
+            assertThat(r.out()).as("<<names the marker>>").contains("var/lib/temper-update/agent-stopped").contains("cannot be read");
+            assertThat(fx.log("agent.log")).as("<<the agent is never started on it>>").doesNotContain("agent start");
+            assertThat(Files.exists(state.resolve("agent-stopped"))).as("<<the marker stays for the owner>>").isTrue();
+        }
+    }
+
+    @Test
+    void theMarkerIsWrittenByRenamingAFsyncedTempFileSoItIsNeverTruncatedInPlace() throws Exception {
+        var script = Files.readString(UpdateFixture.SCRIPT);
+        var body = script.substring(script.indexOf("def mark_stopped"), script.indexOf("def clear_mark"));
+
+        assertThat(body).as("<<temp file, fsync, rename, directory fsync, in that order>>")
+                        .containsSubsequence("AGENT_MARK) + \".tmp\"", "os.fsync(fd)", "os.rename(tmp, ctx.p(AGENT_MARK))", "os.fsync(dfd)");
+        assertThat(body).as("<<the marker path itself is never opened for writing>>").doesNotContain("os.open(ctx.p(AGENT_MARK)");
+    }
 }
