@@ -2,6 +2,8 @@ package org.pragmatica.temper.v2.agent;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,14 +14,21 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import com.sun.net.httpserver.HttpServer;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.adapter.AgentSeams;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
+import org.pragmatica.temper.v2.agent.adapter.HostClock;
+import org.pragmatica.temper.v2.agent.adapter.HttpRecordTransport;
+import org.pragmatica.temper.v2.agent.adapter.HttpSourceFetch;
+import org.pragmatica.temper.v2.agent.adapter.JobSources;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
+import org.pragmatica.temper.v2.agent.entry.AgentKey;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
@@ -42,6 +51,8 @@ final class StartPathFixture implements AutoCloseable {
     private static final int POLLS = 600;
     static final String HEAD = "a".repeat(40);
     private static final String UNIT_SHOW = UnitShowFixture.identified(StopFixture.FRAGMENT, StopFixture.INVOCATION, StopFixture.CGROUP);
+    /// How long the wrapper keeps reading the state of a prepare before it gives up (longer than any wait on it).
+    private static final long PREPARE_BOUND = 60;
     private static final String PREREQUISITES = "error: Repository lacks these prerequisite commits:\nerror: " + "b".repeat(40) + " \n";
 
     /// Every git call (the arguments after `-C <dir>`), and every `systemd-run` line, in order.
@@ -49,8 +60,8 @@ final class StartPathFixture implements AutoCloseable {
     final List<String> started = new CopyOnWriteArrayList<>();
     /// The first git call waits here when a test holds it; `entered` counts down when one has reached the gate.
     final CountDownLatch entered = new CountDownLatch(1);
-    /// Counts down when the controller has been asked for the bundle (the prepare has reached its fetch).
-    final CountDownLatch fetched = new CountDownLatch(1);
+    /// The source step of `wiringObservingEnd`: counts down when the prepare of the ticket has ended.
+    private volatile EndedPreparations observed;
     private volatile CountDownLatch gate = new CountDownLatch(0);
     /// A record `PUT` waits here when a test hangs the uploads; `recordEntered` counts down when one has reached the controller.
     final CountDownLatch recordEntered = new CountDownLatch(1);
@@ -73,7 +84,6 @@ final class StartPathFixture implements AutoCloseable {
         this.controller = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         controller.createContext("/agent/v1/sources/", exchange -> {
             exchange.getRequestBody().readAllBytes();
-            fetched.countDown();
             exchange.sendResponseHeaders(status, status == 200 ? served.length : -1);
             if (status == 200) {
                 exchange.getResponseBody().write(served);
@@ -160,6 +170,24 @@ final class StartPathFixture implements AutoCloseable {
 
     ProductionWiringFixture wiring(Path state) throws IOException {
         return mirrored(new ProductionWiringFixture(state, this::run, host.root(), controllerUrl()));
+    }
+
+    /// The wiring whose source step is the production `JobSources`, built as `AgentMain` builds it (same fetch, mirror and workspace directories, deadline, clock) and wrapped
+    /// so that `prepareEnded` can wait for the end of the prepare itself.
+    ProductionWiringFixture wiringObservingEnd(Path state) throws IOException {
+        var host = this.host.root();
+        var key = AgentKey.agentKey(EntryFixtures.KEY_VALUE).unwrap();
+        var fetch = HttpSourceFetch.httpSourceFetch(HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build(), URI.create(controllerUrl()), key);
+        var jobSources = JobSources.jobSources(fetch, this::run, host.resolve("state/mirror"), host.resolve("state/ws"), AgentSeams.PREPARE_DEADLINE, HostClock.system(),
+                                               Executors.newSingleThreadExecutor());
+
+        observed = new EndedPreparations(jobSources, Duration.ofSeconds(PREPARE_BOUND));
+        return mirrored(new ProductionWiringFixture(state, this::run, host, controllerUrl(), observed));
+    }
+
+    /// True once the prepare of the ticket has ended (made or failed), within `seconds`; only after `wiringObservingEnd`.
+    boolean prepareEnded(int seconds) throws InterruptedException {
+        return observed.ended.await(seconds, TimeUnit.SECONDS);
     }
 
     ProductionWiringFixture wiring(Path state, Duration prepareDeadline) throws IOException {

@@ -79,7 +79,7 @@ class SourceIsPreparedAtStartTest {
     @Test
     void aDeterministicFailureThatEndsWithinItsOwnPoll_isSealedByThatPoll_terminalDurableAndOnce(@TempDir Path root, @TempDir Path state, @TempDir Path quiet) throws Exception {
         try (var path = new StartPathFixture(root).serving("not the bundle".getBytes())) {
-            var wiring = path.wiring(state);
+            var wiring = path.wiringObservingEnd(state);
             var loop = afterThePrepareEnds(path, path.loop(wiring, quiet, new ArrayList<>()));
 
             wiring.grantedFrom(StartPathFixture.ID, StartPathFixture.SOURCE);
@@ -143,7 +143,7 @@ class SourceIsPreparedAtStartTest {
         }
     }
 
-    /// The fast path, forced: the poll's reconcile step (after the start step began the prepare, before the sweep) waits until the controller has served the bundle and the failed hash check has had time to end.
+    /// The fast path, forced: the poll's reconcile step (after the start step began the prepare, before the sweep) waits until the prepare of the ticket has ended (its failed hash check recorded).
     private static PollLoop afterThePrepareEnds(StartPathFixture path, PollLoop base) {
         return PollLoop.pollLoop(base.source(), base.transport(), new JobBook() {
             public Result<Unit> accept(Offer offer) { return base.book().accept(offer); }
@@ -159,8 +159,7 @@ class SourceIsPreparedAtStartTest {
 
     private static Result<Unit> settled(StartPathFixture path) {
         try {
-            path.fetched.await(SECONDS, TimeUnit.SECONDS);
-            Thread.sleep(1000);
+            assertThat(path.prepareEnded(SECONDS)).as("the prepare of the ticket ended within " + SECONDS + " s").isTrue();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
