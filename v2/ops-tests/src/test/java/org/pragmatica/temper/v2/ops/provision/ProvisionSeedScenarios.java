@@ -96,7 +96,7 @@ final class ProvisionSeedScenarios {
         var r = f.live(script);
 
         assertThat(r.rc()).as("<<no pin rc>> %s", r.out()).isEqualTo(3);
-        assertThat(r.out()).contains("the commit holds no v2/ci/terra-pin");
+        assertThat(r.out()).containsPattern("plan seed-host +REFUSE commit file v2/ci/terra-pin");
         assertThat(Files.exists(work.resolve("seed-argv.log"))).as("<<no pin: seed-host not called>>").isFalse();
     }
 

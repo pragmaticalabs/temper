@@ -140,7 +140,7 @@ class ProvisionMutantTest {
                      ProvisionSeedScenarios::onlyTheLastSeedHostLineCounts, "seedLast the last line decides"),
                 edit("an unseed line is not an act of the skip test", "    last = act_lines(ctx, \"seed-host\", \"unseed\")[-1:]", "    last = act_lines(ctx, \"seed-host\")[-1:]",
                      ProvisionSeedScenarios::anUnseedAfterTheLastSeedHostLineRunsApplyAgain, "seedUnseed apply runs after an unseed"),
-                edit("seed-host's argv drops --rev", "    argv = [ctx.p(SEED_HOST), \"apply\", \"--tip\", a.tip, \"--rev\", rows_revision(s), \"--q0\", a.q0]", "    argv = [ctx.p(SEED_HOST), \"apply\", \"--tip\", a.tip, \"--q0\", a.q0]",
+                edit("seed-host's argv drops --rev", "    argv = [ctx.p(SEED_HOST), \"apply\", \"--tip\", a.tip, \"--rev\", rows_revision(s), \"--q0\", a.q0, \"--src\", a.src, \"--terra-tar\", tar, \"--release-record\", record]", "    argv = [ctx.p(SEED_HOST), \"apply\", \"--tip\", a.tip, \"--q0\", a.q0, \"--src\", a.src, \"--terra-tar\", tar, \"--release-record\", record]",
                      ProvisionSeedScenarios::seedHostGetsTheFixedArgv, "seedArgv exact argv"),
                 edit("seed-host is given PROVISION_ROOT in its environment", "env={\"PATH\": FIXED_PATH, \"LC_ALL\": \"C\"}, capture_output=True, text=True, check=False)\n    if r.returncode != 0:\n        raise Failed(\"seed-host",
                      "env={\"PATH\": FIXED_PATH, \"LC_ALL\": \"C\", \"PROVISION_ROOT\": ctx.root}, capture_output=True, text=True, check=False)\n    if r.returncode != 0:\n        raise Failed(\"seed-host",

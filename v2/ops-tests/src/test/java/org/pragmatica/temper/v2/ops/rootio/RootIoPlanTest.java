@@ -87,7 +87,7 @@ class RootIoPlanTest {
         var start = text.indexOf("COMMANDS = {");
         var table = text.substring(start, text.indexOf("}", start));
         var verbs = new java.util.TreeSet<String>();
-        var m = java.util.regex.Pattern.compile("\"([a-z-]+)\": cmd_").matcher(table);
+        var m = java.util.regex.Pattern.compile("\"([a-z0-9-]+)\": cmd_").matcher(table);
 
         while (m.find()) {
             verbs.add(m.group(1));
