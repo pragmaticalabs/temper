@@ -6,9 +6,6 @@ import java.util.Map.Entry;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
-import com.fasterxml.jackson.annotation.JsonCreator;
-import com.fasterxml.jackson.annotation.JsonValue;
-
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
@@ -38,15 +35,8 @@ public sealed interface ComparisonCgroups {
             this.counters = Map.copyOf(counters);
         }
 
-        @JsonValue
         public Map<String, EventCounts> counters() {
             return counters;
-        }
-
-        /// The grant file's reader (reflection) is the one other way in: it reads back counters this type wrote. Private, so no code can call it; the sample's constructor takes this type, never a bare map.
-        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
-        private static Picked fromWire(Map<String, EventCounts> counters) {
-            return new Picked(counters);
         }
 
         @Override
