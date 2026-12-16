@@ -48,8 +48,8 @@ public record ProbedFindings(FindingsSource delegate, ProbeStore probes) impleme
         return probes.find(id)
                      .fold(failure -> Option.some(ProbeOutcome.probeOutcome(ProbeOutcome.Kind.INFRA,
                                                                             "probe outcome unreadable: " + failure.message())),
-                           found -> found.or(() -> Option.some(ProbeOutcome.probeOutcome(ProbeOutcome.Kind.INFRA,
-                                                                                         "no probe outcome recorded"))))
+                           found -> found.orElse(() -> Option.some(ProbeOutcome.probeOutcome(ProbeOutcome.Kind.INFRA,
+                                                                                             "no probe outcome recorded"))))
                      .filter(outcome -> outcome.kind() != ProbeOutcome.Kind.PASSED);
     }
 

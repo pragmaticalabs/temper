@@ -7,6 +7,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -75,7 +76,11 @@ public record ImagePuller(CommandRunner runner,
     }
 
     private boolean alarmed(Result<Unit> failed) {
-        failed.onFailure(cause -> raise.accept(TicketAlarm.ticketAlarm(STEP, Option.none(), cause)));
+        return failed.fold(this::raised, done -> false);
+    }
+
+    private boolean raised(Cause cause) {
+        raise.accept(TicketAlarm.ticketAlarm(STEP, Option.none(), cause));
 
         return false;
     }
@@ -87,10 +92,9 @@ public record ImagePuller(CommandRunner runner,
     }
 
     private Result<Unit> ensured(PinnedImage image) {
-        return docker("image", "inspect", image.reference()).fold(inspected -> inspected.exit() == 0
-                                                                               ? success(unit())
-                                                                               : pulled(image),
-                                                                  cause -> cause.<Unit> result());
+        return docker("image", "inspect", image.reference()).flatMap(inspected -> inspected.exit() == 0
+                                                                                  ? success(unit())
+                                                                                  : pulled(image));
     }
 
     private Result<Unit> pulled(PinnedImage image) {

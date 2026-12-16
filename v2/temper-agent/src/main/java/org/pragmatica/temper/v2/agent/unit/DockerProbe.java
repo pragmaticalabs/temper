@@ -30,7 +30,8 @@ import static org.pragmatica.lang.Unit.unit;
 /// after the probe, in the middle of the ticket.
 public record DockerProbe(CommandRunner runner,
                           String uid,
-                          String image,
+                          List<PinnedImage> required,
+                          PinnedImage image,
                           ProbeStore store,
                           Consumer<TicketAlarm> alarms) {
     static final String MISSING_IMAGE = "Unable to find image";

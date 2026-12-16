@@ -70,14 +70,14 @@ public record AgentSeams(CommandRunner runner,
 
     /// The production seams: the bounded host runner, the bounded git runner (`SourceWorkspace.GIT_DEADLINE`: a fetch of a bundle outlasts a `systemctl`), the stop undecorated, the alarm on stderr (the unit's journal), the findings from the reports (`AgentMain`).
     public static AgentSeams production() {
-        return agentSeams(HostAdapters.boundedRunner(AgentMain.COMMAND_LIMIT),
-                          HostAdapters.boundedRunner(SourceWorkspace.GIT_DEADLINE),
-                          stop -> stop,
-                          alarm -> System.err.println("temper-agent alarm raised: " + alarm.line()),
-                          Option.none(),
-                          PREPARE_DEADLINE,
-                          Option.none(),
-                          HostClock.system(),
-                          true);
+        return new AgentSeams(HostAdapters.boundedRunner(AgentMain.COMMAND_LIMIT),
+                              HostAdapters.boundedRunner(SourceWorkspace.GIT_DEADLINE),
+                              stop -> stop,
+                              alarm -> System.err.println("temper-agent alarm raised: " + alarm.line()),
+                              Option.none(),
+                              PREPARE_DEADLINE,
+                              Option.none(),
+                              HostClock.system(),
+                              true);
     }
 }
