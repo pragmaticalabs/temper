@@ -30,6 +30,7 @@ import org.pragmatica.temper.v2.protocol.record.ArchiveRef;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
@@ -92,6 +93,7 @@ class ProtocolWireRoundTripTest {
         var samples = new LinkedHashMap<Class<?>, List<Object>>();
         var at = Rec.T;
         samples.put(Spec.class, List.of(spec(), mutateSpec(), bootstrapSpec()));
+        samples.put(MutantDef.class, List.of(MutantDef.mutantDef("m1", "src/A.java", "a + b", "a - b", List.of("ATest", "BTest#m"))));
         samples.put(RawSpec.class, List.of(Raw.build(List.of("verify", "-Dtest=X"))));
         samples.put(TicketRecord.class, List.of(Rec.rec().build(), Rec.rec().exited(3).build(), withSpec(), Rec.rec().findingsAbsent("unreadable: reports.xml is cut off").build()));
         samples.put(ArchiveRef.class, List.of(ArchiveRef.archiveRef("0".repeat(64), 0).unwrap(), ArchiveRef.archiveRef("ab".repeat(32), 2_097_152).unwrap(),
