@@ -5,6 +5,7 @@ import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.adapter.ExitFactsFile;
@@ -116,8 +117,9 @@ class ExitFactsWriteAheadTest {
         file.record(SealFixture.TICKET, facts).unwrap();
 
         assertThat(file.find(SealFixture.TICKET).unwrap().unwrap()).isEqualTo(facts);
-        assertThat(file.record(SealFixture.TICKET, loadedOf(ENDED.replace(StopFixture.INVOCATION, OTHER_INVOCATION))).fold(cause -> cause, done -> Causes.cause("written twice")))
-            .isInstanceOf(UnitError.AlreadyRecorded.class);
+        Cause second = file.record(SealFixture.TICKET, loadedOf(ENDED.replace(StopFixture.INVOCATION, OTHER_INVOCATION))).fold(cause -> cause, done -> Causes.cause("written twice"));
+
+        assertThat(second).isInstanceOf(UnitError.AlreadyRecorded.class);
         assertThat(file.find(SealFixture.TICKET).unwrap().unwrap()).isEqualTo(facts);
         assertThat(java.nio.file.Files.list(tickets.resolve(SealFixture.TICKET.value())).map(path -> path.getFileName().toString()).toList()).containsExactly("exit-facts.json");
     }

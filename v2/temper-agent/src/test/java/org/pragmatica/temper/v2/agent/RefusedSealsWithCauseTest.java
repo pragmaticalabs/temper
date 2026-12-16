@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -13,7 +14,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
-import org.pragmatica.temper.v2.agent.window.OwnSnapshot;
+import org.pragmatica.temper.v2.agent.unit.UnitSettle;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
@@ -30,8 +31,8 @@ class RefusedSealsWithCauseTest {
     private static final String FAILED_RC3 = UnitShowFixture.shown("failed", "failed", "exit-code", "exited", 3);
     private static final String FAILED_RC5 = UnitShowFixture.shown("failed", "failed", "exit-code", "exited", 5);
 
-    /// The unit's main exit (`UnitShowFixture.shown`) plus the snapshot's bound: the seal no longer waits for a copy that is not there.
-    private static final Clock PAST_THE_BOUND = Clock.fixed(Instant.parse("2026-12-04T20:49:30Z").plus(OwnSnapshot.BOUND), ZoneOffset.UTC);
+    /// The unit's main exit (`UnitShowFixture.shown`) plus the hang guard: the seal no longer waits for a copy that is not there.
+    private static final Clock PAST_THE_BOUND = Clock.fixed(Instant.parse("2026-12-04T20:49:30Z").plus(Duration.ofSeconds(30).multipliedBy(UnitSettle.GUARD_FACTOR)), ZoneOffset.UTC);
 
     private static TicketRecord sealed(Path root, Path state, String shown, String refused) throws Exception {
         return sealed(root, state, shown, refused, true);
