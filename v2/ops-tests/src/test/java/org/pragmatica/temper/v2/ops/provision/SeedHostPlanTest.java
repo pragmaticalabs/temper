@@ -97,13 +97,14 @@ class SeedHostPlanTest {
     }
 
     @Test
-    void aDifferentQ0RestoresTheQueueSliceAloneAndAppendsOneLine() throws Exception {
+    void aTermsChangeOfQRestoresTheQueueSliceAloneAndAppendsOneLine() throws Exception {
         assertThat(fx.apply().rc()).isZero();
 
         var rioLines = fx.rioLines();
         var ledgerLines = ledger().size();
 
-        assertThat(fx.apply("--q0", "9G").rc()).isZero();
+        fx.terms(java.util.Map.of("reserve", "" + (SeedHostFixture.RESERVE + SeedHostFixture.CEILING - 9 * SeedHostFixture.GIB)));
+        assertThat(fx.apply().rc()).isZero();
 
         var calls = fx.writeCalls(rioLines);
 
@@ -170,7 +171,7 @@ class SeedHostPlanTest {
         fx.assertRefused(fx.apply(), before);
         Files.setPosixFilePermissions(slice, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
         assertThat(fx.apply().rc()).isZero();
-        assertThat(Files.readString(slice)).contains("MemoryMax=" + 8 * SeedHostFixture.GIB);
+        assertThat(Files.readString(slice)).contains("MemoryMax=" + SeedHostFixture.CEILING);
     }
 
     @Test
@@ -182,11 +183,11 @@ class SeedHostPlanTest {
 
     @Test
     void theSeamNeverReachesTheRealRoot() throws Exception {
-        var real = fx.raw("apply", "--tip", SeedHostFixture.TIP, "--rev", SeedHostFixture.REV, "--q0", SeedHostFixture.Q0, "--root", "/", "--seam-anchor", work.toString(),
+        var real = fx.raw("apply", "--tip", SeedHostFixture.TIP, "--rev", SeedHostFixture.REV, "--root", "/", "--seam-anchor", work.toString(),
                           "--seam-uid", SeedHostFixture.uid());
-        var dotted = fx.raw("apply", "--tip", SeedHostFixture.TIP, "--rev", SeedHostFixture.REV, "--q0", SeedHostFixture.Q0, "--root", "//./..", "--tools",
+        var dotted = fx.raw("apply", "--tip", SeedHostFixture.TIP, "--rev", SeedHostFixture.REV, "--root", "//./..", "--tools",
                             fx.tools.toString());
-        var noSeam = fx.raw("apply", "--tip", SeedHostFixture.TIP, "--rev", SeedHostFixture.REV, "--q0", SeedHostFixture.Q0, "--root", fx.root.toString());
+        var noSeam = fx.raw("apply", "--tip", SeedHostFixture.TIP, "--rev", SeedHostFixture.REV, "--root", fx.root.toString());
 
         assertThat(real.rc()).as(real.out()).isEqualTo(2);
         assertThat(dotted.rc()).as(dotted.out()).isEqualTo(2);

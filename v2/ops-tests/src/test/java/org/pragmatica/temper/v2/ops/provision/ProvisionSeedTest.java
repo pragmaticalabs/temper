@@ -162,6 +162,11 @@ class ProvisionSeedTest {
     }
 
     @Test
+    void aChangedSeedHostRunsApplyAgainOnUnchangedTerms() throws Exception {
+        ProvisionSeedScenarios.aChangedSeedHostRunsApplyAgainOnUnchangedTerms(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
     void theSameStageSetAgainIsSkipped() throws Exception {
         ProvisionSeedScenarios.theSameStageSetAgainIsSkipped(ProvisionFixture.SCRIPT, work);
     }

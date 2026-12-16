@@ -31,7 +31,6 @@ final class SeedHostFixture {
     /// The commit of the fixture's terra source (a one-file repo holding v2/ci/terra-pin = TerraFixture.PIN, made with fixed names and dates, so its sha is a constant): --tip of every apply
     static final String TIP = "8b47bd29c1662b06975e7e30053f4f37f0334eff";
     static final String REV = "cd".repeat(16);
-    static final String Q0 = "8G";
     static final long GIB = 1L << 30;
     static final long MEMTOTAL = 67108864000L;
     static final long ARC_CAP = 4294967296L;
@@ -257,6 +256,7 @@ final class SeedHostFixture {
                 echo "systemctl $*" >> "$TRACE"
                 case "$*" in
                   *" restart temper-docker"*) echo "32768 49151" > "$WORK/child.range"; echo "$$" > "$WORK/docker.pid"; exit 0;;
+                  *"show -p MainPID"*) cat "$WORK/docker.mainpid" 2>/dev/null || echo 0; exit 0;;
                   *daemon-reload*) [ -e "$WORK/systemctl.fail" ] && { echo "systemctl: Failed to reload" >&2; exit 1; }; exit 0;;
                   *ManagedOOMMemoryPressure*)
                     # the effective value, as systemd 255 resolves it: drop-ins of user@.service.d and user@1001.service.d by file name (the specific directory wins a same name),
@@ -360,9 +360,9 @@ final class SeedHostFixture {
         return List.of("--root", root.toString(), "--tools", tools.toString(), "--seam-anchor", work.toString(), "--seam-uid", uid());
     }
 
-    /// `seed-host apply` with the fixture's tip, rev and q0 and the seam; `extra` follows, so a repeated option overrides (the last one wins).
+    /// `seed-host apply` with the fixture's tip, rev and the seam; `extra` follows, so a repeated option overrides (the last one wins).
     Out apply(String... extra) throws IOException, InterruptedException {
-        var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "apply", "--tip", TIP, "--rev", REV, "--q0", Q0, "--src", terraSrc.toString(), "--terra-tar",
+        var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "apply", "--tip", TIP, "--rev", REV, "--src", terraSrc.toString(), "--terra-tar",
                                                     "/srv/temper/incoming/" + TerraFixture.name(TerraFixture.PIN), "--release-record", "/srv/temper/incoming/RELEASE-RECORD"));
 
         command.addAll(seam());
@@ -384,7 +384,7 @@ final class SeedHostFixture {
 
     /// `seed-host apply` WITHOUT the frozen Terra arguments: what a caller that forgot them runs
     Out applyBare(String... extra) throws IOException, InterruptedException {
-        var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "apply", "--tip", TIP, "--rev", REV, "--q0", Q0));
+        var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "apply", "--tip", TIP, "--rev", REV));
 
         command.addAll(seam());
         command.addAll(List.of(extra));

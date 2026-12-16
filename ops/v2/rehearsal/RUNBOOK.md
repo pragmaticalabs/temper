@@ -51,9 +51,9 @@ Expected: the host answers `ssh`; `cat /etc/os-release` says Ubuntu 24.04; `syst
 ## 3. Provisioner and seed-host (OWNER-ROOT)
 
 3.1 R-P items 1-8, 10-14, 18 are answered on this host BEFORE the live run (each is a place a fake stood in for a tool); record each answer in `EV/03-provision-checks.txt`.
-3.2 Dry run: `/usr/local/lib/temper-v2/provision/temper-provision --src <git checkout of temper> --tip <H, 40 hex> --host cloudbb-r1 --q0 <size> --digest <64 hex> --login-key <pubkey file>` (no `--live`).
+3.2 Dry run: `/usr/local/lib/temper-v2/provision/temper-provision --src <git checkout of temper> --tip <H, 40 hex> --host cloudbb-r1 --digest <64 hex> --login-key <pubkey file>` (no `--live`).
 Expected: every step prints SKIP, DO or REFUSE and its inverse; exit 0; nothing written. Red: exit 3 (REFUSE) or 2 (usage). `SUDO_USER` must name the owner's login user (not root, not temper).
-`--q0` value: [guess: the owner's figure; settle: owner, argument never computed from the host (C-S0-CODE 3)]. `--digest`: [guess: the pinned fixture image digest; settle: the rows' `<D>` pin].
+`--digest`: [guess: the pinned fixture image digest; settle: the rows' `<D>` pin].
 3.3 Live: the same argv plus `--live`. Order inside the run: provisioner steps, seed-host, the provisioner's ledger line LAST (R-P 16, 17). Expected: exit 0; `/etc/temper/provisioned` holds `temper <uid>` and `tpc <uid>` (R-P 11); `/etc/temper/admins` is root-only 0600 and empty (R-P 14); ledger last line is `<UTC> provision <md5 rows> <md5 terms> <md5 rows-at-tip> <H>`. Red: exit 3 or 4; a second `--live` run changes anything (rerun it once and diff).
 3.4 R-P 9, 15-17 are read after the live run (seed-host's ledger line is line 1 and the provisioner's line 2 on a fresh host [guess; settle: the host]).
 3.5 Seed-host's own invocation and argv: GAP-1 (no script in the tree; `ops/seed-host.sh` was v1's (removed from main; on branch v1-archive) [unverified: not read in full]).

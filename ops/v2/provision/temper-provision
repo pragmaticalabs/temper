@@ -9,12 +9,11 @@ Every read of the host, every write and every commit read goes through root-io (
 no file operation is made here. The one exception is what git does AS uid temper for the mirror (C-B5-GAPS2: a temper-owned path is
 written only by uid temper, never by root).
 
-  temper-provision --src DIR --tip SHA --host NAME --q0 SIZE --digest SHA256 --login-key FILE [--tunnel-key FILE] [--through STAGE] [--move] [--rollback] [--admin NAME]... [--exception ACCOUNT:polkit:PATH:SHA256[:OPERATOR:REVIEWER:DATE] | ACCOUNT:group:NAME:GID]... [--live] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
+  temper-provision --src DIR --tip SHA --host NAME --digest SHA256 --login-key FILE [--tunnel-key FILE] [--through STAGE] [--move] [--rollback] [--admin NAME]... [--exception ACCOUNT:polkit:PATH:SHA256[:OPERATOR:REVIEWER:DATE] | ACCOUNT:group:NAME:GID]... [--live] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
 
   --src        a git checkout of temper: the commit --tip is read from its git objects, never its working tree
   --tip        the 40-lowercase-hex commit to provision from (required, also for a dry run; root never resolves a ref). The ledger records it
   --host       the host's name (an id token): its terms file is ops/v2/provision/terms/NAME.toml at --tip, installed as /etc/temper/terms
-  --q0         the owner's temper.slice MemoryMax: bytes or K/M/G/T suffix, validated here. An argument, never computed from the host
                (C-S0-CODE (3)). temper.slice and the user-<T>.slice cap are written by seed-host only, never by this script (C-SH-PLAN 6)
   --through    the last seed-host stage to apply (passed through as given; absent: seed-host's bare apply, the cutover set)
   --ci-api BASE  the GitHub API base URL the LIB move's gate reads (default https://api.github.com); tests only, refused unless the test seam options are given
@@ -421,7 +420,6 @@ def admins_wanted(ctx):
 
 # ---- preflight: reads only ---------------------------------------------------------------------------------------------
 
-SIZE = re.compile(r"^[1-9][0-9]*[KMGT]?$")
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
 TIP = re.compile(r"^[0-9a-f]{40}$")
 STAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # [guess] seed-host names its stages; no leading dash, so a stage is never read as an option
@@ -509,8 +507,6 @@ def preflight(ctx):
         for fl in flags:
             if fl not in have:
                 raise Refuse("%s --help does not advertise %s" % (name, fl))
-    if not SIZE.match(a.q0 or ""):
-        raise Refuse("--q0 is bytes or K/M/G/T suffixed, given by the owner and never computed from the host")
     if not DIGEST.match(a.digest or ""):
         raise Refuse("--digest is 64 lowercase hex")
     for name in (TEMPER, TPC):
@@ -1352,8 +1348,8 @@ def stage_set(ctx):
 
 
 def stage_record(ctx):
-    """the file's content after a seed-host apply: this run's stage set and the frozen Terra it installed (the tar's name carries the pin), so a pin bump alone is not skipped."""
-    return ("%s %s\n" % (stage_set(ctx), terra_stage(ctx)[0].rsplit("/", 1)[1])).encode()
+    """the file's content after a seed-host apply: this run's stage set and the frozen Terra it installed (the tar's name carries the pin), so a pin bump alone is not skipped, and the md5 of the commit's seed-host: a changed row (a unit, a drop-in) reaches a host whose terms did not change (#381)."""
+    return ("%s %s %s\n" % (stage_set(ctx), terra_stage(ctx)[0].rsplit("/", 1)[1], md5(source_bytes(ctx, "provision/seed-host")))).encode()
 
 
 def plan_seed(ctx, s):
@@ -1385,10 +1381,10 @@ def terra_stage(ctx):
 
 
 def seed_argv(ctx, s):
-    """C-SH-PLAN 3, 5, 13, 15: apply --tip --rev --q0 [--through] [--move], and the seam as argv (seed-host reads no environment variable)."""
+    """C-SH-PLAN 3, 5, 13, 15: apply --tip --rev [--through] [--move], and the seam as argv (seed-host reads no environment variable)."""
     a = ctx.args
     tar, record = terra_stage(ctx)
-    argv = [ctx.p(SEED_HOST), "apply", "--tip", a.tip, "--rev", rows_revision(s), "--q0", a.q0, "--src", a.src, "--terra-tar", tar, "--release-record", record]
+    argv = [ctx.p(SEED_HOST), "apply", "--tip", a.tip, "--rev", rows_revision(s), "--src", a.src, "--terra-tar", tar, "--release-record", record]
     if a.through is not None:
         argv += ["--through", a.through]
     if a.move:
@@ -1432,7 +1428,6 @@ def parse(argv):
     ap.add_argument("--src", required=True)
     ap.add_argument("--tip", required=True)
     ap.add_argument("--host", required=True)
-    ap.add_argument("--q0", required=True)
     ap.add_argument("--digest", required=True)
     ap.add_argument("--login-key", required=True)
     ap.add_argument("--tunnel-key", default=None)

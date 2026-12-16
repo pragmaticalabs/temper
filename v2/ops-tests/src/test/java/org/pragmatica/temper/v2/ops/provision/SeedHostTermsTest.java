@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.ops.provision;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
@@ -16,7 +17,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import static org.assertj.core.api.Assertions.assertThat;
 
 
-/// I3-I6 (q0, S, malformed and provisional terms) and I13 (`capped`: pinned * (1 + m) < the cap about to be written). Every refusal is rc 3 with the root byte-identical
+/// I3-I6 (Q derived from the terms, S, malformed and provisional terms) and I13 (`capped`: pinned * (1 + m) < the cap about to be written). Every refusal is rc 3 with the root byte-identical
 /// and no root-io write call.
 class SeedHostTermsTest {
     @TempDir
@@ -38,29 +39,45 @@ class SeedHostTermsTest {
         fx.assertRefused(out, before);
     }
 
-    @Test
-    void q0BelowQMinIsRefusedAndQMinItselfIsAccepted() throws Exception {
-        var before = fx.snapshot();
-
-        refused(fx.apply("--q0", "8589934591"), before);
-        assertThat(fx.apply("--q0", "8G").rc()).isZero();
+    /// the terms that make `temper-terms derive q` equal `q`: only the reserve moves
+    private static Map<String, String> termsWithQ(long q) {
+        return Map.of("reserve", "" + (SeedHostFixture.MEMTOTAL - SeedHostFixture.ARC_CAP - SeedHostFixture.L - SeedHostFixture.S - SeedHostFixture.WATERMARK - q));
     }
 
     @Test
-    void q0AboveTheClosedSumIsRefusedAndTheCeilingItselfIsAccepted() throws Exception {
+    void aDerivedQBelowQMinIsRefusedAndQMinItselfIsAccepted() throws Exception {
+        fx.terms(termsWithQ(8 * SeedHostFixture.GIB - 1));
+
         var before = fx.snapshot();
 
-        refused(fx.apply("--q0", "" + (SeedHostFixture.CEILING + 1)), before);
-        assertThat(fx.apply("--q0", "" + SeedHostFixture.CEILING).rc()).isZero();
+        refused(fx.apply(), before);
+        fx.terms(termsWithQ(8 * SeedHostFixture.GIB));
+        assertThat(fx.apply().rc()).isZero();
     }
 
     @Test
-    void aMalformedQ0IsRefused() throws Exception {
-        var before = fx.snapshot();
+    void theQueueSliceCapIsTheQTheTermsDeriveAndNoOtherValue() throws Exception {
+        // #381 (C-358-Q): the same figure the agent's drift guard reads (`temper-terms derive q`), whatever the run's other inputs are
+        var q = 12 * SeedHostFixture.GIB + 4096;
 
-        refused(fx.apply("--q0", "0"), before);
-        refused(fx.apply("--q0", "8GB"), before);
-        refused(fx.apply("--q0=-8G"), before);
+        fx.terms(termsWithQ(q));
+        assertThat(fx.apply().rc()).isZero();
+        assertThat(Files.readString(fx.root.resolve("etc/systemd/system/temper.slice"))).contains("[Slice]\nMemoryMax=" + q + "\n");
+
+        var other = 9 * SeedHostFixture.GIB;
+
+        fx.terms(termsWithQ(other));
+        assertThat(fx.apply().rc()).isZero();
+        assertThat(Files.readString(fx.root.resolve("etc/systemd/system/temper.slice"))).contains("[Slice]\nMemoryMax=" + other + "\n").doesNotContain("MemoryMax=" + q);
+    }
+
+    @Test
+    void q0IsNoArgumentOfSeedHost() throws Exception {
+        var before = fx.snapshot();
+        var out = fx.apply("--q0", "8G");
+
+        assertThat(out.rc()).isEqualTo(2);
+        assertThat(fx.snapshot()).isEqualTo(before);
     }
 
     @Test
@@ -131,7 +148,7 @@ class SeedHostTermsTest {
 
     @Test
     void aQueueSliceWhosePinnedBytesReachTheCapIsRefused() throws Exception {
-        fx.pinned("temper.slice", SeedHostFixture.GIB * 8);
+        fx.pinned("temper.slice", SeedHostFixture.CEILING);
 
         var before = fx.snapshot();
 
@@ -140,21 +157,23 @@ class SeedHostTermsTest {
 
     @Test
     void theCappedBoundaryIsPinnedTimesOnePlusMAtOrAboveTheCap() throws Exception {
-        // q0 = 10 GiB, m = 0.25: pinned = 8 GiB gives exactly the cap, refused (>=); one byte less is accepted
+        // Q = 10 GiB (derived), m = 0.25: pinned = 8 GiB gives exactly the cap, refused (>=); one byte less is accepted
         var queue = 10L * SeedHostFixture.GIB;
+
+        fx.terms(termsWithQ(queue));
 
         fx.pinned("temper.slice", queue / 5 * 4);
 
         var before = fx.snapshot();
 
-        refused(fx.apply("--q0", "10G"), before);
+        refused(fx.apply(), before);
         fx.pinned("temper.slice", queue / 5 * 4 - 1);
-        assertThat(fx.apply("--q0", "10G").rc()).isZero();
+        assertThat(fx.apply().rc()).isZero();
     }
 
     @Test
     void pinnedIsCurrentLessReclaimableCacheAndSlab() throws Exception {
-        var q = SeedHostFixture.GIB * 8;
+        var q = SeedHostFixture.CEILING;
 
         // a big current that is all clean cache and reclaimable slab is not pinned: accepted
         fx.cgroup("temper.slice", 4 * q, 3 * q, 0, 0, q - 100);
@@ -163,7 +182,7 @@ class SeedHostTermsTest {
 
     @Test
     void dirtyAndWritebackPagesStayPinned() throws Exception {
-        var q = SeedHostFixture.GIB * 8;
+        var q = SeedHostFixture.CEILING;
 
         fx.cgroup("temper.slice", q, q, q / 2, q / 2, 0);
 
