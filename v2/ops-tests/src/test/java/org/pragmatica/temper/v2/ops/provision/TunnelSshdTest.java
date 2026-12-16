@@ -42,6 +42,7 @@ class TunnelSshdTest {
     Path work;
 
     private final List<Process> started = new ArrayList<>();
+    private java.util.function.IntConsumer beforeSshd = p -> {};
 
     @AfterEach
     void stop() {
@@ -135,6 +136,7 @@ class TunnelSshdTest {
                        + "\nAllowAgentForwarding yes\nAllowTcpForwarding yes\nAllowStreamLocalForwarding yes\nPermitTTY yes\nLogLevel DEBUG1\n" + global + match;
 
             Files.writeString(work.resolve(tag + "-sshd.conf"), conf);
+            beforeSshd.accept(port);
             spawn(List.of(SSHD.toString(), "-D", "-e", "-f", work.resolve(tag + "-sshd.conf").toString()), Map.of(), sshdLog);
             spawn(List.of(AGENT.toString(), "-D", "-a", agentSock.toString()), Map.of(), work.resolve(tag + "-agent.out"));
             await(() -> listening(port), "sshd listening: " + text(sshdLog));
@@ -313,6 +315,50 @@ class TunnelSshdTest {
         }
 
         assertThat(bad).isEmpty();
+    }
+
+    @Test
+    void probeASquatterOnTheRigPort() throws Exception {
+        var squatters = new ArrayList<ServerSocket>();
+
+        beforeSshd = p -> squat(p, squatters);
+
+        try {
+            var rig = new Rig();
+            var f = rig.forward("-R", "" + rig.fwd + ":127.0.0.1:" + rig.fwd);
+
+            f.exitedWithin(15);
+            assertThat(text(f.out())).as("ssh output; sshd said: %s", text(rig.sshdLog)).contains("remote port forwarding failed");
+        } finally {
+            for (var s : squatters) {
+                s.close();
+            }
+        }
+    }
+
+    private void squat(int port, List<ServerSocket> into) {
+        try {
+            var s = new ServerSocket(port, 5, java.net.InetAddress.getLoopbackAddress());
+
+            into.add(s);
+
+            var t = new Thread(() -> acceptAndClose(s));
+
+            t.setDaemon(true);
+            t.start();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void acceptAndClose(ServerSocket s) {
+        try {
+            while (true) {
+                s.accept().close();
+            }
+        } catch (IOException e) {
+            // closed by the test
+        }
     }
 
     @Test
