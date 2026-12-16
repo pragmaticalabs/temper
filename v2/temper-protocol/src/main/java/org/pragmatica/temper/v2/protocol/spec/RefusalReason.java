@@ -43,11 +43,12 @@ public enum RefusalReason implements WireName {
     /// other reason returns the row to `WAITING`: a host-level one depends on the host's standing (headroom, book, disk, capability, an agent step), so another host or a later poll may
     /// accept the same spec (`agent-failed` is host-level, and `preflight-undecided` is a seal verdict, not an admission
     /// reason); `run-deadline-over-max` and `net-isolated-unsupported` are bound to the agent build, so a newer agent may admit them and they follow [#versionBound] (C-352b), not this
-    /// seal. A reason the table does not know is never specLevel (re-queued, never lost).
+    /// seal. Both switches name every constant and have no `default`, so a new constant does not compile until it is classified here and in
+    /// [#versionBound]. A reason string the table does not know never reaches the switch (`refusalReason` fails to parse it), so it is never specLevel: re-queued, never lost.
     public boolean specLevel() {
         return switch (this) {
             case RAW_SELECTOR, RAW_REPO_LOCAL, REPEATED_TEST_GOAL, WHITESPACE_ARGUMENT, UNKNOWN_ARGUMENT, NO_PHASE_OR_GOAL, NO_RUN_DEADLINE -> true;
-            default -> false;
+            case BUDGET_OVER_SCORE_BOUND, EXCLUSIVE_NEEDS_EMPTY_BOOK, NON_POSITIVE_BUDGET, OVER_HEADROOM, ID_IN_BOOK, DISK_LOW, AGENT_FAILED, PREFLIGHT_UNDECIDED, RUN_DEADLINE_OVER_MAX, NET_ISOLATED_UNSUPPORTED -> false;
         };
     }
     /// An offer refused for this reason is refused by every agent of the SAME version on every later poll, while a newer agent may admit it: `run-deadline-over-max`
@@ -56,7 +57,7 @@ public enum RefusalReason implements WireName {
     public boolean versionBound() {
         return switch (this) {
             case RUN_DEADLINE_OVER_MAX, NET_ISOLATED_UNSUPPORTED -> true;
-            default -> false;
+            case RAW_SELECTOR, RAW_REPO_LOCAL, REPEATED_TEST_GOAL, WHITESPACE_ARGUMENT, UNKNOWN_ARGUMENT, NO_PHASE_OR_GOAL, NO_RUN_DEADLINE, BUDGET_OVER_SCORE_BOUND, EXCLUSIVE_NEEDS_EMPTY_BOOK, NON_POSITIVE_BUDGET, OVER_HEADROOM, ID_IN_BOOK, DISK_LOW, AGENT_FAILED, PREFLIGHT_UNDECIDED -> false;
         };
     }
     public static Result<RefusalReason> refusalReason(String text) {
