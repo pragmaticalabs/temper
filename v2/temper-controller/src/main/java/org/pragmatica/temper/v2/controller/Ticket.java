@@ -120,7 +120,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
     }
 
     /// `refused[]` from the offer's epoch: `OFFERED -> WAITING`, alarm `offer-refused` (AD10). A reason no host or later poll can cure
-    /// (`RefusalReason.permanent`) seals the ticket `REFUSED(<reason>)` instead (#352), which `show` prints and no poll offers again. A version-bound reason
+    /// (`RefusalReason.specLevel`) seals the ticket `REFUSED(<reason>)` instead (#352), which `show` prints and no poll offers again. A version-bound reason
     /// (`RefusalReason.versionBound`) also records (`host`, `version`, reason) in the ticket, so the offer walk skips that host while it runs `version` and
     /// [#sealedWhenRefusedByAll] can seal once every ACTIVE host has refused (C-352b); `version` is the agent version of the poll that carries the refusal.
     public Ticket refusedBy(HostName host, long epoch, String reason, String version, UtcInstant at) {
@@ -174,7 +174,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
     }
 
     private Ticket refusedFor(RefusalReason known, HostName host, String version, UtcInstant at) {
-        return known.permanent()
+        return known.specLevel()
                ? withState(Sealed.sealed(Verdict.Refused.refused(known), at))
                : waitingAfter(known.text(),
                               at,
