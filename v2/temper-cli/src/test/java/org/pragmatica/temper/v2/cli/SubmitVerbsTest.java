@@ -213,6 +213,7 @@ class SubmitVerbsTest {
         git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-am", "local only");
         Files.writeString(work.resolve("a.txt"), "three\n");
         git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-am", "third");
+        git(work, "remote", "add", "origin", "https://github.com/o/r.git");
         git(work, "update-ref", "refs/remotes/origin/main", "HEAD~2");
         realSources = GitSources.GIT;
 
@@ -220,6 +221,27 @@ class SubmitVerbsTest {
 
         assertThat(refused.code()).isEqualTo(30);
         assertThat(refused.err()).contains("no remote-tracking branch");
+        assertThat(calls).as("nothing is uploaded or submitted").isEmpty();
+    }
+
+    @Test
+    void aCloneWhoseRemoteNamesAnotherRepoThanRepo_isRefusedWith30NamingRepo_andNothingIsUploadedOrSubmitted() throws Exception {
+        var work = Files.createDirectories(directory.resolve("work"));
+
+        git(work, "init", "-q", "-b", "main");
+        Files.writeString(work.resolve("a.txt"), "one\n");
+        git(work, "add", "-A");
+        git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base");
+        Files.writeString(work.resolve("a.txt"), "two\n");
+        git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-am", "second");
+        git(work, "remote", "add", "fork", "https://github.com/someone/r.git");
+        git(work, "update-ref", "refs/remotes/fork/main", "HEAD");
+        realSources = GitSources.GIT;
+
+        var refused = run("build", "--src", work.toString(), "--base", "HEAD~1", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+
+        assertThat(refused.code()).isEqualTo(30);
+        assertThat(refused.err()).contains("--repo o/r").contains("fork=https://github.com/someone/r.git");
         assertThat(calls).as("nothing is uploaded or submitted").isEmpty();
     }
 
@@ -324,10 +346,18 @@ class SubmitVerbsTest {
                        _ -> Unit.unit(),
                        Option::none,
                        (_, _) -> Result.success(Unit.unit()),
-                       (src, base) -> {
-                           bundled.add(src + "|" + base);
+                       new Sources() {
+                           @Override
+                           public Result<Sources.Bundle> bundle(String src, String base) {
+                               throw new AssertionError("a submit bundles for its --repo");
+                           }
 
-                           return realSources == null ? bundle : realSources.bundle(src, base);
+                           @Override
+                           public Result<Sources.Bundle> bundle(String src, String base, String repo) {
+                               bundled.add(src + "|" + base);
+
+                               return realSources == null ? bundle : realSources.bundle(src, base, repo);
+                           }
                        },
                        ProtocolSubmitCodec.PROTOCOL);
     }

@@ -310,6 +310,7 @@ class CliMutateEndToEndTest {
         git(work, "add", "-A");
         commit(work, "base");
         // #387: the base must be reachable from a remote-tracking ref, as it is in a real clone
+        git(work, "remote", "add", "origin", "https://github.com/" + REPO + ".git");
         git(work, "update-ref", "refs/remotes/origin/main", "HEAD");
         Files.createDirectories(work.resolve(".temper"));
         Files.writeString(work.resolve(".temper/mutants.json"),
@@ -362,6 +363,7 @@ class CliMutateEndToEndTest {
         git(work, "add", "-A");
         commit(work, "base");
         // #387: the base must be reachable from a remote-tracking ref, as it is in a real clone
+        git(work, "remote", "add", "origin", "https://github.com/" + REPO + ".git");
         git(work, "update-ref", "refs/remotes/origin/main", "HEAD");
         Files.createDirectories(work.resolve(".temper"));
         Files.writeString(work.resolve(".temper/mutants.json"),

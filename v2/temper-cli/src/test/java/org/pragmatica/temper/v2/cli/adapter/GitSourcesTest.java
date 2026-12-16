@@ -19,6 +19,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// on a clone that holds the base; a base git does not know, or a directory that is no repository, is a usage refusal that
 /// names what git said.
 class GitSourcesTest {
+    private static final String REPO = "o/r";
+
     @TempDir
     Path directory;
 
@@ -32,7 +34,8 @@ class GitSourcesTest {
         git(work, "init", "-q", "-b", "main");
         Files.writeString(work.resolve("a.txt"), "one\n");
         base = commit("base");
-        // #387: a clone's base is a pushed commit, held by a remote-tracking ref
+        // #387: a clone's base is a pushed commit, held by a remote-tracking ref of the remote that names --repo
+        git(work, "remote", "add", "origin", "https://github.com/o/r.git");
         git(work, "update-ref", "refs/remotes/origin/main", base);
         Files.writeString(work.resolve("a.txt"), "two\n");
         commit("second");
@@ -67,7 +70,7 @@ class GitSourcesTest {
     }
 
     private Sources.Bundle bundled(String since) {
-        var result = GitSources.GIT.bundle(work.toString(), since);
+        var result = GitSources.GIT.bundle(work.toString(), since, REPO);
 
         assertThat(result.isSuccess()).as("bundle since " + since + ": " + result.fold(cause -> cause.message(), _ -> "")).isTrue();
         return result.unwrap();
@@ -83,7 +86,7 @@ class GitSourcesTest {
 
     @Test
     void bundle_ofABaseGitDoesNotKnow_isUsageNamingGitsText() {
-        var failure = GitSources.GIT.bundle(work.toString(), "no-such-rev").fold(cause -> cause, _ -> null);
+        var failure = GitSources.GIT.bundle(work.toString(), "no-such-rev", REPO).fold(cause -> cause, _ -> null);
 
         assertThat(failure).isInstanceOf(Refusal.class);
         assertThat(((Refusal) failure).code()).isEqualTo(30);
@@ -94,7 +97,7 @@ class GitSourcesTest {
     void bundle_ofADirectoryThatIsNoRepository_isUsage() throws Exception {
         var plain = Files.createDirectories(directory.resolve("plain"));
 
-        var failure = GitSources.GIT.bundle(plain.toString(), "main").fold(cause -> cause, _ -> null);
+        var failure = GitSources.GIT.bundle(plain.toString(), "main", REPO).fold(cause -> cause, _ -> null);
 
         assertThat(failure).isInstanceOf(Refusal.class);
         assertThat(((Refusal) failure).code()).isEqualTo(30);
@@ -104,7 +107,7 @@ class GitSourcesTest {
     void bundle_ofABaseNoRemoteTrackingRefHolds_isUsage30NamingTheCommit() throws Exception {
         var local = git(work, "rev-parse", "HEAD~1").strip();
 
-        var failure = GitSources.GIT.bundle(work.toString(), local).fold(cause -> cause, _ -> null);
+        var failure = GitSources.GIT.bundle(work.toString(), local, REPO).fold(cause -> cause, _ -> null);
 
         assertThat(failure).as("a base the host's mirror cannot have is refused at submit").isInstanceOf(Refusal.class);
         assertThat(((Refusal) failure).code()).isEqualTo(30);
@@ -131,16 +134,138 @@ class GitSourcesTest {
     void bundle_inACloneWithNoRemoteTrackingRef_isRefusedNamingTheBase() throws Exception {
         git(work, "update-ref", "-d", "refs/remotes/origin/main");
 
-        var failure = GitSources.GIT.bundle(work.toString(), base).fold(cause -> cause, _ -> null);
+        var failure = GitSources.GIT.bundle(work.toString(), base, REPO).fold(cause -> cause, _ -> null);
 
         assertThat(failure).isInstanceOf(Refusal.class);
         assertThat(((Refusal) failure).code()).isEqualTo(30);
         assertThat(failure.message()).contains(base.substring(0, 12));
     }
 
+    /// #387 revise: the host mirrors only the repository `--repo` names, so a commit held only by another remote (a fork) is one the mirror cannot have.
+    @Test
+    void bundle_ofABaseOnlyAForkRemoteHolds_isRefusedNamingTheCommit() throws Exception {
+        git(work, "remote", "add", "fork", "https://github.com/someone/r.git");
+        git(work, "update-ref", "refs/remotes/fork/main", head);
+
+        var local = git(work, "rev-parse", "HEAD~1").strip();
+        var failure = GitSources.GIT.bundle(work.toString(), local, REPO).fold(cause -> cause, _ -> null);
+
+        assertThat(failure).as("held by refs/remotes/fork/* only, the mirror of o/r cannot have it").isInstanceOf(Refusal.class);
+        assertThat(((Refusal) failure).code()).isEqualTo(30);
+        assertThat(failure.message()).contains(local.substring(0, 12)).contains("origin=https://github.com/o/r.git").doesNotContain("someone");
+    }
+
+    @Test
+    void bundle_ofABaseNoRemoteNamesRepoFor_isRefusedNamingRepoAndTheRemotesSeen() throws Exception {
+        git(work, "remote", "set-url", "origin", "https://user:secret-token@github.com/other/thing.git");
+
+        var failure = GitSources.GIT.bundle(work.toString(), base, REPO).fold(cause -> cause, _ -> null);
+
+        assertThat(failure).isInstanceOf(Refusal.class);
+        assertThat(((Refusal) failure).code()).isEqualTo(30);
+        assertThat(failure.message()).contains("--repo o/r").contains("origin=https://github.com/other/thing.git").doesNotContain("secret-token");
+    }
+
+    @Test
+    void bundle_inACloneWithNoRemoteAtAll_isRefusedNamingRepoAndNoRemotes() throws Exception {
+        git(work, "remote", "remove", "origin");
+
+        var failure = GitSources.GIT.bundle(work.toString(), base, REPO).fold(cause -> cause, _ -> null);
+
+        assertThat(failure).isInstanceOf(Refusal.class);
+        assertThat(failure.message()).contains("--repo o/r").contains("remotes seen: none");
+    }
+
+    @Test
+    void bundle_whenSeveralRemotesNameRepo_acceptsTheRefsOfAnyOfThem() throws Exception {
+        git(work, "update-ref", "-d", "refs/remotes/origin/main");
+        git(work, "remote", "add", "upstream", "git@github.com:o/r.git");
+        git(work, "update-ref", "refs/remotes/upstream/main", base);
+
+        assertThat(bundled(base).head()).isEqualTo(head);
+    }
+
+    @Test
+    void bundle_matchesTheRemoteUrlInEveryFormGitHubShows() throws Exception {
+        for (var url : List.of("git@github.com:o/r.git", "ssh://git@github.com/o/r", "https://github.com/O/R/", "https://user:token@github.com/o/R.git", "git@github.com:o/r")) {
+            git(work, "remote", "set-url", "origin", url);
+
+            assertThat(bundled(base).head()).as("remote url " + url.replaceFirst("//[^/@]*@", "//")).isEqualTo(head);
+        }
+    }
+
+    @Test
+    void bundle_doesNotMatchARemoteWhoseRepoNameOnlyEndsLikeRepo() throws Exception {
+        git(work, "remote", "set-url", "origin", "https://github.com/o/other-r.git");
+
+        var failure = GitSources.GIT.bundle(work.toString(), base, REPO).fold(cause -> cause, _ -> null);
+
+        assertThat(failure).isInstanceOf(Refusal.class);
+        assertThat(failure.message()).contains("--repo o/r");
+    }
+
+    /// The documented limit: the check reads the local tracking refs and never fetches, so a ref the server has since dropped still passes.
+    @Test
+    void bundle_ofABaseASinceMovedServerNoLongerHolds_stillPassesOnTheStaleTrackingRef() throws Exception {
+        var server = Files.createDirectories(directory.resolve("srv/o")).resolve("r.git");
+
+        git(directory, "init", "-q", "--bare", "-b", "main", server.toString());
+        git(work, "branch", "pushed", base);
+        git(work, "push", "-q", server.toString(), "pushed:refs/heads/main");
+        git(work, "remote", "set-url", "origin", "file://" + server);
+        git(work, "fetch", "-q", "origin");
+        git(server, "update-ref", "-d", "refs/heads/main");
+        git(server, "gc", "-q", "--prune=now");
+
+        assertThat(git(work, "for-each-ref", "refs/remotes/origin/main")).as("the clone still holds the stale ref").contains(base);
+        assertThat(bundled(base).head()).as("no fetch: the stale ref passes").isEqualTo(head);
+    }
+
+    @Test
+    void bundle_inAShallowCloneOfTheRemote_passesWhenTheBoundaryIsAtATrackingRef() throws Exception {
+        var shallow = shallowCloneOfTwoCommits();
+
+        assertThat(GitSources.GIT.bundle(shallow.toString(), "HEAD~1", REPO).isSuccess()).as("the shallow boundary is what origin/main holds").isTrue();
+    }
+
+    @Test
+    void bundle_inAShallowCloneWithALocalCommitOnTop_refusesTheLocalBase() throws Exception {
+        var shallow = shallowCloneOfTwoCommits();
+        var local = commitIn(shallow, "local-1");
+
+        commitIn(shallow, "local-2");
+
+        var failure = GitSources.GIT.bundle(shallow.toString(), local, REPO).fold(cause -> cause, _ -> null);
+
+        assertThat(failure).isInstanceOf(Refusal.class);
+        assertThat(((Refusal) failure).code()).isEqualTo(30);
+        assertThat(failure.message()).contains(local.substring(0, 12));
+    }
+
+    private Path shallowCloneOfTwoCommits() throws Exception {
+        var server = Files.createDirectories(directory.resolve("srv/o")).resolve("r.git");
+
+        git(directory, "init", "-q", "--bare", "-b", "main", server.toString());
+        git(work, "push", "-q", server.toString(), "HEAD:refs/heads/main");
+
+        var shallow = directory.resolve("shallow");
+
+        git(directory, "clone", "-q", "--depth", "2", "file://" + server, shallow.toString());
+
+        return shallow;
+    }
+
+    private static String commitIn(Path in, String name) throws Exception {
+        Files.writeString(in.resolve(name + ".txt"), name + "\n");
+        git(in, "add", "-A");
+        git(in, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", name);
+
+        return git(in, "rev-parse", "HEAD").strip();
+    }
+
     @Test
     void bundle_ofABaseThatIsHead_isAnEmptyRangeGitRefuses() {
-        var failure = GitSources.GIT.bundle(work.toString(), head).fold(cause -> cause, _ -> null);
+        var failure = GitSources.GIT.bundle(work.toString(), head, REPO).fold(cause -> cause, _ -> null);
 
         assertThat(failure).as("git refuses to create an empty bundle").isInstanceOf(Refusal.class);
         assertThat(failure.message()).containsIgnoringCase("empty");
@@ -150,7 +275,7 @@ class GitSourcesTest {
     void bundle_ofATreeWithAnUncommittedEdit_isUsage30NamingTheCountOfChangedPaths() throws Exception {
         Files.writeString(work.resolve("a.txt"), "edited, not committed\n");
 
-        var failure = GitSources.GIT.bundle(work.toString(), base).fold(cause -> cause, _ -> null);
+        var failure = GitSources.GIT.bundle(work.toString(), base, REPO).fold(cause -> cause, _ -> null);
 
         assertThat(failure).as("an uncommitted edit is refused, never silently left out of the bundle").isInstanceOf(Refusal.class);
         assertThat(((Refusal) failure).code()).isEqualTo(30);
@@ -163,7 +288,7 @@ class GitSourcesTest {
         Files.writeString(work.resolve("staged.txt"), "staged\n");
         git(work, "add", "staged.txt");
 
-        var failure = GitSources.GIT.bundle(work.toString(), base).fold(cause -> cause, _ -> null);
+        var failure = GitSources.GIT.bundle(work.toString(), base, REPO).fold(cause -> cause, _ -> null);
 
         assertThat(failure).isInstanceOf(Refusal.class);
         assertThat(((Refusal) failure).code()).isEqualTo(30);
