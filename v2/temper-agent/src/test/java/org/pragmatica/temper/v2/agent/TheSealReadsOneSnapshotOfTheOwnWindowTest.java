@@ -28,11 +28,7 @@ class TheSealReadsOneSnapshotOfTheOwnWindowTest {
     private static final Instant ENDED = Instant.parse("2026-12-04T20:49:30Z");
 
     private static void land(SealedRealRun.Sealing run, String copy) {
-        try {
-            ReportFixture.text(run.outDir().resolve(UnitArgv.OWN_EVENTS), copy);
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
+        ReportFixture.text(run.outDir().resolve(UnitArgv.OWN_EVENTS), copy);
     }
 
     /// The stop of a unit whose `ExecStopPost` takes `delay` and then leaves `copy`.
