@@ -29,7 +29,7 @@ public sealed interface WorkspaceFiles {
     /// The file's text, `none` when it is not there.
     static Result<Option<String>> find(Path workspace, String relative) {
         return confined(workspace, relative).flatMap(file -> HostAdapters.findNoFollow(file, relative))
-                       .fold(cause -> cause instanceof MissingParent
+                       .fold(cause -> cause == FileCause.MISSING_PARENT
                                       ? Result.success(Option.<String> none())
                                       : cause.<Option<String>> result(),
                              Result::success);
@@ -72,15 +72,21 @@ public sealed interface WorkspaceFiles {
     }
 
     /// A directory on the way to the file is not there, so the file is not either (#406: `absent`, not a raw `NoSuchFileException`); `write` still fails on it.
-    record MissingParent(String message) implements Cause {
-        public static MissingParent missingParent(String message) {
-            return new MissingParent(message);
+    enum FileCause implements Cause {
+        MISSING_PARENT("a directory on the way to the file is not there");
+        private final String message;
+        FileCause(String message) {
+            this.message = message;
+        }
+        @Override
+        public String message() {
+            return message;
         }
     }
 
     private static Cause parentCause(Throwable thrown) {
         return thrown instanceof NoSuchFileException
-               ? MissingParent.missingParent(thrown.toString())
+               ? FileCause.MISSING_PARENT
                : Causes.fromThrowable(thrown);
     }
 
