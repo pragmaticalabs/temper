@@ -19,20 +19,30 @@ import static org.pragmatica.lang.Unit.unit;
 /// the budget `b` and the spec of the ticket's `accept.json` (`UnitStarter`, which records the identity and proves the placement), in that workspace; one that failed is the seal sweep's
 /// (`SealSweep` seals the ticket from the failure, in the poll that finds it). A ticket whose `accept.json` is absent or states no spec has nothing to prepare or
 /// start with: its preparation is recorded as failed naming it, which the seal sweep seals terminal in the same poll (deterministic, no retry).
-public record JobStart(TicketStore tickets, UnitIdentities identities, UnitStarter starter, Preparations preparations) {
-    public JobStart(TicketStore tickets, UnitIdentities identities, UnitStarter starter, Preparations preparations) {
+public record JobStart(TicketStore tickets,
+                       UnitIdentities identities,
+                       UnitStarter starter,
+                       Preparations preparations,
+                       DockerProbe probe) {
+    public JobStart(TicketStore tickets,
+                    UnitIdentities identities,
+                    UnitStarter starter,
+                    Preparations preparations,
+                    DockerProbe probe) {
         this.tickets = tickets;
         this.identities = identities;
         this.starter = starter;
         this.preparations = preparations;
+        this.probe = probe;
         Components.nonNull(this);
     }
 
     public static JobStart jobStart(TicketStore tickets,
                                     UnitIdentities identities,
                                     UnitStarter starter,
-                                    Preparations preparations) {
-        return new JobStart(tickets, identities, starter, preparations);
+                                    Preparations preparations,
+                                    DockerProbe probe) {
+        return new JobStart(tickets, identities, starter, preparations, probe);
     }
 
     public Result<Unit> start(TicketId id) {
@@ -57,7 +67,13 @@ public record JobStart(TicketStore tickets, UnitIdentities identities, UnitStart
         };
     }
 
+    /// The ticket's start: its docker probe first (#414: recorded once, before the workspace is prepared and the unit started, so the seal always has it), then the preparation.
     private Result<Unit> begun(TicketId id) {
+        return probe.probe(id)
+                    .flatMap(probed -> accepted(id));
+    }
+
+    private Result<Unit> accepted(TicketId id) {
         return tickets.accept(id)
                       .flatMap(accept -> accept.map(record -> sourced(id, record))
                                                .or(() -> rejected(id,

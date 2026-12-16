@@ -22,7 +22,8 @@ public enum LostReason implements WireName {
     START_FAILED("start-failed"),
     FINDINGS_ABSENT("findings-absent"),
     HOST_UNSEALED("host-unsealed"),
-    ARCHIVE_FAILED("archive-failed");
+    ARCHIVE_FAILED("archive-failed"),
+    DOCKER_UNAVAILABLE("docker-unavailable");
     private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown lost reason: %s");
     private final String text;
     LostReason(String text) {

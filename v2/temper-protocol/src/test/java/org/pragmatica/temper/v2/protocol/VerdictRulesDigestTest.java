@@ -120,14 +120,17 @@ class VerdictRulesDigestTest {
     }
 
     /// Version 6 (#414): a selection whose testcases all skipped themselves is `EMPTY` (rule 5), one with a testcase that ran stays `PASSED`, and the same
-    /// all-skipped selection on a non-zero exit is `FAILED(rc)`, so a change of that decision moves the digest.
+    /// all-skipped selection on a non-zero exit is `FAILED(rc)`, an `exited(0)` whose cause leads with `docker-unavailable` is `LOST(docker-unavailable)` and one that exited 1 keeps its verdict, so a change of that decision moves the digest.
     private static List<TicketRecord> skippedRecords() {
         var expected = Set.of("A");
 
         return List.of(Rec.rec().skipped(3, 3).manifest(expected, expected).build(),
                        Rec.rec().skipped(3, 2).manifest(expected, expected).build(),
                        Rec.rec().skipped(3, 3).manifest(expected, expected).exited(1).build(),
-                       Rec.rec().skipped(3, 3).build());
+                       Rec.rec().skipped(3, 3).build(),
+                       Rec.rec().cause("docker-unavailable; unable to start unit").build(),
+                       Rec.rec().cause("docker-unavailable").exited(1).build(),
+                       Rec.rec().cause("bootstrap; docker-unavailable").build());
     }
 
     private enum Shape {

@@ -33,6 +33,7 @@ public sealed interface VerdictRules {
     /// of what any rule decides changes the digest `VerdictRulesDigestTest` pins, and fails it until this number is bumped and the new digest pinned.
     /// Version 5 (#329): the window `unreadable` is a value of the corpus, and `oom` under it is `LOST(host-oom)` like `none` and `other` (no proof of the run's own limit); the digest moved and is pinned under 5.
     /// Version 6 (#414): rule 5 reads a selection whose testcases all skipped themselves as `EMPTY`, like one with no testcase; `Counts` carries `skipped`.
+    /// Also version 6 (#414): rule 3 reads an `exited(0)` whose cause is `docker-unavailable` as `LOST(docker-unavailable)`.
     int VERDICT_RULES_VERSION = 6;
 
     /// One rule: its number in VR1 and its match, `none` when it does not apply.
@@ -147,7 +148,8 @@ public sealed interface VerdictRules {
     /// Rule 3, clauses in this order: the exit's own `lost(r)`; a run that would not pass inside a kill window the run's limit
     /// does not explain; `oom` with no window of the run's own (`unreadable` proves none); a stop no cancel asked for (C-V1).
     private static Option<Verdict> lost(TicketRecord record) {
-        return lostExit(record).orElse(() -> lostInWindow(record))
+        return lostExit(record).orElse(() -> lostDockerUnavailable(record))
+                       .orElse(() -> lostInWindow(record))
                        .orElse(() -> lostOomWithoutOwnWindow(record))
                        .orElse(() -> lostSignal(record));
     }
@@ -156,6 +158,13 @@ public sealed interface VerdictRules {
         return record.exit() instanceof Exit.Lost lost
                ? some(Verdict.Lost.lost(lost.reason()))
                : none();
+    }
+
+    /// #414: an `exited(0)` whose seal names the cause `docker-unavailable` (the agent's probe at the ticket's start found no container could be started) is never a pass: its ITs may have skipped themselves.
+    /// A red exit keeps its own verdict (a failure is not hidden), and the counts stay readable in the record.
+    private static Option<Verdict> lostDockerUnavailable(TicketRecord record) {
+        return matching(record.exitedZero() && CauseTable.namesCause(record, TicketCause.DOCKER_UNAVAILABLE),
+                        Verdict.Lost.lost(LostReason.DOCKER_UNAVAILABLE));
     }
 
     private static Option<Verdict> lostInWindow(TicketRecord record) {

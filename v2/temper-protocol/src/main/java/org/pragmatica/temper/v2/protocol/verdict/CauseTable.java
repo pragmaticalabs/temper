@@ -38,6 +38,7 @@ public sealed interface CauseTable {
                              Row.row(2, CauseTable::unstarted),
                              Row.row(3, CauseTable::oom),
                              Row.row(4, CauseTable::dockerRestart),
+                             Row.row(12, CauseTable::dockerUnavailable),
                              Row.row(5, CauseTable::orphanedOrNamed),
                              Row.row(6, CauseTable::killed),
                              Row.row(7, CauseTable::ownLimit),
@@ -112,6 +113,11 @@ public sealed interface CauseTable {
                         TicketCause.ORPHANED);
     }
 
+    /// #414: a ticket sealed `LOST(docker-unavailable)`: its host could not start a container at the ticket's start (the agent's probe). Row 12, matched before row 5 (it is `lost`, but not an orphan).
+    private static Option<TicketCause> dockerUnavailable(TicketRecord record, Verdict verdict) {
+        return matching(lostFor(verdict, Set.of(LostReason.DOCKER_UNAVAILABLE)), TicketCause.DOCKER_UNAVAILABLE);
+    }
+
     private static Option<TicketCause> killed(TicketRecord record, Verdict verdict) {
         return matching(lostFor(verdict, Set.of(LostReason.SIGNAL)), TicketCause.KILLED);
     }
@@ -147,6 +153,14 @@ public sealed interface CauseTable {
                                                        .filter(TicketCause.BOOTSTRAP.text()::equals)
                                                        .isPresent(),
                         TicketCause.BOOTSTRAP);
+    }
+
+    /// Whether the record's cause names `named` as its leading reason (`docker-unavailable; <probe's words>`).
+    static boolean namesCause(TicketRecord record, TicketCause named) {
+        return record.cause()
+                     .map(CauseTable::leadingReason)
+                     .filter(named.text()::equals)
+                     .isPresent();
     }
 
     /// The cause names its leading reason first; later reasons follow after `; ` (`bootstrap; window unreadable: ...`, #364). Readers match the leading segment, never the whole text.

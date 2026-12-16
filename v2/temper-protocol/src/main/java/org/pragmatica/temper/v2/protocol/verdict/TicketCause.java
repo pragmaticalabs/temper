@@ -23,6 +23,7 @@ public enum TicketCause implements WireName {
     OOM_OWN("oom-own"),
     DISK("disk"),
     BOOTSTRAP("bootstrap"),
+    DOCKER_UNAVAILABLE("docker-unavailable"),
     PRODUCT("product"),
     NONE("none");
     private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown cause: %s");

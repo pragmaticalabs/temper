@@ -29,6 +29,7 @@ import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.memory.CgroupMount;
 import org.pragmatica.temper.v2.agent.mutate.adapter.MutateProcess;
 import org.pragmatica.temper.v2.agent.unit.IdentityStop;
+import org.pragmatica.temper.v2.agent.unit.DockerProbe;
 import org.pragmatica.temper.v2.agent.unit.JobStart;
 import org.pragmatica.temper.v2.agent.unit.SealSweep;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
@@ -52,6 +53,8 @@ import static org.pragmatica.lang.Unit.unit;
 /// epochs: `JobBookWriter`) and the unit stop (`IdentityStop`) are wired (S-START); `revoked[]`, `cancels[]` and `410` are wired:
 /// `Revocation` and `Retirement`.
 public sealed interface AgentMain {
+    /// #414 MARKED GUESS: the image the docker probe starts (never pulls). It is the image the container ITs themselves use, so any host that has run them holds it; a host that does not is `infra`, not `unavailable`.
+    String DOCKER_PROBE_IMAGE = "postgres:16-alpine";
     /// The deadline of one `systemctl`, `systemd-run` or window read: a hung command fails the poll, never holds it.
     Duration COMMAND_LIMIT = Duration.ofSeconds(30);
     /// The host's root: the production agent reads the machine it runs on.
@@ -176,6 +179,7 @@ public sealed interface AgentMain {
                                          WindowAdapters.reader(host, runner, HostClock.system()),
                                          agent,
                                          dir.resolve("out").toString());
+        var probes = ProbeFile.probeFile(onDisk);
         var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop, agent);
         var unknowns = Unknowns.unknowns();
         var failures = Failures.failures();
@@ -189,12 +193,13 @@ public sealed interface AgentMain {
                                    DiskRecordWriter.diskRecordWriter(onDisk),
                                    stop,
                                    UnitSettle.unitSettle(stop, seams.clock()),
-                                   seams.findings()
-                                        .or(() -> ReportFindings.reportFindings(onHost(host,
-                                                                                       dir.resolve("ws")),
-                                                                                onHost(host,
-                                                                                       dir.resolve("out")),
-                                                                                System.err::println)),
+                                   ProbedFindings.probedFindings(seams.findings()
+                                                                      .or(() -> ReportFindings.reportFindings(onHost(host,
+                                                                                                                     dir.resolve("ws")),
+                                                                                                              onHost(host,
+                                                                                                                     dir.resolve("out")),
+                                                                                                              System.err::println)),
+                                                                 probes),
                                    GuardedArchiveStore.guarded(DiskArchiveStore.diskArchiveStore(onDisk,
                                                                                                  onHost(host,
                                                                                                         dir.resolve("ws")),
@@ -236,7 +241,15 @@ public sealed interface AgentMain {
         var writer = JobBookWriter.jobBookWriter(tickets,
                                                  creation,
                                                  window,
-                                                 JobStart.jobStart(tickets, identities, starter, sources),
+                                                 JobStart.jobStart(tickets,
+                                                                   identities,
+                                                                   starter,
+                                                                   sources,
+                                                                   DockerProbe.dockerProbe(runner,
+                                                                                           argv.manager().uid(),
+                                                                                           DOCKER_PROBE_IMAGE,
+                                                                                           probes,
+                                                                                           alarms)),
                                                  EpochDiscard.epochDiscard(tickets, ticketFiles, revocation),
                                                  revocation,
                                                  Retirement.retirement(tickets, revocation),
