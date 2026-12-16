@@ -68,6 +68,7 @@ public record Sealer(CommandRunner runner,
                      RecordCodec codec,
                      RecordWriter writer,
                      UnitStop stop,
+                     UnitSettle settle,
                      FindingsSource findings,
                      ArchiveStore archives) {
     private static final String UNREADABLE = "unreadable";
@@ -79,6 +80,7 @@ public record Sealer(CommandRunner runner,
                   RecordCodec codec,
                   RecordWriter writer,
                   UnitStop stop,
+                  UnitSettle settle,
                   FindingsSource findings,
                   ArchiveStore archives) {
         this.runner = runner;
@@ -88,6 +90,7 @@ public record Sealer(CommandRunner runner,
         this.codec = codec;
         this.writer = writer;
         this.stop = stop;
+        this.settle = settle;
         this.findings = findings;
         this.archives = archives;
         Components.nonNull(this);
@@ -100,9 +103,10 @@ public record Sealer(CommandRunner runner,
                                 RecordCodec codec,
                                 RecordWriter writer,
                                 UnitStop stop,
+                                UnitSettle settle,
                                 FindingsSource findings,
                                 ArchiveStore archives) {
-        return new Sealer(runner, manager, window, tickets, codec, writer, stop, findings, archives);
+        return new Sealer(runner, manager, window, tickets, codec, writer, stop, settle, findings, archives);
     }
 
     /// Seals the ticket's ended unit and releases it. The result names the ticket and the hash of the bytes written.
@@ -327,13 +331,14 @@ public record Sealer(CommandRunner runner,
     /// as the run's own limit, and a run that exited by itself keeps its own outcome whatever the window says, `WindowTable`). What this earns: a record for every ended job whatever
     /// its counters did. Pinned by `TicketTerminalTableTest`.
     ///
-    /// The one failure that is NOT absorbed is `OwnSnapshot.Pending` (I-W1): the unit's copy of its own counters is not there yet and its bound has not passed, so there is no window to read and the seal is not made; it
-    /// goes back to the sweep, which asks again on the next poll. After the bound the same read is `unreadable`, so the wait ends.
+    /// The one failure that is NOT absorbed is `OwnSnapshot.Pending` (I-W1): the unit's copy of its own counters cannot be there yet (the unit has not reached its end state, `UnitSettle`), so there is no window to read and the seal is not made; it
+    /// goes back to the sweep, which asks again on the next poll. Past the hang guard the same step is `UnitSettle.NotSettled` and the window is `unreadable` with that cause; a copy missing after the end state is `OwnSnapshot.COPY_MISSING`.
     private Result<Window> read(SealJob job, UnitStatus status, Exit exit) {
-        return window.atSeal(job.builder().id(),
-                             job.isolated(),
-                             exit,
-                             endedAt(status))
+        return settle.settled(job.builder().id(),
+                              status)
+                     .flatMap(settled -> window.atSeal(job.builder().id(),
+                                                       job.isolated(),
+                                                       exit))
                      .fold(Sealer::absorbed,
                            closed -> success(closed));
     }

@@ -21,7 +21,7 @@ import org.pragmatica.temper.v2.protocol.verdict.SealBound;
 /// a test that is about something other than the reports gives the source that answers its own). A test builds the production wiring through `AgentMain` and fills the four with its own,
 /// so no part of the wiring is re-assembled by hand (C-V234-R1 item 4). `prepareDeadline` bounds the preparation of a job's workspace (`JobSources`): a test that
 /// holds a preparation shortens it; `preparations` is the workspace step itself, `none` in production (`JobSources`), and a test that is about something other than the source of
-/// a job gives the one that has every workspace made. `clock` is the clock the seal's wait for the unit's snapshot of its own counters counts by (I-W1, `OwnSnapshot`): a test gives one it moves.
+/// a job gives the one that has every workspace made. `clock` is the clock the seal's hang guard on a unit that does not reach its end state counts by (I-W1, `UnitSettle`): a test gives one it moves.
 public record AgentSeams(CommandRunner runner,
                          CommandRunner git,
                          Fn1<UnitStop, UnitStop> stopping,

@@ -20,6 +20,7 @@ import org.pragmatica.temper.v2.agent.book.RecordBytes;
 import org.pragmatica.temper.v2.agent.book.RecordCodec;
 import org.pragmatica.temper.v2.agent.book.TicketFiles;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
+import org.pragmatica.temper.v2.agent.unit.UnitSettle;
 import org.pragmatica.temper.v2.agent.book.RecordWriter;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
@@ -214,7 +215,7 @@ final class SealFixture {
 
     /// The end read of the window over the baseline `job` took before the unit ended.
     private SealWindow window() {
-        return (id, isolated, exit, endedAt) -> windows().close(baseline, host.ownOf(List.of(JOB)), exit);
+        return (id, isolated, exit) -> windows().close(baseline, host.ownOf(List.of(JOB)), exit);
     }
 
     /// The command seam of the host: the unit's `show`, the window's reads.
@@ -248,7 +249,7 @@ final class SealFixture {
     }
 
     private Sealer sealerOver(RendersEnvironment commands, Fn1<ArchiveStore, ArchiveStore> wrap) {
-        return Sealer.sealer(commands, MANAGER, window(), BookStores.jsonStore(files), codec, writer, stopper, findings, wrap.apply(DiskArchiveStore.diskArchiveStore(archives, archives.resolveSibling("no-ws"), archives.resolveSibling("no-out"))));
+        return Sealer.sealer(commands, MANAGER, window(), BookStores.jsonStore(files), codec, writer, stopper, UnitSettle.unitSettle(this::settleStop, Clock.fixed(WindowFixture.START, ZoneOffset.UTC)), findings, wrap.apply(DiskArchiveStore.diskArchiveStore(archives, archives.resolveSibling("no-ws"), archives.resolveSibling("no-out"))));
     }
 
     private Result<CommandOutput> underManager(String uid, List<String> argv) {
@@ -297,6 +298,12 @@ final class SealFixture {
                    .file(id.value(), BookPaths.DURABLE, "");
             return unit();
         }
+    }
+
+    /// The seal's own stop of a unit parked in `active`/`exited` (C-398, `UnitSettle`): logged apart from the release's `stop`, so the order "settle, window, record, release" can be told.
+    private Result<Unit> settleStop(TicketId id) {
+        events.add("settle-stop");
+        return Result.success(unit());
     }
 
     private Result<Unit> stop(TicketId id) {

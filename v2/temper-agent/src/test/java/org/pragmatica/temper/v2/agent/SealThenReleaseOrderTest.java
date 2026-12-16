@@ -32,6 +32,27 @@ class SealThenReleaseOrderTest {
         assertThat(fixture.events.getLast()).isEqualTo("stop");
     }
 
+    /// C-398: a unit parked in `active`/`exited` is stopped by the seal BEFORE its window is read (`ExecStopPost`, the writer of the copy, runs inside that stop), and the release after the record is a separate, later stop.
+    @Test
+    void aParkedUnitIsStoppedForItsCopyBeforeTheWindowIsReadAndReleasedAfterTheRecord(@TempDir Path root) {
+        var fixture = SealFixture.of(root, ENDED);
+
+        fixture.sealer().seal(fixture.job(false)).unwrap();
+
+        assertThat(fixture.events).containsOnlyOnce("settle-stop");
+        assertThat(fixture.events.indexOf("settle-stop")).isGreaterThan(fixture.events.indexOf("show-unit"));
+        assertThat(fixture.events.indexOf("settle-stop")).isLessThan(fixture.events.indexOf("write"));
+    }
+
+    @Test
+    void aUnitThatAlreadyFailedIsNotStoppedForItsCopy(@TempDir Path root) {
+        var fixture = SealFixture.of(root, UnitShowFixture.shown("failed", "failed", "exit-code", "exited", 1));
+
+        fixture.sealer().seal(fixture.job(false)).unwrap();
+
+        assertThat(fixture.events).doesNotContain("settle-stop");
+    }
+
     @Test
     void theRecordIsNeverWrittenAfterTheStop(@TempDir Path root) {
         var fixture = SealFixture.of(root, ENDED);

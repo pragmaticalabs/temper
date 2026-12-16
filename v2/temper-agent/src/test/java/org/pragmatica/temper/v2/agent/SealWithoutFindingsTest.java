@@ -174,7 +174,7 @@ class SealWithoutFindingsTest {
 
         assertThat(wiring.has(ID, BookPaths.SEALED)).as("record.json").isTrue();
         assertThat(wiring.has(ID, BookPaths.DURABLE)).as("record.durable").isTrue();
-        assertThat(wiring.stop.stopped).as("released by the seal's poll").containsExactly(ID);
+        assertThat(wiring.stop.stopped).as("the seal's stop for the copy (C-398), then released by the seal's poll").containsExactly(ID, ID);
 
         loop.pollOnce().unwrap();
 

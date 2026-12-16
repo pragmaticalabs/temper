@@ -28,9 +28,6 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
     private static final String JOB = "temper.slice/temper-job-" + ID_TEXT + ".service";
     private static final String ENTERED = "Thu 2026-12-03 09:00:00 UTC";
     private static final String HOLDER = "temper.slice/user@1001.service/app.slice";
-    private static final java.time.Clock CLOCK = java.time.Clock.fixed(WindowFixture.START, java.time.ZoneOffset.UTC);
-    /// The unit's main exit, long before `CLOCK`: a seal with no copy is past the bound.
-    private static final org.pragmatica.lang.Option<org.pragmatica.temper.v2.protocol.time.UtcInstant> ENDED = org.pragmatica.lang.Option.some(org.pragmatica.temper.v2.protocol.time.UtcInstant.utcInstant(WindowFixture.START.minusSeconds(3600)).unwrap());
     private static final String COPY_NONE = "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n";
     private static final String COPY_OWN_OOM = "low 0\nhigh 0\nmax 4\noom 1\noom_kill 1\noom_group_kill 0\n";
 
@@ -94,7 +91,7 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
                                     .docker(3, ENTERED, WindowFixture.DOCKER_GROUP, 5).own(JOB, 0, 0);
             var tickets = FakeTickets.empty();
             var out = "/out";
-            var window = RunWindow.runWindow(tickets, host.reader(), BookFixture.AGENT_CG, out, CLOCK);
+            var window = RunWindow.runWindow(tickets, host.reader(), BookFixture.AGENT_CG, out);
 
             tickets.file(ID_TEXT, BookPaths.GRANT, window.grantText(1, 3, 100).unwrap());
             return new Run(host, window, out);
@@ -108,7 +105,7 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
         }
 
         WindowKills seal(Exit exit) {
-            return window.atSeal(ID, false, exit, ENDED).unwrap().kills();
+            return window.atSeal(ID, false, exit).unwrap().kills();
         }
     }
 
@@ -116,7 +113,7 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
     void theWindowIsReadableAtSealOfAUnitWhoseCgroupIsGone(@TempDir Path root) throws IOException {
         var run = Run.granted(root).unitEnded(COPY_NONE);
 
-        assertThat(run.window().atSeal(ID, false, Exit.Exited.exited(1), ENDED).isSuccess()).isTrue();
+        assertThat(run.window().atSeal(ID, false, Exit.Exited.exited(1)).isSuccess()).isTrue();
         assertThat(run.seal(Exit.Exited.exited(0))).isEqualTo(WindowKills.NONE);
     }
 
@@ -126,7 +123,7 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
 
         run.host().root("temper.slice", 2, 2);
 
-        var window = run.window().atSeal(ID, false, Exit.Oom.oom(), ENDED).unwrap();
+        var window = run.window().atSeal(ID, false, Exit.Oom.oom()).unwrap();
 
         assertThat(window.kills()).isEqualTo(WindowKills.OWN);
         assertThat(window.kills().lostReason().isPresent()).isFalse();
@@ -165,15 +162,15 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
     void aUnitWithNoCopyIsNeverReadLiveWhetherItsCgroupIsThereOrGone(@TempDir Path root) {
         var run = Run.granted(root);
 
-        assertThat(run.window().atSeal(ID, false, Exit.Exited.exited(1), ENDED).isFailure()).isTrue();
+        assertThat(run.window().atSeal(ID, false, Exit.Exited.exited(1)).isFailure()).isTrue();
         run.host().ownGone(JOB);
-        assertThat(run.window().atSeal(ID, false, Exit.Exited.exited(1), ENDED).isFailure()).isTrue();
+        assertThat(run.window().atSeal(ID, false, Exit.Exited.exited(1)).isFailure()).isTrue();
     }
 
     @Test
     void aCopyThatFitsNoMemoryEventsGrammarFailsNeverReadsZero(@TempDir Path root) throws IOException {
         var run = Run.granted(root).unitEnded("oom_kill many\n");
 
-        assertThat(run.window().atSeal(ID, false, Exit.Oom.oom(), ENDED).isFailure()).isTrue();
+        assertThat(run.window().atSeal(ID, false, Exit.Oom.oom()).isFailure()).isTrue();
     }
 }
