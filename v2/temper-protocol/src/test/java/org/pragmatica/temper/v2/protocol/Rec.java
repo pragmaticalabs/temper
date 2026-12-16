@@ -76,7 +76,7 @@ final class Rec {
 
     /// `total` testcases of which `skipped` skipped themselves, read through the wire (#414): the record's counts as an agent sealed them.
     Rec skipped(int total, int skipped) {
-        var wire = "{\"surefire\":{\"testcases\":0,\"failed\":0},\"failsafe\":{\"testcases\":" + total + ",\"failed\":0,\"skipped\":" + skipped + "}}";
+        var wire = "{\"surefire\":{\"testcases\":0,\"failed\":0,\"skipped\":0},\"failsafe\":{\"testcases\":" + total + ",\"failed\":0,\"skipped\":" + skipped + "}}";
 
         counts = ProtocolJson.mapper().readString(wire, Counts.class).unwrap();
         return this;
