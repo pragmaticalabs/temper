@@ -66,7 +66,7 @@ class SubmitVerbsTest {
 
     @Test
     void exec_submitsAnExecSpecWithTheArgvAfterTheDoubleDash_andTheBaseNamed() {
-        var answer = run("exec", "--src", "work", "--base", "origin/release-0.1", "--repo", "o/r", "--lane", "lane-a", "--mem", "4",
+        var answer = run("exec", "--src", "work", "--base", "origin/release-0.1", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4",
                          "--exclusive", "--", "python3", "model.py");
 
         assertThat(answer.code()).as(answer.err()).isZero();
@@ -81,14 +81,14 @@ class SubmitVerbsTest {
     void aDedupAnswer_isPrintedAsTheControllerWroteIt() {
         submitAnswer = Result.success("{\"id\":\"t-3\",\"dedup\":true,\"text\":\"dedup-of t-3\"}");
 
-        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify").out()).isEqualTo("dedup-of t-3\n");
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").out()).isEqualTo("dedup-of t-3\n");
     }
 
     @Test
     void aBundleOf64MiBPlusOne_isRefusedBeforeAnyUpload_andOf64MiBIsAccepted() {
         bundle = Result.success(Sources.Bundle.bundle(HEAD, new byte[CAP + 1]));
 
-        var refused = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify");
+        var refused = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
 
         assertThat(refused.code()).isEqualTo(30);
         assertThat(refused.err()).contains("64 MiB");
@@ -96,27 +96,50 @@ class SubmitVerbsTest {
 
         bundle = Result.success(Sources.Bundle.bundle(HEAD, new byte[CAP]));
 
-        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify").code()).isZero();
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").code()).isZero();
         assertThat(calls).containsExactly("upload " + CAP, "submit");
     }
 
     @Test
+    void aMissingDeadline_isUsageNamingTheFlag_andAsksNothing() {
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify").code()).isEqualTo(30);
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify").err()).contains("--deadline");
+        assertThat(run("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "true").err()).contains("--deadline");
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void aDeadlineOverTheMaximum_isUsageNamingTheMaximum_andAsksNothing() {
+        var over = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "2400", "--", "verify");
+
+        assertThat(over.code()).isEqualTo(30);
+        assertThat(over.err()).contains("--deadline").contains("1440");
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "1441", "--", "verify").code()).isEqualTo(30);
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void aDeadlineAtTheMaximum_isAccepted() {
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "1440", "--", "verify").code()).isZero();
+    }
+
+    @Test
     void aMissingSourceRepoOrLane_isUsageNamingIt_andAsksNothing() {
-        assertThat(run("build", "--repo", "o/r", "--lane", "lane-a", "--", "verify").err()).contains("--src");
-        assertThat(run("build", "--src", "work", "--lane", "lane-a", "--", "verify").err()).contains("--repo");
-        assertThat(run("build", "--src", "work", "--repo", "o/r", "--", "verify").err()).contains("--lane");
-        assertThat(run("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a").err()).contains("argv");
+        assertThat(run("build", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").err()).contains("--src");
+        assertThat(run("build", "--src", "work", "--lane", "lane-a", "--deadline", "30", "--", "verify").err()).contains("--repo");
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--deadline", "30", "--", "verify").err()).contains("--lane");
+        assertThat(run("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30").err()).contains("argv");
         assertThat(calls).isEmpty();
         assertThat(bundled).isEmpty();
     }
 
     @Test
     void aShaSource_isUsageNamingWhy_andAFlagTheVerbDoesNotNameIsUsage() {
-        var sha = run("build", "--sha", HEAD, "--repo", "o/r", "--lane", "lane-a", "--", "verify");
+        var sha = run("build", "--sha", HEAD, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
 
         assertThat(sha.code()).isEqualTo(30);
         assertThat(sha.err()).contains("--sha");
-        var noGate = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--no-gate", "--", "verify");
+        var noGate = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--no-gate", "--", "verify");
 
         assertThat(noGate.code()).isEqualTo(30);
         assertThat(noGate.err()).as("a job has no gate (CTO 2026-12-12): the flag is unknown like any other").contains("unknown flag --no-gate");
@@ -127,7 +150,7 @@ class SubmitVerbsTest {
     void gitFailing_refusesWithItsText_andUploadsNothing() {
         bundle = Refusal.usage("git: bad revision origin/main").result();
 
-        var answer = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify");
+        var answer = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
 
         assertThat(answer.code()).isEqualTo(30);
         assertThat(answer.err()).contains("bad revision");
@@ -138,14 +161,14 @@ class SubmitVerbsTest {
     void aFailedUpload_submitsNothing_andAFailedSubmitEndsOnItsCode() {
         uploadAnswer = Refusal.auth("the controller refused the key").result();
 
-        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify").code()).isEqualTo(31);
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").code()).isEqualTo(31);
         assertThat(calls).containsExactly("upload 3");
 
         calls.clear();
         uploadAnswer = Result.success(BLOB);
         submitAnswer = Refusal.usage("the controller refused the submit (422)").result();
 
-        var refused = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify");
+        var refused = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
 
         assertThat(refused.code()).isEqualTo(30);
         assertThat(refused.err()).contains("422");
@@ -155,7 +178,7 @@ class SubmitVerbsTest {
     void anAnswerThatIsNotTheSubmitAnswer_isProtocol32() {
         submitAnswer = Result.success("not json");
 
-        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify").code()).isEqualTo(32);
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").code()).isEqualTo(32);
     }
 
     @Test
@@ -171,7 +194,7 @@ class SubmitVerbsTest {
         Files.writeString(work.resolve("a.txt"), "three, not committed\n");
         realSources = GitSources.GIT;
 
-        var refused = run("build", "--src", work.toString(), "--base", "HEAD~1", "--repo", "o/r", "--lane", "lane-a", "--", "verify");
+        var refused = run("build", "--src", work.toString(), "--base", "HEAD~1", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
 
         assertThat(refused.code()).isEqualTo(30);
         assertThat(refused.err()).contains("1 changed path");
@@ -180,7 +203,7 @@ class SubmitVerbsTest {
 
     @Test
     void theSubmitBody_carriesNoAgentVersion_theControllerStampsTheFleetsOwn() {
-        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify").code()).isZero();
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").code()).isZero();
         assertThat(submitted).hasSize(1);
         assertThat(submitted.getFirst()).doesNotContain("agent_version").doesNotContain("agentVersion");
     }

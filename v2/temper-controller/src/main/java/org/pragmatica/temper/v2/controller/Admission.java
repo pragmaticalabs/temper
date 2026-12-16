@@ -148,17 +148,18 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
 
         boolean fitsOther(Ticket ticket, Host host) {
             return ! ticket.submission()
-                           .pinnedElsewhere(host.name()) && (ticket.submission()
-                                                                   .exclusive()
-                                                             ? bookEmpty(host)
-                                                             : ticket.submission()
-                                                                     .budget() <= free(host));
+                           .pinnedElsewhere(host.name()) && !ticket.refusedAt(host) && (ticket.submission()
+                                                                                              .exclusive()
+                                                                                        ? bookEmpty(host)
+                                                                                        : ticket.submission()
+                                                                                                .budget() <= free(host));
         }
 
         Option<Host> reservable(Ticket ticket) {
             return Option.from(offerable.stream()
                                         .filter(host -> !ticket.submission()
                                                                .pinnedElsewhere(host.name()))
+                                        .filter(host -> !ticket.refusedAt(host))
                                         .filter(host -> host.hNominal() >= ticket.submission()
                                                                                  .budget())
                                         .max(Comparator.comparingLong(this::free)));
@@ -215,11 +216,11 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
 
         private boolean fitsHere(Ticket ticket, Host host) {
             return ! ticket.submission()
-                           .pinnedElsewhere(host.name()) && (ticket.submission()
-                                                                   .exclusive()
-                                                             ? !offeredHere && field.bookEmpty(host)
-                                                             : ticket.submission()
-                                                                     .budget() <= free);
+                           .pinnedElsewhere(host.name()) && !ticket.refusedAt(host) && (ticket.submission()
+                                                                                              .exclusive()
+                                                                                        ? !offeredHere && field.bookEmpty(host)
+                                                                                        : ticket.submission()
+                                                                                                .budget() <= free);
         }
 
         private Option<Walk> offeredOn(Ticket ticket, Host host) {

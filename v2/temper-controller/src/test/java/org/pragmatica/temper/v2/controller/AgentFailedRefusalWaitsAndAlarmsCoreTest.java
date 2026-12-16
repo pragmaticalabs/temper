@@ -30,7 +30,7 @@ class AgentFailedRefusalWaitsAndAlarmsCoreTest {
     @Test
     void aTicketRefusedAgentFailed_isWaiting_neverSealed_andOfferedAgainInTheSameRound() {
         var refusal = Refused.refused(id("t00000000001"), "agent-failed");
-        var waiting = offer.refusedBy(host("h1"), 1, "agent-failed", at(5));
+        var waiting = offer.refusedBy(host("h1"), 1, "agent-failed", "v1", at(5));
         var round = answer(offer, List.of(refusal), 5);
 
         assertThat(waiting.state()).as("the row after the refusal").isEqualTo(Waiting.waitingAfterRefusal("agent-failed", at(5)));

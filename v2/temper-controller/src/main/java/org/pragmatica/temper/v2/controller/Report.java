@@ -23,12 +23,14 @@ public record Report(long h,
                      List<TicketId> revokedHeld,
                      Option<UtcInstant> releasedAt,
                      Option<UtcInstant> reservedAt,
-                     Option<Boolean> reservingStored) {
+                     Option<Boolean> reservingStored,
+                     Option<String> agentVersion) {
     public static Report report(long h, long free, List<String> localAlarms, List<TicketId> revokedHeld) {
         return new Report(h,
                           free,
                           List.copyOf(localAlarms),
                           List.copyOf(revokedHeld),
+                          Option.none(),
                           Option.none(),
                           Option.none(),
                           Option.none());
@@ -40,14 +42,16 @@ public record Report(long h,
                                 List<String> localAlarms,
                                 List<TicketId> revokedHeld,
                                 Option<Report> previous,
-                                UtcInstant at) {
+                                UtcInstant at,
+                                String agentVersion) {
         return new Report(h,
                           free,
                           List.copyOf(localAlarms),
                           List.copyOf(revokedHeld),
                           released(free, previous, at),
                           previous.flatMap(Report::reservedAt),
-                          previous.flatMap(Report::reservingStored));
+                          previous.flatMap(Report::reservingStored),
+                          Option.some(agentVersion));
     }
 
     private static Option<UtcInstant> released(long free, Option<Report> previous, UtcInstant at) {
@@ -58,19 +62,38 @@ public record Report(long h,
     }
 
     public Report reservedAt(UtcInstant at) {
-        return new Report(h, free, localAlarms, revokedHeld, releasedAt, Option.some(at), Option.some(true));
+        return new Report(h,
+                          free,
+                          localAlarms,
+                          revokedHeld,
+                          releasedAt,
+                          Option.some(at),
+                          Option.some(true),
+                          agentVersion);
     }
 
     /// The poll at `at` found no reservation holding the host: if the poll before was held, this poll observes the lift.
     public Report unreserved(UtcInstant at) {
         return reserving()
-               ? new Report(h, free, localAlarms, revokedHeld, releasedAt, Option.some(at), Option.none())
+               ? new Report(h, free, localAlarms, revokedHeld, releasedAt, Option.some(at), Option.none(), agentVersion)
                : this;
     }
 
     /// Whether the latest poll was held by a reservation. A report stored before the flag existed has none, which reads as false.
     public boolean reserving() {
         return reservingStored.or(false);
+    }
+
+    /// This report with `version` as the agent version the host's latest poll named.
+    public Report withAgentVersion(String version) {
+        return new Report(h,
+                          free,
+                          localAlarms,
+                          revokedHeld,
+                          releasedAt,
+                          reservedAt,
+                          reservingStored,
+                          Option.some(version));
     }
 
     public boolean bookEmpty() {
