@@ -58,10 +58,13 @@ final class ProductionWiringFixture {
         Result<Unit> answer = success(unit());
         /// Tickets whose stop fails whatever `answer` says.
         final java.util.Set<TicketId> failing = new java.util.HashSet<>();
+        /// What the stop does before it answers (C-398: the unit's `ExecStopPost` runs inside `systemctl stop`, so a test lands the copy, and moves its clock, here).
+        Runnable during = () -> {};
 
         @Override
         public Result<Unit> stop(TicketId id) {
             stopped.add(id);
+            during.run();
             return failing.contains(id)
                    ? org.pragmatica.lang.utils.Causes.cause("The stop of " + id.value() + " fails").result()
                    : answer;

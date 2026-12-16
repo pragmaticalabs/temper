@@ -30,7 +30,7 @@ class PollSealsAnEndedUnitOnceTest {
 
         assertThat(wiring.has(id, BookPaths.SEALED)).isTrue();
         assertThat(wiring.has(id, BookPaths.DURABLE)).isTrue();
-        assertThat(wiring.stop.stopped).containsExactly(id);
+        assertThat(wiring.stop.stopped).as("the seal's stop for the copy (C-398), then the release").containsExactly(id, id);
 
         var first = Files.readAllBytes(wiring.ticket(id).resolve(BookPaths.SEALED));
 

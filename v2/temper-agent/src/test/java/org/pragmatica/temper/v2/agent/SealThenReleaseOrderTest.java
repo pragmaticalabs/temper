@@ -6,7 +6,12 @@ import java.util.List;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.seam.HostError;
+import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.unit.UnitError;
+import org.pragmatica.temper.v2.agent.unit.UnitSettle;
+import org.pragmatica.temper.v2.agent.window.OwnSnapshot;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.record.WindowKills;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,6 +35,39 @@ class SealThenReleaseOrderTest {
         assertThat(fixture.events.indexOf("write")).isGreaterThan(fixture.events.lastIndexOf("docker-unit"));
         assertThat(fixture.events.indexOf("stop")).isGreaterThan(fixture.events.indexOf("write"));
         assertThat(fixture.events.getLast()).isEqualTo("stop");
+    }
+
+    /// C-398: a unit parked in `active`/`exited` is stopped by the seal BEFORE its window is read (`ExecStopPost`, the writer of the copy, runs inside that stop), and the release after the record is a separate, later stop.
+    @Test
+    void aParkedUnitIsStoppedForItsCopyBeforeTheWindowIsReadAndReleasedAfterTheRecord(@TempDir Path root) {
+        var fixture = SealFixture.of(root, ENDED);
+
+        fixture.sealer().seal(fixture.job(false)).unwrap();
+
+        assertThat(fixture.events).containsOnlyOnce("settle-stop");
+        assertThat(fixture.events.indexOf("settle-stop")).isGreaterThan(fixture.events.indexOf("show-unit"));
+        assertThat(fixture.events.indexOf("settle-stop")).isLessThan(fixture.events.indexOf("write"));
+    }
+
+    /// C-398b: a refused or failed stop for the copy is the named cause `UnitSettle.STOP_FAILED` in the `unreadable` window, distinct from the missing-copy and hang-guard causes, and the seal still completes.
+    @Test
+    void aStopForTheCopyThatFailsSealsUnreadableWithItsOwnNamedCause(@TempDir Path root) throws Exception {
+        var fixture = SealFixture.of(root, ENDED).settleStopFails(HostError.Unreadable.unreadable("temper-job-t00000000001", "identity mismatch").result());
+
+        fixture.sealer().seal(fixture.job(false)).unwrap();
+
+        var record = BookStores.MAPPER.readString(new String(fixture.written.getFirst().bytes(), java.nio.charset.StandardCharsets.UTF_8), TicketRecord.class).unwrap();
+        assertThat(record.window()).isEqualTo(WindowKills.UNREADABLE);
+        assertThat(record.cause().or("")).contains(UnitSettle.STOP_FAILED).doesNotContain(OwnSnapshot.COPY_MISSING).doesNotContain(UnitSettle.NOT_SETTLED);
+    }
+
+    @Test
+    void aUnitThatAlreadyFailedIsNotStoppedForItsCopy(@TempDir Path root) {
+        var fixture = SealFixture.of(root, UnitShowFixture.shown("failed", "failed", "exit-code", "exited", 1));
+
+        fixture.sealer().seal(fixture.job(false)).unwrap();
+
+        assertThat(fixture.events).doesNotContain("settle-stop");
     }
 
     @Test

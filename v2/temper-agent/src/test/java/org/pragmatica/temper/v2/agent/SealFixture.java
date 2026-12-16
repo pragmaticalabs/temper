@@ -20,6 +20,7 @@ import org.pragmatica.temper.v2.agent.book.RecordBytes;
 import org.pragmatica.temper.v2.agent.book.RecordCodec;
 import org.pragmatica.temper.v2.agent.book.TicketFiles;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
+import org.pragmatica.temper.v2.agent.unit.UnitSettle;
 import org.pragmatica.temper.v2.agent.book.RecordWriter;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
@@ -75,7 +76,13 @@ final class SealFixture {
     private RecordWriter writer = new Fake();
     private Option<Result<Unit>> writeFails = Option.none();
     private Option<Result<Unit>> stopFails = Option.none();
+    private Option<Result<Unit>> settleFails = Option.none();
     private UnitStop stopper = this::stop;
+    /// The identity recorded at start (`unit.json`), the one `UnitShowFixture` units carry.
+    final StopFixture.Identities identities = new StopFixture.Identities().holding(StopFixture.STARTED);
+    /// The exit facts written before the seal's stop (`exit-facts.json`), in memory; its writes and reads are in `events`.
+    final FakeExitFacts exitFacts = new FakeExitFacts(events);
+    private Clock settleClock = Clock.fixed(WindowFixture.START, ZoneOffset.UTC);
     private WindowSample baseline;
     private FindingsSource findings = (id, spec) -> Result.success(FINDINGS);
 
@@ -97,6 +104,12 @@ final class SealFixture {
                                             .docker(3, "Thu 2026-12-03 09:00:00 UTC", WindowFixture.DOCKER_GROUP, 5)
                                             .own(JOB, 0, 0),
                                show);
+    }
+
+    /// The seal's clock for the unit's end state (`UnitSettle`): the instant the hang guard is counted at. The default is before the unit's main exit, so a unit still stopping is waited for.
+    SealFixture settlingAt(java.time.Instant now) {
+        settleClock = Clock.fixed(now, ZoneOffset.UTC);
+        return this;
     }
 
     SealFixture findings(FindingsSource value) {
@@ -165,6 +178,12 @@ final class SealFixture {
         return this;
     }
 
+    /// The record writes again (the seal that died after its stop is retried).
+    SealFixture writeSucceeds() {
+        writeFails = Option.none();
+        return this;
+    }
+
     SealFixture writeFails(Result<Unit> failure) {
         writeFails = Option.some(failure);
         return this;
@@ -173,6 +192,18 @@ final class SealFixture {
     /// The stop is this one, not the logging fake.
     SealFixture stopWith(UnitStop value) {
         stopper = value;
+        return this;
+    }
+
+    /// The seal's own stop of a parked unit (`UnitSettle`) fails with `failure`.
+    SealFixture settleStopFails(Result<Unit> failure) {
+        settleFails = Option.some(failure);
+        return this;
+    }
+
+    /// The unit the host shows from now on is this `show` text (the seal's stop collected it, or another invocation took its name).
+    SealFixture showing(String text) {
+        show = text;
         return this;
     }
 
@@ -214,7 +245,7 @@ final class SealFixture {
 
     /// The end read of the window over the baseline `job` took before the unit ended.
     private SealWindow window() {
-        return (id, isolated, exit, endedAt) -> windows().close(baseline, host.ownOf(List.of(JOB)), exit);
+        return (id, isolated, exit) -> windows().close(baseline, host.ownOf(List.of(JOB)), exit);
     }
 
     /// The command seam of the host: the unit's `show`, the window's reads.
@@ -248,7 +279,7 @@ final class SealFixture {
     }
 
     private Sealer sealerOver(RendersEnvironment commands, Fn1<ArchiveStore, ArchiveStore> wrap) {
-        return Sealer.sealer(commands, MANAGER, window(), BookStores.jsonStore(files), codec, writer, stopper, findings, wrap.apply(DiskArchiveStore.diskArchiveStore(archives, archives.resolveSibling("no-ws"), archives.resolveSibling("no-out"))));
+        return Sealer.sealer(commands, MANAGER, window(), BookStores.jsonStore(files), codec, writer, stopper, UnitSettle.unitSettle(this::settleStop, settleClock), findings, wrap.apply(DiskArchiveStore.diskArchiveStore(archives, archives.resolveSibling("no-ws"), archives.resolveSibling("no-out"))), identities, exitFacts);
     }
 
     private Result<CommandOutput> underManager(String uid, List<String> argv) {
@@ -297,6 +328,12 @@ final class SealFixture {
                    .file(id.value(), BookPaths.DURABLE, "");
             return unit();
         }
+    }
+
+    /// The seal's own stop of a unit parked in `active`/`exited` (C-398, `UnitSettle`): logged apart from the release's `stop`, so the order "settle, window, record, release" can be told.
+    private Result<Unit> settleStop(TicketId id) {
+        events.add("settle-stop");
+        return settleFails.or(() -> Result.success(unit()));
     }
 
     private Result<Unit> stop(TicketId id) {

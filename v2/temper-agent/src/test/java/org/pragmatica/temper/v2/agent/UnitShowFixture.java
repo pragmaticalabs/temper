@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -45,7 +46,7 @@ final class UnitShowFixture {
         return String.join("\n",
                            "LoadState=loaded", "ActiveState=active", "SubState=running", "Result=success", "ExecMainCode=0", "ExecMainStatus=0",
                            "ExecMainStartTimestamp=" + STARTED, "ExecMainExitTimestamp=", "FragmentPath=" + fragmentPath,
-                           "InvocationID=" + invocationId, "ControlGroup=" + controlGroup) + "\n";
+                           "InvocationID=" + invocationId, "ControlGroup=" + controlGroup, "TimeoutStopUSec=30s") + "\n";
     }
 
     /// A loaded unit that failed before its main process ran: no start, no exit.
@@ -53,7 +54,7 @@ final class UnitShowFixture {
         return String.join("\n",
                            "LoadState=loaded", "ActiveState=failed", "SubState=failed", "Result=resources", "ExecMainCode=0", "ExecMainStatus=0",
                            "ExecMainStartTimestamp=", "ExecMainExitTimestamp=", "FragmentPath=/run/user/1001/systemd/transient/temper-job-t00000000001.service",
-                           "InvocationID=0f1e2d3c4b5a69788796a5b4c3d2e1f0", "ControlGroup=") + "\n";
+                           "InvocationID=0f1e2d3c4b5a69788796a5b4c3d2e1f0", "ControlGroup=", "TimeoutStopUSec=30s") + "\n";
     }
 
     /// A loaded unit whose `Result` is `timeout` and whose main process never ran (a start-phase timeout): no start, no exit.
@@ -61,7 +62,7 @@ final class UnitShowFixture {
         return String.join("\n",
                            "LoadState=loaded", "ActiveState=" + activeState, "SubState=" + activeState, "Result=timeout", "ExecMainCode=0", "ExecMainStatus=0",
                            "ExecMainStartTimestamp=", "ExecMainExitTimestamp=", "FragmentPath=/run/user/1001/systemd/transient/temper-job-t00000000001.service",
-                           "InvocationID=0f1e2d3c4b5a69788796a5b4c3d2e1f0", "ControlGroup=") + "\n";
+                           "InvocationID=0f1e2d3c4b5a69788796a5b4c3d2e1f0", "ControlGroup=", "TimeoutStopUSec=30s") + "\n";
     }
 
     private static String text(String... lines) {
@@ -71,7 +72,8 @@ final class UnitShowFixture {
         all.addAll(List.of(lines));
         all.addAll(List.of("FragmentPath=/run/user/1001/systemd/transient/temper-job-t00000000001.service",
                            "InvocationID=0f1e2d3c4b5a69788796a5b4c3d2e1f0",
-                           "ControlGroup=/user.slice/user-1001.slice/user@1001.service/temper.slice/temper-job-t00000000001.service"));
+                           "ControlGroup=/user.slice/user-1001.slice/user@1001.service/temper.slice/temper-job-t00000000001.service",
+                           "TimeoutStopUSec=30s"));
         return String.join("\n", all) + "\n";
     }
 
@@ -95,7 +97,8 @@ final class UnitShowFixture {
                                      : Option.none(),
                                      "/run/user/1001/systemd/transient/temper-job-t00000000001.service",
                                      "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
-                                     "/user.slice/x.service");
+                                     "/user.slice/x.service",
+                                     Option.some(Duration.ofSeconds(30)));
     }
 
     /// A runner that answers every command with the text and exit, and keeps the commands it was asked.

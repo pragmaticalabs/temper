@@ -92,6 +92,19 @@ public final class SealedRealRun {
             this.loop = looping(wiring);
         }
 
+        private Runnable whenStopped = () -> {};
+
+        /// What the unit's stop does before it returns (`ExecStopPost` runs inside it); kept over a `restart`.
+        void whenStopped(Runnable during) {
+            whenStopped = during;
+            wiring.stop.during = during;
+        }
+
+        /// How many stops the production wiring issued (the settle's, then the release's).
+        int stops() {
+            return wiring.stop.stopped.size();
+        }
+
         private PollLoop looping(ProductionWiringFixture over) {
             return over.loopSending(WiredFixture.quiet(hostRoot), new ArrayList<PollBody>(), Collections.nCopies(8, ProductionWiringFixture.running(List.of(StartPathFixture.ID))));
         }
@@ -104,6 +117,7 @@ public final class SealedRealRun {
         /// The agent stopped and started again over the same state and host: what the next poll knows is what is on disk.
         void restart() {
             wiring = new ProductionWiringFixture(state, host.runner(), host.root(), AgentSeams.production().findings(), clock);
+            wiring.stop.during = whenStopped;
             loop = looping(wiring);
         }
 

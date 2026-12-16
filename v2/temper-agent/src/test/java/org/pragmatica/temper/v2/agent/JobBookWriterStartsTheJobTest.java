@@ -19,6 +19,7 @@ import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 import org.pragmatica.temper.v2.agent.adapter.HostDirectories;
 import org.pragmatica.temper.v2.agent.adapter.JobBookWriter;
 import org.pragmatica.temper.v2.agent.adapter.DiskRecordWriter;
+import org.pragmatica.temper.v2.agent.adapter.ExitFactsFile;
 import org.pragmatica.temper.v2.agent.adapter.RecordEncoding;
 import org.pragmatica.temper.v2.agent.unit.SealSweep;
 import org.pragmatica.temper.v2.agent.unit.Sealer;
@@ -33,6 +34,7 @@ import org.pragmatica.temper.v2.agent.unit.IdentityStop;
 import org.pragmatica.temper.v2.agent.unit.JobStart;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.unit.UnitError;
+import org.pragmatica.temper.v2.agent.unit.UnitSettle;
 import org.pragmatica.temper.v2.agent.unit.UnitStarter;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
@@ -66,7 +68,7 @@ class JobBookWriterStartsTheJobTest {
                                       .docker(3, ENTERED, WindowFixture.DOCKER_GROUP, 5).own("temper.slice/temper-job-1.service", 0, 0).reader();
             var writer = JobBookWriter.jobBookWriter(store,
                                                      DiskTicketCreation.diskTicketCreation(tickets),
-                                                     RunWindow.runWindow(files, window, BookFixture.AGENT_CG, "no-copy-of-the-unit", java.time.Clock.systemUTC()),
+                                                     RunWindow.runWindow(files, window, BookFixture.AGENT_CG, "no-copy-of-the-unit"),
                                                      JobStart.jobStart(store, identities, starter, new ReadyPreparations()),
                                                      EpochDiscard.epochDiscard(store, files, revocation),
                                                      revocation,
@@ -77,13 +79,16 @@ class JobBookWriterStartsTheJobTest {
                                                                          StopFixture.MANAGER,
                                                                          Sealer.sealer(host,
                                                                                        StopFixture.MANAGER,
-                                                                                       RunWindow.runWindow(files, window, BookFixture.AGENT_CG, "no-copy-of-the-unit", java.time.Clock.systemUTC()),
+                                                                                       RunWindow.runWindow(files, window, BookFixture.AGENT_CG, "no-copy-of-the-unit"),
                                                                                        store,
                                                                                        RecordEncoding.jsonCodec(),
                                                                                        DiskRecordWriter.diskRecordWriter(tickets),
                                                                                        stop,
+                                                                                       UnitSettle.unitSettle(stop, Clock.systemUTC()),
                                                                                        (id, spec) -> Result.success(SealFixture.FINDINGS),
-                                                                                       DiskArchiveStore.diskArchiveStore(tickets, tickets.resolveSibling("no-ws"), tickets.resolveSibling("no-out"))),
+                                                                                       DiskArchiveStore.diskArchiveStore(tickets, tickets.resolveSibling("no-ws"), tickets.resolveSibling("no-out")),
+                                                                                       identities,
+                                                                                       ExitFactsFile.exitFactsFile(tickets)),
                                                                          "cloudbb-9",
                                                                          "v2-test",
                                                                          Clock.systemUTC(),
