@@ -23,6 +23,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PassOnlyFromAnActiveExitedUnitTest {
     private static final String ACTIVE = "active";
     private static final String EXITED = "exited";
+    /// The main exit of `UnitShowFixture.shown` plus three times the unit's 30 s stop bound.
+    private static final java.time.Instant PAST_THE_GUARD = java.time.Instant.parse("2026-12-04T20:49:30Z").plus(java.time.Duration.ofSeconds(30).multipliedBy(org.pragmatica.temper.v2.agent.unit.UnitSettle.GUARD_FACTOR));
 
     /// The exit sealed for the show text, or `none` of it when the seal failed and no record was written (also never a PASS).
     private static boolean sealedAsPass(Path root, String show) {
@@ -64,7 +66,8 @@ class PassOnlyFromAnActiveExitedUnitTest {
     void aTrapThatExitsZeroUnderAStopJobSealsAStoppedExitNotPass(@TempDir Path root) {
         for (var shown : List.of(UnitShowFixture.shown("inactive", "dead", "success", EXITED, 0),
                                  UnitShowFixture.shown("deactivating", "stop-sigterm", "success", EXITED, 0))) {
-            var fixture = SealFixture.of(root.resolve(Integer.toString(shown.hashCode())), shown);
+            // C-398: a unit still stopping (`deactivating`) is waited for, so its exit is sealed once the hang guard has passed (`NOT_SETTLED`, window unreadable); the exit itself does not change.
+            var fixture = SealFixture.of(root.resolve(Integer.toString(shown.hashCode())), shown).settlingAt(PAST_THE_GUARD);
 
             fixture.sealer().seal(fixture.job(false)).unwrap();
 

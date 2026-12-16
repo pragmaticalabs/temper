@@ -82,6 +82,7 @@ final class SealFixture {
     final StopFixture.Identities identities = new StopFixture.Identities().holding(StopFixture.STARTED);
     /// The exit facts written before the seal's stop (`exit-facts.json`), in memory; its writes and reads are in `events`.
     final FakeExitFacts exitFacts = new FakeExitFacts(events);
+    private Clock settleClock = Clock.fixed(WindowFixture.START, ZoneOffset.UTC);
     private WindowSample baseline;
     private FindingsSource findings = (id, spec) -> Result.success(FINDINGS);
 
@@ -103,6 +104,12 @@ final class SealFixture {
                                             .docker(3, "Thu 2026-12-03 09:00:00 UTC", WindowFixture.DOCKER_GROUP, 5)
                                             .own(JOB, 0, 0),
                                show);
+    }
+
+    /// The seal's clock for the unit's end state (`UnitSettle`): the instant the hang guard is counted at. The default is before the unit's main exit, so a unit still stopping is waited for.
+    SealFixture settlingAt(java.time.Instant now) {
+        settleClock = Clock.fixed(now, ZoneOffset.UTC);
+        return this;
     }
 
     SealFixture findings(FindingsSource value) {
@@ -272,7 +279,7 @@ final class SealFixture {
     }
 
     private Sealer sealerOver(RendersEnvironment commands, Fn1<ArchiveStore, ArchiveStore> wrap) {
-        return Sealer.sealer(commands, MANAGER, window(), BookStores.jsonStore(files), codec, writer, stopper, UnitSettle.unitSettle(this::settleStop, Clock.fixed(WindowFixture.START, ZoneOffset.UTC)), findings, wrap.apply(DiskArchiveStore.diskArchiveStore(archives, archives.resolveSibling("no-ws"), archives.resolveSibling("no-out"))), identities, exitFacts);
+        return Sealer.sealer(commands, MANAGER, window(), BookStores.jsonStore(files), codec, writer, stopper, UnitSettle.unitSettle(this::settleStop, settleClock), findings, wrap.apply(DiskArchiveStore.diskArchiveStore(archives, archives.resolveSibling("no-ws"), archives.resolveSibling("no-out"))), identities, exitFacts);
     }
 
     private Result<CommandOutput> underManager(String uid, List<String> argv) {
