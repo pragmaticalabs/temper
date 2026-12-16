@@ -38,9 +38,17 @@ public record ProbeFile(Path tickets) implements ProbeStore {
 
     @Override
     public Result<Unit> record(TicketId id, ProbeOutcome outcome) {
+        return BookStores.MAPPER.writeAsString(new Stored(outcome.kind().text(),
+                                                          outcome.reason())).flatMap(text -> written(id, text));
+    }
+
+    /// What the file holds: text only (the kind's wire text and the reason).
+    public record Stored(String kind, String reason) {}
+
+    private Result<Unit> written(TicketId id, String text) {
         return DiskRecordWriter.writeOnce(tickets.resolve(id.value()),
                                           BookPaths.DOCKER_PROBE,
-                                          outcome.text().getBytes(StandardCharsets.UTF_8),
+                                          text.getBytes(StandardCharsets.UTF_8),
                                           ProbeFile::recorded,
                                           DiskRecordWriter.synced(DiskRecordWriter.channels()),
                                           DiskRecordWriter.published(DiskRecordWriter.channels(), ProbeFile::recorded));
@@ -51,7 +59,10 @@ public record ProbeFile(Path tickets) implements ProbeStore {
     }
 
     private static Result<Option<ProbeOutcome>> outcomeOf(Option<String> text) {
-        return text.map(body -> ProbeOutcome.parse(body).map(Option::some))
+        return text.map(body -> BookStores.MAPPER.readString(body, Stored.class)
+                                                 .flatMap(stored -> ProbeOutcome.of(stored.kind(),
+                                                                                    stored.reason()))
+                                                 .map(Option::some))
                    .or(success(Option.none()));
     }
 }

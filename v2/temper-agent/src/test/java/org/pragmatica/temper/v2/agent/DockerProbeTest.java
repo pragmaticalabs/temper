@@ -182,7 +182,7 @@ class DockerProbeTest {
         assertThat(file.record(ID, outcome).isSuccess()).isTrue();
         assertThat(file.find(ID).unwrap().unwrap()).isEqualTo(outcome);
         assertThat(file.record(ID, ProbeOutcome.passed()).isFailure()).as("written once").isTrue();
-        assertThat(new String(Files.readAllBytes(tickets.resolve(ID.value()).resolve("docker-probe")), StandardCharsets.UTF_8)).isEqualTo("unavailable: unable to start unit");
+        assertThat(new String(Files.readAllBytes(tickets.resolve(ID.value()).resolve("docker-probe")), StandardCharsets.UTF_8)).contains("\"kind\":\"unavailable\"").contains("unable to start unit");
     }
 
     /// The seal is the enforcer: an `exited(0)` ticket whose probe failed is `LOST(docker-unavailable)`, its counts stay readable, and the cause row names it.

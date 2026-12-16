@@ -23,12 +23,12 @@ public record JobStart(TicketStore tickets,
                        UnitIdentities identities,
                        UnitStarter starter,
                        Preparations preparations,
-                       DockerProbe probe) {
+                       TicketProbe probe) {
     public JobStart(TicketStore tickets,
                     UnitIdentities identities,
                     UnitStarter starter,
                     Preparations preparations,
-                    DockerProbe probe) {
+                    TicketProbe probe) {
         this.tickets = tickets;
         this.identities = identities;
         this.starter = starter;
@@ -41,7 +41,7 @@ public record JobStart(TicketStore tickets,
                                     UnitIdentities identities,
                                     UnitStarter starter,
                                     Preparations preparations,
-                                    DockerProbe probe) {
+                                    TicketProbe probe) {
         return new JobStart(tickets, identities, starter, preparations, probe);
     }
 
@@ -62,12 +62,21 @@ public record JobStart(TicketStore tickets,
     private Result<Unit> prepared(TicketId id) {
         return switch (preparations.state(id)) {
             case PrepareState.NotBegun _ -> begun(id);
-            case PrepareState.Ready _ -> launched(id).map(done -> preparations.forget(id));
+            case PrepareState.Ready _ -> probed(id);
             case PrepareState.Pending _, PrepareState.Failed _ -> success(unit());
         };
     }
 
     /// The ticket's start: its docker probe first (#414: recorded once, before the workspace is prepared and the unit started, so the seal always has it), then the preparation.
+    /// The workspace is ready: the poll asks the ticket's docker probe to begin (a no-op once it has run or is running) and starts the unit once the outcome is there; the probe runs off the poll (`TicketProbe`), so until then the poll goes on.
+    private Result<Unit> probed(TicketId id) {
+        return probe.begin(id)
+                    .flatMap(probing -> probe.done(id))
+                    .flatMap(done -> done
+                                     ? launched(id).map(started -> preparations.forget(id))
+                                     : success(unit()));
+    }
+
     private Result<Unit> begun(TicketId id) {
         return probe.probe(id)
                     .flatMap(probed -> accepted(id));

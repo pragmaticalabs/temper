@@ -8,7 +8,7 @@ import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// #414 (C-414-1 part 1): a seal whose cause names `docker-unavailable` (the agent's probe found no container could be started at the ticket's start) is never `PASSED`:
-/// an `exited(0)` reads `LOST(docker-unavailable)` (rule 3) with the cause of the same name; a red exit keeps its own verdict.
+/// an `exited(0)` reads `LOST(docker-unavailable)` (rule 11) with the cause of the same name; a red exit keeps its own verdict.
 class DockerUnavailableTest {
     private static final String CAUSE = "docker-unavailable; unable to start unit docker-0123abcd.scope: Interactive authentication required";
 
@@ -18,7 +18,7 @@ class DockerUnavailableTest {
         var verdict = VerdictRules.verdict(record).unwrap();
 
         assertThat(verdict.text()).isEqualTo("LOST(docker-unavailable)");
-        assertThat(VerdictRules.firstMatch(record).unwrap().rule()).isEqualTo(3);
+        assertThat(VerdictRules.firstMatch(record).unwrap().rule()).isEqualTo(11);
         assertThat(CauseTable.cause(record, verdict).text()).isEqualTo("docker-unavailable");
     }
 
@@ -51,5 +51,12 @@ class DockerUnavailableTest {
 
         assertThat(verdict.text()).isEqualTo("LOST(docker-probe-infra)");
         assertThat(CauseTable.cause(record, verdict).text()).isEqualTo("docker-probe-infra");
+    }
+
+    /// Rule 11 sits after the run's own result: failed tests stay FAILED(tests), an all-skipped selection stays EMPTY, whatever the probe found.
+    @Test
+    void theRunsOwnResult_isKept_overTheDockerCause() {
+        assertThat(VerdictRules.verdict(Rec.rec().testcases(3, 1).cause(CAUSE).build()).unwrap().text()).isEqualTo("FAILED(tests)");
+        assertThat(VerdictRules.verdict(Rec.rec().skipped(3, 3).manifest(java.util.Set.of("A"), java.util.Set.of("A")).cause(CAUSE).build()).unwrap().text()).isEqualTo("EMPTY");
     }
 }

@@ -34,9 +34,7 @@ public record DockerProbe(CommandRunner runner,
                           PinnedImage image,
                           ProbeStore store,
                           Consumer<TicketAlarm> alarms) {
-    static final String MISSING_IMAGE = "Unable to find image";
-    static final String NO_SUCH_IMAGE = "No such image";
-    static final int REASON_WIDTH = 160;
+    static final int REASON_WIDTH = 240;
 
     public DockerProbe(CommandRunner runner,
                        String uid,
@@ -132,24 +130,19 @@ public record DockerProbe(CommandRunner runner,
     private static ProbeOutcome read(CommandOutput output) {
         return output.exit() == 0
                ? ProbeOutcome.passed()
-               : failed(output.output());
-    }
-
-    private static ProbeOutcome failed(String text) {
-        return text.contains(MISSING_IMAGE) || text.contains(NO_SUCH_IMAGE)
-               ? ProbeOutcome.probeOutcome(ProbeOutcome.Kind.INFRA, oneLine(text))
-               : unavailable(text);
+               : unavailable(output.output());
     }
 
     private static ProbeOutcome unavailable(String text) {
         return ProbeOutcome.probeOutcome(ProbeOutcome.Kind.UNAVAILABLE, oneLine(text));
     }
 
+    /// The last `REASON_WIDTH` characters: a docker failure names its cause at the end (`... unable to start unit docker-<id>.scope ...: Interactive authentication required`).
     private static String oneLine(String text) {
         var squeezed = HostText.squeezed(text);
 
         return squeezed.length() > REASON_WIDTH
-               ? squeezed.substring(0, REASON_WIDTH)
+               ? String.valueOf(squeezed.toCharArray(), squeezed.length() - REASON_WIDTH, REASON_WIDTH)
                : squeezed;
     }
 }

@@ -3,7 +3,6 @@ package org.pragmatica.temper.v2.agent;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -16,8 +15,7 @@ import org.pragmatica.temper.v2.agent.adapter.DiskTicketCreation;
 import org.pragmatica.temper.v2.agent.adapter.DiskTickets;
 import org.pragmatica.temper.v2.agent.adapter.ProbeFile;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
-import org.pragmatica.temper.v2.agent.unit.DockerProbe;
-import org.pragmatica.temper.v2.agent.unit.PinnedImage;
+import org.pragmatica.temper.v2.agent.unit.TicketProbe;
 import org.pragmatica.temper.v2.agent.adapter.EpochDiscard;
 import org.pragmatica.temper.v2.agent.adapter.FileTicketWrites;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
@@ -74,7 +72,7 @@ class JobBookWriterStartsTheJobTest {
             var writer = JobBookWriter.jobBookWriter(store,
                                                      DiskTicketCreation.diskTicketCreation(tickets),
                                                      RunWindow.runWindow(files, window, BookFixture.AGENT_CG, "no-copy-of-the-unit"),
-                                                     JobStart.jobStart(store, identities, starter, new ReadyPreparations(), DockerProbe.dockerProbe(command -> Result.success(CommandOutput.commandOutput(0, "")), StopFixture.MANAGER.uid(), List.of(), PinnedImage.POSTGRES, ProbeFile.probeFile(tickets), alarm -> {})),
+                                                     JobStart.jobStart(store, identities, starter, new ReadyPreparations(), TicketProbe.recording(ProbeFile.probeFile(tickets))),
                                                      EpochDiscard.epochDiscard(store, files, revocation),
                                                      revocation,
                                                      Retirement.retirement(store, revocation),

@@ -14,6 +14,7 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.unit.PinnedImage;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import org.pragmatica.temper.v2.protocol.check.Components;
@@ -112,7 +113,7 @@ public record ImagePuller(CommandRunner runner,
     }
 
     private Result<Unit> failed(PinnedImage image, String output) {
-        return Causes.cause("cannot pull " + image.reference() + ": " + output.strip().replaceAll("\\s+", " ")).result();
+        return Causes.cause("cannot pull " + image.reference() + ": " + HostText.squeezed(output)).result();
     }
 
     private Result<CommandOutput> docker(String... words) {

@@ -13,7 +13,6 @@ import org.pragmatica.temper.v2.protocol.wire.WireName;
 /// judged because its image is not on the host (`infra`: the probe never pulls, so a missing image says nothing about the host's capability).
 /// The text is one line, `<kind>` or `<kind>: <reason>`; it is the file `docker-probe` of the ticket's book directory.
 public record ProbeOutcome(Kind kind, String reason) {
-    private static final String SEPARATOR = ": ";
     private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown docker probe outcome: %s");
 
     /// The three outcomes, by their wire text.
@@ -48,21 +47,14 @@ public record ProbeOutcome(Kind kind, String reason) {
     public String text() {
         return reason.isEmpty()
                ? kind.text()
-               : kind.text() + SEPARATOR + reason;
+               : kind.text() + ": " + reason;
     }
 
-    public static Result<ProbeOutcome> parse(String text) {
-        var at = text.indexOf(SEPARATOR);
-        var name = at < 0
-                   ? text.strip()
-                   : text.substring(0, at);
-        var reason = at < 0
-                     ? ""
-                     : text.substring(at + SEPARATOR.length()).strip();
-
+    /// The outcome of its stored parts: the kind by its wire text, the reason as it was.
+    public static Result<ProbeOutcome> of(String kind, String reason) {
         return WireName.parse(Kind.values(),
-                              name,
+                              kind,
                               UNKNOWN)
-                       .map(kind -> probeOutcome(kind, reason));
+                       .map(found -> probeOutcome(found, reason));
     }
 }

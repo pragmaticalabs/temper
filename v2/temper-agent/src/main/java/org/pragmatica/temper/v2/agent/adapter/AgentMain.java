@@ -29,9 +29,11 @@ import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.memory.CgroupMount;
 import org.pragmatica.temper.v2.agent.mutate.adapter.MutateProcess;
 import org.pragmatica.temper.v2.agent.unit.IdentityStop;
+import org.pragmatica.temper.v2.agent.book.ProbeStore;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.unit.DockerProbe;
 import org.pragmatica.temper.v2.agent.unit.JobStart;
+import org.pragmatica.temper.v2.agent.unit.TicketProbe;
 import org.pragmatica.temper.v2.agent.unit.PinnedImage;
 import org.pragmatica.temper.v2.agent.unit.SealSweep;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
@@ -185,7 +187,7 @@ public sealed interface AgentMain {
         var failures = Failures.failures();
         var restarts = Restarts.restarts(dir, HostClock.system());
         Consumer<TicketAlarm> alarms = ((Consumer<TicketAlarm>) failures::record).andThen(seams.alarms());
-        var images = seams.keepImages()
+        var images = seams.dockerChecked()
                      ? keptImages(runner,
                                   argv.manager().uid(),
                                   alarms,
@@ -251,12 +253,15 @@ public sealed interface AgentMain {
                                                                    identities,
                                                                    starter,
                                                                    sources,
-                                                                   DockerProbe.dockerProbe(runner,
-                                                                                           argv.manager().uid(),
-                                                                                           PinnedImage.REQUIRED,
-                                                                                           PinnedImage.POSTGRES,
-                                                                                           probes,
-                                                                                           alarms)),
+                                                                   ticketProbe(seams.dockerChecked(),
+                                                                               probes,
+                                                                               DockerProbe.dockerProbe(runner,
+                                                                                                       argv.manager()
+                                                                                                           .uid(),
+                                                                                                       PinnedImage.REQUIRED,
+                                                                                                       PinnedImage.POSTGRES,
+                                                                                                       probes,
+                                                                                                       alarms))),
                                                  EpochDiscard.epochDiscard(tickets, ticketFiles, revocation),
                                                  revocation,
                                                  Retirement.retirement(tickets, revocation),
@@ -320,6 +325,13 @@ public sealed interface AgentMain {
                                                                                                                                                            .unstarted(task)));
 
         return Unit.unit();
+    }
+
+    /// #414: the probe of a ticket's start. Production runs the docker probe on its own thread (never on the poll); a seam that is not about docker records `passed` at once.
+    private static TicketProbe ticketProbe(boolean checked, ProbeStore probes, DockerProbe probe) {
+        return checked
+               ? BackgroundProbe.backgroundProbe(probe, probes, worker("temper-agent-docker-probe"))
+               : TicketProbe.recording(probes);
     }
 
     /// A background worker: ONE thread (daemon), so what it runs is serialised and a hung task shows as one stuck worker. There is one per kind of work (uploads, prepares: C-V241-R1 ruling), so a hung upload never delays a prepare.
