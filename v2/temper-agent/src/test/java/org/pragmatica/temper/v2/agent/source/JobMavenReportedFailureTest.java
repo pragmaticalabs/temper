@@ -164,4 +164,12 @@ class JobMavenReportedFailureTest {
         assertThat(done.exit()).as(done.output()).isEqualTo(9);
         assertThat(done.output()).contains("FAILURE modules: app-tests, terra-example-app-tests");
     }
+
+    @Test
+    void crlfBuildFailureAndBareSkippedRowsOnlyMatchOnceTheCrIsStripped() throws Exception {
+        var done = run(TICKET_SHAPE.replace("\n", "\r\n"), "-fn", "verify");
+
+        assertThat(done.exit()).as(done.output()).isEqualTo(9);
+        assertThat(done.output()).contains("Maven reported BUILD FAILURE with exit 0");
+    }
 }
