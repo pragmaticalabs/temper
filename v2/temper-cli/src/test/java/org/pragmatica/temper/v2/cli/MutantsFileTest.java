@@ -44,7 +44,19 @@ class MutantsFileTest {
     @Test
     void anExpectEntryThatSpellsAMethodWithADot_isRefusedNamingTheEntry() {
         assertThat(message("{\"mutants\":[" + WHOLE.replace("\"RedTest\"", "\"RedTest.method\"") + "]}")).contains("RedTest.method")
-                                                                                                         .contains("Class#method");
+                                                                                                         .contains("use \"RedTest#method\"");
+    }
+
+    @Test
+    void nestedAndQualifiedSpellings_areAccepted() {
+        for (var entry : new String[]{"Outer.Inner#m", "Outer.Inner", "org.x.Foo#m"}) {
+            assertThat(message("{\"mutants\":[" + WHOLE.replace("\"RedTest\"", "\"" + entry + "\"") + "]}")).as(entry).isEqualTo("accepted [m1]");
+        }
+    }
+
+    @Test
+    void aClassWithAMethodAfterADot_isStillRefused() {
+        assertThat(message("{\"mutants\":[" + WHOLE.replace("\"RedTest\"", "\"Foo.bar\"") + "]}")).contains("use \"Foo#bar\"");
     }
 
     @Test

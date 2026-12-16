@@ -70,10 +70,11 @@ public sealed interface MutantsFile {
                                    .filter(entry -> entry.isBlank() || methodAfterDot(entry))
                                    .findFirst()).map(entry -> "mutant \"" + mutant.id()
                                                              + "\" expects \"" + entry
-                                                             + "\": write `Class` or `Class#method` (a `.` separates package and class only)");
+                                                             + "\": use \"" + rewritten(entry)
+                                                             + "\" (a `.` separates package and class only)");
     }
 
-    /// Marked guess: an entry with no `#` whose last dot-segment starts lower-case after a segment that starts upper-case (`FooTest.bar`) is a method spelled with a dot; `org.x.FooTest` and `FooTest$Inner` pass.
+    /// CTO ruling (12-16, not a guess): refused, not warned. An entry with no `#` whose last dot-segment starts lower-case after a segment that starts upper-case (`FooTest.bar`) is a method spelled with a dot; `org.x.FooTest` and `FooTest$Inner` pass.
     private static boolean methodAfterDot(String entry) {
         var parts = entry.split("\\.");
         var last = parts[parts.length - 1];
@@ -84,6 +85,15 @@ public sealed interface MutantsFile {
                && Character.isLowerCase(last.charAt(0))
                && !parts[parts.length - 2].isEmpty()
                && Character.isUpperCase(parts[parts.length - 2].charAt(0));
+    }
+
+    /// The entry with its last dot made the method separator: `Foo.bar` is `Foo#bar`.
+    private static String rewritten(String entry) {
+        var at = entry.lastIndexOf('.');
+
+        return at < 0
+               ? entry
+               : entry.substring(0, at) + "#" + entry.substring(at + 1);
     }
 
     private static Option<String> offender(List<String> ids) {
