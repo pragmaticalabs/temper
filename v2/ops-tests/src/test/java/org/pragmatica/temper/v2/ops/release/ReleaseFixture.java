@@ -59,6 +59,8 @@ final class ReleaseFixture {
         for (var id : mutants) {
             mutate(id);
         }
+        copy(OPS.resolve("lib/root-io"), "ops/v2/lib/root-io");
+        copy(OPS.resolve("release/terra-names"), "ops/v2/release/terra-names");
         copy(OPS.resolve("release/smoke-terms.toml"), "ops/v2/release/smoke-terms.toml");
         copy(TERMS, "v2/temper-terms/src/main/python/temper-terms");
         copy(PIN, "v2/ci/terra-pin");
