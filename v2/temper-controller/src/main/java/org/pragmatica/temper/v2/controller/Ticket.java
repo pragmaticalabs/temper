@@ -137,7 +137,8 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
     public Ticket sealedWhenRefusedByAll(Fleet fleet, UtcInstant at) {
         return isWaiting() && !refusals.isEmpty()
                ? refusedByAll(fleet).flatMap(standing -> sealedOver(standing, at))
-                                    .fold(() -> this, this::withState)
+                             .fold(() -> this,
+                                   this::withState)
                : this;
     }
 
@@ -149,9 +150,9 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
 
     /// `REFUSED(<detail>)`, the detail naming every standing refusal; the verdict's reason is that of the first refusal in the detail's order, so it too is independent of arrival order.
     private static Option<Sealed> sealedOver(List<VersionRefusal> standing, UtcInstant at) {
-        return Option.from(standing.stream()
-                                   .min(VersionRefusal.STABLE))
-                     .map(first -> Sealed.sealed(Verdict.Refused.refusedWith(first.reason(), VersionRefusal.detailOf(standing)), at));
+        return Option.from(standing.stream().min(VersionRefusal.STABLE)).map(first -> Sealed.sealed(Verdict.Refused.refusedWith(first.reason(),
+                                                                                                                                VersionRefusal.detailOf(standing)),
+                                                                                                    at));
     }
 
     private Option<List<VersionRefusal>> refusedByAll(Fleet fleet) {
@@ -165,10 +166,8 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
         return askable.isEmpty() || !askable.stream()
                                             .allMatch(this::refusedAt)
                ? Option.none()
-               : Option.some(refusals.stream()
-                                     .filter(refusal -> askable.stream()
-                                                               .anyMatch(refusal::standsAt))
-                                     .toList());
+               : Option.some(refusals.stream().filter(refusal -> askable.stream()
+                                                                        .anyMatch(refusal::standsAt)).toList());
     }
 
     private static Option<RefusalReason> knownRefusal(String reason) {

@@ -23,6 +23,7 @@ public sealed interface Verdict {
     Set<String> BARE = Set.of("CANCELLED", "EXPIRED", "EMPTY", "PASSED");
     String HOST_SILENT = "host-silent: ";
     Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Not a verdict: %s");
+
     String text();
 
     /// `detail` (C-352c) is the text a seal writes when several hosts refused for different reasons: every distinct `reason@host/version`, joined by `; `, the first of them being `reason`.
@@ -208,7 +209,8 @@ public sealed interface Verdict {
 
         return at < 0
                ? RefusalReason.refusalReason(argument).map(Refused::refused)
-               : RefusalReason.refusalReason(argument.substring(0, at)).map(reason -> Refused.refusedWith(reason, argument));
+               : RefusalReason.refusalReason(argument.substring(0, at)).map(reason -> Refused.refusedWith(reason,
+                                                                                                          argument));
     }
 
     private static Result<Verdict> argued(String name, String argument, String text) {
