@@ -85,9 +85,9 @@ class RefusingVerbsTest {
     private static Map<String, List<String>> wellFormed() {
         var table = new LinkedHashMap<String, List<String>>();
 
-        table.put("build", List.of("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify"));
+        table.put("build", List.of("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "60", "--", "verify"));
         table.put("mutate", mutateRow());
-        table.put("exec", List.of("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--mem", "4", "--", "true"));
+        table.put("exec", List.of("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "60", "--mem", "4", "--", "true"));
         table.put("wait", List.of("wait", "ticket:t10000000000", "--deadline", "1", "--result", "r.json"));
         table.put("show", List.of("show", "t10000000000"));
         table.put("log", List.of("log", "t10000000000"));
@@ -109,7 +109,7 @@ class RefusingVerbsTest {
             Files.createDirectories(file.getParent());
             Files.writeString(file, "{\"mutants\":[{\"id\":\"m1\"}]}");
 
-            return List.of("mutate", "--src", work.toString(), "--spec", file.toString(), "--repo", "o/r", "--lane", "lane-a", "--", "verify");
+            return List.of("mutate", "--src", work.toString(), "--spec", file.toString(), "--repo", "o/r", "--lane", "lane-a", "--deadline", "60", "--", "verify");
         } catch (java.io.IOException failure) {
             throw new java.io.UncheckedIOException(failure);
         }

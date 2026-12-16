@@ -168,8 +168,8 @@ def run(argv):
         _, at, _, cls, outcome, ms, deadline, mem, cancel, kill, lane = row
         sleep_until(float(at))
         cmd = ["build", "--src", o["--src"], "--repo", o["--repo"], "--lane", lane]
-        if deadline:
-            cmd += ["--deadline", str(math.ceil(float(deadline) / 60))]
+        # #407: the CLI refuses a submit without --deadline; an unbound row gets the agent's ceiling, so it stays effectively unbounded.
+        cmd += ["--deadline", str(math.ceil(float(deadline or DMAX_S) / 60))]
         if mem:
             cmd += ["--mem", mem]
         rc, out, err = temper(cmd + ["--", "-Dsoak.ms=" + ms, "-Dsoak.outcome=" + outcome])

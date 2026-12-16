@@ -38,6 +38,17 @@ public enum RefusalReason implements WireName {
     public String text() {
         return text;
     }
+    /// The one classification of a reason as spec-level or host-level (#407). The driver is who owns the cause: a spec-level reason belongs to the spec and every eligible
+    /// host would give it, so a retry on any host fails the same way and the controller seals `REFUSED(reason)` instead of re-queueing; a host-level reason depends on the host's
+    /// standing (headroom, book, disk, memory, capability, an agent step), so another host or a later poll may accept the same spec and the row returns to `WAITING`.
+    /// `non-positive-budget` is host-level: an exclusive offer's budget is derived from the host's headroom. `budget-over-score-bound` is host-level at an offer: the bound is `0.75 * MemTotal` of the refusing host. `net-isolated-unsupported` is host-level: it is the agent's
+    /// capability (builds run `--net host` until AD7), not the spec's fault. The submit-side reasons (VR4) are spec-level: they judge the spec text alone.
+    public boolean specLevel() {
+        return switch (this) {
+            case RAW_SELECTOR, RAW_REPO_LOCAL, REPEATED_TEST_GOAL, WHITESPACE_ARGUMENT, UNKNOWN_ARGUMENT, NO_PHASE_OR_GOAL, NO_RUN_DEADLINE, RUN_DEADLINE_OVER_MAX -> true;
+            case BUDGET_OVER_SCORE_BOUND, EXCLUSIVE_NEEDS_EMPTY_BOOK, NON_POSITIVE_BUDGET, OVER_HEADROOM, ID_IN_BOOK, DISK_LOW, NET_ISOLATED_UNSUPPORTED, AGENT_FAILED, PREFLIGHT_UNDECIDED -> false;
+        };
+    }
     public static Result<RefusalReason> refusalReason(String text) {
         return WireName.parse(values(), text, UNKNOWN);
     }
