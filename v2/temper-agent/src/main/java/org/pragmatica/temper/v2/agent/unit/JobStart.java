@@ -76,17 +76,22 @@ public record JobStart(TicketStore tickets,
                                      : success(unit()));
     }
 
-    /// The ticket's start: its docker probe is asked to begin (#414: off the poll, recorded once with the ticket), then the preparation begins.
+    /// The ticket's start: its accept is read; a ticket with one has its docker probe begun (#414: off the poll, recorded once with the ticket) and its preparation begun, one with none starts nothing.
     private Result<Unit> begun(TicketId id) {
-        return probe.begin(id)
-                    .flatMap(probing -> accepted(id));
+        return accepted(id);
     }
 
     private Result<Unit> accepted(TicketId id) {
         return tickets.accept(id)
-                      .flatMap(accept -> accept.map(record -> sourced(id, record))
+                      .flatMap(accept -> accept.map(record -> probing(id, record))
                                                .or(() -> rejected(id,
                                                                   UnitError.NoSpec.noSpec(id.value()))));
+    }
+
+    /// A ticket with an accept starts its probe (off the poll) and begins its preparation; one with none starts nothing.
+    private Result<Unit> probing(TicketId id, AcceptRecord accept) {
+        return probe.begin(id)
+                    .flatMap(started -> sourced(id, accept));
     }
 
     /// An accept with no spec is the same on every try: the preparation is recorded as failed with that cause, and the seal sweep seals the ticket terminal in this poll (`PrepareExits`).
