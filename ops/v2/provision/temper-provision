@@ -421,6 +421,7 @@ def admins_wanted(ctx):
 # ---- preflight: reads only ---------------------------------------------------------------------------------------------
 
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
+RETIRED_FLAG = "--q0"  # RETIRED_KEY (#426)
 TIP = re.compile(r"^[0-9a-f]{40}$")
 STAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # [guess] seed-host names its stages; no leading dash, so a stage is never read as an option
 KEY = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9]+|sk-[a-z0-9@.-]+) [A-Za-z0-9+/=]+( [^\n]*)?$")
@@ -1442,6 +1443,10 @@ def parse(argv):
     ap.add_argument("--tools", default=None)
     ap.add_argument("--seam-anchor", default=None)
     ap.add_argument("--seam-uid", default=None)
+    # RETIRED_KEY (#426): the retired flag, accepted and ignored for one release. bigboy's installed temper-update (c3a2) always passes it (its :615), so refusing it kills the update.
+    # RETIRED_KEY: the value is never parsed, validated or stored beyond this attribute; it reaches no config, terms, ledger or output. A bare trailing flag is still argparse's usage error (rc 2).
+    # RETIRED_KEY: remove in the first release after bigboy is on the release carrying this shim (#426).
+    ap.add_argument(RETIRED_FLAG, default=None, help=argparse.SUPPRESS)  # RETIRED_KEY
     try:
         args = ap.parse_args(argv)
     except SystemExit as e:
@@ -1465,6 +1470,8 @@ def parse(argv):
     if not TIP.match(args.tip) or (args.seam_anchor is None) != (args.seam_uid is None) or (args.seam_uid is not None and not args.seam_uid.isdigit()):
         print("usage: --tip is 40 lowercase hex; --seam-anchor and --seam-uid (a number) go together", file=sys.stderr)
         return None
+    if args.q0 is not None:  # RETIRED_KEY
+        print("NOTICE: %s is retired and ignored (Q is derived from the terms; #426 keeps the flag accepted for one release)" % RETIRED_FLAG, file=sys.stderr)  # RETIRED_KEY
     return args
 
 
