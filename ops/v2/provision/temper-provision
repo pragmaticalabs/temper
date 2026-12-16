@@ -1424,6 +1424,24 @@ STEPS = [
 ]
 
 
+def strip_retired(argv, known):  # RETIRED_KEY (#426)
+    kept, retired, i = [], False, 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok.startswith(RETIRED_FLAG + "="):
+            retired, i = True, i + 1
+        elif tok == RETIRED_FLAG:
+            retired, i = True, i + 1
+            if i < len(argv):
+                nxt = argv[i].split("=", 1)[0]
+                if not (len(nxt) > 2 and nxt.startswith("--") and any(k.startswith(nxt) for k in known)):
+                    i += 1
+        else:
+            kept.append(tok)
+            i += 1
+    return kept, retired
+
+
 def parse(argv):
     ap = argparse.ArgumentParser(prog="temper-provision", add_help=True)
     ap.add_argument("--src", required=True)
@@ -1443,10 +1461,11 @@ def parse(argv):
     ap.add_argument("--tools", default=None)
     ap.add_argument("--seam-anchor", default=None)
     ap.add_argument("--seam-uid", default=None)
-    # RETIRED_KEY (#426): the retired flag, accepted and ignored for one release. bigboy's installed temper-update (c3a2) always passes it (its :615), so refusing it kills the update.
-    # RETIRED_KEY: the value is never parsed, validated or stored beyond this attribute; it reaches no config, terms, ledger or output. A bare trailing flag is still argparse's usage error (rc 2).
-    # RETIRED_KEY: remove in the first release after bigboy is on the release carrying this shim (#426).
-    ap.add_argument(RETIRED_FLAG, default=None, help=argparse.SUPPRESS)  # RETIRED_KEY
+    # RETIRED_KEY (#426): the retired flag is stripped from argv before argparse sees it, so no spelling of it can reach a refusal. bigboy's installed temper-update (c3a2) always passes it (its :615).
+    # RETIRED_KEY: rule. `--q0=...` is one token and is dropped. `--q0` is dropped with the token after it, unless that token is one of this parser's own options (exact, `--opt=...`, or an abbreviation of one), so a bare `--q0` never swallows a real flag. Any other next token (`8G`, `-8G`, `--x`, `''`) is the value and is dropped. Repeats are each dropped.
+    # RETIRED_KEY: the value is never parsed, validated or stored; it reaches no config, terms, ledger or output. Remove in the first release after bigboy is on the release carrying this shim (#426).
+    known = [o for o in ap._option_string_actions if o.startswith("--")]
+    argv, retired = strip_retired(argv, known)  # RETIRED_KEY
     try:
         args = ap.parse_args(argv)
     except SystemExit as e:
@@ -1470,7 +1489,7 @@ def parse(argv):
     if not TIP.match(args.tip) or (args.seam_anchor is None) != (args.seam_uid is None) or (args.seam_uid is not None and not args.seam_uid.isdigit()):
         print("usage: --tip is 40 lowercase hex; --seam-anchor and --seam-uid (a number) go together", file=sys.stderr)
         return None
-    if args.q0 is not None:  # RETIRED_KEY
+    if retired:  # RETIRED_KEY
         print("NOTICE: %s is retired and ignored (Q is derived from the terms; #426 keeps the flag accepted for one release)" % RETIRED_FLAG, file=sys.stderr)  # RETIRED_KEY
     return args
 

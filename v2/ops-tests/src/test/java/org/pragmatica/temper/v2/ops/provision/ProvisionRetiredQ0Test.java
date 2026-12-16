@@ -7,9 +7,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -23,18 +26,23 @@ class ProvisionRetiredQ0Test {
     @TempDir
     Path work;
 
-    /// c3a2's `provision_args` for a conf with only the required keys, in c3a2's order, then the fixture's seam flags; `q0` null leaves the pair out.
-    private static List<String> c3a2Argv(ProvisionFixture f, String q0) throws IOException, InterruptedException {
+    /// c3a2's `provision_args` for a conf with only the required keys, in c3a2's order, then the fixture's seam flags. `q0` is the token list of the retired flag (empty leaves it out); it goes where c3a2 puts it
+    /// (before `--digest`), or after everything when `atEnd`.
+    private static List<String> c3a2Argv(ProvisionFixture f, List<String> q0, boolean atEnd) throws IOException, InterruptedException {
         var argv = new ArrayList<String>(List.of("--src", f.src.toString(), "--tip", f.tip(), "--host", ProvisionFixture.HOST));
 
-        if (q0 != null) {
-            argv.addAll(List.of("--q0", q0));
+        if (!atEnd) {
+            argv.addAll(q0);
         }
 
         argv.addAll(List.of("--digest", ProvisionFixture.DIGEST, "--login-key", ProvisionFixture.KEY_ARG, "--live"));
         argv.addAll(List.of("--root", f.root.toString(), "--tools", f.tools.toString()));
         argv.addAll(f.seam());
         argv.addAll(List.of("--ci-api", ProvisionFixture.ciOkBase()));
+
+        if (atEnd) {
+            argv.addAll(q0);
+        }
 
         return argv;
     }
@@ -58,65 +66,118 @@ class ProvisionRetiredQ0Test {
         return normalised(f, f.snapshot().entrySet().stream().map(e -> e.getKey() + " => " + e.getValue()).collect(Collectors.joining("\n")), dir);
     }
 
+    /// Every regular file of the work dir outside the root (the root is `snapshotText`) and outside the source repo's `.git`: the seed-host argv (seed-argv.log, seed.applied), the tool trace (trace.log), the
+    /// stubs, the tarballs. At c3a2 the retired value flowed into seed-host's argv, which lives here.
+    private static String workDirText(ProvisionFixture f, Path dir) throws IOException, InterruptedException {
+        try (var files = Files.walk(f.work)) {
+            var rows = new ArrayList<String>();
+
+            for (var p : files.filter(Files::isRegularFile).sorted().toList()) {
+                var rel = f.work.relativize(p).toString();
+
+                if (!rel.startsWith("root" + java.io.File.separator) && !rel.startsWith("src" + java.io.File.separator + ".git" + java.io.File.separator)) {
+                    rows.add(rel + " => " + normalised(f, new String(Files.readAllBytes(p), java.nio.charset.StandardCharsets.ISO_8859_1), dir));
+                }
+            }
+
+            return String.join("\n", rows);
+        }
+    }
+
     private static long notices(String out) {
         return out.lines().filter(l -> l.startsWith(NOTICE)).count();
     }
 
-    /// The enforcer: c3a2's exact argv succeeds with exactly one NOTICE and is otherwise identical (output, every file written, the ledger line) to the same run without the flag.
-    @Test
-    void c3a2sExactArgvSucceedsWithOneNoticeAndTheSameResultAsWithoutTheFlag() throws Exception {
+    /// The enforcer: c3a2's argv with the retired flag in `q0` spelling succeeds with exactly one NOTICE and is otherwise identical (output, every file under the root, the ledger line, and every file of the work
+    /// dir: seed-host argv and tool trace) to the same run without the flag.
+    private void assertIgnored(List<String> q0, boolean atEnd, String marker) throws Exception {
         var dirA = Files.createDirectory(work.resolve("with"));
         var dirB = Files.createDirectory(work.resolve("without"));
         var a = ProvisionScenarios.fresh(dirA);
         var b = ProvisionScenarios.fresh(dirB);
-        var withFlag = run(a, c3a2Argv(a, LEGAL_BEFORE_393));
-        var without = run(b, c3a2Argv(b, null));
+        var withFlag = run(a, c3a2Argv(a, q0, atEnd));
+        var without = run(b, c3a2Argv(b, List.of(), atEnd));
+        var label = q0 + (atEnd ? " at end" : "");
 
-        assertThat(withFlag.rc()).as("<<c3a2 argv rc>> %s", withFlag.out()).isZero();
+        assertThat(withFlag.rc()).as("<<%s rc>> %s", label, withFlag.out()).isZero();
         assertThat(without.rc()).as("<<same run without the flag rc>> %s", without.out()).isZero();
-        assertThat(notices(withFlag.out())).as("<<exactly one NOTICE>> %s", withFlag.out()).isEqualTo(1);
+        assertThat(notices(withFlag.out())).as("<<%s: exactly one NOTICE>> %s", label, withFlag.out()).isEqualTo(1);
         assertThat(notices(without.out())).as("<<no NOTICE without the flag>>").isZero();
-        assertThat(normalised(a, withFlag.out(), dirA)).as("<<output identical but for the NOTICE>>").isEqualTo(normalised(b, without.out(), dirB));
-        assertThat(snapshotText(a, dirA)).as("<<files written and ledger identical>>").isEqualTo(snapshotText(b, dirB));
-        assertThat(a.filesHolding(LEGAL_BEFORE_393)).as("<<the value reaches no file>>").isEmpty();
-        assertThat(withFlag.out()).as("<<the value reaches no output>>").doesNotContain(LEGAL_BEFORE_393);
+        assertThat(normalised(a, withFlag.out(), dirA)).as("<<%s: output identical but for the NOTICE>>", label).isEqualTo(normalised(b, without.out(), dirB));
+        assertThat(snapshotText(a, dirA)).as("<<%s: files written and ledger identical>>", label).isEqualTo(snapshotText(b, dirB));
+        assertThat(workDirText(a, dirA)).as("<<%s: work dir (seed-host argv, tool trace) identical>>", label).isEqualTo(workDirText(b, dirB));
+
+        if (marker != null) {
+            assertThat(a.filesHolding(marker)).as("<<the value reaches no file under the root>>").isEmpty();
+            assertThat(withFlag.out()).as("<<the value reaches no output>>").doesNotContain(marker);
+        }
     }
 
-    /// Failure inputs: a value legal before #393 and a malformed one are both ignored, never parsed; a dry run writes nothing and plans exactly as without the flag.
+    /// c3a2's exact argv: the value a conf legal before #393 holds.
     @Test
-    void anyValueIsIgnoredNeverParsed() throws Exception {
+    void c3a2sExactArgvSucceedsWithOneNoticeAndTheSameResultAsWithoutTheFlag() throws Exception {
+        assertIgnored(List.of("--q0", LEGAL_BEFORE_393), false, LEGAL_BEFORE_393);
+    }
+
+    static Stream<List<String>> everySpelling() {
+        return Stream.of(List.of("--q0", LEGAL_BEFORE_393),
+                         List.of("--q0=" + LEGAL_BEFORE_393),
+                         List.of("--q0", "8G"),
+                         List.of("--q0", "notanumber"),
+                         List.of("--q0", ""),
+                         List.of("--q0="),
+                         List.of("--q0", "-1"),
+                         List.of("--q0", "-8G"),
+                         List.of("--q0=-8G"),
+                         List.of("--q0", "--x"),
+                         List.of("--q0"),
+                         List.of("--q0", "1", "--q0", "2"),
+                         List.of("--q0=1", "--q0", "-8G", "--q0"));
+    }
+
+    /// No q0 token reaches a refusal: the value, the `=` form, the bare flag (mid-argv: it must not swallow the next real flag `--digest`), option-like and negative values, a repeat.
+    @ParameterizedTest
+    @MethodSource("everySpelling")
+    void everySpellingOfTheRetiredFlagIsIgnoredMidArgv(List<String> q0) throws Exception {
+        assertIgnored(q0, false, null);
+    }
+
+    /// The same spellings as the last tokens of argv.
+    @ParameterizedTest
+    @MethodSource("everySpelling")
+    void everySpellingOfTheRetiredFlagIsIgnoredAtTheEnd(List<String> q0) throws Exception {
+        assertIgnored(q0, true, null);
+    }
+
+    /// A repeated flag prints one NOTICE, not one per token.
+    @Test
+    void aRepeatedFlagGivesExactlyOneNotice() throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+        var r = run(f, c3a2Argv(f, List.of("--q0", "1", "--q0=2", "--q0", "3"), false));
+
+        assertThat(r.rc()).as(r.out()).isZero();
+        assertThat(notices(r.out())).as(r.out()).isEqualTo(1);
+    }
+
+    /// A dry run with any value writes nothing and plans exactly as without the flag.
+    @Test
+    void aDryRunWritesNothingAndPlansAsWithoutTheFlag() throws Exception {
         var f = ProvisionScenarios.fresh(work);
         var before = f.snapshot();
-        var plain = dry(f, null);
+        var plain = dry(f, List.of());
 
-        for (var value : List.of(LEGAL_BEFORE_393, "notanumber", "", "8G")) {
-            var r = dry(f, value);
+        for (var q0 : List.of(List.of("--q0", LEGAL_BEFORE_393), List.of("--q0", "-8G"), List.of("--q0"))) {
+            var r = dry(f, q0);
 
-            assertThat(r.rc()).as("<<--q0 '%s' rc>> %s", value, r.out()).isEqualTo(plain.rc());
-            assertThat(notices(r.out())).as("<<one NOTICE for '%s'>>", value).isEqualTo(1);
-            assertThat(normalised(f, r.out(), work)).as("<<plan identical for '%s'>>", value).isEqualTo(normalised(f, plain.out(), work));
+            assertThat(r.rc()).as("<<%s rc>> %s", q0, r.out()).isEqualTo(plain.rc());
+            assertThat(notices(r.out())).as("<<one NOTICE for %s>>", q0).isEqualTo(1);
+            assertThat(normalised(f, r.out(), work)).as("<<plan identical for %s>>", q0).isEqualTo(normalised(f, plain.out(), work));
             assertThat(f.snapshot()).as("<<a dry run writes nothing>>").isEqualTo(before);
         }
     }
 
-    /// A bare trailing flag is argparse's usage error, as before the shim: rc 2, no NOTICE (nothing was accepted).
-    @Test
-    void aBareTrailingFlagIsAUsageError() throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-        var argv = new ArrayList<>(c3a2Argv(f, null));
-
-        argv.remove("--live");
-        argv.add("--q0");
-
-        var r = run(f, argv);
-
-        assertThat(r.rc()).as(r.out()).isEqualTo(2);
-        assertThat(r.out()).contains("expected one argument");
-        assertThat(notices(r.out())).isZero();
-    }
-
-    private static ProvisionFixture.Out dry(ProvisionFixture f, String q0) throws IOException, InterruptedException {
-        var argv = new ArrayList<>(c3a2Argv(f, q0));
+    private static ProvisionFixture.Out dry(ProvisionFixture f, List<String> q0) throws IOException, InterruptedException {
+        var argv = new ArrayList<>(c3a2Argv(f, q0, false));
 
         argv.remove("--live");
 
