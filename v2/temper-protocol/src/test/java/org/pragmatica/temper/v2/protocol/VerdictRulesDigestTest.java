@@ -40,7 +40,7 @@ class VerdictRulesDigestTest {
                                                          5,
                                                          "d81a160641214363adf06c4373b307d6214e4df1fe2c670f445d13314297146c",
                                                          6,
-                                                         "pending-first-run");
+                                                         "a6a0aaf0ee199920bb3a2b48fa29e9e280b13c2655363324547db0772a9283ff");
 
     @Test
     void theRuleTable_decidesTheCorpusAsItsVersionPinned() {
