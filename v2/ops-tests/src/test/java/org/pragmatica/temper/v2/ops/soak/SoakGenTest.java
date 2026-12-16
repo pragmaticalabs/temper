@@ -111,6 +111,20 @@ class SoakGenTest {
     }
 
     @Test
+    void aBoundRowWhoseDeadlinePlus30ExceedsDmax_isCappedAtDmax() throws Exception {
+        var trace = dir.resolve("trace.tsv");
+
+        Files.writeString(trace, "# test trace\n120\t24000\tbound\t4\n");
+        var r = SoakFixture.py(GEN, "plan", "--trace", trace.toString(), "--k", "12", "--dmax-s", "1800");
+
+        assertThat(r.rc()).as(r.err()).isZero();
+        var bound = rows(r.out()).stream().filter(c -> c[2].equals("ticket") && c[3].equals("bound")).toList();
+
+        assertThat(bound).hasSize(1);
+        assertThat(Long.parseLong(bound.getFirst()[6])).as("d/k + 30 = 2030 is capped").isEqualTo(1800);
+    }
+
+    @Test
     void theCommittedTraceIs790Rows27LanesAndTheDay() throws Exception {
         var text = Files.readString(SoakFixture.SOAK.resolve("soak-trace-20261201.tsv"));
         var table = rows(text);

@@ -17,7 +17,7 @@ submits ONLY through the installed v2 CLI (`temper` on PATH): no test seam, no d
 Mapping (2.3): offset -> submit at offset/k; soak.ms = max(0, d/k - F); rc 0 pass, rc 1 fail, rc 19 (v1 bound kill) pass with 2x its
 deadline and a ticket deadline d/k + 30 s, rc 143 or cancelled pass then `temper cancel` d/k after submit, abandoned pass then the
 unit's mvn killed at d/k/2. [guess] cancel and kill are timed from the submit, not from the unit's start; the CLI takes the deadline
-in whole minutes, so a bound row's deadline is rounded up (its sleep stays above it). A row with no deadline of its own gets --dmax-s (#407). {id} in --cgprocs / --event commands is the
+in whole minutes, so a bound row's deadline is rounded up (its sleep stays above it) and capped at --dmax-s (#407: above it the agent refuses run-deadline-over-max). A row with no deadline of its own gets --dmax-s (#407). {id} in --cgprocs / --event commands is the
 ticket id; a command is split on whitespace and run without a shell."""
 import math
 import os
@@ -93,7 +93,7 @@ def plan(argv):
             if cls == "fail":
                 outcome = "fail"
             elif cls == "bound":
-                deadline = d + 30
+                deadline = min(d + 30, dmax)
                 ms = round(2 * deadline * 1000)
             elif cls == "cancel":
                 ms += 60000
