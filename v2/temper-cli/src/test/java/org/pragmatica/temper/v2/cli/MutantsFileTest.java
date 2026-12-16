@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.cli;
 
 import org.junit.jupiter.api.Test;
+import org.pragmatica.temper.v2.cli.adapter.ProtocolSubmitCodec;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -12,13 +13,14 @@ class MutantsFileTest {
     private static final String V4011 = "{\"selector\":\"x\",\"mutants\":[{\"id\":\"m1-unreadable-entry-kept\",\"file\":\"A.java\",\"old\":\"a\",\"new\":\"b\",\"expect\":[\"RedTest.method\"]}]}";
 
     private static String message(String text) {
-        return MutantsFile.ids(text)
+        return ProtocolSubmitCodec.PROTOCOL.definitions(text)
+                          .flatMap(MutantsFile::ids)
                           .fold(cause -> cause.message(), ids -> "accepted " + ids);
     }
 
     @Test
     void aWholeDefinition_isAcceptedWithItsId() {
-        assertThat(MutantsFile.ids("{\"mutants\":[" + WHOLE + "]}").unwrap()).containsExactly("m1");
+        assertThat(ProtocolSubmitCodec.PROTOCOL.definitions("{\"mutants\":[" + WHOLE + "]}").flatMap(MutantsFile::ids).unwrap()).containsExactly("m1");
     }
 
     @Test

@@ -250,6 +250,7 @@ public sealed interface SubmitVerbs {
                         spec -> env.sources()
                                    .definitions(ask.src(),
                                                 spec)
+                                   .flatMap(env.codec()::definitions)
                                    .flatMap(MutantsFile::ids));
     }
 

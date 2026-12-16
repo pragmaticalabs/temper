@@ -6,7 +6,6 @@ import java.util.Objects;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
-import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 
 
@@ -19,25 +18,13 @@ public sealed interface MutantsFile {
     /// The expected shape, as the message names it: the wire names of `MutantDef`, the record the agent reads the same file through.
     String SHAPE = "{\"mutants\": [{\"id\", \"file\", \"old_text\", \"new_text\", \"expect\": [\"Class\" or \"Class#method\"]}]}, every field present";
 
-    /// The ids of the definitions text, in file order: at least one, each without whitespace and distinct. The whole definition is read as the agent reads it (`MutantDef`, the same mapper: every field present),
-    /// so a file the driver would refuse at the unit (`REFUSED(preflight-undecided)`) is refused here, naming the field; each `expect` entry is a class or `Class#method`, never `Class.method`, which the driver reads
+    /// The ids of the definitions, in file order: at least one, each without whitespace and distinct. The definitions are read whole as the agent reads them (`SubmitCodec.definitions`, `MutantDef`: every field present),
+    /// so a file the driver would refuse at the unit (`REFUSED(preflight-undecided)`) is refused at submit, naming the field; each `expect` entry is a class or `Class#method`, never `Class.method`, which the driver reads
     /// as a class of that name, finds in no report and so ends the control red (#406).
-    static Result<List<String>> ids(String text) {
-        return ProtocolJson.mapper()
-                           .readString(text, Definitions.class)
-                           .mapError(cause -> Refusal.usage("mutate: " + FIXED
-                                                           + " is not " + SHAPE
-                                                           + ": " + cause.message()))
-                           .flatMap(MutantsFile::usable);
-    }
-
-    private static Result<List<String>> usable(Definitions definitions) {
-        var ids = definitions.mutants()
-                             .stream()
-                             .map(mutant -> mutant == null || mutant.id() == null
-                                            ? ""
-                                            : mutant.id())
-                             .toList();
+    static Result<List<String>> ids(List<MutantDef> definitions) {
+        var ids = definitions.stream().map(mutant -> mutant == null || mutant.id() == null
+                                                     ? ""
+                                                     : mutant.id()).toList();
 
         return ids.isEmpty()
                ? Refusal.usage("mutate: " + FIXED + " lists no mutants").result()
@@ -47,9 +34,8 @@ public sealed interface MutantsFile {
                                                        + "\"").result());
     }
 
-    private static Result<List<String>> expected(Definitions definitions, List<String> ids) {
-        return Option.from(definitions.mutants()
-                                      .stream()
+    private static Result<List<String>> expected(List<MutantDef> definitions, List<String> ids) {
+        return Option.from(definitions.stream()
                                       .filter(Objects::nonNull)
                                       .map(MutantsFile::expectProblem)
                                       .filter(Option::isPresent)
@@ -103,15 +89,6 @@ public sealed interface MutantsFile {
                               .filter(id -> id.isEmpty() || id.chars()
                                                               .anyMatch(Character::isWhitespace) || !seen.add(id))
                               .findFirst());
-    }
-
-    /// The file's shape: the driver's definitions, read whole.
-    record Definitions(List<MutantDef> mutants) {
-        public Definitions(List<MutantDef> mutants) {
-            this.mutants = mutants == null
-                           ? List.of()
-                           : mutants;
-        }
     }
 
     record unused() implements MutantsFile {}
