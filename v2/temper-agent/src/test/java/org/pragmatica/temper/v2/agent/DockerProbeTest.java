@@ -23,7 +23,10 @@ import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.unit.DockerProbe;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
+import org.pragmatica.temper.v2.agent.unit.FindingsSource;
 import org.pragmatica.temper.v2.agent.unit.RecordFindings;
+import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
 import org.pragmatica.temper.v2.protocol.record.Summary;
@@ -202,5 +205,61 @@ class DockerProbeTest {
 
         assertThat(verdict.text()).isEqualTo("LOST(docker-probe-infra)");
         assertThat(CauseTable.cause(record, verdict).text()).isEqualTo("docker-probe-infra");
+    }
+
+    /// PASSED requires a probe that passed: a ticket with no outcome recorded, or one whose outcome cannot be read, is `LOST(docker-probe-infra)` too.
+    @Test
+    void aTicketWithNoProbeOutcome_neverSealsPassed(@TempDir Path root) {
+        var fixture = SealFixture.of(root, UnitShowFixture.ended("success", "exited", 0))
+                                 .findings(ProbedFindings.probedFindings((id, spec) -> Result.success(GREEN), new Memory()));
+
+        fixture.sealer().seal(fixture.job(false));
+
+        var record = BookStores.MAPPER.readString(new String(fixture.written.getFirst().bytes(), StandardCharsets.UTF_8), TicketRecord.class).unwrap();
+        assertThat(VerdictRules.verdict(record).unwrap().text()).isEqualTo("LOST(docker-probe-infra)");
+        assertThat(record.cause().or("")).contains("no probe outcome recorded");
+    }
+
+    @Test
+    void aTicketWhoseProbeOutcomeCannotBeRead_neverSealsPassed(@TempDir Path root) {
+        var unreadable = new ProbeStore() {
+            @Override
+            public Result<Option<ProbeOutcome>> find(TicketId id) {
+                return Causes.cause("docker-probe is cut off").result();
+            }
+
+            @Override
+            public Result<Unit> record(TicketId id, ProbeOutcome outcome) {
+                return Result.success(Unit.unit());
+            }
+        };
+        var fixture = SealFixture.of(root, UnitShowFixture.ended("success", "exited", 0))
+                                 .findings(ProbedFindings.probedFindings((id, spec) -> Result.success(GREEN), unreadable));
+
+        fixture.sealer().seal(fixture.job(false));
+
+        var record = BookStores.MAPPER.readString(new String(fixture.written.getFirst().bytes(), StandardCharsets.UTF_8), TicketRecord.class).unwrap();
+        assertThat(VerdictRules.verdict(record).unwrap().text()).isEqualTo("LOST(docker-probe-infra)");
+        assertThat(record.cause().or("")).contains("probe outcome unreadable");
+    }
+
+    /// Only an `exited(0)` is gated: a red exit keeps the job's own cause, whatever the probe found.
+    @Test
+    void aRedExit_keepsTheJobsOwnCause_whateverTheProbeFound() {
+        var store = new Memory();
+        store.held.put(ID.value(), ProbeOutcome.probeOutcome(ProbeOutcome.Kind.UNAVAILABLE, "unable to start unit"));
+        var job = new FindingsSource() {
+            @Override
+            public Result<RecordFindings> findings(TicketId id, Option<Spec> spec) {
+                return Result.success(GREEN);
+            }
+
+            @Override
+            public Option<String> cause(TicketId id, Exit exit) {
+                return Option.some("toolchain-missing: mvn");
+            }
+        };
+
+        assertThat(ProbedFindings.probedFindings(job, store).cause(ID, Exit.Exited.exited(7)).or("")).isEqualTo("toolchain-missing: mvn");
     }
 }
