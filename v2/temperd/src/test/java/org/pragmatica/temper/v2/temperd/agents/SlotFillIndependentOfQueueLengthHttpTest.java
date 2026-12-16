@@ -35,7 +35,7 @@ class SlotFillIndependentOfQueueLengthHttpTest extends AgentsTestBase {
     private static final long WAIT_SECONDS = 30;
 
     @Test
-    void slotFill_atTwoHundredWaiting_isWithinASecondOfSlotFillAtOne() throws Exception {
+    void slotFill_atTwoHundredWaiting_staysWithinP90AndMedianAllowanceOfSlotFillAtOne() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         IntStream.range(0, CONTENDERS).forEach(index -> insertHostQuietly(extraHost(index)));
         var running = new AtomicBoolean(true);
