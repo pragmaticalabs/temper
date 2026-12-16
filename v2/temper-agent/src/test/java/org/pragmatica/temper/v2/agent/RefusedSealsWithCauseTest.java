@@ -15,6 +15,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.unit.UnitSettle;
+import org.pragmatica.temper.v2.agent.window.OwnSnapshot;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
@@ -82,13 +83,13 @@ class RefusedSealsWithCauseTest {
         assertThat(sealed(root, state, FAILED_RC5, "repo-local-in-config\n").cause().or("")).doesNotContain("repo-local-in-config");
     }
 
-    /// The unit's ExecStopPost copy is absent and the bound has passed: the seal still happens (FER, `Sealer.absorbed`), the exit stays rc 3, the refusal stays the first words of the cause and the window is named unreadable after it, never read as zero kills.
+    /// The unit's ExecStopPost copy is absent although the unit reached its end state (`failed`; the named cause `OwnSnapshot.COPY_MISSING`, C-398): the seal still happens (FER, `Sealer.absorbed`), the exit stays rc 3, the refusal stays the first words of the cause and the window is named unreadable after it, never read as zero kills.
     @Test
-    void exit3WithTheCopyAbsentPastTheBoundStillNamesTheRefusalAndTheWindowUnreadable(@TempDir Path root, @TempDir Path state) throws Exception {
+    void exit3WithTheCopyAbsentAfterTheEndStateStillNamesTheRefusalAndTheWindowUnreadable(@TempDir Path root, @TempDir Path state) throws Exception {
         var record = sealed(root, state, FAILED_RC3, "repo-local-in-config\n", false);
 
         assertThat(record.exit()).isEqualTo(Exit.Exited.exited(3));
-        assertThat(record.cause().or("")).startsWith("repo-local-in-config; window unreadable: ").contains("no copy of the unit's memory.events");
+        assertThat(record.cause().or("")).startsWith("repo-local-in-config; window unreadable: ").contains(OwnSnapshot.COPY_MISSING);
         assertThat(VerdictRules.verdict(record).unwrap()).as("the verdict never reads the cause").isInstanceOf(Verdict.Failed.class);
     }
 }
