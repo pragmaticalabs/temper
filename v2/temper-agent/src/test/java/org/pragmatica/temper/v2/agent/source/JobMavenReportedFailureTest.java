@@ -56,11 +56,22 @@ class JobMavenReportedFailureTest {
     }
 
     @Test
-    void failAtEndWithTwoFailureRowsIsExit9AndNamesBoth() throws Exception {
-        var done = run(FAE_ONE_FAILURE, "-fae", "verify");
+    void failNeverWithTwoFailureRowsAndExit0IsExit9AndNamesBoth() throws Exception {
+        var done = run(FAE_ONE_FAILURE, "-fn", "verify");
 
         assertThat(done.exit()).as(done.output()).isEqualTo(9);
         assertThat(done.output()).contains("Maven reported a FAILURE or SKIPPED module with exit 0; FAILURE modules: app-tests, terra-example-app-tests");
+    }
+
+    @Test
+    void failAtEndWithTwoFailureRowsExits1AsMavenDoesAndNamesBothInExit6() throws Exception {
+        var fx = new JobFixture(root, Map.of()).bundled();
+
+        var done = fx.job(Map.of("STUB_LOG", FAE_ONE_FAILURE, "STUB_FAIL_ON", "verify"), "--bundle", fx.bundle.toString(), "--", "-fae", "verify");
+
+        assertThat(done.exit()).as(done.output()).isEqualTo(6);
+        assertThat(fx.file("runs/1/exit")).isEqualTo("1\n");
+        assertThat(fx.file("maven-reported-failure")).isEqualTo("Maven exited non-zero; FAILURE modules: app-tests, terra-example-app-tests\n");
     }
 
     @Test
@@ -78,6 +89,6 @@ class JobMavenReportedFailureTest {
         var done = fx.job(Map.of("STUB_LOG", TICKET_SHAPE, "STUB_FAIL_ON", "install"), "--bundle", fx.bundle.toString(), "--", "install");
 
         assertThat(done.exit()).as(done.output()).isEqualTo(6);
-        assertThat(fx.file("maven-reported-failure")).isEmpty();
+        assertThat(fx.file("maven-reported-failure")).as("the ticket-shape log names no FAILURE module").isEmpty();
     }
 }
