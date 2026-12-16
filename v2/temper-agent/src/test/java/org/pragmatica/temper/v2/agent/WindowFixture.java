@@ -20,6 +20,7 @@ import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
+import org.pragmatica.temper.v2.agent.window.EventCounts;
 import org.pragmatica.temper.v2.agent.window.WindowReader;
 
 
@@ -115,6 +116,24 @@ final class WindowFixture {
         return this;
     }
 
+    /// The run's own counters as the fake host's files give them now, for a test about the window reader and not about the snapshot (`OwnSnapshot`): the sum of the cgroups' `memory.events`, a cgroup that is gone a failure.
+    Result<EventCounts> ownOf(List<String> cgroups) {
+        return Result.allOf(cgroups.stream().map(cgroup -> EventCounts.eventCounts(host.files(), HostPath.CGROUP_MEMORY_EVENTS, cgroup)).toList())
+                     .map(parts -> parts.stream().reduce(EventCounts.eventCounts(0, 0), EventCounts::plus));
+    }
+
+    /// The copy the job unit left of its own `memory.events` at its end (`<out>/<id>/own-memory.events`, a host path), as the seal's one snapshot of it (`OwnSnapshot`).
+    WindowFixture unitCopy(String out, String id, long oom, long oomKill) {
+        return unitCopyText(out, id, events(oom, oomKill));
+    }
+
+    /// The same copy with the text the test gives (one that fits no `memory.events` grammar, say).
+    WindowFixture unitCopyText(String out, String id, String text) {
+        host.file(out + "/" + id + "/own-memory.events", text);
+
+        return this;
+    }
+
     /// The cgroup of a unit that never ran: its events file is not on the host.
     WindowFixture ownGone(String cgroup) {
         try {
@@ -149,6 +168,17 @@ final class WindowFixture {
     /// A cgroup beside the docker unit that is gone at the end: a killed container's directory goes with it.
     WindowFixture goneBeside(String dockerGroup, String name) {
         try (var walk = Files.walk(onDisk(HostPath.cgroupRoot() + parentOf(dockerGroup) + "/" + name))) {
+            walk.sorted(Comparator.reverseOrder()).forEach(WindowFixture::delete);
+
+            return this;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /// The cgroup that holds the docker unit is gone at the end, with everything in it.
+    WindowFixture goneHolder(String dockerGroup) {
+        try (var walk = Files.walk(onDisk(HostPath.cgroupRoot() + parentOf(dockerGroup)))) {
             walk.sorted(Comparator.reverseOrder()).forEach(WindowFixture::delete);
 
             return this;

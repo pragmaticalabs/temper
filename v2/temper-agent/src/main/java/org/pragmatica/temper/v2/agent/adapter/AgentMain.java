@@ -34,6 +34,7 @@ import org.pragmatica.temper.v2.agent.unit.SealSweep;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import org.pragmatica.temper.v2.agent.unit.Sealer;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
+import org.pragmatica.temper.v2.agent.unit.UnitSettle;
 import org.pragmatica.temper.v2.agent.unit.UnitStarter;
 import org.pragmatica.temper.v2.agent.upload.AckHandler;
 import org.pragmatica.temper.v2.agent.upload.RecordUploader;
@@ -174,7 +175,7 @@ public sealed interface AgentMain {
         var window = RunWindow.runWindow(ticketFiles,
                                          WindowAdapters.reader(host, runner, HostClock.system()),
                                          agent,
-                                         onHost(host, dir.resolve("out")));
+                                         dir.resolve("out").toString());
         var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop, agent);
         var unknowns = Unknowns.unknowns();
         var failures = Failures.failures();
@@ -187,6 +188,7 @@ public sealed interface AgentMain {
                                    RecordEncoding.jsonCodec(),
                                    DiskRecordWriter.diskRecordWriter(onDisk),
                                    stop,
+                                   UnitSettle.unitSettle(stop, seams.clock()),
                                    seams.findings()
                                         .or(() -> ReportFindings.reportFindings(onHost(host,
                                                                                        dir.resolve("ws")),
@@ -198,7 +200,9 @@ public sealed interface AgentMain {
                                                                                                         dir.resolve("ws")),
                                                                                                  onHost(host,
                                                                                                         dir.resolve("out"))),
-                                                               onDisk));
+                                                               onDisk),
+                                   identities,
+                                   ExitFactsFile.exitFactsFile(onDisk));
         var client = HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build();
         var uploads = worker("temper-agent-uploads");
         var prepares = worker("temper-agent-prepares");

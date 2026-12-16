@@ -1,10 +1,10 @@
 #!/usr/bin/python3 -IS
 """seed-host: lays down the temper partition on a provisioned host (bigbang-plan section 2 S5, G5), and takes it back out. Standard library only; run as root.
 
-  seed-host apply --tip SHA --rev MD5 --q0 SIZE [--through S2|S3] [--move] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
+  seed-host apply --tip SHA --rev MD5 [--through S2|S3] [--move] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
   (apply and plan also take --terra-tar /srv/temper/incoming/terra-<pin12>.tar --release-record PATH and, for apply, --src DIR: the frozen Terra rows w21 w22, #361b; apply refuses without them)
   seed-host unseed [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
-  seed-host plan --tip SHA --host NAME --src DIR --q0 SIZE [--through S2|S3] [--move] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
+  seed-host plan --tip SHA --host NAME --src DIR [--through S2|S3] [--move] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
   seed-host table [--through S2|S3]      the one write table, `id stage kind path` per line: reads nothing, writes nothing
 
 THE WRITE TABLE (ROWS below) is the only list of what this script writes. Every write goes through `land`, which refuses a row that is not in the table, and every
@@ -13,8 +13,7 @@ file operation goes through root-io (C-ROOT-IO), found at ../lib/root-io beside 
 
   --through S2  the rows of stage S2 (the queue slice, uid temper's manager, the docker unit, the seed directory, the state tree); bare `apply` is the cutover set
                 (S3: also the L, S and t_L caps)
-  --q0 SIZE     temper.slice's MemoryMax, bytes or K/M/G/T (binary): the owner's argument, never computed. Refused below Q_min (8 GiB) and above the closed sum
-                memtotal - arc_cap - L - S - reserve - watermark of the host's terms
+  (temper.slice's MemoryMax is Q, `temper-terms derive q` of the host's terms: the one source, the same function the agent's drift guard reads; no argument sets it)
   --rev, --tip  the rows revision (md5) and the commit the provisioner installed from: the fields of the ledger line
   --move        a move onto this host: a provisional term is refused, and user@T may restart under a running agent or job
 
@@ -63,7 +62,6 @@ EXCEPTIONS_PATH = INPUT_DIR + "/exceptions"  # the provisioner's (C-SWITCH-R10):
 PROVISIONED = INPUT_DIR + "/provisioned"
 MEMINFO_SEAM = "/proc/meminfo"  # only the NAME of the live-memory file a fake root gives temper-terms as its --meminfo-file: this script never opens it
 Q_MIN = 8 << 30
-SIZE = re.compile(r"[1-9][0-9]*[KMGT]?")  # used with fullmatch: `$` would let a trailing newline through
 HEX = re.compile(r"[0-9a-f]+")  # argv tip (40) and rev (32) are lowercase hex of a fixed length; not the ledger grammar
 # the ledger grammar is defined once (ops/v2/gate/lib/ledger_form.py, and root-io's append check): this script reads a ledger line by its six fields only, and root-io
 # refuses a malformed line at the append
@@ -98,7 +96,7 @@ class Failed(Exception):
 
 class Row:
     """One entry of the write table. `kind`: file (root, 0644, written by root-io write), dir (root, `mode`), link (root-io symlink to `arg`), tdir (uid temper's,
-    created AS temper, 0700), odir (a NEW directory outside uid temper's home that uid temper owns: root-io mkdir --owner temper, 0700; read AS temper), ledger (root-io ledger-append). `derived`: a file whose bytes come from the terms or --q0: different bytes under root and 0644 are
+    created AS temper, 0700), odir (a NEW directory outside uid temper's home that uid temper owns: root-io mkdir --owner temper, 0700; read AS temper), ledger (root-io ledger-append). `derived`: a file whose bytes come from the terms: different bytes under root and 0644 are
     restored, never refused."""
 
     def __init__(self, id, stage, kind, path, mode=0o644, derived=False, arg=None):
@@ -127,7 +125,7 @@ ROWS = [
     Row("w12", "S2", "ledger", LEDGER),
 ]
 LEDGER_ROW = ROWS[-1]
-# the cap rows: id -> (cgroup below /sys/fs/cgroup, the term or --q0 the cap is)
+# the cap rows: id -> (cgroup below /sys/fs/cgroup, the term the cap is)
 CAPS = {"w1": ("temper.slice", "Q"), "w13": ("user.slice", "L"), "w14": ("system.slice", "S"), "w18": ("user.slice/user-<T>.slice", "t_L")}
 
 
@@ -176,7 +174,7 @@ def content(ctx, row, v):
 
 
 def shape(data):
-    """bytes with every number of a `Key=number` line blanked: what unseed compares a derived row by (it has no --q0 and reads no terms)"""
+    """bytes with every number of a `Key=number` line blanked: what unseed compares a derived row by (it reads no terms)"""
     return re.sub(rb"=-?[0-9]+", b"=N", data)
 
 
@@ -401,13 +399,6 @@ def preflight_rootless(ctx, e):
             ctx.report("uid temper holds the docker group: root-equivalent")
 
 
-def parse_q0(text):
-    if not SIZE.fullmatch(text or ""):
-        raise Refuse("--q0 is bytes or K/M/G/T suffixed, given by the owner and never computed from the host")
-    unit = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}
-    return int(text[:-1]) * unit[text[-1]] if text[-1] in unit else int(text)
-
-
 def terms_number(ctx, *words):
     """one number from temper-terms, the one reader of the terms file: a refusal of its own (rc 82 or 83) is a REFUSE here, with its reason"""
     seam = ["--terms-file", ctx.p(TERMS_PATH)] if ctx.seam else []
@@ -420,17 +411,18 @@ def terms_number(ctx, *words):
 
 def check_terms(ctx):
     """P6, I3-I6: temper-terms `check` (schema, every term, m, and the live MemTotal not below the file's: memtotal-drop) passes, the numbers this script needs come from
-    temper-terms `get`, and they make q0 and the caps lawful. Returns the numbers and m in ppm."""
+    temper-terms `get`, and they make Q and the caps lawful. Returns the numbers and m in ppm."""
     seam = ["--terms-file", ctx.p(TERMS_PATH), "--meminfo-file", ctx.p(MEMINFO_SEAM)] if ctx.seam else []
     host_read(ctx, "temper-terms", "check", *seam)
     v = {name: terms_number(ctx, "get", name) for name in NEEDED}
     memtotal, m_ppm = terms_number(ctx, "get", "memtotal"), terms_number(ctx, "get", "m_ppm")
-    q = parse_q0(ctx.args.q0)
+    present, out = host_read(ctx, "temper-terms", "derive", "q", *seam)
+    text = out.decode("ascii", "replace")
+    if not present or not re.fullmatch(r"[0-9]+\n", text):
+        raise Refuse("temper-terms derive q did not print one integer")
+    q = int(text)
     if q < Q_MIN:
-        raise Refuse("q0 %d is below Q_min %d" % (q, Q_MIN))
-    ceiling = memtotal - sum(v[n] for n in ("arc_cap", "L", "S", "reserve", "watermark"))
-    if q > ceiling:
-        raise Refuse("q0 %d is above the closed sum %d (memtotal - arc_cap - L - S - reserve - watermark)" % (q, ceiling))
+        raise Refuse("Q %d (temper-terms derive q) is below Q_min %d" % (q, Q_MIN))
     if v["S"] < v["S_min"]:
         raise Refuse("S %d is below S_min %d" % (v["S"], v["S_min"]))
     if ctx.args.move and terms_number(ctx, "get", "provisional_count") > 0:
@@ -696,6 +688,22 @@ def user_manager_active(ctx):
     return host_read(ctx, "systemctl", "is-active", "user@%s.service" % ctx.uid_t)[0]
 
 
+def docker_unit_stale(ctx, changed):
+    """#381: a unit row counts as applied when the RUNNING process matches it, not when the file is written. True when temper-docker runs (systemd's MainPID) and either this
+    run wrote its unit or drop-in (w3, wp2: the process predates the new file), or the running dockerd-rootless.sh's /proc/<pid>/cmdline does not carry the `--data-root`
+    the unit wants (a file an earlier run wrote without a restart). [guess: MainPID is the dockerd-rootless.sh process that carries the unit's ExecStart arguments]"""
+    present, out = host_read(ctx, "systemctl", "--user", "-M", TEMPER + "@", "show", "-p", "MainPID", "--value", "temper-docker")
+    pid = out.decode("ascii", "replace").strip() if present else ""
+    if not pid.isdigit() or int(pid) == 0:
+        return False
+    if any(r.id in ("w3", "wp2") for r in changed):
+        return True
+    present, raw = host_read(ctx, "cat", ctx.p("/proc/%s/cmdline" % pid))
+    args = raw.decode("utf-8", "replace").split("\0") if present else []
+    root = docker_root(ctx)
+    return not any(a == "--data-root" and b == root for a, b in zip(args, args[1:]))
+
+
 def apply(ctx):
     e = temper_identity(ctx)
     preflight_rootless(ctx, e)
@@ -716,10 +724,10 @@ def apply(ctx):
     finished = described(lines, digests)
     # the three live-state actions (sysctl, the user@T restart, the docker restart) are decided from the live state against the wanted one, never from which rows this run wrote
     restart = effective_slice(ctx) != "temper.slice"
-    docker_stale = live_child(ctx) not in (None, DOCKER_RANGE)
+    docker_stale = live_child(ctx) not in (None, DOCKER_RANGE) or docker_unit_stale(ctx, changed)
     host_stale = parse_range(host_read(ctx, "sysctl", "-n", RANGE_KEY)[1].decode("utf-8", "replace"), "the host " + RANGE_KEY) != HOST_RANGE
     if (restart or docker_stale) and not ctx.args.move and in_use(ctx):
-        raise Refuse("user@%s or temper-docker must restart (the slice or docker's port range) and a job or the agent is running: stop them, or pass --move" % ctx.uid_t)
+        raise Refuse("user@%s or temper-docker must restart (the slice, docker's port range or its unit) and a job or the agent is running: stop them, or pass --move" % ctx.uid_t)
     if not changed and finished and not restart and not docker_stale and not host_stale:
         check_ports(ctx)
         print("DONE nothing changed: no ledger line")
@@ -819,7 +827,7 @@ def plan(ctx):
     seen = len(ctx.refusals)
     if attempt(ctx, read_bytes, ctx, TERMS_PATH) is None and len(ctx.refusals) == seen:
         # ABSENT only (C-SWITCH-R6 1): a terms file that is present but unreadable, or malformed (temper-terms check), is a refusal below
-        ctx.report("%s is absent: NOT checked: temper-terms check (schema, every term, m, live MemTotal), q0 between Q_min and the closed sum, S >= S_min, the provisional-term check of --move, "
+        ctx.report("%s is absent: NOT checked: temper-terms check (schema, every term, m, live MemTotal), Q (derive q) at least Q_min, S >= S_min, the provisional-term check of --move, "
                    "the capped check of rows w1 w13 w14 w18 (the commit's terms are read for the ledger line only)" % TERMS_PATH, waits=True, step="etc-temper", kind="unchecked")
     elif len(ctx.refusals) == seen:
         got = attempt(ctx, check_terms, ctx)
@@ -851,9 +859,9 @@ def plan(ctx):
         print("%-9s [provisioner step user-temper] the live-state reads of user@<T>.service and temper-docker wait for uid temper" % "wait")
     else:
         restart = attempt(ctx, effective_slice, ctx) != "temper.slice"
-        docker_stale = attempt(ctx, live_child, ctx) not in (None, DOCKER_RANGE)
+        docker_stale = attempt(ctx, live_child, ctx) not in (None, DOCKER_RANGE) or bool(attempt(ctx, docker_unit_stale, ctx, changed))
         if (restart or docker_stale) and not a.move and attempt(ctx, in_use, ctx):
-            ctx.report("user@%s or temper-docker must restart (the slice or docker's port range) and a job or the agent is running: stop them, or pass --move" % ctx.uid_t)
+            ctx.report("user@%s or temper-docker must restart (the slice, docker's port range or its unit) and a job or the agent is running: stop them, or pass --move" % ctx.uid_t)
         if restart:
             print("plan restart user@%s.service" % ctx.uid_t)
         elif docker_stale:
@@ -953,7 +961,6 @@ def parse(argv):
         if name == "apply":
             p.add_argument("--tip", required=True)
             p.add_argument("--rev", required=True)
-            p.add_argument("--q0", required=True)
             p.add_argument("--through", default=STAGES[-1])
             p.add_argument("--move", action="store_true")
             p.add_argument("--src", default=None)
@@ -961,7 +968,6 @@ def parse(argv):
             p.add_argument("--tip", required=True)
             p.add_argument("--host", required=True)
             p.add_argument("--src", required=True)
-            p.add_argument("--q0", required=True)
             p.add_argument("--through", default=STAGES[-1])
             p.add_argument("--move", action="store_true")
     sub.add_parser("table").add_argument("--through", default=STAGES[-1])

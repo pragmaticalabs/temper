@@ -18,6 +18,7 @@ import static org.pragmatica.lang.Option.some;
 public sealed interface CauseTable {
     /// `disk_low`: a guess of 512 MiB (D:1233); a red run whose host ended below it reads `disk`.
     long DISK_LOW_BYTES = 512L<< 20;
+    String REASON_SEPARATOR = "; ";
 
     /// One row: its number in VR9 and its match.
     record Row(int number, Fn2<Option<TicketCause>, TicketRecord, Verdict> match) {
@@ -141,8 +142,20 @@ public sealed interface CauseTable {
     /// #379: a red run whose seal names the cause `bootstrap` (job.sh exit 8: the `--bootstrap` pre-step failed and the main run never started) is `bootstrap`, never `product`. The name is the one `TicketRecord.cause` carries
     /// (`TicketCause.BOOTSTRAP.text()`); like every cause it is computed when read, so no stored verdict or column changes. Rows are evaluated in list order: after `disk` (row 8), before `product` (row 9).
     private static Option<TicketCause> bootstrap(TicketRecord record, Verdict verdict) {
-        return matching(isProductRed(verdict) && record.cause().filter(TicketCause.BOOTSTRAP.text()::equals).isPresent(),
+        return matching(isProductRed(verdict) && record.cause()
+                                                       .map(CauseTable::leadingReason)
+                                                       .filter(TicketCause.BOOTSTRAP.text()::equals)
+                                                       .isPresent(),
                         TicketCause.BOOTSTRAP);
+    }
+
+    /// The cause names its leading reason first; later reasons follow after `; ` (`bootstrap; window unreadable: ...`, #364). Readers match the leading segment, never the whole text.
+    private static String leadingReason(String cause) {
+        var end = cause.indexOf(REASON_SEPARATOR);
+
+        return end < 0
+               ? cause
+               : cause.substring(0, end);
     }
 
     private static Option<TicketCause> product(TicketRecord record, Verdict verdict) {

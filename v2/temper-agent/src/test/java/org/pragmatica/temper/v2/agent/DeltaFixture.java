@@ -45,6 +45,11 @@ final class DeltaFixture {
 
     DeltaFixture dep(long kills) {
         depOomKill = kills;
+        return this;
+    }
+
+    /// Kills in cgroups beside the docker unit that hold no job unit (the job containers).
+    DeltaFixture beside(long kills) {
         serviceOomKill = kills;
         return this;
     }

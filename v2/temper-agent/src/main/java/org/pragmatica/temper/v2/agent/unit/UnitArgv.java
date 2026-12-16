@@ -34,6 +34,8 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// spec's run deadline in whole seconds; `MAVEN_ARGS` carries the spec's Maven arguments for every kind (the design shows no
 /// other channel to `job.sh`).
 public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List<String> toolchain) {
+    /// The stop bound every job unit is started with (`TimeoutStopSec=`); the seal's hang guard is three times it (`UnitSettle`), and is also the bound it assumes for a unit that reports none.
+    public static final int STOP_TIMEOUT_SECONDS = 30;
     /// The job's temp dir, the unit's `TMPDIR`. `WriteRoots.JOB_TEMP` is this value: one constant, two readers (the unit's argv and the
     /// disk guard's roots). It is defined here because the unit layer sits below the adapters, which are the only importers of it.
     public static final String JOB_TEMP = "/tmp";
@@ -202,7 +204,7 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
                                        "OOMScoreAdjust=-800",
                                        "RuntimeMaxSec=" + seconds,
                                        "KillMode=control-group",
-                                       "TimeoutStopSec=30",
+                                       "TimeoutStopSec=" + STOP_TIMEOUT_SECONDS,
                                        "RemainAfterExit=yes",
                                        "CollectMode=inactive"),
                              delegation(kind));

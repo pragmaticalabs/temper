@@ -17,7 +17,7 @@ import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// `seed-host plan --tip SHA --host NAME --src DIR --q0 SIZE` (C-SWITCH-R3 3): every host read and the whole plan, zero writes, on a host that is not provisioned yet
+/// `seed-host plan --tip SHA --host NAME --src DIR` (C-SWITCH-R3 3): every host read and the whole plan, zero writes, on a host that is not provisioned yet
 /// (no /etc/temper, no uid temper, no LIB). The rows and the terms come from the commit. Every refusal is collected and printed; exit 0 with none, 3 with some.
 /// root-io's `--plan` is what refuses a write (RootIoPlanTest): seed-host passes it on every call.
 class SeedHostPlanModeTest {
@@ -93,7 +93,7 @@ class SeedHostPlanModeTest {
 
     private SeedHostFixture.Out plan(String... extra) throws Exception {
         var command = new ArrayList<String>(List.of(fx.install(SeedHostFixture.SCRIPT).toString(), "plan", "--tip", commit, "--host", HOST, "--src", repo.toString(),
-                                                    "--q0", SeedHostFixture.Q0, "--terra-tar", "/srv/temper/incoming/" + TerraFixture.name(TerraFixture.PIN),
+                                                    "--terra-tar", "/srv/temper/incoming/" + TerraFixture.name(TerraFixture.PIN),
                                                     "--release-record", "/srv/temper/incoming/RELEASE-RECORD"));
 
         command.addAll(fx.seam());
@@ -322,7 +322,7 @@ class SeedHostPlanModeTest {
 
     @Test
     void planWithoutTheTerraArgumentsSaysTheyAreUncheckedAndWaitsForTheProvisioner() throws Exception {
-        var command = new ArrayList<String>(List.of(fx.install(SeedHostFixture.SCRIPT).toString(), "plan", "--tip", commit, "--host", HOST, "--src", repo.toString(), "--q0", SeedHostFixture.Q0));
+        var command = new ArrayList<String>(List.of(fx.install(SeedHostFixture.SCRIPT).toString(), "plan", "--tip", commit, "--host", HOST, "--src", repo.toString()));
 
         command.addAll(fx.seam());
         fx.tighten();

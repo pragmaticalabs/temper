@@ -32,6 +32,7 @@ class ToolchainMissingSealsWithCauseTest {
         var out = wiring.ticket(ID).getParent().getParent().resolve("out").resolve(ID.value());
 
         Files.createDirectories(out);
+        Files.writeString(out.resolve("own-memory.events"), SealedRealRun.QUIET_COPY);
         if (missing != null) {
             Files.writeString(out.resolve("toolchain-missing"), missing);
         }

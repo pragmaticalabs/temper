@@ -1597,7 +1597,12 @@ def cmd_install_tarball(c, args):
 # verb beside it (plan mode runs it). The verifier terra_tree_check gates install-terra before the rename; no verb adopts an existing dir (C-361c).
 TERRA_DEST = re.compile(r"m2-seed-terra-([0-9a-f]{12})")
 TERRA_PIN = re.compile(r"[0-9a-f]{40}")
-TERRA_PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~-]*")
+TERRA_PART = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._-]*")  # a path component of the terra tar (C-383d): [A-Za-z0-9._-]+, not starting with '-'; a leading '_' or '.' is allowed (Maven's _remote.repositories)
+
+
+def terra_part_ok(part):
+    """the one rule for a terra tar path component: TERRA_PART, and neither . nor .."""
+    return TERRA_PART.fullmatch(part) is not None and part not in (".", "..")
 TERRA_STAMP = "FROM-TAR"  # written by install-terra into the dir: the sha256 of the tar it came from; seed-host keeps a dir only when this matches
 TERRA_MAX_ENTRIES = 200000
 TERRA_MAX_BYTES = 4 << 30
@@ -1652,7 +1657,7 @@ def terra_plan(fileobj):
         if name in ("", "."):
             continue
         parts = name.split("/")
-        if not all(TERRA_PART.fullmatch(p) and p not in (".", "..") for p in parts):
+        if not all(terra_part_ok(p) for p in parts):
             refuse("the terra tar has an entry named %r: not a plain relative name" % m.name)
         if m.isdir():
             kind = "dir"
@@ -2380,7 +2385,16 @@ class RootPath:
         return arg in [root + p for p in self.paths]
 
 
-PLAN_TOOLS = {"getent": "/usr/bin/getent", "dpkg-query": "/usr/bin/dpkg-query", "systemctl": "/usr/bin/systemctl", "readlink": "/usr/bin/readlink",
+class ProcFile:
+    """one /proc/<pid>/<name> file under --root: the live process's command line, read by `cat` (#381)"""
+    def __init__(self, name):
+        self.name = name
+
+    def ok(self, arg, root):
+        return re.fullmatch(re.escape(root) + r"/proc/[1-9][0-9]{0,9}/" + self.name, arg, re.ASCII) is not None
+
+
+PLAN_TOOLS = {"cat": "/usr/bin/cat", "getent": "/usr/bin/getent", "dpkg-query": "/usr/bin/dpkg-query", "systemctl": "/usr/bin/systemctl", "readlink": "/usr/bin/readlink",
               "sysctl": "/usr/sbin/sysctl", "nsenter": "/usr/bin/nsenter", "temper-terms": "/usr/local/lib/temper-v2/terms/temper-terms"}
 USER_NAME, PACKAGE, TERM_NAME = Rx(r"[a-z_][a-z0-9_-]{0,31}"), Rx(r"[a-z0-9][a-z0-9+.-]{0,63}"), Rx(r"[A-Za-z][A-Za-z0-9_]{0,31}")
 USER_AT, PID, SYSCTL_KEY = Rx(r"user@[0-9]{1,10}\.service"), Rx(r"[1-9][0-9]{0,9}"), Rx(r"[a-z0-9_]+(\.[a-z0-9_]+){0,5}")
@@ -2392,11 +2406,14 @@ PLAN_READS = {
     "dpkg-query": [(False, ("--show", "-f", "${db:Status-Abbrev}", PACKAGE)), (False, ("--show", "-f", "${Version}\\n", PACKAGE))],
     "systemctl": [(False, ("show", "-p", "Slice", "--value", USER_AT)),
                   (False, ("is-active", "--user", "-M", "temper@", "temper-agent")),
+                  (False, ("--user", "-M", "temper@", "show", "-p", "MainPID", "--value", "temper-docker")),
                   (False, ("list-units", "--user", "-M", "temper@", "--plain", "--no-legend", "temper-job-*"))],  # no is-active user@N.service: only apply reads it (after its first write)
     "readlink": [(False, (LINK_PATH,))],
+    "cat": [(False, (ProcFile("cmdline"),))],
     "sysctl": [(False, ("-n", SYSCTL_KEY))],
     "nsenter": [(False, ("-t", PID, "-U", "-n", "--preserve-credentials", "sysctl", "-n", SYSCTL_KEY))],
     "temper-terms": [(False, ("check",)), (True, ("check", "--terms-file", TERMS_FILE, "--meminfo-file", MEMINFO_FILE)),
+                     (False, ("derive", "q")), (True, ("derive", "q", "--terms-file", TERMS_FILE, "--meminfo-file", MEMINFO_FILE)),
                      (False, ("get", TERM_NAME)), (True, ("get", TERM_NAME, "--terms-file", TERMS_FILE))],
 }
 

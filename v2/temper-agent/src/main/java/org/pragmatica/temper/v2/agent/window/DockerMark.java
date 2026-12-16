@@ -9,22 +9,19 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// `oom_kill` of its cgroup (dockerd, containerd and every shim), and its `NRestarts` and `ActiveEnterTimestamp`, the two
 /// properties a restart changes. A unit with no cgroup (not active) holds `oomKill = 0`.
 ///
-/// `serviceOomKill` is the hierarchical `oom_kill` of the cgroup that holds the unit (C-R1-OOM-ATTRIB): with rootless docker on
-/// the cgroupfs driver the job containers sit in `app.slice/<container id>`, beside the unit and not inside it, so the unit's own
-/// cgroup never sees a container's kill. The cgroup that holds the unit counts the unit, the containers and every other unit in
-/// it, so it is at least `oomKill`. Lapses when #256 (the systemd cgroup driver) puts the containers under a unit the window reads.
-public record DockerMark(long oomKill, long serviceOomKill, long restarts, String activeEnter) {
-    public DockerMark(long oomKill, long serviceOomKill, long restarts, String activeEnter) {
+/// The kills beside the unit (the job containers, C-R1-OOM-ATTRIB) are not here: the cgroup that holds the unit holds every job unit, so its counter is not a comparison counter (I-W2, `ComparisonCgroups`); the window
+/// reads the unit's non-job neighbours one by one (`WindowSample.beside`).
+public record DockerMark(long oomKill, long restarts, String activeEnter) {
+    public DockerMark(long oomKill, long restarts, String activeEnter) {
         this.oomKill = oomKill;
-        this.serviceOomKill = serviceOomKill;
         this.restarts = restarts;
         this.activeEnter = activeEnter;
         Components.nonNull(this);
-        ByteCounts.check(DockerMark.class, oomKill, serviceOomKill, restarts, activeEnter).unwrap();
+        ByteCounts.check(DockerMark.class, oomKill, restarts, activeEnter).unwrap();
     }
 
-    public static DockerMark dockerMark(long oomKill, long serviceOomKill, long restarts, String activeEnter) {
-        return new DockerMark(oomKill, serviceOomKill, restarts, activeEnter);
+    public static DockerMark dockerMark(long oomKill, long restarts, String activeEnter) {
+        return new DockerMark(oomKill, restarts, activeEnter);
     }
 
     /// Row 1's evidence (D866): `NRestarts` or `ActiveEnterTimestamp` differs from the baseline's.
@@ -40,13 +37,5 @@ public record DockerMark(long oomKill, long serviceOomKill, long restarts, Strin
         return restartedSince(baseline)
                ? Result.success(oomKill)
                : Counter.since(baseline.oomKill, oomKill);
-    }
-
-    /// The service's kills since the baseline, by the same rule as the unit's: a restart of the unit is the one place the cgroup
-    /// that holds it may have begun again at zero (the user manager restarted with it), so its end value is the delta.
-    public Result<Long> serviceOomKillSince(DockerMark baseline) {
-        return restartedSince(baseline)
-               ? Result.success(serviceOomKill)
-               : Counter.since(baseline.serviceOomKill, serviceOomKill);
     }
 }

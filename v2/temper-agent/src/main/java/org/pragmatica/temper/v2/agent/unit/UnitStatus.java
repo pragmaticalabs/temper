@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.unit;
 
+import java.time.Duration;
 import java.util.List;
 
 import org.pragmatica.lang.Option;
@@ -16,6 +17,8 @@ import static org.pragmatica.lang.Result.success;
 /// are three instants, and no two of them agree with each other). A unit that is not loaded is its own value (`NotLoaded`:
 /// the unit vanished); a unit that cannot be read is a failure, never `NotLoaded`.
 ///
+/// `TimeoutStopUSec` is the unit's own bound on its stop (`TimeoutStopSec=` of the unit file; `show` names it in microseconds), none for `infinity`.
+///
 /// `ExecMainCode` stays the tool's text and `ExitTable` reads it; `ExecMainStartTimestamp` and `ExecMainExitTimestamp` are typed
 /// instants (none while the main process has not started or exited), the unit's own times for S4's `startedAt`/`endedAt`.
 public sealed interface UnitStatus {
@@ -30,7 +33,8 @@ public sealed interface UnitStatus {
                                       "ExecMainExitTimestamp",
                                       "FragmentPath",
                                       "InvocationID",
-                                      "ControlGroup");
+                                      "ControlGroup",
+                                      "TimeoutStopUSec");
 
     /// The unit is not in memory: it was collected or never started.
     record NotLoaded(String unit, String loadState) implements UnitStatus {
@@ -52,7 +56,8 @@ public sealed interface UnitStatus {
                   Option<UtcInstant> execMainExit,
                   String fragmentPath,
                   String invocationId,
-                  String controlGroup) implements UnitStatus {
+                  String controlGroup,
+                  Option<Duration> timeoutStop) implements UnitStatus {
         public Loaded(String unit,
                       String activeState,
                       String subState,
@@ -63,7 +68,8 @@ public sealed interface UnitStatus {
                       Option<UtcInstant> execMainExit,
                       String fragmentPath,
                       String invocationId,
-                      String controlGroup) {
+                      String controlGroup,
+                      Option<Duration> timeoutStop) {
             this.unit = unit;
             this.activeState = activeState;
             this.subState = subState;
@@ -75,6 +81,7 @@ public sealed interface UnitStatus {
             this.fragmentPath = fragmentPath;
             this.invocationId = invocationId;
             this.controlGroup = controlGroup;
+            this.timeoutStop = timeoutStop;
             Components.nonNull(this);
         }
     }
@@ -138,14 +145,30 @@ public sealed interface UnitStatus {
     private static Result<UnitStatus> timed(String unit, UnitProperties properties, List<String> texts, int status) {
         return properties.instant("ExecMainStartTimestamp")
                          .flatMap(start -> properties.instant("ExecMainExitTimestamp")
-                                                     .map(exit -> loaded(unit, texts, status, start, exit)));
+                                                     .flatMap(exit -> bounded(unit,
+                                                                              properties,
+                                                                              texts,
+                                                                              status,
+                                                                              start,
+                                                                              exit)));
+    }
+
+    private static Result<UnitStatus> bounded(String unit,
+                                              UnitProperties properties,
+                                              List<String> texts,
+                                              int status,
+                                              Option<UtcInstant> start,
+                                              Option<UtcInstant> exit) {
+        return properties.span("TimeoutStopUSec")
+                         .map(timeout -> loaded(unit, texts, status, start, exit, timeout));
     }
 
     private static UnitStatus loaded(String unit,
                                      List<String> texts,
                                      int status,
                                      Option<UtcInstant> start,
-                                     Option<UtcInstant> exit) {
+                                     Option<UtcInstant> exit,
+                                     Option<Duration> timeout) {
         return new Loaded(unit,
                           texts.get(0),
                           texts.get(1),
@@ -156,6 +179,7 @@ public sealed interface UnitStatus {
                           exit,
                           texts.get(4),
                           texts.get(5),
-                          texts.get(6));
+                          texts.get(6),
+                          timeout);
     }
 }

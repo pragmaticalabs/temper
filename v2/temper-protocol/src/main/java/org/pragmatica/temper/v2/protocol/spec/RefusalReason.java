@@ -38,6 +38,23 @@ public enum RefusalReason implements WireName {
     public String text() {
         return text;
     }
+    /// An offer refused for this reason is refused by every agent of every version on every later poll: only `no-run-deadline`, which reads the spec alone and is the rule of
+    /// C-S11-DEADLINE (every unit starts bounded), so the controller seals the ticket at the first refusal (#352).
+    public boolean permanent() {
+        return switch (this) {
+            case NO_RUN_DEADLINE -> true;
+            default -> false;
+        };
+    }
+    /// An offer refused for this reason is refused by every agent of the SAME version on every later poll, while a newer agent may admit it: `run-deadline-over-max`
+    /// (`Admission.DEADLINE_MAX_SECONDS`, a compile-time constant of each agent build, Admission.java:29,86) and `net-isolated-unsupported` (the unconditional `--net host` check,
+    /// Admission.java:76-77). The controller records the refusing host and its version; the ticket seals once every ACTIVE host has refused it at its current version (C-352b).
+    public boolean versionBound() {
+        return switch (this) {
+            case RUN_DEADLINE_OVER_MAX, NET_ISOLATED_UNSUPPORTED -> true;
+            default -> false;
+        };
+    }
     public static Result<RefusalReason> refusalReason(String text) {
         return WireName.parse(values(), text, UNKNOWN);
     }

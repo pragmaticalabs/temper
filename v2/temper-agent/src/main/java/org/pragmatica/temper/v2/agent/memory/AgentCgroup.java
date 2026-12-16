@@ -20,6 +20,9 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 ///
 /// `unit` and `parent` are cgroup names, as `HostPath.in` takes them (no leading slash).
 public record AgentCgroup(String unit, String parent) {
+    /// The name every job unit starts with, and the name every isolated job's slice starts with: `ComparisonCgroups` refuses a cgroup so named, so the two are spelled once, here.
+    public static final String JOB_UNIT_PREFIX = "temper-job-";
+    public static final String ISO_SLICE_PREFIX = "temper-iso-";
     private static final String UNDER_QUEUE = Cgroups.QUEUE + "/";
 
     public AgentCgroup(String unit, String parent) {
@@ -44,13 +47,13 @@ public record AgentCgroup(String unit, String parent) {
 
     /// A running job's cgroup, named from the book and never matched by a label (D714); the unit is `temper-job-<id>` (D456).
     public String jobCgroup(TicketId id) {
-        return parent + "/temper-job-" + id.value() + ".service";
+        return parent + "/" + JOB_UNIT_PREFIX + id.value() + ".service";
     }
 
     /// An isolated job's slice, the second member of the run's own subtree (AD5a `own(r)`). MARKED GUESS (G2): the path, beside the job's unit
     /// (nothing creates the slice yet, so no host settles it).
     public String isoCgroup(TicketId id) {
-        return parent + "/temper-iso-" + id.value() + ".slice";
+        return parent + "/" + ISO_SLICE_PREFIX + id.value() + ".slice";
     }
 
     private static Result<String> underQueue(String name) {

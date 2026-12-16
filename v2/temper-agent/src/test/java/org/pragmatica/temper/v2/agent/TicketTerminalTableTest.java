@@ -158,6 +158,7 @@ class TicketTerminalTableTest {
         var wiring = new ProductionWiringFixture(state, host.runner(), host.root());
 
         wiring.started(ID, host.windows().baseline().unwrap());
+        ReportFixture.text(wiring.state().resolve("out").resolve(ID.value()).resolve("own-memory.events"), SealedRealRun.QUIET_COPY);
         pollUntilDurable(wiring);
 
         var record = recordOf(wiring);

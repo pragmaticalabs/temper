@@ -22,6 +22,23 @@ class UpdateInstallTest {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
     }
 
+    // ---- a retired key (#381) ------------------------------------------------------------------------------------------------------------
+
+    @Test
+    void aStaleQ0LineOfAnEarlierConfIsIgnoredWithANoticeAndNeverPassedOn() throws Exception {
+        // [guess: ignored with a notice, not refused: bigboy's /etc/temper/update.conf still holds the line and the owner's one step is deleting it, whenever convenient]
+        var fx = new UpdateFixture(tmp, false);
+        var conf = fx.root.resolve("etc/temper/update.conf");
+
+        Files.writeString(conf, Files.readString(conf) + "q0 8G\n");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<stale q0 conf rc>> %s", r.out()).isZero();
+        assertThat(r.out()).as("<<the stale key is named, not silent>>").contains("NOTICE").contains("`q0` is retired");
+        assertThat(fx.log("install.log")).as("<<no q argument reaches temper-provision>>").contains("temper-provision ").doesNotContain("--q0");
+    }
+
     // ---- the sequence --------------------------------------------------------------------------------------------------------------------
 
     @Test
@@ -46,7 +63,7 @@ class UpdateInstallTest {
         assertThat(restart).as("<<the restart follows the temperd step: the link moved, the unit did not change>>").isGreaterThan(temperd);
         assertThat(agent).as("<<the agent follows the restart>>").isGreaterThan(restart);
         assertThat(log).as("<<the LIB move reads root's checkout and carries the conf's arguments, none from the caller>>")
-            .containsPattern("temper-provision --src <R>/var/lib/temper-update/work/run-[0-9a-f]{12}/root-src --tip " + sha + " --host testhost --q0 8G --digest d{64} --login-key /etc/temper/login.pub --live --admin siy SUDO_USER=siy");
+            .containsPattern("temper-provision --src <R>/var/lib/temper-update/work/run-[0-9a-f]{12}/root-src --tip " + sha + " --host testhost --digest d{64} --login-key /etc/temper/login.pub --live --admin siy SUDO_USER=siy");
         assertThat(log).as("<<the controller is installed from out, with the digest of the built bytes>>")
             .contains("/out/temperd-terra.zip --sha256 " + sha256("zip " + sha + "\n") + " --tip " + sha + " --live");
         assertThat(log).as("<<temperd gets the toolchain's java home>>").contains("temper-install temperd --tip " + sha + " --java-home /usr/local/lib/temper-tools/zulu-t --live");
@@ -178,8 +195,8 @@ class UpdateInstallTest {
             case "unknown-key" -> Files.writeString(conf, text + "sudo-args --evil\n");
             case "no-host" -> Files.writeString(conf, text.replace("host testhost\n", ""));
             case "two-hosts" -> Files.writeString(conf, text + "host other\n");
-            case "bad-line" -> Files.writeString(conf, text + "q0 8G extra\n");
-            default -> Files.writeString(conf, text.replace("q0 8G", "q0 BAD"));
+            case "bad-line" -> Files.writeString(conf, text + "host testhost extra\n");
+            default -> Files.writeString(conf, text.replace("login-key /etc/temper/login.pub", "login-key"));
         }
 
         var r = fx.run(fx.main());
