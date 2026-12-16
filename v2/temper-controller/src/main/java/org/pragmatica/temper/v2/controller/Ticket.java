@@ -15,6 +15,7 @@ import org.pragmatica.temper.v2.controller.TicketState.Sealed;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.SealBound;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
@@ -110,11 +111,23 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
                : this;
     }
 
-    /// `refused[]` from the offer's epoch: `OFFERED -> WAITING`, alarm `offer-refused` (AD10).
+    /// `refused[]` from the offer's epoch: a host-level reason is `OFFERED -> WAITING`, alarm `offer-refused` (AD10); a spec-level reason (`RefusalReason.specLevel`, #407) is
+    /// `OFFERED -> SEALED(REFUSED: reason)`, because every eligible host would refuse the spec the same way. A reason the table does not know is host-level (re-queued, never lost).
     public Ticket refusedBy(HostName host, long epoch, String reason, UtcInstant at) {
         return isOfferedTo(host, epoch)
-               ? withState(Waiting.waitingAfterRefusal(reason, at))
+               ? withState(specLevel(reason).map(spec -> sealedRefused(spec, at))
+                                    .or(() -> Waiting.waitingAfterRefusal(reason, at)))
                : this;
+    }
+
+    private static Option<RefusalReason> specLevel(String reason) {
+        return RefusalReason.refusalReason(reason)
+                            .option()
+                            .filter(RefusalReason::specLevel);
+    }
+
+    private static TicketState sealedRefused(RefusalReason reason, UtcInstant at) {
+        return Sealed.sealed(Verdict.Refused.refused(reason), at);
     }
 
     /// The id in that epoch's `unknown[]`: `RUNNING -> SEALED(LOST: agent-unknown)` (IB2); a row whose cancel was requested (`cancel_requested`) is `SEALED(CANCELLED)`: the agent that
@@ -215,7 +228,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
     }
 
     /// The backstop (#329): a RUNNING row more than `SealBound.PREPARE` plus the run deadline plus `HOST_SEAL_GRACE` after its accept is sealed by the controller, whatever the host
-    /// does. A spec without a run deadline (the agent refuses it, so it seals `REFUSED`) and a row stored before `since` existed is given its `since` by the first poll that reads it (`firstSeenOn`), so it has no bound only until then.
+    /// does. A spec without a run deadline never reaches RUNNING: the agent refuses it `no-run-deadline` and `refusedBy` seals it `REFUSED` (#407). A row stored before `since` existed is given its `since` by the first poll that reads it (`firstSeenOn`), so it has no bound only until then.
     private Ticket unsealedLapsed(ReadClock clock) {
         return state instanceof Running running && sealOverdue(running, clock)
                ? withState(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_UNSEALED), clock.now()))

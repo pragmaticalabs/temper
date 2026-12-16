@@ -19,7 +19,7 @@ import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 /// `build`, `exec` and `mutate` (C-S5M-VERBS, TK2 D:1119-1121): bundle `<base>..HEAD` of `--src`, upload it, submit a spec that names the
 /// `HEAD` sha and the uploaded blob, print the controller's line. Everything the CLI can refuse it refuses first (exit 30), so
 /// nothing is uploaded for a run the CLI already knows is wrong. The Maven arguments (`build`) or the argv (`exec`) follow `--`.
-/// MARKED GUESSES: `--base` defaults to `origin/main`; `--repo` is required; `--deadline` is minutes (as on `wait`) and travels
+/// MARKED GUESSES: `--base` defaults to `origin/main`; `--repo` is required; `--deadline` is required (#407), in minutes (as on `wait`), and travels
 /// as seconds; `--sha` (a commit already on GitHub, no bundle) is refused because the controller's `source` names a blob. The CLI sends
 /// no agent version: VR8's key takes the fleet's, which the controller stamps.
 /// `mutate` (C-MUTATE-WIRE) submits kind `mutate`: `--spec` is the definitions file, which must be `.temper/mutants.json` of `--src` (`MutantsFile`); its ids are the spec's `mutantIds`; the Maven arguments follow `--`.
@@ -197,9 +197,17 @@ public sealed interface SubmitVerbs {
                           positive(flags, "--mem"),
                           positive(flags, "--repeat").map(count -> count.or(1)),
                           Result.success(flags.value("--net").or("host")),
-                          positive(flags, "--deadline").map(minutes -> minutes.map(value -> value * 60)),
+                          deadline(flags),
                           bootstrap(flags))
                      .map(Options::options);
+    }
+
+    /// #407 (T-407-1 (b), MARKED GUESS: refusal over a default): `--deadline <min>` is required, because the agent refuses a unit without a run deadline (C-S11-DEADLINE) and
+    /// a default would hide the run budget; the refusal names the flag.
+    private static Result<Option<Integer>> deadline(Flags flags) {
+        return positive(flags, "--deadline").flatMap(minutes -> minutes.map(value -> value * 60)
+                                                                       .toResult(Refusal.usage("submit needs --deadline <minutes>: the run's time budget, explicit")))
+                       .map(Option::some);
     }
 
     private static Result<List<String>> list(Flags flags, String name) {
