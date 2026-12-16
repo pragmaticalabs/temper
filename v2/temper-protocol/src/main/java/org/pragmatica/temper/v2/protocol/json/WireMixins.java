@@ -37,13 +37,11 @@ sealed interface WireMixins {
     }
 
     /// #414: a plugin count an older agent sealed has no `skipped`; it reads as zero. The three figures are read from the object by name, so the one that is missing
-    /// is the only one with a default: a missing `testcases` or `failed` reads as `-1`, which the type refuses like any other out-of-bounds figure.
+    /// is the only one with a default (`PluginCount.fromWire`). A mixin annotates the target's own method of the same name and parameters, so the target must declare it, as `UtcInstant` and `TicketId` do.
     abstract class PluginCountMixin {
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
         static Counts.PluginCount fromWire(Map<String, Integer> figures) {
-            return Counts.PluginCount.pluginCount(figures.getOrDefault("testcases", -1),
-                                                  figures.getOrDefault("failed", -1),
-                                                  figures.getOrDefault("skipped", 0));
+            return Counts.PluginCount.fromWire(figures);
         }
     }
 

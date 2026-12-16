@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.protocol.record;
 
+import java.util.Map;
+
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
@@ -61,6 +63,14 @@ public record Counts(PluginCount surefire, PluginCount failsafe) {
         /// A count with nothing skipped.
         public static PluginCount pluginCount(int testcases, int failed) {
             return pluginCount(testcases, failed, 0);
+        }
+
+        /// The wire read: the three figures by name. `skipped` is absent from records an older agent sealed and reads as `0`; a missing `testcases` or `failed` reads as `-1`,
+        /// which the type refuses like any other out-of-bounds figure. The JSON mapper reaches it through `WireMixins.PluginCountMixin`.
+        public static PluginCount fromWire(Map<String, Integer> figures) {
+            return pluginCount(figures.getOrDefault("testcases", -1),
+                               figures.getOrDefault("failed", -1),
+                               figures.getOrDefault("skipped", 0));
         }
 
         private static Result<Integer> bounded(int testcases, int failed, int skipped) {
