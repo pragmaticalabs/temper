@@ -50,7 +50,8 @@ public sealed interface WorkspaceFiles {
 
     /// The file's path below its real parent, which lies inside the workspace's real path. The workspace itself is not a file.
     private static Result<Path> confined(Path workspace, String relative) {
-        return Result.lift(Causes::fromThrowable, (ThrowingFn0<Path>) workspace::toRealPath)
+        return Result.lift(Causes::fromThrowable,
+                           (ThrowingFn0<Path>) workspace::toRealPath)
                      .flatMap(root -> resolved(root, relative).flatMap(file -> parentWithin(root, file, relative)))
                      .flatMap(file -> unlinked(file, relative));
     }

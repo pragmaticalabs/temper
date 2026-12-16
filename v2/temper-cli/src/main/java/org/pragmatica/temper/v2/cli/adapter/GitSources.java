@@ -42,7 +42,7 @@ public sealed interface GitSources {
         @Override
         public Result<String> definitions(String directory, String spec) {
             return fixed(directory, spec).flatMap(file -> confined(directory, file))
-                                         .flatMap(GitSources::readText);
+                        .flatMap(GitSources::readText);
         }
     }
 
@@ -70,11 +70,9 @@ public sealed interface GitSources {
     /// Fail closed (design-out, not recovery): a path whose real location cannot be read is treated as outside, so the agent never sees a file submit could not vouch for.
     private static boolean linked(String directory, Path file) {
         return Result.lift(Causes::fromThrowable,
-                           (ThrowingFn0<Boolean>)() -> Files.isSymbolicLink(file)
-                                                       || Files.exists(file.getParent())
-                                                          && !file.getParent()
-                                                                  .toRealPath()
-                                                                  .startsWith(Path.of(directory).toRealPath()))
+                           (ThrowingFn0<Boolean>)() -> Files.isSymbolicLink(file) || Files.exists(file.getParent()) && !file.getParent()
+                                                                                                                            .toRealPath()
+                                                                                                                            .startsWith(Path.of(directory).toRealPath()))
                      .fold(_ -> true, linked -> linked);
     }
 
