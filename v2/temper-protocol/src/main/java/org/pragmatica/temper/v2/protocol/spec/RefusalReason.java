@@ -41,8 +41,8 @@ public enum RefusalReason implements WireName {
     /// The one classification of a reason as spec-level or host-level (#407). The driver is who owns the cause: a spec-level reason is judged from the spec text alone and every agent
     /// of every version gives it, so a retry on any host fails the same way and the controller seals `REFUSED(reason)` at the first refusal (#352, #407) instead of re-queueing. Every
     /// other reason returns the row to `WAITING`: a host-level one depends on the host's standing (headroom, book, disk, capability, an agent step), so another host or a later poll may
-    /// accept the same spec (`net-isolated-unsupported` is the known remaining loop, #408; `agent-failed` is host-level, and `preflight-undecided` is a seal verdict, not an admission
-    /// reason); `run-deadline-over-max` is spec-level in cause but bound to the agent build's ceiling, so a newer agent may admit it and it follows [#versionBound] (C-352b), not this
+    /// accept the same spec (`agent-failed` is host-level, and `preflight-undecided` is a seal verdict, not an admission
+    /// reason); `run-deadline-over-max` and `net-isolated-unsupported` are bound to the agent build, so a newer agent may admit them and they follow [#versionBound] (C-352b), not this
     /// seal. A reason the table does not know is never specLevel (re-queued, never lost).
     public boolean specLevel() {
         return switch (this) {
