@@ -121,7 +121,7 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
 
     /// #330: `job.sh` exit 7 is its toolchain preflight; `<out>/<id>/toolchain-missing` names the commands, one per line. The cause is `toolchain-missing: <commands>`, or `toolchain-missing` when the file is
     /// unreadable (the exit alone already names it). #360: exit 3 is its refusal; `<out>/<id>/refused` names the reason, and that name is the cause (`repo-local-in-config`); a build that ended rc 3 and left no
-    /// such file has no cause here. #379: exit 8 is the bootstrap pre-step's failure, the cause `bootstrap`. No other exit has a cause here.
+    /// such file has no cause here. #406: exit 12 is a mutate unit's `REFUSED(preflight-undecided)`; the unit wrote its reason to the same file (`absent: <path>`, `not definitions: <parse message>`), and that line is the cause. #379: exit 8 is the bootstrap pre-step's failure, the cause `bootstrap`. No other exit has a cause here.
     @Override
     public Option<String> cause(TicketId id, Exit exit) {
         return exit instanceof Exit.Exited exited
@@ -133,7 +133,7 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     private static Option<String> causeOf(Path ticketOut, int rc) {
         return switch (rc) {
             case TOOLCHAIN_MISSING_RC -> Option.some(toolchainCause(ticketOut));
-            case REFUSED_RC -> refusedCause(ticketOut);
+            case REFUSED_RC, MutateBlock.PREFLIGHT_REFUSED_RC -> refusedCause(ticketOut);
             case BOOTSTRAP_RC -> Option.some(BOOTSTRAP_CAUSE);
             default -> Option.none();
         };

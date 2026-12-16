@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.mutate.adapter;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -15,7 +16,7 @@ import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 import org.pragmatica.temper.v2.agent.adapter.HostClock;
 import org.pragmatica.temper.v2.agent.mutate.CgroupFs;
 import org.pragmatica.temper.v2.agent.mutate.CgroupTree;
-import org.pragmatica.temper.v2.agent.mutate.MutantDef;
+import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 import org.pragmatica.temper.v2.agent.mutate.MutateDriver;
 import org.pragmatica.temper.v2.agent.mutate.MutateMain;
 import org.pragmatica.temper.v2.protocol.check.Components;
@@ -33,6 +34,9 @@ public sealed interface MutateProcess {
     JsonMapper MAPPER = ProtocolJson.mapper();
     Path ROOT = Path.of("/");
     Cause ABSENT_JOB = Causes.cause("The job file is not there");
+    /// The file the reason of a refusal is written to, and the longest line of it the seal carries.
+    String REFUSED_FILE = "refused";
+    int REASON_LIMIT = 400;
     Cause ONE_ARGUMENT = Causes.cause("temper-mutate takes one argument: the job file");
 
     static int start(List<String> args) {
@@ -82,7 +86,37 @@ public sealed interface MutateProcess {
 
     private static Result<List<MutantDef>> definitions(JobFile job) {
         return WorkspaceMutants.read(Path.of(job.workspace()),
-                                     job.mutants());
+                                     job.mutants())
+                               .fold(cause -> told(job, cause),
+                                     Result::success);
+    }
+
+    /// Hands the refusal's reason to the seal: `<out>/refused` (the file beside the build log, which `job.sh` puts in the unit's out directory) holds the one line `WorkspaceMutants.Refused` carries, and
+    /// `ReportFindings.cause` reads it for rc 12, so the sealed record names why, where stderr is the unit's journal only root can read (#406). The refusal is the answer either way: a reason that could not be written
+    /// leaves the record without its cause (design-out of a second failure, no retry) and the unit still ends 12.
+    private static Result<List<MutantDef>> told(JobFile job, Cause cause) {
+        return cause instanceof WorkspaceMutants.Refused refused
+               ? written(Path.of(job.log()).resolveSibling(REFUSED_FILE),
+                         reasonLine(refused)).fold(_ -> cause.<List<MutantDef>> result(),
+                                                   _ -> cause.<List<MutantDef>> result())
+               : cause.result();
+    }
+
+    private static String reasonLine(WorkspaceMutants.Refused refused) {
+        var line = String.join(" ",
+                               refused.reason().split("\\s+"));
+
+        return line.length() > REASON_LIMIT
+               ? line.substring(0, REASON_LIMIT)
+               : line;
+    }
+
+    private static Result<Unit> written(Path file, String text) {
+        return Result.lift(Causes::fromThrowable,
+                           () -> Files.createDirectories(file.getParent()))
+                     .flatMap(_ -> Result.lift(Causes::fromThrowable,
+                                               () -> Files.writeString(file, text + "\n")))
+                     .map(_ -> Unit.unit());
     }
 
     private static Result<MutateDriver> driver(JobFile job, Fn1<CgroupFs, Path> cgroupsOf) {

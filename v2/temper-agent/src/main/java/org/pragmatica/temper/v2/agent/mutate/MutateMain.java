@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.agent.mutate;
 
 import java.util.List;
 
+import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
 import org.pragmatica.temper.v2.protocol.wait.WaitOutcome;
 

@@ -6,7 +6,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.pragmatica.temper.v2.agent.mutate.MutantDef;
+import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
