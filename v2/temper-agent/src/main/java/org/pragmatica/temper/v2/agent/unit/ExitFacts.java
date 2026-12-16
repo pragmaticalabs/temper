@@ -13,6 +13,8 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// collects the unit (`CollectMode=inactive`), so a seal that dies between the stop and its record would otherwise find the unit gone on retry and seal a real exit as lost; the retry reads these facts instead. They are used only when their
 /// `InvocationID` is the one recorded at start (`unit.json`); any other is `FACTS_MISMATCH`, never borrowed.
 ///
+/// The facts sit outside the job's out dir, so a job's own output handling cannot clobber them; tamper-proofing is not claimed (the job and the agent share one uid; isolation is #399).
+///
 /// The file is written once and left inert after the record is durable: a ticket whose record is durable is never sealed again (`Sealer.seal` refuses it), so nothing reads the file again, and removing it would add a step that can fail after the
 /// record, for no reader. It goes with the ticket's directory.
 public interface ExitFacts {
