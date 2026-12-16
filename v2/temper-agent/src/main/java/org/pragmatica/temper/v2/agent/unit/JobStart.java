@@ -67,8 +67,15 @@ public record JobStart(TicketStore tickets,
         };
     }
 
-    /// The workspace is ready: the poll asks the ticket's docker probe to begin (a no-op once it has run or is running) and starts the unit once the outcome is there; the probe runs off the poll (`TicketProbe`), so until then the poll goes on.
+    /// The workspace is ready: a ticket with no accept is `launched`'s failure (`NoSpec`, as it was before the probe); otherwise the poll asks the ticket's docker probe to begin (a no-op once it has run or is running) and starts the unit once the outcome is there; the probe runs off the poll (`TicketProbe`), so until then the poll goes on.
     private Result<Unit> probed(TicketId id) {
+        return tickets.accept(id)
+                      .flatMap(found -> found.isPresent()
+                                        ? probedAndLaunched(id)
+                                        : launched(id));
+    }
+
+    private Result<Unit> probedAndLaunched(TicketId id) {
         return probe.begin(id)
                     .flatMap(probing -> probe.done(id))
                     .flatMap(done -> done
