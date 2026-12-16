@@ -135,6 +135,16 @@ class RefusedByEveryActiveHostSealsCoreTest {
     }
 
     @Test
+    void aFleetOfOnlyDrainingHosts_keepsARefusedTicketWaiting_andTheOfferRefusedAlarmFires() {
+        var refused = step(fleet, h1, "v1", offeredTo("h1"), NET).ticket();
+        var drainingOnly = Fleet.fleet(List.of(inState(h1, HostState.DRAINING)));
+        var alarms = Alarms.list(List.of(refused), drainingOnly, Option.none(), List.of(), clock(0, 10)).stream().map(Alarm::text).toList();
+
+        assertThat(refused.sealedWhenRefusedByAll(drainingOnly, at(5)).state()).as("no ACTIVE host can be asked, so nothing is sealed over an empty set").isInstanceOf(Waiting.class);
+        assertThat(alarms).as("the operator is told the ticket is refused and waiting").anyMatch(text -> text.contains("offer-refused") && text.contains(TICKET));
+    }
+
+    @Test
     void aTicketPinnedToOneHost_sealsWhenThatHostRefuses() {
         var pinned = Ticket.ticket(submission(TICKET, spec(1, false), 0, 1, 0, 3600, Option.some(host("h1"))),
                                    1,
