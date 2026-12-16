@@ -29,9 +29,19 @@ class ProvisionRetiredQ0Test {
     /// c3a2's `provision_args` for a conf with only the required keys, in c3a2's order, then the fixture's seam flags. `q0` is the token list of the retired flag (empty leaves it out); it goes where c3a2 puts it
     /// (before `--digest`), or after everything when `atEnd`.
     private static List<String> c3a2Argv(ProvisionFixture f, List<String> q0, boolean atEnd) throws IOException, InterruptedException {
-        var argv = new ArrayList<String>(List.of("--src", f.src.toString(), "--tip", f.tip(), "--host", ProvisionFixture.HOST));
+        return c3a2Argv(f, q0, atEnd, false);
+    }
 
-        if (!atEnd) {
+    private static List<String> c3a2Argv(ProvisionFixture f, List<String> q0, boolean atEnd, boolean atStart) throws IOException, InterruptedException {
+        var argv = new ArrayList<String>();
+
+        if (atStart) {
+            argv.addAll(q0);
+        }
+
+        argv.addAll(List.of("--src", f.src.toString(), "--tip", f.tip(), "--host", ProvisionFixture.HOST));
+
+        if (!atEnd && !atStart) {
             argv.addAll(q0);
         }
 
@@ -91,12 +101,16 @@ class ProvisionRetiredQ0Test {
     /// The enforcer: c3a2's argv with the retired flag in `q0` spelling succeeds with exactly one NOTICE and is otherwise identical (output, every file under the root, the ledger line, and every file of the work
     /// dir: seed-host argv and tool trace) to the same run without the flag.
     private void assertIgnored(List<String> q0, boolean atEnd, String marker) throws Exception {
+        assertIgnored(q0, atEnd, false, marker);
+    }
+
+    private void assertIgnored(List<String> q0, boolean atEnd, boolean atStart, String marker) throws Exception {
         var dirA = Files.createDirectory(work.resolve("with"));
         var dirB = Files.createDirectory(work.resolve("without"));
         var a = ProvisionScenarios.fresh(dirA);
         var b = ProvisionScenarios.fresh(dirB);
-        var withFlag = run(a, c3a2Argv(a, q0, atEnd));
-        var without = run(b, c3a2Argv(b, List.of(), atEnd));
+        var withFlag = run(a, c3a2Argv(a, q0, atEnd, atStart));
+        var without = run(b, c3a2Argv(b, List.of(), atEnd, atStart));
         var label = q0 + (atEnd ? " at end" : "");
 
         assertThat(withFlag.rc()).as("<<%s rc>> %s", label, withFlag.out()).isZero();
@@ -147,6 +161,12 @@ class ProvisionRetiredQ0Test {
     @MethodSource("everySpelling")
     void everySpellingOfTheRetiredFlagIsIgnoredAtTheEnd(List<String> q0) throws Exception {
         assertIgnored(q0, true, null);
+    }
+
+    /// A bare `--q0` right before `--src X` keeps `--src X`: the run is the same as without q0 (a swallowed --src would be a usage error).
+    @Test
+    void aBareFlagBeforeSrcKeepsSrc() throws Exception {
+        assertIgnored(List.of("--q0"), false, true, null);
     }
 
     /// A repeated flag prints one NOTICE, not one per token.
