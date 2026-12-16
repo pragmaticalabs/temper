@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.controller.Fixtures.*;
 
 /// #352, C-352b: a refusal only the agent's VERSION explains (`net-isolated-unsupported`, `run-deadline-over-max`) seals the ticket `REFUSED(<reason>)` once every ACTIVE host
-/// has refused it at the version it runs NOW; until then the ticket waits and is offered to a host that has not refused. The failure input is `--net isolated` on a fleet where
+/// has refused it at the version it runs NOW (a DRAINING host is never offered the ticket and does not block the seal, C-352d); until then the ticket waits and is offered to a host that has not refused. The failure input is `--net isolated` on a fleet where
 /// no host supports it: one offer to each host, no 24 h wait. `no-run-deadline` still seals at the first refusal.
 class RefusedByEveryActiveHostSealsCoreTest {
     private static final String TICKET = "t00000000001";
@@ -87,18 +87,43 @@ class RefusedByEveryActiveHostSealsCoreTest {
     }
 
     @Test
-    void aDrainingHostThatHasNotRefused_blocksTheSeal_aRetiredOneDoesNot() {
+    void anActiveHostRefusesWhileAnotherIsDraining_sealsAtOnce_theCauseNamesOnlyTheActiveHost() {
         var drainingFleet = Fleet.fleet(List.of(h1, inState(h2, HostState.DRAINING), inState(h3, HostState.RETIRED)));
+        var sealed = step(drainingFleet, h1, "v1", offeredTo("h1"), NET).ticket();
 
-        assertThat(step(drainingFleet, h1, "v1", offeredTo("h1"), NET).ticket().state()).as("h2 may admit it once undrained").isInstanceOf(Waiting.class);
+        assertThat(sealed.state()).as("a DRAINING host is never offered the ticket, so it cannot refuse; waiting for it is the #352 defect").isInstanceOf(Sealed.class);
+        assertThat(((Sealed) sealed.state()).verdict()).isEqualTo(Verdict.Refused.refusedWith(RefusalReason.NET_ISOLATED_UNSUPPORTED, "net-isolated-unsupported@h1/v1"));
     }
 
     @Test
-    void aDrainingHostThatRefusedAtItsCurrentVersion_doesNotBlockTheSeal() {
+    void aDrainingHostThatRefusedBeforeItDrained_isNotNamedInTheCause() {
         var afterH2 = step(fleet, h2, "v1", offeredTo("h2"), NET);
         var drained = Fleet.fleet(List.of(h1, inState(h2, HostState.DRAINING), inState(h3, HostState.RETIRED)));
+        var sealed = step(drained, h1, "v1", reofferedTo(afterH2.ticket(), "h1"), NET).ticket();
 
-        assertThat(step(drained, h1, "v1", reofferedTo(afterH2.ticket(), "h1"), NET).ticket().state()).isInstanceOf(Sealed.class);
+        assertThat(((Sealed) sealed.state()).verdict()).isEqualTo(Verdict.Refused.refusedWith(RefusalReason.NET_ISOLATED_UNSUPPORTED, "net-isolated-unsupported@h1/v1"));
+    }
+
+    @Test
+    void aHostThatRetiredBeforeTheSeal_isLeftOutOfTheCause() {
+        var afterH3 = step(fleet, h3, "v1", offeredTo("h3"), NET);
+        var afterH1 = step(fleet, h1, "v1", reofferedTo(afterH3.ticket(), "h1"), NET);
+        var retired = Fleet.fleet(List.of(h1, h2, inState(h3, HostState.RETIRED)));
+        var sealed = step(retired, h2, "v1", reofferedTo(afterH1.ticket(), "h2"), NET).ticket();
+
+        assertThat(((Sealed) sealed.state()).verdict()).isEqualTo(Verdict.Refused.refusedWith(RefusalReason.NET_ISOLATED_UNSUPPORTED,
+                                                                                               "net-isolated-unsupported@h1/v1; net-isolated-unsupported@h2/v1"));
+    }
+
+    @Test
+    void aHostThatUpgradedBeforeTheSeal_isLeftOutOfTheCause_itsRefusalOfTheOldVersionNoLongerStands() {
+        var afterH3 = step(fleet, h3, "v1", offeredTo("h3"), NET);
+        var afterH1 = step(fleet, h1, "v1", reofferedTo(afterH3.ticket(), "h1"), NET);
+        var upgradedAndDrained = Fleet.fleet(List.of(h1, h2, inState(running(h3, "v2"), HostState.DRAINING)));
+        var sealed = step(upgradedAndDrained, h2, "v1", reofferedTo(afterH1.ticket(), "h2"), NET).ticket();
+
+        assertThat(((Sealed) sealed.state()).verdict()).isEqualTo(Verdict.Refused.refusedWith(RefusalReason.NET_ISOLATED_UNSUPPORTED,
+                                                                                               "net-isolated-unsupported@h1/v1; net-isolated-unsupported@h2/v1"));
     }
 
     @Test
@@ -119,12 +144,12 @@ class RefusedByEveryActiveHostSealsCoreTest {
     }
 
     @Test
-    void aDrainOfTheLastNonRefusingHost_doesNotSeal() {
+    void aDrainOfTheLastNonRefusingHost_sealsOverTheActiveHostsThatRefused() {
         var afterH1 = step(fleet, h1, "v1", offeredTo("h1"), NET);
         var afterH2 = step(fleet, h2, "v1", reofferedTo(afterH1.ticket(), "h2"), NET);
         var h3Drained = Fleet.fleet(List.of(h1, h2, inState(h3, HostState.DRAINING)));
 
-        assertThat(step(h3Drained, h1, "v1", afterH2.ticket(), null).ticket().state()).isInstanceOf(Waiting.class);
+        assertThat(step(h3Drained, h1, "v1", afterH2.ticket(), null).ticket().state()).isInstanceOf(Sealed.class);
     }
 
     @Test

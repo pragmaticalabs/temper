@@ -130,10 +130,10 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
                : this;
     }
 
-    /// `WAITING` ticket, as the walk left it: when every host that can take the ticket (ACTIVE or DRAINING, not pinned elsewhere) has a refusal that stands at
+    /// `WAITING` ticket, as the walk left it: when every ACTIVE host that is not pinned elsewhere has a refusal that stands at
     /// that host's current agent version in `fleet`, it seals `REFUSED(<reason>)`; the verdict's text names every distinct standing refusal as `reason@host/version` (C-352c, [VersionRefusal#detailOf]); its
-    /// `reason` is the first in that order. A DRAINING host still counts as capacity (#380) and may admit the ticket once undrained, so it blocks the seal until it
-    /// has refused too; RETIRED and NEW hosts are not asked, and no eligible host at all never seals. Any other row, and a ticket with a host that has not refused at its current version, is returned unchanged.
+    /// `reason` is the first in that order. A DRAINING host is never offered the ticket, so it can never refuse; counting it would hold the ticket silent until the drain ends (C-352d), so it does not block
+    /// the seal and its refusal, if any, is not named. RETIRED and NEW hosts are not asked either, and no ACTIVE host at all never seals. Any other row, and a ticket with a host that has not refused at its current version, is returned unchanged.
     public Ticket sealedWhenRefusedByAll(Fleet fleet, UtcInstant at) {
         return isWaiting() && !refusals.isEmpty()
                ? refusedByAll(fleet).flatMap(standing -> sealedOver(standing, at))
@@ -158,8 +158,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
     private Option<List<VersionRefusal>> refusedByAll(Fleet fleet) {
         var askable = fleet.hosts()
                            .stream()
-                           .filter(host -> host.state()
-                                               .live())
+                           .filter(host -> host.state() == HostState.ACTIVE)
                            .filter(host -> !submission.pinnedElsewhere(host.name()))
                            .toList();
 
