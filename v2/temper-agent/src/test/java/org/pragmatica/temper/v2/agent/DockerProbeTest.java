@@ -193,8 +193,14 @@ class DockerProbeTest {
         assertThat(VerdictRules.verdict(sealed(root, ProbeOutcome.passed())).unwrap().text()).isEqualTo("PASSED");
     }
 
+    /// C-414-1 ruling 1 (lead): a probe that could not judge (image missing) still blocks PASSED, with its own cause apart from `docker-unavailable`.
     @Test
-    void aTicketWhoseProbeWasBlind_keepsTheJobsOwnVerdict(@TempDir Path root) {
-        assertThat(VerdictRules.verdict(sealed(root, ProbeOutcome.probeOutcome(ProbeOutcome.Kind.INFRA, "image missing"))).unwrap().text()).isEqualTo("PASSED");
+    void aTicketWhoseProbeWasBlind_neverSealsPassed_andNamesItsOwnCause(@TempDir Path root) {
+        var record = sealed(root, ProbeOutcome.probeOutcome(ProbeOutcome.Kind.INFRA, "image missing"));
+
+        var verdict = VerdictRules.verdict(record).unwrap();
+
+        assertThat(verdict.text()).isEqualTo("LOST(docker-probe-infra)");
+        assertThat(CauseTable.cause(record, verdict).text()).isEqualTo("docker-probe-infra");
     }
 }

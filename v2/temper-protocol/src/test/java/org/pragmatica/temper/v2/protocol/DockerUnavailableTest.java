@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.protocol;
 import org.junit.jupiter.api.Test;
 import org.pragmatica.temper.v2.protocol.verdict.CauseTable;
 import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
+import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -34,5 +35,21 @@ class DockerUnavailableTest {
     @Test
     void anExitedZeroWithoutTheCause_staysPassed() {
         assertThat(VerdictRules.verdict(Rec.rec().build()).unwrap().text()).isEqualTo("PASSED");
+    }
+
+    /// The CLI reads LOST as exit 14, for both causes; no verdict of a not-started container is 0.
+    @Test
+    void theCliExitCode_isLost14_forBothCauses() {
+        assertThat(ExitCodes.exitCode(VerdictRules.verdict(Rec.rec().cause(CAUSE).build()).unwrap())).isEqualTo(14);
+        assertThat(ExitCodes.exitCode(VerdictRules.verdict(Rec.rec().cause("docker-probe-infra; Unable to find image").build()).unwrap())).isEqualTo(14);
+    }
+
+    @Test
+    void aMissingProbeImage_isLostWithItsOwnCause() {
+        var record = Rec.rec().cause("docker-probe-infra; Unable to find image 'postgres:16-alpine' locally").build();
+        var verdict = VerdictRules.verdict(record).unwrap();
+
+        assertThat(verdict.text()).isEqualTo("LOST(docker-probe-infra)");
+        assertThat(CauseTable.cause(record, verdict).text()).isEqualTo("docker-probe-infra");
     }
 }

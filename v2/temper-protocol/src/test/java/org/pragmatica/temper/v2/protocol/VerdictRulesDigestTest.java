@@ -130,7 +130,9 @@ class VerdictRulesDigestTest {
                        Rec.rec().skipped(3, 3).build(),
                        Rec.rec().cause("docker-unavailable; unable to start unit").build(),
                        Rec.rec().cause("docker-unavailable").exited(1).build(),
-                       Rec.rec().cause("bootstrap; docker-unavailable").build());
+                       Rec.rec().cause("bootstrap; docker-unavailable").build(),
+                       Rec.rec().cause("docker-probe-infra; Unable to find image").build(),
+                       Rec.rec().cause("docker-probe-infra").exited(1).build());
     }
 
     private enum Shape {

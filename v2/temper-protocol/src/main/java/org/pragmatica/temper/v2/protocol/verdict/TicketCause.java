@@ -24,6 +24,7 @@ public enum TicketCause implements WireName {
     DISK("disk"),
     BOOTSTRAP("bootstrap"),
     DOCKER_UNAVAILABLE("docker-unavailable"),
+    DOCKER_PROBE_INFRA("docker-probe-infra"),
     PRODUCT("product"),
     NONE("none");
     private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown cause: %s");

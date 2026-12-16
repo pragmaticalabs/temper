@@ -160,11 +160,13 @@ public sealed interface VerdictRules {
                : none();
     }
 
-    /// #414: an `exited(0)` whose seal names the cause `docker-unavailable` (the agent's probe at the ticket's start found no container could be started) is never a pass: its ITs may have skipped themselves.
+    /// #414: an `exited(0)` whose seal names the cause `docker-unavailable` (the agent's probe at the ticket's start found no container could be started) is never a pass: its ITs may have skipped themselves; the same for `docker-probe-infra` (the probe could not run for want of its image: PASSED needs a probe that passed, C-414-1).
     /// A red exit keeps its own verdict (a failure is not hidden), and the counts stay readable in the record.
     private static Option<Verdict> lostDockerUnavailable(TicketRecord record) {
         return matching(record.exitedZero() && CauseTable.namesCause(record, TicketCause.DOCKER_UNAVAILABLE),
-                        Verdict.Lost.lost(LostReason.DOCKER_UNAVAILABLE));
+                        Verdict.Lost.lost(LostReason.DOCKER_UNAVAILABLE)).orElse(() -> matching(record.exitedZero() && CauseTable.namesCause(record,
+                                                                                                                                             TicketCause.DOCKER_PROBE_INFRA),
+                                                                                                Verdict.Lost.lost(LostReason.DOCKER_PROBE_INFRA)));
     }
 
     private static Option<Verdict> lostInWindow(TicketRecord record) {
