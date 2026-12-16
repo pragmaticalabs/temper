@@ -34,25 +34,25 @@ class RefusedByEveryActiveHostSealsCoreTest {
         }
     }
 
-    private Step poll(Fleet in, Host polling, String version, Ticket row, String reason) {
+    private Step step(Fleet in, Host polling, String version, Ticket row, String reason) {
         var refused = reason == null
                       ? List.<Refused> of()
                       : List.of(Refused.refused(id(TICKET), reason));
-        var body = poll(version, 1, 10, 10, List.of(), List.of(), refused, List.of());
+        var body = Fixtures.poll(version, 1, 10, 10, List.of(), List.of(), refused, List.of());
         var round = (Answered) PollRound.round(polling, body, List.of(row), in, clock(0, 5));
 
         return new Step(round.changed().stream().findFirst().orElse(row), round);
     }
 
     private static Ticket offeredTo(String host) {
-        return offered(TICKET, host, 1, 1, 0);
+        return Fixtures.offered(TICKET, host, 1, 1, 0);
     }
 
     @Test
     void netIsolatedOnAFleetWhereNoHostSupportsIt_sealsAfterOneOfferToEachHost() {
-        var afterH1 = poll(fleet, h1, "v1", offeredTo("h1"), NET);
-        var afterH2 = poll(fleet, h2, "v1", offered(afterH1, "h2"), NET);
-        var afterH3 = poll(fleet, h3, "v1", offered(afterH2, "h3"), NET);
+        var afterH1 = step(fleet, h1, "v1", offeredTo("h1"), NET);
+        var afterH2 = step(fleet, h2, "v1", reofferedTo(afterH1, "h2"), NET);
+        var afterH3 = step(fleet, h3, "v1", reofferedTo(afterH2, "h3"), NET);
 
         assertThat(afterH1.ticket().state()).as("one host refused").isInstanceOf(Waiting.class);
         assertThat(afterH2.ticket().state()).as("two of three refused").isInstanceOf(Waiting.class);
@@ -63,25 +63,25 @@ class RefusedByEveryActiveHostSealsCoreTest {
 
     @Test
     void twoOfThreeRefused_staysWaiting_andIsOfferedToTheThird_notToARefusingHost() {
-        var afterH1 = poll(fleet, h1, "v1", offeredTo("h1"), NET);
-        var afterH2 = poll(fleet, h2, "v1", offered(afterH1, "h2"), NET);
+        var afterH1 = step(fleet, h1, "v1", offeredTo("h1"), NET);
+        var afterH2 = step(fleet, h2, "v1", reofferedTo(afterH1, "h2"), NET);
 
         assertThat(afterH1.offeredTo()).as("the host that just refused is not offered it again").isFalse();
         assertThat(afterH2.offeredTo()).as("the second refusing host is not offered it again").isFalse();
-        assertThat(poll(fleet, h1, "v1", afterH2.ticket(), null).offeredTo()).as("h1 polls again").isFalse();
-        assertThat(poll(fleet, h3, "v1", afterH2.ticket(), null).ticket().state()).as("h3 polls: offered").isInstanceOf(Offered.class);
+        assertThat(step(fleet, h1, "v1", afterH2.ticket(), null).offeredTo()).as("h1 polls again").isFalse();
+        assertThat(step(fleet, h3, "v1", afterH2.ticket(), null).ticket().state()).as("h3 polls: offered").isInstanceOf(Offered.class);
     }
 
     @Test
     void aHostWhoseVersionChangedAfterItsRefusal_isOfferedTheTicketAgain_andItsOldRefusalNoLongerCounts() {
-        var afterH1 = poll(fleet, h1, "v1", offeredTo("h1"), NET);
-        var afterH2 = poll(fleet, h2, "v1", offered(afterH1, "h2"), NET);
+        var afterH1 = step(fleet, h1, "v1", offeredTo("h1"), NET);
+        var afterH2 = step(fleet, h2, "v1", reofferedTo(afterH1, "h2"), NET);
         var upgraded = Fleet.fleet(List.of(running(h1, "v2"), h2, h3));
-        var h1AtV2 = poll(upgraded, running(h1, "v2"), "v2", afterH2.ticket(), null);
+        var h1AtV2 = step(upgraded, running(h1, "v2"), "v2", afterH2.ticket(), null);
 
         assertThat(h1AtV2.ticket().state()).as("h1 at v2 is offered the ticket again").isInstanceOf(Offered.class);
         assertThat(h1AtV2.offeredTo()).isTrue();
-        var h3Refuses = poll(upgraded, h3, "v1", offered(afterH2.ticket(), "h3"), NET);
+        var h3Refuses = step(upgraded, h3, "v1", reofferedTo(afterH2.ticket(), "h3"), NET);
         assertThat(h3Refuses.ticket().state()).as("h3's refusal does not complete the set: h1's counted refusal is of v1, it runs v2").isInstanceOf(Waiting.class);
     }
 
@@ -89,20 +89,20 @@ class RefusedByEveryActiveHostSealsCoreTest {
     void aDrainingHostThatHasNotRefused_blocksTheSeal_aRetiredOneDoesNot() {
         var drainingFleet = Fleet.fleet(List.of(h1, inState(h2, HostState.DRAINING), inState(h3, HostState.RETIRED)));
 
-        assertThat(poll(drainingFleet, h1, "v1", offeredTo("h1"), NET).ticket().state()).as("h2 may admit it once undrained").isInstanceOf(Waiting.class);
+        assertThat(step(drainingFleet, h1, "v1", offeredTo("h1"), NET).ticket().state()).as("h2 may admit it once undrained").isInstanceOf(Waiting.class);
     }
 
     @Test
     void aDrainingHostThatRefusedAtItsCurrentVersion_doesNotBlockTheSeal() {
-        var afterH2 = poll(fleet, h2, "v1", offeredTo("h2"), NET);
+        var afterH2 = step(fleet, h2, "v1", offeredTo("h2"), NET);
         var drained = Fleet.fleet(List.of(h1, inState(h2, HostState.DRAINING), inState(h3, HostState.RETIRED)));
 
-        assertThat(poll(drained, h1, "v1", offered(afterH2.ticket(), "h1"), NET).ticket().state()).isInstanceOf(Sealed.class);
+        assertThat(step(drained, h1, "v1", reofferedTo(afterH2.ticket(), "h1"), NET).ticket().state()).isInstanceOf(Sealed.class);
     }
 
     @Test
     void noEligibleHost_neverSeals() {
-        var refused = poll(fleet, h1, "v1", offeredTo("h1"), NET).ticket();
+        var refused = step(fleet, h1, "v1", offeredTo("h1"), NET).ticket();
         var none = Fleet.fleet(List.of(inState(h1, HostState.RETIRED), inState(h2, HostState.NEW)));
 
         assertThat(refused.sealedWhenRefusedByAll(none, at(5)).state()).isInstanceOf(Waiting.class);
@@ -114,32 +114,32 @@ class RefusedByEveryActiveHostSealsCoreTest {
                                    1,
                                    Offered.offered(host("h1"), 1, 1, at(0)));
 
-        assertThat(poll(fleet, h1, "v1", pinned, NET).ticket().state()).isInstanceOf(Sealed.class);
+        assertThat(step(fleet, h1, "v1", pinned, NET).ticket().state()).isInstanceOf(Sealed.class);
     }
 
     @Test
     void aDrainOfTheLastNonRefusingHost_doesNotSeal() {
-        var afterH1 = poll(fleet, h1, "v1", offeredTo("h1"), NET);
-        var afterH2 = poll(fleet, h2, "v1", offered(afterH1, "h2"), NET);
+        var afterH1 = step(fleet, h1, "v1", offeredTo("h1"), NET);
+        var afterH2 = step(fleet, h2, "v1", reofferedTo(afterH1, "h2"), NET);
         var h3Drained = Fleet.fleet(List.of(h1, h2, inState(h3, HostState.DRAINING)));
 
-        assertThat(poll(h3Drained, h1, "v1", afterH2.ticket(), null).ticket().state()).isInstanceOf(Waiting.class);
+        assertThat(step(h3Drained, h1, "v1", afterH2.ticket(), null).ticket().state()).isInstanceOf(Waiting.class);
     }
 
     @Test
     void noRunDeadline_stillSealsAtTheFirstRefusal() {
-        assertThat(poll(fleet, h1, "v1", offeredTo("h1"), "no-run-deadline").ticket().state()).isInstanceOf(Sealed.class);
+        assertThat(step(fleet, h1, "v1", offeredTo("h1"), "no-run-deadline").ticket().state()).isInstanceOf(Sealed.class);
     }
 
     @Test
     void aRefusalThatReadsTheHost_neverCountsTowardTheSeal() {
-        var first = poll(fleet, h1, "v1", offeredTo("h1"), "disk-low");
+        var first = step(fleet, h1, "v1", offeredTo("h1"), "disk-low");
 
         assertThat(first.ticket().refusals()).isEmpty();
         assertThat(first.offeredTo()).as("a transient refusal is offered again at once").isTrue();
     }
 
-    private static Ticket offered(Ticket waiting, String host) {
+    private static Ticket reofferedTo(Ticket waiting, String host) {
         return waiting.offeredTo(host(host), 1, at(1));
     }
 }
