@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.cli.adapter;
 
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -63,20 +62,20 @@ public sealed interface GitSources {
     /// The file as the agent confines it (`WorkspaceFiles`, one text `WorkspaceConfinement.OUTSIDE`): the file is not itself a link, and its real parent lies inside the real directory. A file that is not there passes, the read says so.
     /// The agent reads the checkout of the submitted sha, which carries a link as a link; this reads the working file, which is that sha's file (the clean-tree check) and so is judged the same way (#406, v421a F2).
     private static Result<Path> confined(String directory, Path file) {
-        return Result.lift(unconfined(file), (ThrowingFn0<Boolean>)() -> linked(directory, file))
-                     .flatMap(linked -> linked
-                                        ? Refusal.usage(WorkspaceConfinement.OUTSIDE.apply(MutantsFile.FIXED).message()).<Path> result()
-                                        : Result.success(file));
+        return linked(directory, file)
+               ? Refusal.usage(WorkspaceConfinement.OUTSIDE.apply(MutantsFile.FIXED).message()).<Path> result()
+               : Result.success(file);
     }
 
-    private static boolean linked(String directory, Path file) throws IOException {
-        var parent = file.getParent();
-
-        return Files.isSymbolicLink(file) || Files.exists(parent) && !parent.toRealPath().startsWith(Path.of(directory).toRealPath());
-    }
-
-    private static Fn1<Cause, Throwable> unconfined(Path file) {
-        return thrown -> Refusal.usage("mutate: cannot read " + MutantsFile.FIXED + " (" + file + "): " + Causes.fromThrowable(thrown).message());
+    /// Fail closed (design-out, not recovery): a path whose real location cannot be read is treated as outside, so the agent never sees a file submit could not vouch for.
+    private static boolean linked(String directory, Path file) {
+        return Result.lift(_ -> true,
+                           (ThrowingFn0<Boolean>)() -> Files.isSymbolicLink(file)
+                                                       || Files.exists(file.getParent())
+                                                          && !file.getParent()
+                                                                  .toRealPath()
+                                                                  .startsWith(Path.of(directory).toRealPath()))
+                     .fold(_ -> true, linked -> linked);
     }
 
     private static Result<String> readText(Path file) {
