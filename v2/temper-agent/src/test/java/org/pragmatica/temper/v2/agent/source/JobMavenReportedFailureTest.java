@@ -60,7 +60,7 @@ class JobMavenReportedFailureTest {
         var done = run(FAE_ONE_FAILURE, "-fn", "verify");
 
         assertThat(done.exit()).as(done.output()).isEqualTo(9);
-        assertThat(done.output()).contains("Maven reported a FAILURE or SKIPPED module with exit 0; FAILURE modules: app-tests, terra-example-app-tests");
+        assertThat(done.output()).contains("Maven reported a FAILURE or SKIPPED module with exit 0 (--fail-never or --fail-at-end); FAILURE modules: app-tests, terra-example-app-tests");
     }
 
     @Test
