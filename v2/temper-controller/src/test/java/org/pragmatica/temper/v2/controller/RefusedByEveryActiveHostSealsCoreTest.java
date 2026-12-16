@@ -57,7 +57,8 @@ class RefusedByEveryActiveHostSealsCoreTest {
         assertThat(afterH1.ticket().state()).as("one host refused").isInstanceOf(Waiting.class);
         assertThat(afterH2.ticket().state()).as("two of three refused").isInstanceOf(Waiting.class);
         assertThat(afterH3.ticket().state()).as("the third refusal").isInstanceOf(Sealed.class);
-        assertThat(((Sealed) afterH3.ticket().state()).verdict()).isEqualTo(Verdict.Refused.refused(RefusalReason.NET_ISOLATED_UNSUPPORTED));
+        assertThat(((Sealed) afterH3.ticket().state()).verdict()).isEqualTo(Verdict.Refused.refusedWith(RefusalReason.NET_ISOLATED_UNSUPPORTED,
+                                                                                                         "net-isolated-unsupported@h1/v1; net-isolated-unsupported@h2/v1; net-isolated-unsupported@h3/v1"));
         assertThat(afterH3.offeredTo()).as("a sealed ticket is offered to nobody").isFalse();
     }
 
