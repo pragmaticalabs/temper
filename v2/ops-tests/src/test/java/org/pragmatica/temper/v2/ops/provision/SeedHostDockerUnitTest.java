@@ -88,11 +88,16 @@ class SeedHostDockerUnitTest {
         java.nio.file.Files.writeString(work.resolve("jobs.loaded"), "temper-job-7.service loaded active running a job\n");
 
         var before = fx.snapshot();
+        // the setup run wrote; only what the refused run does after these marks counts
+        var rioMark = fx.rioLines();
+        var dropMark = fx.dropLines().size();
 
         var refused = fx.apply();
 
         assertThat(refused.rc()).as(refused.out()).isEqualTo(3);
         assertThat(fx.snapshot()).isEqualTo(before);
+        assertThat(fx.writeCalls(rioMark)).as("a refused run makes no write call to root-io").isEmpty();
+        assertThat(fx.writingDrops(dropMark)).as("a refused run runs only read-only commands as temper").isEmpty();
         assertThat(dockerRestarts()).isEmpty();
         assertThat(fx.apply("--move").rc()).isZero();
         assertThat(dockerRestarts()).hasSize(1);
