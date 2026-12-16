@@ -1,8 +1,10 @@
 package org.pragmatica.temper.v2.protocol.json;
 
 import java.util.List;
+import java.util.Map;
 
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
@@ -31,6 +33,17 @@ sealed interface WireMixins {
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
         static UtcInstant fromWire(String raw) {
             return UtcInstant.fromWire(raw);
+        }
+    }
+
+    /// #414: a plugin count an older agent sealed has no `skipped`; it reads as zero. The three figures are read from the object by name, so the one that is missing
+    /// is the only one with a default: a missing `testcases` or `failed` reads as `-1`, which the type refuses like any other out-of-bounds figure.
+    abstract class PluginCountMixin {
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        static Counts.PluginCount fromWire(Map<String, Integer> figures) {
+            return Counts.PluginCount.pluginCount(figures.getOrDefault("testcases", -1),
+                                                  figures.getOrDefault("failed", -1),
+                                                  figures.getOrDefault("skipped", 0));
         }
     }
 

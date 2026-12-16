@@ -117,7 +117,7 @@ class CauseTableTest {
 
     @Test
     void rowLabels_keepTheirCitedNumbers_andBootstrapIsRow11BeforeProduct() {
-        assertThat(CauseTable.ROWS.stream().map(CauseTable.Row::number).toList()).containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 11, 9, 10);
+        assertThat(CauseTable.ROWS.stream().map(CauseTable.Row::number).toList()).containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 9, 10);
     }
 
     @Test

@@ -38,12 +38,12 @@ public sealed interface CauseTable {
                              Row.row(2, CauseTable::unstarted),
                              Row.row(3, CauseTable::oom),
                              Row.row(4, CauseTable::dockerRestart),
-                             Row.row(12, CauseTable::dockerUnavailable),
                              Row.row(5, CauseTable::orphanedOrNamed),
                              Row.row(6, CauseTable::killed),
                              Row.row(7, CauseTable::ownLimit),
                              Row.row(8, CauseTable::disk),
                              Row.row(11, CauseTable::bootstrap),
+                             Row.row(12, CauseTable::dockerUnavailable),
                              Row.row(9, CauseTable::product),
                              Row.row(10, CauseTable::passedRow));
 
@@ -113,7 +113,7 @@ public sealed interface CauseTable {
                         TicketCause.ORPHANED);
     }
 
-    /// #414: a ticket sealed `LOST(docker-unavailable)`: its host could not start a container at the ticket's start (the agent's probe); `LOST(docker-probe-infra)`: the probe could not judge (its image is not on the host), kept apart. Row 12, matched before row 5 (it is `lost`, but not an orphan).
+    /// #414: a ticket sealed `LOST(docker-unavailable)`: its host could not start a container at the ticket's start (the agent's probe); `LOST(docker-probe-infra)`: the probe could not judge (its image is not on the host), kept apart. Row 12, after row 11: its reasons are no other row's, so its place only needs to keep the cited rows where they were.
     private static Option<TicketCause> dockerUnavailable(TicketRecord record, Verdict verdict) {
         return lostFor(verdict, Set.of(LostReason.DOCKER_PROBE_INFRA))
                ? some(TicketCause.DOCKER_PROBE_INFRA)

@@ -45,6 +45,13 @@ class SkippedCountsTest {
         assertThat(MAPPER.writeAsString(MAPPER.readString(old, Counts.class).unwrap()).unwrap()).contains("\"skipped\":0");
     }
 
+    /// Only `skipped` has a default: a count with no `failed` or no `testcases` is still refused.
+    @Test
+    void aCountMissingAnotherFigure_isStillRefused() {
+        assertThat(MAPPER.readString("{\"surefire\":{\"testcases\":4},\"failsafe\":{\"testcases\":0,\"failed\":0}}", Counts.class).isFailure()).isTrue();
+        assertThat(MAPPER.readString("{\"surefire\":{\"failed\":0},\"failsafe\":{\"testcases\":0,\"failed\":0}}", Counts.class).isFailure()).isTrue();
+    }
+
     @Test
     void skippedBeyondTheTestcases_isRefusedOnTheRead() {
         var wire = "{\"surefire\":{\"testcases\":0,\"failed\":0},\"failsafe\":{\"testcases\":2,\"failed\":1,\"skipped\":2}}";
