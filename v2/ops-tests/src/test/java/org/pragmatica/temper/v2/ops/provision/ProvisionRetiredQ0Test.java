@@ -51,8 +51,6 @@ class ProvisionRetiredQ0Test {
     private static String normalised(ProvisionFixture f, String text, Path dir) throws IOException, InterruptedException {
         return text.replace(dir.toString(), "WORK").replace(f.tip(), "TIP")
                    .replaceAll("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z", "TS")
-                   // the fixture's toolchain tarballs are built per fixture (their mtimes differ), so the toolchain rows' digests differ between the two fixtures whatever the flag
-                   .replaceAll("(sha256|sha512):[0-9a-f]{64,128}", "$1:HEX")
                    .lines().filter(l -> !l.startsWith(NOTICE)).collect(Collectors.joining("\n"));
     }
 
