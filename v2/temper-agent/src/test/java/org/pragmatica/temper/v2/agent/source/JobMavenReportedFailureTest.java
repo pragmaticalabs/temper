@@ -91,4 +91,77 @@ class JobMavenReportedFailureTest {
         assertThat(done.exit()).as(done.output()).isEqualTo(6);
         assertThat(fx.file("maven-reported-failure")).as("the ticket-shape log names no FAILURE module").isEmpty();
     }
+
+    @Test
+    void aOneDotFailureRowUnderBuildSuccessIsExit9AndNamed() throws Exception {
+        var log = """
+            [INFO] Reactor Summary for parent 1.0:
+            [INFO] core ............................................... SUCCESS [  1.2 s]
+            [INFO] a-very-long-module-name-that-eats-the-padding-of-the-row . FAILURE [  0.4 s]
+            [INFO] BUILD SUCCESS""";
+
+        var done = run(log, "-fn", "verify");
+
+        assertThat(done.exit()).as(done.output()).isEqualTo(9);
+        assertThat(done.output()).contains("FAILURE modules: a-very-long-module-name-that-eats-the-padding-of-the-row");
+    }
+
+    @Test
+    void aSkippedOnlyRowUnderBuildSuccessIsExit9() throws Exception {
+        var log = """
+            [INFO] Reactor Summary for parent 1.0:
+            [INFO] core ............................................... SUCCESS [  1.2 s]
+            [INFO] docs ............................................... SKIPPED
+            [INFO] BUILD SUCCESS""";
+
+        var done = run(log, "-fn", "verify");
+
+        assertThat(done.exit()).as(done.output()).isEqualTo(9);
+        assertThat(done.output()).contains("Maven reported a FAILURE or SKIPPED module with exit 0").doesNotContain("FAILURE modules");
+    }
+
+    @Test
+    void aNestedFailureSummaryBeforeAnOuterSuccessStaysExit0() throws Exception {
+        var log = """
+            [INFO] Reactor Summary for nested 1.0:
+            [INFO] inner ............................................. FAILURE [  0.4 s]
+            [INFO] BUILD FAILURE
+            """ + SUCCESS;
+
+        var done = run(log, "-fn", "verify");
+
+        assertThat(done.exit()).as(done.output()).isZero();
+        assertThat(done.output()).doesNotContain("Maven reported");
+    }
+
+    @Test
+    void aNestedSuccessSummaryBeforeAnOuterFailureIsStillExit9AndNamesOnlyTheOuterRows() throws Exception {
+        var log = """
+            [INFO] Reactor Summary for nested 1.0:
+            [INFO] inner ............................................. FAILURE [  0.4 s]
+            [INFO] BUILD SUCCESS
+            """ + FAE_ONE_FAILURE;
+
+        var done = run(log, "-fn", "verify");
+
+        assertThat(done.exit()).as(done.output()).isEqualTo(9);
+        assertThat(done.output()).contains("FAILURE modules: app-tests, terra-example-app-tests").doesNotContain("inner");
+    }
+
+    @Test
+    void aSingleModuleNestedBuildFailureBeforeTheOuterSuccessStaysExit0() throws Exception {
+        var log = "[INFO] BUILD FAILURE\n[INFO] BUILD SUCCESS";
+
+        var done = run(log, "-fn", "verify");
+
+        assertThat(done.exit()).as(done.output()).isZero();
+    }
+
+    @Test
+    void crlfLineEndingsAreReadLikeLf() throws Exception {
+        var done = run(FAE_ONE_FAILURE.replace("\n", "\r\n"), "-fn", "verify");
+
+        assertThat(done.exit()).as(done.output()).isEqualTo(9);
+        assertThat(done.output()).contains("FAILURE modules: app-tests, terra-example-app-tests");
+    }
 }

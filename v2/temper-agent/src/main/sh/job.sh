@@ -129,13 +129,17 @@ if [ "${#pom[@]}" -gt 0 ]; then
   echo $? > "$out/pom-exit"
 fi
 
-# maven_said LOG: what Maven's own log says failed under an exit 0 (#404: -fn/-fae exit 0 over BUILD FAILURE with every module SKIPPED): the build line, else a reactor row; empty when it reports neither. -B keeps both lines plain.
+# maven_outer LOG: the outer build's tail, CRs dropped (#404 F2/F3): from the LAST "Reactor Summary" line (a nested Maven's summary printed by a test comes earlier), the whole log when there is none (single module).
+maven_outer() { tr -d '\r' < "$1" | awk '/^\[[A-Z]+\] Reactor Summary/ { buf = "" } { buf = buf $0 "\n" } END { printf "%s", buf }'; }
+# maven_said LOG: what Maven's own log says failed under an exit 0 (#404: -fn/-fae exit 0 over BUILD FAILURE with every module SKIPPED): the LAST build line, else a reactor row of the outer summary; empty when it reports neither. -B keeps both lines plain; Maven pads rows with 1+ dots.
 maven_said() {
-  if grep -Eq '^\[(INFO|ERROR)\] BUILD FAILURE$' "$1"; then echo "BUILD FAILURE"
-  elif grep -Eq '^\[[A-Z]+\] .+ \.{3,} +(FAILURE|SKIPPED)( |$)' "$1"; then echo "a FAILURE or SKIPPED module"; fi
+  local outer last; outer=$(maven_outer "$1")
+  last=$(grep -E '^\[(INFO|ERROR)\] BUILD (SUCCESS|FAILURE)$' <<< "$outer" | tail -n 1)
+  if [ "${last#* }" = 'BUILD FAILURE' ]; then echo "BUILD FAILURE"
+  elif grep -Eq '^\[[A-Z]+\] .+ \.+ +(FAILURE|SKIPPED)( |$)' <<< "$outer"; then echo "a FAILURE or SKIPPED module"; fi
 }
-# maven_failed_modules LOG: the names of the reactor rows that say FAILURE, comma-separated (MARKED GUESS: read from the log's reactor summary, not from the findings' summary.modules, which holds only modules that wrote reports).
-maven_failed_modules() { sed -n -E 's/^\[[A-Z]+\] (.+) \.{3,} +FAILURE( .*)?$/\1/p' "$1" | awk '!seen[$0]++' | paste -sd, - | sed 's/,/, /g'; }
+# maven_failed_modules LOG: the names of the outer summary's reactor rows that say FAILURE, comma-separated (MARKED GUESS: read from the log's reactor summary, not from the findings' summary.modules, which holds only modules that wrote reports).
+maven_failed_modules() { maven_outer "$1" | sed -n -E 's/^\[[A-Z]+\] (.+) \.+ +FAILURE( .*)?$/\1/p' | awk '!seen[$0]++' | paste -sd, - | sed 's/,/, /g'; }
 i=1 failed=0 said= names=
 while [ "$i" -le "$runs" ]; do
   step run; mkdir -p "$out/runs/$i"
