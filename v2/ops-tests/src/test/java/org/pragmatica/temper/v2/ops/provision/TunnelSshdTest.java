@@ -258,9 +258,9 @@ class TunnelSshdTest {
         var rig = new Rig();
         var f = rig.forward("-R", spec.replace("PORT", String.valueOf(rig.fwd)).replace("OTHER", String.valueOf(rig.fwd + 1)).replace("SOCK", work.resolve("r.sock").toString()));
 
-        assertThat(f.exitedWithin(15)).as("%s: ssh must give up, not keep a forward: %s", label, text(f.out())).isTrue();
+        assertThat(f.exitedWithin(15)).as("%s: ssh must give up, not keep a forward: %s; sshd said: %s", label, text(f.out()), text(rig.sshdLog)).isTrue();
         assertThat(f.p().exitValue()).as(label).isNotZero();
-        assertThat(text(f.out())).as(label).contains("remote port forwarding failed");
+        assertThat(text(f.out())).as("%s; sshd said: %s", label, text(rig.sshdLog)).contains("remote port forwarding failed");
     }
 
     @Test
