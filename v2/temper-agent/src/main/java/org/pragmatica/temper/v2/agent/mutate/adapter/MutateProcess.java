@@ -19,6 +19,7 @@ import org.pragmatica.temper.v2.agent.mutate.CgroupTree;
 import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 import org.pragmatica.temper.v2.agent.mutate.MutateDriver;
 import org.pragmatica.temper.v2.agent.mutate.MutateMain;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
@@ -102,13 +103,13 @@ public sealed interface MutateProcess {
                : cause.result();
     }
 
+    /// The reason as one line of single spaces (`HostText.squeezed`), cut at `REASON_LIMIT` characters.
     private static String reasonLine(WorkspaceMutants.Refused refused) {
-        var line = String.join(" ",
-                               refused.reason().split("\\s+"));
-
-        return line.length() > REASON_LIMIT
-               ? line.substring(0, REASON_LIMIT)
-               : line;
+        return HostText.squeezed(refused.reason())
+                       .chars()
+                       .limit(REASON_LIMIT)
+                       .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+                       .toString();
     }
 
     private static Result<Unit> written(Path file, String text) {
