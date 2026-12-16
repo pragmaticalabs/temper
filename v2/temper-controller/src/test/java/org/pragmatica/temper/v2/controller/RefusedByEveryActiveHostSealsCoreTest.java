@@ -51,8 +51,8 @@ class RefusedByEveryActiveHostSealsCoreTest {
     @Test
     void netIsolatedOnAFleetWhereNoHostSupportsIt_sealsAfterOneOfferToEachHost() {
         var afterH1 = step(fleet, h1, "v1", offeredTo("h1"), NET);
-        var afterH2 = step(fleet, h2, "v1", reofferedTo(afterH1, "h2"), NET);
-        var afterH3 = step(fleet, h3, "v1", reofferedTo(afterH2, "h3"), NET);
+        var afterH2 = step(fleet, h2, "v1", reofferedTo(afterH1.ticket(), "h2"), NET);
+        var afterH3 = step(fleet, h3, "v1", reofferedTo(afterH2.ticket(), "h3"), NET);
 
         assertThat(afterH1.ticket().state()).as("one host refused").isInstanceOf(Waiting.class);
         assertThat(afterH2.ticket().state()).as("two of three refused").isInstanceOf(Waiting.class);
@@ -64,7 +64,7 @@ class RefusedByEveryActiveHostSealsCoreTest {
     @Test
     void twoOfThreeRefused_staysWaiting_andIsOfferedToTheThird_notToARefusingHost() {
         var afterH1 = step(fleet, h1, "v1", offeredTo("h1"), NET);
-        var afterH2 = step(fleet, h2, "v1", reofferedTo(afterH1, "h2"), NET);
+        var afterH2 = step(fleet, h2, "v1", reofferedTo(afterH1.ticket(), "h2"), NET);
 
         assertThat(afterH1.offeredTo()).as("the host that just refused is not offered it again").isFalse();
         assertThat(afterH2.offeredTo()).as("the second refusing host is not offered it again").isFalse();
@@ -75,7 +75,7 @@ class RefusedByEveryActiveHostSealsCoreTest {
     @Test
     void aHostWhoseVersionChangedAfterItsRefusal_isOfferedTheTicketAgain_andItsOldRefusalNoLongerCounts() {
         var afterH1 = step(fleet, h1, "v1", offeredTo("h1"), NET);
-        var afterH2 = step(fleet, h2, "v1", reofferedTo(afterH1, "h2"), NET);
+        var afterH2 = step(fleet, h2, "v1", reofferedTo(afterH1.ticket(), "h2"), NET);
         var upgraded = Fleet.fleet(List.of(running(h1, "v2"), h2, h3));
         var h1AtV2 = step(upgraded, running(h1, "v2"), "v2", afterH2.ticket(), null);
 
@@ -120,7 +120,7 @@ class RefusedByEveryActiveHostSealsCoreTest {
     @Test
     void aDrainOfTheLastNonRefusingHost_doesNotSeal() {
         var afterH1 = step(fleet, h1, "v1", offeredTo("h1"), NET);
-        var afterH2 = step(fleet, h2, "v1", reofferedTo(afterH1, "h2"), NET);
+        var afterH2 = step(fleet, h2, "v1", reofferedTo(afterH1.ticket(), "h2"), NET);
         var h3Drained = Fleet.fleet(List.of(h1, h2, inState(h3, HostState.DRAINING)));
 
         assertThat(step(h3Drained, h1, "v1", afterH2.ticket(), null).ticket().state()).isInstanceOf(Waiting.class);
