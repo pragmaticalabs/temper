@@ -74,7 +74,7 @@ class JobBookWriterStartsTheJobTest {
             var writer = JobBookWriter.jobBookWriter(store,
                                                      DiskTicketCreation.diskTicketCreation(tickets),
                                                      RunWindow.runWindow(files, window, BookFixture.AGENT_CG, "no-copy-of-the-unit"),
-                                                     JobStart.jobStart(store, identities, starter, new ReadyPreparations(), DockerProbe.dockerProbe(argv -> Result.success(CommandOutput.commandOutput(0, "")), StopFixture.MANAGER.uid(), List.of(), PinnedImage.POSTGRES, ProbeFile.probeFile(tickets), alarm -> {})),
+                                                     JobStart.jobStart(store, identities, starter, new ReadyPreparations(), DockerProbe.dockerProbe(command -> Result.success(CommandOutput.commandOutput(0, "")), StopFixture.MANAGER.uid(), List.of(), PinnedImage.POSTGRES, ProbeFile.probeFile(tickets), alarm -> {})),
                                                      EpochDiscard.epochDiscard(store, files, revocation),
                                                      revocation,
                                                      Retirement.retirement(store, revocation),

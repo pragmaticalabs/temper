@@ -29,13 +29,20 @@ class SkippedCountsTest {
         assertThat(MAPPER.readString(written, Counts.class).unwrap()).isEqualTo(read);
     }
 
+    /// Read compatibility alone: a record an older agent sealed has no `skipped`, and it still reads (true before and after #414).
     @Test
     void anOlderAgentsCounts_withoutSkipped_stillRead() {
         var old = "{\"surefire\":{\"testcases\":4,\"failed\":1},\"failsafe\":{\"testcases\":3,\"failed\":0}}";
-        var read = MAPPER.readString(old, Counts.class);
 
-        assertThat(read.isSuccess()).isTrue();
-        assertThat(MAPPER.writeAsString(read.unwrap()).unwrap()).contains("\"skipped\":0");
+        assertThat(MAPPER.readString(old, Counts.class).isSuccess()).isTrue();
+    }
+
+    /// What is new: the missing `skipped` is zero, and the counts write it.
+    @Test
+    void anOlderAgentsCounts_readSkippedAsZero() {
+        var old = "{\"surefire\":{\"testcases\":4,\"failed\":1},\"failsafe\":{\"testcases\":3,\"failed\":0}}";
+
+        assertThat(MAPPER.writeAsString(MAPPER.readString(old, Counts.class).unwrap()).unwrap()).contains("\"skipped\":0");
     }
 
     @Test
