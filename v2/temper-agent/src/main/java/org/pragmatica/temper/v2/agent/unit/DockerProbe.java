@@ -103,7 +103,7 @@ public record DockerProbe(CommandRunner runner,
         return runner.run(docker("image",
                                  "inspect",
                                  wanted.reference()))
-                     .fold(failure -> Optional.of(unavailable(failure.message())),
+                     .fold(failure -> Optional.of(blind(failure.message())),
                            output -> output.exit() == 0
                                      ? Optional.<ProbeOutcome> empty()
                                      : Optional.of(ProbeOutcome.probeOutcome(ProbeOutcome.Kind.INFRA,

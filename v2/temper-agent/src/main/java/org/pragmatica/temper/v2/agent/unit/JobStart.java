@@ -67,7 +67,6 @@ public record JobStart(TicketStore tickets,
         };
     }
 
-    /// The ticket's start: its docker probe first (#414: recorded once, before the workspace is prepared and the unit started, so the seal always has it), then the preparation.
     /// The workspace is ready: the poll asks the ticket's docker probe to begin (a no-op once it has run or is running) and starts the unit once the outcome is there; the probe runs off the poll (`TicketProbe`), so until then the poll goes on.
     private Result<Unit> probed(TicketId id) {
         return probe.begin(id)
@@ -77,9 +76,10 @@ public record JobStart(TicketStore tickets,
                                      : success(unit()));
     }
 
+    /// The ticket's start: its docker probe is asked to begin (#414: off the poll, recorded once with the ticket), then the preparation begins.
     private Result<Unit> begun(TicketId id) {
-        return probe.probe(id)
-                    .flatMap(probed -> accepted(id));
+        return probe.begin(id)
+                    .flatMap(probing -> accepted(id));
     }
 
     private Result<Unit> accepted(TicketId id) {
