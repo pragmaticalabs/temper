@@ -131,8 +131,8 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
     }
 
     /// `WAITING` ticket, as the walk left it: when every host that can take the ticket (ACTIVE or DRAINING, not pinned elsewhere) has a refusal that stands at
-    /// that host's current agent version in `fleet`, it seals `REFUSED(<reason>)`; the seal's detail names every distinct standing refusal as `reason@host/version` (C-352c, [VersionRefusal#detailOf]); the verdict
-    /// keeps one reason, the first in that order. A DRAINING host still counts as capacity (#380) and may admit the ticket once undrained, so it blocks the seal until it
+    /// that host's current agent version in `fleet`, it seals `REFUSED(<reason>)`; the verdict's text names every distinct standing refusal as `reason@host/version` (C-352c, [VersionRefusal#detailOf]); its
+    /// `reason` is the first in that order. A DRAINING host still counts as capacity (#380) and may admit the ticket once undrained, so it blocks the seal until it
     /// has refused too; RETIRED and NEW hosts are not asked, and no eligible host at all never seals. Any other row, and a ticket with a host that has not refused at its current version, is returned unchanged.
     public Ticket sealedWhenRefusedByAll(Fleet fleet, UtcInstant at) {
         return isWaiting() && !refusals.isEmpty()
@@ -147,13 +147,11 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
                        .anyMatch(refusal -> refusal.standsAt(host));
     }
 
-    /// `REFUSED(<reason>)` carrying every standing refusal as its detail; the verdict's reason is that of the first refusal in the detail's order, so it too is independent of arrival order.
+    /// `REFUSED(<detail>)`, the detail naming every standing refusal; the verdict's reason is that of the first refusal in the detail's order, so it too is independent of arrival order.
     private static Option<Sealed> sealedOver(List<VersionRefusal> standing, UtcInstant at) {
         return Option.from(standing.stream()
                                    .min(VersionRefusal.STABLE))
-                     .map(first -> Sealed.sealedWith(Verdict.Refused.refused(first.reason()),
-                                                     at,
-                                                     Option.some(VersionRefusal.detailOf(standing))));
+                     .map(first -> Sealed.sealed(Verdict.Refused.refusedWith(first.reason(), VersionRefusal.detailOf(standing)), at));
     }
 
     private Option<List<VersionRefusal>> refusedByAll(Fleet fleet) {

@@ -103,14 +103,14 @@ class StoredRefusalsDecodeTest {
     }
 
     @Test
-    void aRefusedSealsDetail_survivesEncodeAndDecode_andASealWithoutOneDecodesWithNone() {
+    void aRefusedSealWithADetail_survivesEncodeAndDecode_andShowsItInTheVerdictText() {
         var at = UtcInstant.fromWire("2026-12-01T10:00:00Z");
         var detail = "net-isolated-unsupported@h1/v1; run-deadline-over-max@h2/v2";
-        var withDetail = Sealed.sealedWith(Verdict.Refused.refused(RefusalReason.NET_ISOLATED_UNSUPPORTED), at, Option.some(detail));
+        var withDetail = Sealed.sealed(Verdict.Refused.refusedWith(RefusalReason.NET_ISOLATED_UNSUPPORTED, detail), at);
         var columns = StateCodec.encode(withDetail, List.of()).unwrap();
-        var without = StateCodec.encode(Sealed.sealed(Verdict.Cancelled.cancelled(), at), List.of()).unwrap();
 
         assertThat(StateCodec.decode(columns.state(), columns.detail()).unwrap()).isEqualTo(withDetail);
-        assertThat(((Sealed) StateCodec.decode(without.state(), without.detail()).unwrap()).detail().isPresent()).isFalse();
+        assertThat(withDetail.verdict().text()).isEqualTo("REFUSED(" + detail + ")");
+        assertThat(Verdict.verdict("REFUSED(net-isolated-unsupported)").unwrap()).isEqualTo(Verdict.Refused.refused(RefusalReason.NET_ISOLATED_UNSUPPORTED));
     }
 }

@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.controller;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.controller.PollRound.Answered;
 import org.pragmatica.temper.v2.controller.TicketState.Sealed;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Refused;
@@ -37,20 +38,20 @@ class RefusalDetailCoreTest {
     }
 
     private static String detailOf(Ticket ticket) {
-        return ((Sealed) ticket.state()).detail().or("");
+        return ((Sealed) ticket.state()).verdict().text();
     }
 
     @Test
     void twoHostsWithDifferentReasons_bothAppearWithHostAndVersion() {
         var sealed = sealedAfter(h1, "v-a", NET, h2, "v-b", OVER);
 
-        assertThat(detailOf(sealed)).isEqualTo("net-isolated-unsupported@h1/v-a; run-deadline-over-max@h2/v-b");
-        assertThat(((Sealed) sealed.state()).verdict()).as("the verdict stays REFUSED, one reason").isInstanceOf(Verdict.Refused.class);
+        assertThat(detailOf(sealed)).isEqualTo("REFUSED(net-isolated-unsupported@h1/v-a; run-deadline-over-max@h2/v-b)");
+        assertThat(((Sealed) sealed.state()).verdict()).as("the verdict stays REFUSED").isInstanceOf(Verdict.Refused.class);
     }
 
     @Test
     void twoHostsWithTheSameReason_bothHostsAreListed() {
-        assertThat(detailOf(sealedAfter(h1, "v-a", NET, h2, "v-b", NET))).isEqualTo("net-isolated-unsupported@h1/v-a; net-isolated-unsupported@h2/v-b");
+        assertThat(detailOf(sealedAfter(h1, "v-a", NET, h2, "v-b", NET))).isEqualTo("REFUSED(net-isolated-unsupported@h1/v-a; net-isolated-unsupported@h2/v-b)");
     }
 
     @Test
@@ -60,7 +61,7 @@ class RefusalDetailCoreTest {
 
         assertThat(detailOf(swapped)).isEqualTo(detailOf(forward));
         assertThat(((Sealed) swapped.state()).verdict()).isEqualTo(((Sealed) forward.state()).verdict())
-                                                         .isEqualTo(Verdict.Refused.refused(RefusalReason.NET_ISOLATED_UNSUPPORTED));
+                                                         .isInstanceOfSatisfying(Verdict.Refused.class, refused -> assertThat(refused.reason()).isEqualTo(RefusalReason.NET_ISOLATED_UNSUPPORTED));
     }
 
     @Test
@@ -71,5 +72,15 @@ class RefusalDetailCoreTest {
 
         assertThat(VersionRefusal.detailOf(List.of(b, a, c, a)))
             .isEqualTo("net-isolated-unsupported@h2/v1; run-deadline-over-max@h1/v1; run-deadline-over-max@h1/v2");
+    }
+
+    @Test
+    void theVerdictAUserReads_carriesBothReasonsWithHostAndVersion() {
+        var sealed = sealedAfter(h1, "v-a", NET, h2, "v-b", OVER);
+        var served = Reading.served(sealed, Option.none(), fleet, clock(0, 6)).unwrap();
+        var shown = served.verdict().map(Verdict::text).or("");
+
+        assertThat(shown).contains("net-isolated-unsupported@h1/v-a").contains("run-deadline-over-max@h2/v-b").startsWith("REFUSED(");
+        assertThat(Verdict.verdict(shown).unwrap()).as("the shown text reads back").isEqualTo(served.verdict().unwrap());
     }
 }

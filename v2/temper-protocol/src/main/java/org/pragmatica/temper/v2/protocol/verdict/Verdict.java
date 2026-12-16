@@ -25,19 +25,26 @@ public sealed interface Verdict {
     Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Not a verdict: %s");
     String text();
 
-    record Refused(RefusalReason reason) implements Verdict {
-        public Refused(RefusalReason reason) {
+    /// `detail` (C-352c) is the text a seal writes when several hosts refused for different reasons: every distinct `reason@host/version`, joined by `; `, the first of them being `reason`.
+    /// It stands in the wire text in place of the bare reason (`REFUSED(net-isolated-unsupported@h1/v1; run-deadline-over-max@h2/v2)`); #392 types it.
+    record Refused(RefusalReason reason, Option<String> detail) implements Verdict {
+        public Refused(RefusalReason reason, Option<String> detail) {
             this.reason = reason;
+            this.detail = detail;
             Components.nonNull(this);
         }
 
         public static Refused refused(RefusalReason reason) {
-            return new Refused(reason);
+            return new Refused(reason, Option.none());
+        }
+
+        public static Refused refusedWith(RefusalReason reason, String detail) {
+            return new Refused(reason, Option.some(detail));
         }
 
         @Override
         public String text() {
-            return "REFUSED(" + reason.text() + ")";
+            return "REFUSED(" + detail.or(reason.text()) + ")";
         }
     }
 
@@ -195,9 +202,18 @@ public sealed interface Verdict {
                : UNKNOWN.apply(text).result();
     }
 
+    /// A bare reason, or a detail whose text before the first `@` is the reason.
+    private static Result<Verdict> refused(String argument) {
+        var at = argument.indexOf('@');
+
+        return at < 0
+               ? RefusalReason.refusalReason(argument).map(Refused::refused)
+               : RefusalReason.refusalReason(argument.substring(0, at)).map(reason -> Refused.refusedWith(reason, argument));
+    }
+
     private static Result<Verdict> argued(String name, String argument, String text) {
         return switch (name) {
-            case "REFUSED" -> RefusalReason.refusalReason(argument).map(Refused::refused);
+            case "REFUSED" -> refused(argument);
             case "LOST" -> LostReason.lostReason(argument).map(Lost::lost);
             case "FAILED" -> FailureKind.failureKind(argument).map(Failed::failed);
             case "RUNNING" -> hostSilent(argument, text);
