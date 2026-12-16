@@ -17,7 +17,7 @@ submits ONLY through the installed v2 CLI (`temper` on PATH): no test seam, no d
 Mapping (2.3): offset -> submit at offset/k; soak.ms = max(0, d/k - F); rc 0 pass, rc 1 fail, rc 19 (v1 bound kill) pass with 2x its
 deadline and a ticket deadline d/k + 30 s, rc 143 or cancelled pass then `temper cancel` d/k after submit, abandoned pass then the
 unit's mvn killed at d/k/2. [guess] cancel and kill are timed from the submit, not from the unit's start; the CLI takes the deadline
-in whole minutes, so a bound row's deadline is rounded up (its sleep stays above it). {id} in --cgprocs / --event commands is the
+in whole minutes, so a bound row's deadline is rounded up (its sleep stays above it). A row with no deadline of its own gets --dmax-s (#407). {id} in --cgprocs / --event commands is the
 ticket id; a command is split on whitespace and run without a shell."""
 import math
 import os
@@ -101,7 +101,7 @@ def plan(argv):
             elif cls == "abandoned":
                 kill = "%.1f" % (d / 2)
             n += 1
-            out.append((at, n, ["%.1f" % at, "ticket", cls, outcome, str(ms), num(deadline) if deadline != "" else "", "", cancel, kill, lane]))
+            out.append((at, n, ["%.1f" % at, "ticket", cls, outcome, str(ms), num(deadline) if deadline != "" else num(dmax), "", cancel, kill, lane]))
     special = [("ticket", "child", "child", 0, "", "", 60 * m) for m in (20, 40, 60, 80, 100, 110)]
     special += [("ticket", "dmax", "pass", 0, str(dmax + 60), "", 30 * 60)] * 5
     special += [("ticket", "oom", "oom", 0, "", "", 50 * 60)] * 3
@@ -109,7 +109,7 @@ def plan(argv):
     special += [("event", "agent_kill", "", "", "", "", 60 * 60), ("event", "outage", "", "", "", "", 75 * 60)]
     for kind, cls, outcome, ms, deadline, mem, at in special:
         n += 1
-        out.append((at, n, [str(at), kind, cls, outcome, str(ms) if kind == "ticket" else "", deadline, mem, "", "", "", "soak-lane-00" if kind == "ticket" else ""]))
+        out.append((at, n, [str(at), kind, cls, outcome, str(ms) if kind == "ticket" else "", deadline or (num(dmax) if kind == "ticket" else ""), mem, "", "", "", "soak-lane-00" if kind == "ticket" else ""]))
     for i, (_, _, cols) in enumerate(sorted(out, key=lambda r: (r[0], r[1])), 1):
         print("\t".join([str(i)] + cols))
     return 0
@@ -168,7 +168,7 @@ def run(argv):
         _, at, _, cls, outcome, ms, deadline, mem, cancel, kill, lane = row
         sleep_until(float(at))
         cmd = ["build", "--src", o["--src"], "--repo", o["--repo"], "--lane", lane]
-        # #407: the CLI refuses a submit without --deadline; an unbound row gets the agent's ceiling, so it stays effectively unbounded.
+        # #352: the CLI refuses a submit without --deadline. `plan` now writes --dmax-s into every row that has none (#407); the DMAX_S fallback stays only for plans made before that.
         cmd += ["--deadline", str(math.ceil(float(deadline or DMAX_S) / 60))]
         if mem:
             cmd += ["--mem", mem]
