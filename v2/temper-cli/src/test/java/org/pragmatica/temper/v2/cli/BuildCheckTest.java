@@ -13,13 +13,33 @@ import org.pragmatica.temper.v2.cli.wait.TicketReading;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// #403 (T-403-1): `--tests` reaching integration-test without `--its`, is refused at
+/// #403 (T-403-1): a direct jbct plugin goal without `--bootstrap`, and `--tests` reaching integration-test without `--its`, are refused at
 /// submit (exit 30, nothing sent) with a message naming the fix; the same arguments with the fix go through.
 class BuildCheckTest {
     private static final String HEAD = "0123456789abcdef0123456789abcdef01234567";
     private static final String BLOB = "b".repeat(64);
 
     private final List<String> calls = new ArrayList<>();
+
+    @Test
+    void jbctCheckWithoutBootstrap_isRefusedNamingTheFlag() {
+        for (var goal : List.of("jbct:check", "org.pragmatica-lite:jbct-maven-plugin:check", "org.pragmatica-lite:jbct-maven-plugin:1.0.0-rc5:check")) {
+            var answer = run(List.of(), List.of("-pl", "integrations/net/http-types", "-am", goal, "-Djbct.skip=false"));
+
+            assertThat(answer.code()).as(goal).isEqualTo(30);
+            assertThat(answer.err()).contains("--bootstrap jbct/jbct-maven-plugin");
+            assertThat(calls).isEmpty();
+        }
+    }
+
+    @Test
+    void jbctCheckWithBootstrap_goesThrough() {
+        var answer = run(List.of("--bootstrap", "jbct/jbct-maven-plugin"),
+                         List.of("-pl", "integrations/net/http-types", "-am", "jbct:check", "-Djbct.skip=false"));
+
+        assertThat(answer.code()).as(answer.err()).isZero();
+        assertThat(calls).containsExactly("upload", "submit");
+    }
 
     @Test
     void testsReachingIntegrationTestWithoutIts_isRefusedNamingBothWaysOut() {
