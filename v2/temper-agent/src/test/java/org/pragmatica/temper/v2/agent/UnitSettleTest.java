@@ -84,4 +84,15 @@ class UnitSettleTest {
         assertThat(cause(UnitSettle.unitSettle(IdentityStop.identityStop(host, StopFixture.MANAGER, host.identities), inside).settled(StopFixture.TICKET, status))).isInstanceOf(OwnSnapshot.Pending.class);
         assertThat(cause(UnitSettle.unitSettle(IdentityStop.identityStop(host, StopFixture.MANAGER, host.identities), past).settled(StopFixture.TICKET, status))).isInstanceOf(UnitSettle.NotSettled.class);
     }
+
+    /// A unit that reports `infinity` is not waited for forever: the bound `UnitArgv` starts every job unit with is assumed, so the guard is three times it and then `NOT_SETTLED`.
+    @Test
+    void aUnitReportingNoStopBoundIsGivenUpOnAtThreeTimesTheBoundJobUnitsAreStartedWith() {
+        var deactivating = UnitShowFixture.shown("deactivating", "stop-post", "success", "exited", 0).replace("TimeoutStopUSec=30s", "TimeoutStopUSec=infinity");
+        var host = new StopFixture().showing(deactivating);
+        var status = UnitStatus.unitStatus(StopFixture.NAME, org.pragmatica.temper.v2.agent.seam.UnitProperties.unitProperties(deactivating).unwrap()).unwrap();
+        var past = Clock.fixed(Instant.parse("2026-12-04T20:49:30Z").plusSeconds(3L * org.pragmatica.temper.v2.agent.unit.UnitArgv.STOP_TIMEOUT_SECONDS), ZoneOffset.UTC);
+
+        assertThat(cause(UnitSettle.unitSettle(IdentityStop.identityStop(host, StopFixture.MANAGER, host.identities), past).settled(StopFixture.TICKET, status))).isInstanceOf(UnitSettle.NotSettled.class);
+    }
 }

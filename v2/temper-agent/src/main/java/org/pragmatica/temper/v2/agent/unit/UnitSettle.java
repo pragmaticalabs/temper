@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.agent.unit;
 
 import java.time.Clock;
+import java.time.Duration;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
@@ -25,7 +26,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// exit ran `ExecStopPost` itself) is settled; any other state (`deactivating`, `activating`) is `OwnSnapshot.Pending` (the poll asks again) until the hang guard has passed since the main exit, then `NOT_SETTLED`. A stop that fails or is refused (the identity check: name, `FragmentPath` and `InvocationID` must equal the recorded ones, exactly as the release's) is `StopFailed`, `STOP_FAILED`, the third named cause.
 ///
 /// MARKED GUESS, hazard: the stop collects the unit (`CollectMode=inactive`), so a seal that fails after this stop and before its record is written finds the unit gone on retry and seals it as a lost exit. The release after the
-/// record is then a no-op (`IdentityStop`: not loaded is released). The hang guard is three times the unit's own `TimeoutStopSec` (a guess, `GUARD_FACTOR`; a unit with no stop bound has no guard and is waited for); it is only a guard, never an ordering.
+/// record is then a no-op (`IdentityStop`: not loaded is released). The hang guard is three times the unit's own `TimeoutStopSec` (a guess, `GUARD_FACTOR`; a unit that reports no stop bound is given `UnitArgv.STOP_TIMEOUT_SECONDS`); it is only a guard, never an ordering.
 /// The hazard above is C-398c's: the exit facts are written before the stop (`ExitFacts`, `Sealer`), so the retry of a seal killed after the stop seals the exit the unit had, not a lost one.
 public record UnitSettle(UnitStop stop, Clock clock) {
     /// The stable name of the cause "the unit did not reach inactive or failed within the hang guard" (#392 types it).
@@ -98,14 +99,14 @@ public record UnitSettle(UnitStop stop, Clock clock) {
                : waiting(loaded);
     }
 
+    /// A unit that reports no stop bound (`infinity`) is not waited for forever: every job unit is started with `TimeoutStopSec=` `UnitArgv.STOP_TIMEOUT_SECONDS`, so that is the bound assumed for it, and past three times it the unit is `NOT_SETTLED`.
     private boolean withinGuard(Loaded loaded) {
-        return loaded.timeoutStop()
-                     .map(bound -> loaded.execMainExit()
-                                         .map(ended -> clock.instant()
-                                                            .isBefore(ended.value()
-                                                                           .plus(bound.multipliedBy(GUARD_FACTOR))))
-                                         .or(false))
-                     .or(true);
+        var bound = loaded.timeoutStop().or(Duration.ofSeconds(UnitArgv.STOP_TIMEOUT_SECONDS));
+
+        return loaded.execMainExit()
+                     .map(ended -> clock.instant()
+                                        .isBefore(ended.value().plus(bound.multipliedBy(GUARD_FACTOR))))
+                     .or(false);
     }
 
     private Result<Unit> waiting(Loaded loaded) {
