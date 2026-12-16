@@ -42,6 +42,8 @@ class RootIoPlanTableTest {
                             out.append(t)
                         elif isinstance(t, m.RootPath):
                             out.append(sys.argv[2] + t.paths[0])
+                        elif isinstance(t, m.ProcFile):
+                            out.append(sys.argv[2] + "/proc/4242/" + t.name)
                         else:
                             out.append(sample[id(t)])
                     print("\\t".join([base, str(seam_only)] + out))

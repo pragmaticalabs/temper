@@ -1,0 +1,17 @@
+#!/usr/bin/python3 -I -S
+"""terra-names: the names of a terra tar's members, NUL-separated on stdin, judged by THE rule install-terra applies on the host (terra_part_ok of the
+checkout's own lib/root-io, imported by path, never copied). Prints the first refused name and exits 1; exits 0 when every name is plain. release-remote runs it
+over the tar it is about to publish (#383), so a name the host would refuse never leaves the build host."""
+import importlib.machinery
+import importlib.util
+import os
+import sys
+
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("helper", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "root-io"))
+helper = importlib.util.module_from_spec(importlib.util.spec_from_loader("helper", loader))
+loader.exec_module(helper)
+for name in sys.stdin.read().split("\0"):
+    if name and not all(helper.terra_part_ok(part) for part in name.split("/")):
+        print("the terra tar would hold a member named %r: install-terra refuses that name" % name)
+        sys.exit(1)
