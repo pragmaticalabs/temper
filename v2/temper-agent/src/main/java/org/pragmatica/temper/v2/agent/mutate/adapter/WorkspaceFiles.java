@@ -15,6 +15,7 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
+import org.pragmatica.temper.v2.protocol.spec.WorkspaceConfinement;
 
 
 /// The ONE confinement of a file of the prepared workspace (C-V242-R1 item 3), used by the definitions read and by every read and
@@ -24,7 +25,7 @@ import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 /// Marked guess: between the parent check and the open of the same call a parent could still be swapped; only a build could do it
 /// and none is running while a definition is applied or restored (the final kill of the previous build has returned).
 public sealed interface WorkspaceFiles {
-    Fn1<Cause, String> OUTSIDE = Causes.forOneValue("A workspace file must lie in the workspace: %s");
+    Fn1<Cause, String> OUTSIDE = WorkspaceConfinement.OUTSIDE;
 
     /// The file's text, `none` when it is not there.
     static Result<Option<String>> find(Path workspace, String relative) {
