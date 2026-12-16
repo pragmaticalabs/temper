@@ -30,6 +30,10 @@ class ReleaseRemoteTest {
                 f.tip(ReleaseFixture.OTHER);
                 yield f.releaseSha();
             }
+            case "terra-names" -> {
+                java.nio.file.Files.writeString(f.terraTail().resolve("org/pragmatica-lite/core/1.0/core-1.0.jar+bad"), "x\n");
+                yield f.releaseSha();
+            }
             default -> {
                 f.mvnMode = MODES.get(guard);
                 yield f.releaseSha();
@@ -57,7 +61,8 @@ class ReleaseRemoteTest {
                                                                              java.util.Map.entry("zip-test", "fails unzip -t"),
                                                                              java.util.Map.entry("zip-entries", "temperd-terra.zip lacks"),
                                                                              java.util.Map.entry("zip-sums", "SHA256SUMS of temperd-terra.zip"),
-                                                                             java.util.Map.entry("zip-stamp", "temperd jar in temperd-terra.zip says version"));
+                                                                             java.util.Map.entry("zip-stamp", "temperd jar in temperd-terra.zip says version"),
+                                                                             java.util.Map.entry("terra-names", "the terra tar would hold a member named"));
 
     private void refusedBy(String guard) throws Exception {
         var r = attack(f, guard);
@@ -182,6 +187,16 @@ class ReleaseRemoteTest {
 
         assertThat(r.rc()).as(r.out()).isEqualTo(3);
         assertThat(r.out()).contains("does not match SHA256SUMS");
+        assertThat(f.published()).isEmpty();
+    }
+
+    /// #383 gap 3: the release packs the tar under the SAME rule install-terra applies (terra_part_ok, imported from the checkout's root-io), so a bad name fails the release, naming the member.
+    @Test
+    void aFrozenTerraHoldingANameInstallTerraRefusesFailsTheReleaseNamingTheMember() throws Exception {
+        var r = attack(f, "terra-names");
+
+        assertThat(r.rc()).as(r.out()).isEqualTo(3);
+        assertThat(r.out()).contains(SAYS.get("terra-names")).contains("org/pragmatica-lite/core/1.0/core-1.0.jar+bad");
         assertThat(f.published()).isEmpty();
     }
 
