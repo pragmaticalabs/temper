@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.cli.adapter;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,6 +16,7 @@ import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.cli.MutantsFile;
 import org.pragmatica.temper.v2.cli.Refusal;
 import org.pragmatica.temper.v2.cli.Sources;
+import org.pragmatica.temper.v2.protocol.spec.WorkspaceConfinement;
 
 
 /// The bundle of a working directory's `<base>..HEAD`, made by the `git` on the path (`git bundle create - <base>..HEAD`, its ref
@@ -40,7 +42,8 @@ public sealed interface GitSources {
 
         @Override
         public Result<String> definitions(String directory, String spec) {
-            return fixed(directory, spec).flatMap(GitSources::readText);
+            return fixed(directory, spec).flatMap(file -> confined(directory, file))
+                                         .flatMap(GitSources::readText);
         }
     }
 
@@ -55,6 +58,25 @@ public sealed interface GitSources {
                : Refusal.usage("mutate: --spec must be the file " + MutantsFile.FIXED
                               + " of --src (" + expected
                               + "): the definitions travel in the source at the submitted sha, not " + spec).result();
+    }
+
+    /// The file as the agent confines it (`WorkspaceFiles`, one text `WorkspaceConfinement.OUTSIDE`): the file is not itself a link, and its real parent lies inside the real directory. A file that is not there passes, the read says so.
+    /// The agent reads the checkout of the submitted sha, which carries a link as a link; this reads the working file, which is that sha's file (the clean-tree check) and so is judged the same way (#406, v421a F2).
+    private static Result<Path> confined(String directory, Path file) {
+        return Result.lift(unconfined(file), (ThrowingFn0<Boolean>)() -> linked(directory, file))
+                     .flatMap(linked -> linked
+                                        ? Refusal.usage(WorkspaceConfinement.OUTSIDE.apply(MutantsFile.FIXED).message()).<Path> result()
+                                        : Result.success(file));
+    }
+
+    private static boolean linked(String directory, Path file) throws IOException {
+        var parent = file.getParent();
+
+        return Files.isSymbolicLink(file) || Files.exists(parent) && !parent.toRealPath().startsWith(Path.of(directory).toRealPath());
+    }
+
+    private static Fn1<Cause, Throwable> unconfined(Path file) {
+        return thrown -> Refusal.usage("mutate: cannot read " + MutantsFile.FIXED + " (" + file + "): " + Causes.fromThrowable(thrown).message());
     }
 
     private static Result<String> readText(Path file) {

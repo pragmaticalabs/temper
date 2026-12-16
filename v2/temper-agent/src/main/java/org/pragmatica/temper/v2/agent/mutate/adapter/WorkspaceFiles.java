@@ -15,6 +15,7 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
+import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.protocol.spec.WorkspaceConfinement;
 
 
@@ -49,10 +50,9 @@ public sealed interface WorkspaceFiles {
 
     /// The file's path below its real parent, which lies inside the workspace's real path. The workspace itself is not a file.
     private static Result<Path> confined(Path workspace, String relative) {
-        return Result.lift(Causes::fromThrowable, (ThrowingFn0<Path>) workspace::toRealPath).flatMap(root -> resolved(root,
-                                                                                                                      relative).flatMap(file -> parentWithin(root,
-                                                                                                                                                             file,
-                                                                                                                                                             relative)));
+        return Result.lift(Causes::fromThrowable, (ThrowingFn0<Path>) workspace::toRealPath)
+                     .flatMap(root -> resolved(root, relative).flatMap(file -> parentWithin(root, file, relative)))
+                     .flatMap(file -> unlinked(file, relative));
     }
 
     private static Result<Path> resolved(Path root, String relative) {
@@ -70,6 +70,20 @@ public sealed interface WorkspaceFiles {
                                                     found -> found.startsWith(root),
                                                     _ -> OUTSIDE.apply(relative)))
                      .map(real -> real.resolve(file.getFileName()));
+    }
+
+    /// The file is not itself a link, whatever it points at (a link inside the workspace is refused too, as the NOFOLLOW open would refuse it, but with the one text `OUTSIDE` instead of the JDK's, which differs by platform);
+    /// a file that is not there passes, `find` answers `none` and `write` fails on it.
+    private static Result<Path> unlinked(Path file, String relative) {
+        return HostAdapters.attributes(file,
+                                       thrown -> HostAdapters.failure(thrown, relative),
+                                       LinkOption.NOFOLLOW_LINKS)
+                           .fold(cause -> cause instanceof HostError.Absent
+                                          ? Result.success(file)
+                                          : cause.<Path> result(),
+                                 attributes -> attributes.isSymbolicLink()
+                                               ? OUTSIDE.apply(relative).<Path> result()
+                                               : Result.success(file));
     }
 
     /// A directory on the way to the file is not there, so the file is not either (#406: `absent`, not a raw `NoSuchFileException`); `write` still fails on it.
