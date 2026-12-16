@@ -155,6 +155,20 @@ class GitSourcesTest {
         assertThat(failure.message()).contains(local.substring(0, 12)).contains("origin=https://github.com/o/r.git").doesNotContain("someone");
     }
 
+    /// The bundle-level other-host case: a gitlab remote of the same path holds the commit, the github remote does not, so the host's mirror (github.com only) cannot have it.
+    @Test
+    void bundle_ofABaseOnlyAnOtherHostRemoteOfTheSamePathHolds_isRefused() throws Exception {
+        git(work, "remote", "add", "gitlab", "https://gitlab.com/o/r.git");
+        git(work, "update-ref", "refs/remotes/gitlab/main", head);
+
+        var local = git(work, "rev-parse", "HEAD~1").strip();
+        var failure = GitSources.GIT.bundle(work.toString(), local, REPO).fold(cause -> cause, _ -> null);
+
+        assertThat(failure).as("held by refs/remotes/gitlab/* only").isInstanceOf(Refusal.class);
+        assertThat(((Refusal) failure).code()).isEqualTo(30);
+        assertThat(failure.message()).contains(local.substring(0, 12)).doesNotContain("gitlab");
+    }
+
     @Test
     void bundle_ofABaseNoRemoteNamesRepoFor_isRefusedNamingRepoAndTheRemotesSeen() throws Exception {
         git(work, "remote", "set-url", "origin", "https://user:secret-token@github.com/other/thing.git");
