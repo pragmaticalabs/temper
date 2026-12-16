@@ -40,7 +40,12 @@ class ProvisionRetiredQ0Test {
     }
 
     private static ProvisionFixture.Out run(ProvisionFixture f, List<String> argv) throws IOException, InterruptedException {
-        return f.raw(ProvisionFixture.SCRIPT, argv.toArray(String[]::new));
+        var command = new ArrayList<String>(List.of(f.install(ProvisionFixture.SCRIPT).toString()));
+
+        command.addAll(argv);
+
+        // c3a2's install_env hands the provisioner SUDO_USER (the owner's login) and nothing else of the caller's
+        return ProvisionFixture.run(command, Map.of("SUDO_USER", f.sudoUser));
     }
 
     private static String normalised(ProvisionFixture f, String text, Path dir) throws IOException, InterruptedException {
