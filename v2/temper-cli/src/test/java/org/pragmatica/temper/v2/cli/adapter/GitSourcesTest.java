@@ -187,10 +187,22 @@ class GitSourcesTest {
 
     @Test
     void bundle_matchesTheRemoteUrlInEveryFormGitHubShows() throws Exception {
-        for (var url : List.of("git@github.com:o/r.git", "ssh://git@github.com/o/r", "https://github.com/O/R/", "https://user:token@github.com/o/R.git", "git@github.com:o/r")) {
+        for (var url : List.of("git@github.com:o/r.git", "ssh://git@github.com/o/r", "https://github.com/O/R/", "https://user:token@github.com/o/R.git", "git@github.com:o/r", "ssh://git@github.com:22/o/r.git", "git://github.com/o/r.git")) {
             git(work, "remote", "set-url", "origin", url);
 
             assertThat(bundled(base).head()).as("remote url " + url.replaceFirst("//[^/@]*@", "//")).isEqualTo(head);
+        }
+    }
+
+    @Test
+    void bundle_doesNotMatchARemoteAtAnotherHostWithTheSamePath() throws Exception {
+        for (var url : List.of("https://gitlab.com/o/r.git", "git@gitlab.com:o/r.git", "ssh://git@github.com.evil.example/o/r", "https://example.org/github.com/o/r")) {
+            git(work, "remote", "set-url", "origin", url);
+
+            var failure = GitSources.GIT.bundle(work.toString(), base, REPO).fold(cause -> cause, _ -> null);
+
+            assertThat(failure).as("the host mirrors github.com only: " + url).isInstanceOf(Refusal.class);
+            assertThat(failure.message()).contains("--repo o/r");
         }
     }
 
@@ -212,13 +224,12 @@ class GitSourcesTest {
         git(directory, "init", "-q", "--bare", "-b", "main", server.toString());
         git(work, "branch", "pushed", base);
         git(work, "push", "-q", server.toString(), "pushed:refs/heads/main");
-        git(work, "remote", "set-url", "origin", "file://" + server);
-        git(work, "fetch", "-q", "origin");
+        git(work, "fetch", "-q", server.toString(), "refs/heads/main:refs/remotes/origin/main");
         git(server, "update-ref", "-d", "refs/heads/main");
         git(server, "gc", "-q", "--prune=now");
 
         assertThat(git(work, "for-each-ref", "refs/remotes/origin/main")).as("the clone still holds the stale ref").contains(base);
-        assertThat(bundled(base).head()).as("no fetch: the stale ref passes").isEqualTo(head);
+        assertThat(bundled(base).head()).as("no fetch (origin is github.com here, unreachable): the stale ref passes").isEqualTo(head);
     }
 
     @Test
@@ -251,6 +262,7 @@ class GitSourcesTest {
         var shallow = directory.resolve("shallow");
 
         git(directory, "clone", "-q", "--depth", "2", "file://" + server, shallow.toString());
+        git(shallow, "remote", "set-url", "origin", "https://github.com/o/r.git");
 
         return shallow;
     }

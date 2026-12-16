@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
@@ -97,12 +98,15 @@ public sealed interface GitSources {
             return new Remote(name, url);
         }
 
-        /// The URL ends in the repo `owner/name` after a `/` or `:` (https, ssh and scp forms), once a trailing slash and `.git` are dropped, whatever the case: GitHub names do not differ by case.
+        /// The URL is the repo `owner/name` at `github.com`, the one place the host's mirror is fetched from (`https://github.com/<repo>.git`): https, ssh and scp forms, with or without user info or a port, a trailing slash and `.git`, whatever the case (GitHub names do not differ by case). Another host with the same path does not count.
         public boolean names(String repo) {
             var tail = url.strip().toLowerCase(Locale.ROOT).replaceFirst("/+$", "").replaceFirst("\\.git$", "");
-            var wanted = repo.strip().toLowerCase(Locale.ROOT);
 
-            return tail.endsWith("/" + wanted) || tail.endsWith(":" + wanted);
+            return Pattern.compile("^(?:(?:https?|ssh|git)://)?(?:[^/@]*@)?github\\.com(?::\\d+)?[:/]" + Pattern.quote(repo.strip()
+                                                                                                                           .toLowerCase(Locale.ROOT))
+                                  + "$")
+                          .matcher(tail)
+                          .matches();
         }
 
         /// `name=url` with any user info of the URL (a token) left out.
