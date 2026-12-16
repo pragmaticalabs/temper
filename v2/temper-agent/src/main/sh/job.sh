@@ -12,7 +12,7 @@
 # is exit 8 and the main run never starts. The selection, the effective-POM probe, the reports and the findings are the main run's alone: the launch marker is rewritten when the pre-step is done. It runs in the same unit, so the unit's deadline covers both.
 # Exit: 0 done, 2 usage (incl. a --sha that is not 40 lowercase hex, before any git call), 3 refused (<out>/refused),
 # 4 source failed (<out>/source-failed = fetch-failed), 8 the bootstrap pre-step failed (<out>/bootstrap-exit, <out>/bootstrap.log), 7 toolchain missing (<out>/toolchain-missing names the commands), 6 a run's mvn exited non-zero (after every run and the final status are recorded; the
-# unit's exit is read from the unit alone, so a failed run must not read as exited 0).
+# unit's exit is read from the unit alone, so a failed run must not read as exited 0), 9 every mvn exited 0 but its log reports BUILD FAILURE or a FAILURE/SKIPPED reactor row (#404: -fn/-fae; <out>/maven-reported-failure says which); exit 6 also writes that file when the reactor log names FAILURE modules.
 # No gate (CTO 2026-12-12): a job runs exactly the goals its ticket names; the repository's own CI is its gate, and a lane that wants `jbct:check` names it in its spec.
 # The effective-POM step (C-S4H-GC-POM item 2): the agent never runs source-supplied code, so the `mvn help:effective-pom` the manifest is computed from runs here, in the confined unit, as ONE mvn call
 # made of the `--pom-arg` tokens (the planner's step, ${ws} already replaced; the tokens carry their own repository, so the call has no MAVEN_ARGS of the spec). It writes the file named by its -Doutput=
@@ -129,18 +129,33 @@ if [ "${#pom[@]}" -gt 0 ]; then
   echo $? > "$out/pom-exit"
 fi
 
-i=1 failed=0
+# maven_outer LOG: the outer build's tail, CRs dropped (#404 F2/F3): from the LAST "Reactor Summary" line (a nested Maven's summary printed by a test comes earlier), the whole log when there is none (single module).
+maven_outer() { tr -d '\r' < "$1" | awk '/^\[[A-Z]+\] Reactor Summary/ { buf = "" } { buf = buf $0 "\n" } END { printf "%s", buf }'; }
+# maven_said LOG: what Maven's own log says failed under an exit 0 (#404: -fn/-fae exit 0 over BUILD FAILURE with every module SKIPPED): the LAST build line, else a reactor row of the outer summary; empty when it reports neither. -B keeps both lines plain; Maven pads rows with 1+ dots.
+maven_said() {
+  local outer last; outer=$(maven_outer "$1")
+  last=$(grep -E '^\[(INFO|ERROR)\] BUILD (SUCCESS|FAILURE)$' <<< "$outer" | tail -n 1)
+  if [ "${last#* }" = 'BUILD FAILURE' ]; then echo "BUILD FAILURE"
+  elif grep -Eq '^\[[A-Z]+\] .+ \.+ +(FAILURE|SKIPPED)( |$)' <<< "$outer"; then echo "a FAILURE or SKIPPED module"; fi
+}
+# maven_failed_modules LOG: the names of the outer summary's reactor rows that say FAILURE, comma-separated (MARKED GUESS: read from the log's reactor summary, not from the findings' summary.modules, which holds only modules that wrote reports).
+maven_failed_modules() { maven_outer "$1" | sed -n -E 's/^\[[A-Z]+\] (.+) \.+ +FAILURE( .*)?$/\1/p' | awk '!seen[$0]++' | paste -sd, - | sed 's/,/, /g'; }
+i=1 failed=0 said= names=
 while [ "$i" -le "$runs" ]; do
   step run; mkdir -p "$out/runs/$i"
   TEMPER_RUN_DIR="$out/runs/$i" mvn_in_ws "$@" > "$out/runs/$i/mvn.log" 2>&1
   rc=$?
   echo $rc > "$out/runs/$i/exit"
   [ "$rc" = 0 ] || failed=1
+  [ -n "$names" ] || names=$(maven_failed_modules "$out/runs/$i/mvn.log")
+  if [ "$rc" = 0 ] && [ -z "$said" ]; then said=$(maven_said "$out/runs/$i/mvn.log"); fi
   [ "$i" -lt "$runs" ] && keep_reports "$i"
   i=$((i + 1))
 done
 
 step status
 if [ -n "$(git -C "$ws" status --porcelain)" ]; then echo true; else echo false; fi > "$out/tree-changed"
-[ "$failed" = 0 ] || exit 6
+# A non-zero mvn (-fae and a plain failure exit 1) names its FAILURE modules the same way, so a known red reads without the log; none named, no file.
+[ "$failed" = 0 ] || { [ -z "$names" ] || echo "Maven exited non-zero; FAILURE modules: $names" > "$out/maven-reported-failure"; exit 6; }
+[ -z "$said" ] || { echo "Maven reported $said with exit 0 (--fail-never or --fail-at-end)${names:+; FAILURE modules: $names}" > "$out/maven-reported-failure"; exit 9; }
 exit 0

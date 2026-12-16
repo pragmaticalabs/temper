@@ -87,7 +87,7 @@ class ReactorCheckTest {
     }
 
     private Cli.Answer run(String kind, List<String> command) {
-        var args = new ArrayList<String>(List.of(kind, "--src", "/src", "--repo", "o/r", "--lane", "lane-a", "--"));
+        var args = new ArrayList<String>(List.of(kind, "--src", "/src", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--"));
 
         args.addAll(command);
         calls.clear();

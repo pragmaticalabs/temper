@@ -119,13 +119,30 @@ final class Fixtures {
         return active(name, hNominal, epoch, lastPollAfterT0, hNominal, hNominal);
     }
 
+    /// `host` whose latest poll named agent `version`.
+    static Host running(Host host, String version) {
+        return host.withAgentVersion(version);
+    }
+
     static Host inState(Host host, HostState state) {
         return Host.host(host.name(), state, host.hNominal(), host.epoch(), host.lastPoll(), host.tunnel(), host.report());
     }
 
     static PollBody poll(long epoch, long h, long free, List<Accepted> accepted, List<TicketId> held, List<Refused> refused, List<TicketId> unknown) {
+        return poll("v1", epoch, h, free, accepted, held, refused, unknown);
+    }
+
+    /// A poll of an agent that runs `version`.
+    static PollBody poll(String version,
+                         long epoch,
+                         long h,
+                         long free,
+                         List<Accepted> accepted,
+                         List<TicketId> held,
+                         List<Refused> refused,
+                         List<TicketId> unknown) {
         return new PollBody(epoch,
-                            "v1",
+                            version,
                             "terms",
                             h,
                             free,

@@ -61,7 +61,7 @@ class BuildCheckTest {
     }
 
     private Cli.Answer run(List<String> flags, List<String> command) {
-        var args = new ArrayList<String>(List.of("build", "--src", "/src", "--repo", "o/r", "--lane", "lane-a"));
+        var args = new ArrayList<String>(List.of("build", "--src", "/src", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30"));
 
         args.addAll(flags);
         args.add("--");

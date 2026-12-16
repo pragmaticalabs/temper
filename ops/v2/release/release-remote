@@ -115,11 +115,16 @@ PY
 # its SHA256SUMS line, no jar unlisted) and tarred in a fixed order with fixed owner and mtime. While the pin is unchanged the previous release's tar is REUSED, keyed by pin12 AND that tar's
 # sha256 in its RELEASE-RECORD (a tar whose bytes no longer hash to its record is not reused), so every host installs identical bytes across releases; only a pin bump makes a new tar.
 terra_py() {
-  python3 -I - "$@" <<'PY'
+  TERRA_NAMES="$wd/ops/v2/release/terra-names" python3 -B -I -S - "$@" <<'PY'
 import hashlib, os, re, sys, tarfile
 mode, pin, where = sys.argv[1], sys.argv[2], sys.argv[3]
 def fail(why):
     print(why); sys.exit(1)
+# THE terra path rule (C-383d): ops/v2/release/terra-names of this checkout judges every member name with the predicate install-terra applies on the host (one predicate, imported there, never copied)
+def names_ok(names):
+    import subprocess
+    r = subprocess.run([sys.executable, "-B", "-I", "-S", os.environ["TERRA_NAMES"]], input="\0".join(names).encode("utf-8", "surrogateescape"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if r.returncode != 0: fail(r.stdout.decode("utf-8", "replace").strip() or "terra-names failed")  # pyguard:terra-names
 def check(files):
     """files: {relative path: bytes}; SOURCE-SHA is the pin and SHA256SUMS lists exactly the jars, each with its hash"""
     if files.get("SOURCE-SHA") != (pin + "\n").encode(): fail("SOURCE-SHA is not the pin %s" % pin)
@@ -143,6 +148,7 @@ if mode == "make":  # make TAIL OUT: check the tree, write the fixed-order tar
             if os.path.islink(path): fail("%s is a link" % path)
             files[os.path.relpath(path, where)] = open(path, "rb").read()
     n = check(files)
+    names_ok(sorted(dirs | set(files)))
     with tarfile.open(sys.argv[4], "w", format=tarfile.GNU_FORMAT) as t:
         for name in sorted(dirs | set(files)):
             ti = tarfile.TarInfo(name); ti.uid = ti.gid = 0; ti.uname = ti.gname = ""; ti.mtime = 0
@@ -154,6 +160,7 @@ if mode == "make":  # make TAIL OUT: check the tree, write the fixed-order tar
 else:  # check TAR: the tar's own bytes
     t = tarfile.open(where, "r:")
     files = {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isreg()}
+    names_ok([m.name for m in t.getmembers()])
     n = check(files)
 print("%d jars match SHA256SUMS at pin %s" % (n, pin[:12]))
 PY
