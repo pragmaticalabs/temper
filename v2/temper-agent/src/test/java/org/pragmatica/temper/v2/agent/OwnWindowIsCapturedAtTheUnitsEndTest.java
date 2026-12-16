@@ -85,12 +85,12 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
 
     // ---- the seal reads the copy
 
-    private record Run(WindowFixture host, RunWindow window, Path out) {
+    private record Run(WindowFixture host, RunWindow window, String out) {
         static Run granted(Path root) {
             var host = WindowFixture.under(root.resolve("host")).vmstat(10).root("user.slice", 4, 0).root("temper.slice", 1, 1).queueLocal(2)
                                     .docker(3, ENTERED, WindowFixture.DOCKER_GROUP, 5).own(JOB, 0, 0);
             var tickets = FakeTickets.empty();
-            var out = root.resolve("out");
+            var out = "/out";
             var window = RunWindow.runWindow(tickets, host.reader(), BookFixture.AGENT_CG, out);
 
             tickets.file(ID_TEXT, BookPaths.GRANT, window.grantText(1, 3, 100).unwrap());
@@ -99,7 +99,7 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
 
         /// What the unit's `ExecStopPost` left, and the unit's cgroup gone as systemd removes it.
         Run unitEnded(String copy) throws IOException {
-            ReportFixture.text(out.resolve(ID_TEXT).resolve(UnitArgv.OWN_EVENTS), copy);
+            host.unitCopyText(out, ID_TEXT, copy);
             host.ownGone(JOB);
             return this;
         }
@@ -152,16 +152,17 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
         var run = Run.granted(root);
 
         run.host().own(JOB, 0, 0).root("temper.slice", 2, 2);
-        ReportFixture.text(run.out().resolve(ID_TEXT).resolve(UnitArgv.OWN_EVENTS), COPY_OWN_OOM);
+        run.host().unitCopyText(run.out(), ID_TEXT, COPY_OWN_OOM);
 
         assertThat(run.seal(Exit.Oom.oom())).isEqualTo(WindowKills.OWN);
     }
 
+    /// I-W1: no copy is never a live read of the cgroup (here present and quiet): past the bound it is a failure, and so it is with the cgroup gone.
     @Test
-    void aUnitWithNoCopyIsReadLiveAndWithNeitherTheWindowFailsNeverReadsZero(@TempDir Path root) {
+    void aUnitWithNoCopyIsNeverReadLiveWhetherItsCgroupIsThereOrGone(@TempDir Path root) {
         var run = Run.granted(root);
 
-        assertThat(run.window().atSeal(ID, false, Exit.Exited.exited(1)).isSuccess()).isTrue();
+        assertThat(run.window().atSeal(ID, false, Exit.Exited.exited(1)).isFailure()).isTrue();
         run.host().ownGone(JOB);
         assertThat(run.window().atSeal(ID, false, Exit.Exited.exited(1)).isFailure()).isTrue();
     }

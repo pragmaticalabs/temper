@@ -31,7 +31,6 @@ final class ProvisionFixture {
     static final Path INSTALL_WRITES = Path.of("..", "..", "ops", "v2", "lib", "install-writes").toAbsolutePath().normalize();
     static final String TERMS_PROGRAM = "v2/temper-terms/src/main/python/temper-terms";
     static final String DIGEST = "ab".repeat(32);
-    static final String Q0 = "8G";
     /// the login key file as the script names it: a path inside the root, read through root-io
     static final String KEY_ARG = "/login.pub";
     static final String HOST = "cloudbb-11";
@@ -212,7 +211,7 @@ final class ProvisionFixture {
         // the ledger line; `seed.fail` fails after the partial write.
         Files.writeString(seed, """
                 #!/bin/bash
-                # argv (C-SH-PLAN 3, 5, 13, 15): apply --tip T --rev R --q0 Q [--through S] [--move] --root R --tools T --seam-anchor A --seam-uid U.
+                # argv (C-SH-PLAN 3, 5, 13, 15): apply --tip T --rev R [--through S] [--move] --root R --tools T --seam-anchor A --seam-uid U.
                 # The environment carries no PROVISION_ROOT: the root is read from --root only.
                 ARGV="$*"; ENV_ROOT="${PROVISION_ROOT-unset}"; VERB=$1; shift
                 R=""; TIP=""; REV=""
@@ -892,7 +891,7 @@ final class ProvisionFixture {
     }
 
     Out provisionAs(Path script, String host, String tip, String... extra) throws IOException, InterruptedException {
-        var command = new ArrayList<String>(List.of(install(script).toString(), "--src", src.toString(), "--q0", Q0, "--digest", DIGEST, "--login-key",
+        var command = new ArrayList<String>(List.of(install(script).toString(), "--src", src.toString(), "--digest", DIGEST, "--login-key",
                                                     KEY_ARG, "--host", host, "--tip", tip, "--root", root.toString(), "--tools", tools.toString()));
 
         command.addAll(seam());

@@ -20,6 +20,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.pragmatica.temper.v2.agent.DeniedHost.denied;
+import static org.pragmatica.temper.v2.agent.DeniedHost.listingDenied;
 import static org.pragmatica.temper.v2.agent.DeniedHost.message;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
@@ -39,6 +40,7 @@ class WindowReaderTest {
                             .root("temper.slice", 1, 1)
                             .queueLocal(2)
                             .docker(3, "Thu 2026-12-03 09:00:00 UTC", WindowFixture.DOCKER_GROUP, 5)
+                            .beside(WindowFixture.DOCKER_GROUP, "c1", 0, 2)
                             .own(JOB, 0, 0);
     }
 
@@ -48,13 +50,12 @@ class WindowReaderTest {
 
         assertThat(baseline.at().value()).isEqualTo(WindowFixture.START);
         assertThat(baseline.vmstat()).isEqualTo(10);
-        assertThat(baseline.roots()).containsOnlyKeys("user.slice", "temper.slice")
+        assertThat(baseline.roots().counters()).containsOnlyKeys("user.slice")
                   .containsEntry("user.slice",
-                                 EventCounts.eventCounts(4, 0))
-                  .containsEntry("temper.slice",
-                                 EventCounts.eventCounts(1, 1));
+                                 EventCounts.eventCounts(4, 0));
+        assertThat(baseline.beside().counters()).containsOnlyKeys("c1").containsEntry("c1", EventCounts.eventCounts(2, 0));
         assertThat(baseline.queueOomLocal()).isEqualTo(2);
-        assertThat(baseline.docker()).isEqualTo(DockerMark.dockerMark(5, 5, 3, "Thu 2026-12-03 09:00:00 UTC"));
+        assertThat(baseline.docker()).isEqualTo(DockerMark.dockerMark(5, 3, "Thu 2026-12-03 09:00:00 UTC"));
     }
 
     @Test
@@ -80,7 +81,7 @@ class WindowReaderTest {
     void aRootChildWithoutMemoryEventsIsSkipped(@TempDir Path root) {
         var baseline = host(root).bareRoot("dev-hugepages.mount").reader().baseline().unwrap();
 
-        assertThat(baseline.roots()).doesNotContainKey("dev-hugepages.mount");
+        assertThat(baseline.roots().counters()).doesNotContainKey("dev-hugepages.mount");
     }
 
     @Test
@@ -93,13 +94,13 @@ class WindowReaderTest {
                .root("temper.slice", 4, 3)
                .queueLocal(5)
                .docker(3, "Thu 2026-12-03 09:00:00 UTC", WindowFixture.DOCKER_GROUP, 9)
+               .beside(WindowFixture.DOCKER_GROUP, "c1", 1, 6)
                .own(JOB, 1, 2);
-        var deltas = fixture.reader().close(baseline, List.of(JOB), FAILED).unwrap().deltas();
+        var deltas = fixture.reader().close(baseline, fixture.ownOf(List.of(JOB)), FAILED).unwrap().deltas();
 
         assertThat(deltas.vmstatOomKill()).isEqualTo(5);
         assertThat(deltas.rootChildren()).extracting("name", "oomKill", "oom")
-                  .containsExactly(tuple("temper.slice", 3L, 2L),
-                                   tuple("user.slice", 3L, 2L));
+                  .containsExactly(tuple("user.slice", 3L, 2L));
         assertThat(deltas.queueOomLocal()).isEqualTo(3);
         assertThat(deltas.depOomKill()).isEqualTo(4);
         assertThat(deltas.serviceOomKill()).isEqualTo(4);
@@ -115,7 +116,7 @@ class WindowReaderTest {
         var baseline = fixture.reader().baseline().unwrap();
 
         fixture.root("init.scope", 3, 3).own(JOB, 0, 0);
-        var deltas = fixture.reader().close(baseline, List.of(JOB), FAILED).unwrap().deltas();
+        var deltas = fixture.reader().close(baseline, fixture.ownOf(List.of(JOB)), FAILED).unwrap().deltas();
 
         assertThat(deltas.rootChildren()).filteredOn(child -> child.name()
                                                                    .equals("init.scope"))
@@ -148,10 +149,10 @@ class WindowReaderTest {
 
         var baseline = fixture.readerOver(recording).baseline().unwrap();
 
-        assertThat(baseline.roots()).containsOnlyKeys("user.slice", "temper.slice");
-        assertThat(asked).contains(HostPath.CGROUP_MEMORY_EVENTS.in("user.slice").unwrap(),
-                                   HostPath.CGROUP_MEMORY_EVENTS.in("temper.slice").unwrap())
-                  .filteredOn(path -> path.endsWith("memory.events.local"))
+        assertThat(baseline.roots().counters()).containsOnlyKeys("user.slice");
+        assertThat(asked).contains(HostPath.CGROUP_MEMORY_EVENTS.in("user.slice").unwrap())
+                  .doesNotContain(HostPath.CGROUP_MEMORY_EVENTS.in("temper.slice").unwrap());
+        assertThat(asked).filteredOn(path -> path.endsWith("memory.events.local"))
                   .containsExactly(HostPath.CGROUP_MEMORY_EVENTS_LOCAL.in("temper.slice").unwrap());
     }
 
@@ -161,32 +162,43 @@ class WindowReaderTest {
         var fixture = host(root);
         var baseline = fixture.reader().baseline().unwrap();
 
-        fixture.vmstat(11).root("temper.slice", 2, 2).own(JOB, 1, 1);
-        var window = fixture.reader().close(baseline, List.of(JOB), FAILED).unwrap();
+        fixture.vmstat(11).root("user.slice", 5, 1).own(JOB, 1, 1);
+        var window = fixture.reader().close(baseline, fixture.ownOf(List.of(JOB)), FAILED).unwrap();
 
         assertThat(window.deltas().vmstatOomKill()).isEqualTo(1);
         assertThat(window.deltas().rootChildren()).extracting("name", "oomKill", "oom")
-                  .containsExactly(tuple("temper.slice", 1L, 1L),
-                                   tuple("user.slice", 0L, 0L));
+                  .containsExactly(tuple("user.slice", 1L, 1L));
         assertThat(window.kills()).isEqualTo(WindowKills.OWN);
     }
 
-    /// F216-1 shape B, the stated failure input: a root child present at the baseline (`oom_kill` 4) is gone at the seal and one
-    /// kill happened in between. No parent reads its counters (the cgroup root has no `memory.events`), so `V` is the enforcer:
-    /// the kill is in `V` and in no surviving root child, row 2 reads it as `host-oom`. The vanished child's own `oom` is lost,
-    /// so the table cannot tell a limit kill from a global one: the one attribution this shape cannot give.
+    /// I-W2: `temper.slice` holds every job unit, so a kill in it that no limit event explains (a global kill that took a job's process: the job's own copy shows the kill) is not read from it: the table sees no `temper.slice` root child.
     @Test
-    void aRootChildGoneAtTheSealWithAKillInBetweenReadsAsHostOomThroughV(@TempDir Path root) {
+    void aKillInTheQueueSliceWithNoLimitEventIsNotReadAsHostOomFromTheQueueSlice(@TempDir Path root) {
+        var fixture = host(root);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.vmstat(11).root("temper.slice", 3, 1).own(JOB, 1, 1);
+        var window = fixture.reader().close(baseline, fixture.ownOf(List.of(JOB)), FAILED).unwrap();
+
+        assertThat(window.deltas().rootChildren()).extracting("name").doesNotContain("temper.slice");
+        assertThat(window.kills()).isEqualTo(WindowKills.OWN);
+    }
+
+    /// F216-1 shape B: a root child present at the baseline (`oom_kill` 4) is gone at the seal and one kill happened in between. No parent reads its counters (the cgroup root has no `memory.events`) and `V`, which counted it,
+    /// is no comparison counter any more (I-W2: it counts the job units' kills too), so the kill is in `V` and in no surviving counted root child and reads `other`, not `host-oom`: the attribution this shape lost with the rule
+    /// `V > sum k(X)`. A global kill line in the journal still says `host-oom`.
+    @Test
+    void aRootChildGoneAtTheSealWithAKillInBetweenReadsAsOtherNotHostOom(@TempDir Path root) {
         var fixture = host(root).root("scratch.slice", 4, 1);
         var baseline = fixture.reader().baseline().unwrap();
 
         fixture.goneRoot("scratch.slice").vmstat(11).own(JOB, 0, 0);
-        var window = fixture.reader().close(baseline, List.of(JOB), FAILED).unwrap();
+        var window = fixture.reader().close(baseline, fixture.ownOf(List.of(JOB)), FAILED).unwrap();
 
-        assertThat(baseline.roots()).containsKey("scratch.slice");
+        assertThat(baseline.roots().counters()).containsKey("scratch.slice");
         assertThat(window.deltas().vmstatOomKill()).isEqualTo(1);
-        assertThat(window.deltas().rootChildren()).extracting("name").containsExactly("temper.slice", "user.slice");
-        assertThat(window.kills()).isEqualTo(WindowKills.HOST_OOM);
+        assertThat(window.deltas().rootChildren()).extracting("name").containsExactly("user.slice");
+        assertThat(window.kills()).isEqualTo(WindowKills.OTHER);
     }
 
     /// The other direction of shape B: a root child that is gone with no kill in between is not an alarm, `V` did not move.
@@ -196,7 +208,7 @@ class WindowReaderTest {
         var baseline = fixture.reader().baseline().unwrap();
 
         fixture.goneRoot("scratch.slice").own(JOB, 0, 0);
-        var window = fixture.reader().close(baseline, List.of(JOB), FAILED).unwrap();
+        var window = fixture.reader().close(baseline, fixture.ownOf(List.of(JOB)), FAILED).unwrap();
 
         assertThat(window.deltas().vmstatOomKill()).isZero();
         assertThat(window.kills()).isEqualTo(WindowKills.NONE);
@@ -208,7 +220,7 @@ class WindowReaderTest {
         var baseline = fixture.reader().baseline().unwrap();
 
         fixture.docker(4, "Thu 2026-12-03 09:00:00 UTC", WindowFixture.DOCKER_GROUP, 0).own(JOB, 1, 1);
-        var window = fixture.reader().close(baseline, List.of(JOB), Exit.Oom.oom()).unwrap();
+        var window = fixture.reader().close(baseline, fixture.ownOf(List.of(JOB)), Exit.Oom.oom()).unwrap();
 
         assertThat(window.deltas().dockerRestarted()).isTrue();
         assertThat(window.kills()).isEqualTo(WindowKills.DOCKER_RESTART);
@@ -220,7 +232,7 @@ class WindowReaderTest {
         var baseline = fixture.reader().baseline().unwrap();
 
         fixture.docker(3, "Thu 2026-12-03 10:05:00 UTC", WindowFixture.DOCKER_GROUP, 5).own(JOB, 0, 0);
-        assertThat(fixture.reader().close(baseline, List.of(JOB), FAILED).unwrap().kills()).isEqualTo(WindowKills.DOCKER_RESTART);
+        assertThat(fixture.reader().close(baseline, fixture.ownOf(List.of(JOB)), FAILED).unwrap().kills()).isEqualTo(WindowKills.DOCKER_RESTART);
     }
 
     @Test
@@ -229,7 +241,7 @@ class WindowReaderTest {
         var baseline = fixture.reader().baseline().unwrap();
 
         fixture.docker(3, "Thu 2026-12-03 09:00:00 UTC", WindowFixture.DOCKER_GROUP, 6).own(JOB, 0, 0);
-        assertThat(fixture.reader().close(baseline, List.of(JOB), FAILED).unwrap().kills()).isEqualTo(WindowKills.STANDING_OOM);
+        assertThat(fixture.reader().close(baseline, fixture.ownOf(List.of(JOB)), FAILED).unwrap().kills()).isEqualTo(WindowKills.STANDING_OOM);
     }
 
     @Test
@@ -237,7 +249,7 @@ class WindowReaderTest {
         var fixture = host(root).docker(3, "Thu 2026-12-03 09:00:00 UTC", "", 0);
         var baseline = fixture.reader().baseline().unwrap();
 
-        assertThat(baseline.docker()).isEqualTo(DockerMark.dockerMark(0, 0, 3, "Thu 2026-12-03 09:00:00 UTC"));
+        assertThat(baseline.docker()).isEqualTo(DockerMark.dockerMark(0, 3, "Thu 2026-12-03 09:00:00 UTC"));
     }
 
     @Test
@@ -246,7 +258,7 @@ class WindowReaderTest {
         var baseline = fixture.reader().baseline().unwrap();
 
         fixture.own(JOB, 0, 0).own(ISO, 1, 1);
-        var window = fixture.reader().close(baseline, List.of(JOB, ISO), Exit.Oom.oom()).unwrap();
+        var window = fixture.reader().close(baseline, fixture.ownOf(List.of(JOB, ISO)), Exit.Oom.oom()).unwrap();
 
         assertThat(window.deltas().ownOom()).isEqualTo(1);
         assertThat(window.deltas().ownOomKill()).isEqualTo(1);
@@ -259,7 +271,7 @@ class WindowReaderTest {
         var baseline = fixture.reader().baseline().unwrap();
 
         fixture.own(JOB, 0, 0).own(ISO, 1, 1);
-        assertThat(fixture.reader().close(baseline, List.of(JOB), Exit.Oom.oom()).unwrap().kills()).isEqualTo(WindowKills.OOMD);
+        assertThat(fixture.reader().close(baseline, fixture.ownOf(List.of(JOB)), Exit.Oom.oom()).unwrap().kills()).isEqualTo(WindowKills.OOMD);
     }
 
     @Test
@@ -269,7 +281,7 @@ class WindowReaderTest {
 
         assertThat(fixture.reader()
                           .close(baseline,
-                                 List.of("temper.slice/temper-job-8.service"),
+                                 fixture.ownOf(List.of("temper.slice/temper-job-8.service")),
                                  Exit.Oom.oom())
                           .isFailure()).isTrue();
     }
@@ -357,6 +369,32 @@ class WindowReaderTest {
                          HostPath.CGROUP_MEMORY_EVENTS.in("user.slice").unwrap());
     }
 
+    /// I-W2 by containment: a root child whose subtree cannot be walked is unreadable, never taken as holding no job unit (and never dropped).
+    @Test
+    void aRootChildWhoseSubtreeCannotBeWalkedIsUnreadableNeverJobFree(@TempDir Path root) {
+        var fixture = host(root).own("user.slice/inner", 0, 0);
+        var inner = HostPath.CGROUP_MEMORY_EVENTS.in("user.slice/inner").unwrap();
+        var read = deniedDirectory(fixture,
+                                   inner,
+                                   () -> fixture.reader()
+                                                .baseline());
+
+        assertUnreadable(read, HostPath.cgroupRoot() + "/user.slice/inner");
+    }
+
+    /// F-A: the root child's `memory.events` reads fine and ONLY the listing of its subdirectories is denied, so the walk (`ComparisonCgroups.holdsJobUnit`) is the one failure there is. The child is not on the docker unit's path (`user.slice`): the holder's sibling walk lists that one too, and would fail first. It is unreadable, never "holds no job unit"
+    /// (the mutant that reads a failed walk as job-free turns this red).
+    @Test
+    void aRootChildWhoseEventsReadButWhoseSubtreeListingIsDeniedIsUnreadableNeverJobFree(@TempDir Path root) {
+        var fixture = host(root).root("system.slice", 0, 0);
+        var read = listingDenied(fixture.onDisk(HostPath.cgroupRoot() + "/system.slice"),
+                                 fixture.onDisk(HostPath.CGROUP_MEMORY_EVENTS.in("system.slice").unwrap()),
+                                 () -> fixture.reader()
+                                              .baseline());
+
+        assertUnreadable(read, HostPath.cgroupRoot() + "/system.slice");
+    }
+
     @Test
     void aQueueLocalEventsFileThatCannotBeReadIsUnreadableNotAbsent(@TempDir Path root) {
         var fixture = host(root);
@@ -377,7 +415,7 @@ class WindowReaderTest {
                               HostPath.CGROUP_MEMORY_EVENTS.in(JOB).unwrap(),
                               () -> fixture.reader()
                                            .close(baseline,
-                                                  List.of(JOB),
+                                                  fixture.ownOf(List.of(JOB)),
                                                   Exit.Oom.oom()));
 
         assertUnreadable(read,

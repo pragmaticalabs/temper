@@ -34,7 +34,7 @@ final class ProvisionTermsScenarios {
 
     static void anAbsentHostIsAUsageError(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
-        var r = f.raw(script, "--src", f.src.toString(), "--q0", ProvisionFixture.Q0, "--digest", ProvisionFixture.DIGEST, "--login-key", ProvisionFixture.KEY_ARG,
+        var r = f.raw(script, "--src", f.src.toString(), "--digest", ProvisionFixture.DIGEST, "--login-key", ProvisionFixture.KEY_ARG,
                       "--tip", f.tip(), "--root", f.root.toString(), "--tools", f.tools.toString());
 
         assertThat(r.rc()).as("<<R host absent>> %s", r.out()).isEqualTo(2);

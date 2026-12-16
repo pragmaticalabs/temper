@@ -32,7 +32,7 @@ class UnstartedTicketReachesATerminalRecordTest {
     }
 
     private static WindowSample grantedAt(WindowSample baseline, Instant at) {
-        return WindowSample.windowSample(UtcInstant.utcInstant(at).unwrap(), baseline.vmstat(), baseline.roots(), baseline.queueOomLocal(), baseline.docker());
+        return WindowSample.windowSample(UtcInstant.utcInstant(at).unwrap(), baseline.vmstat(), baseline.roots(), baseline.queueOomLocal(), baseline.docker(), baseline.beside());
     }
 
     @Test

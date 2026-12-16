@@ -1,11 +1,13 @@
 package org.pragmatica.temper.v2.agent.seam;
 
+import java.time.Duration;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -32,6 +34,22 @@ import static org.pragmatica.lang.Result.success;
 public record UnitProperties(Map<String, String> values) {
     private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("EEE yyyy-MM-dd HH:mm:ss 'UTC'",
                                                                                    Locale.ROOT);
+
+    private static final Pattern SPAN_PART = Pattern.compile("(\\d+(?:\\.\\d+)?)([a-z]+)");
+
+    /// The nanoseconds of each unit `systemctl` prints a span in (`format_timespan`, systemd.time(7)).
+    private static final Map<String, Long> SPAN_UNITS = Map.of("us",
+                                                               1_000L,
+                                                               "ms",
+                                                               1_000_000L,
+                                                               "s",
+                                                               1_000_000_000L,
+                                                               "min",
+                                                               60_000_000_000L,
+                                                               "h",
+                                                               3_600_000_000_000L,
+                                                               "d",
+                                                               86_400_000_000_000L);
 
     private static final String WHAT = "systemctl show";
 
@@ -70,6 +88,29 @@ public record UnitProperties(Map<String, String> values) {
         return text(key).flatMap(value -> value.isEmpty()
                                           ? success(Option.<UtcInstant> none())
                                           : timestamp(key, value).map(Option::some));
+    }
+
+    /// A time-span property as `systemctl show` prints it (`TimeoutStopUSec=1min 30s`, `30s`, `500ms`): none for `infinity` (no bound), the span otherwise. A part with a unit this parser has no row for is unreadable, never a guessed span.
+    public Result<Option<Duration>> span(String key) {
+        return text(key).flatMap(value -> "infinity".equals(value)
+                                          ? success(Option.<Duration> none())
+                                          : parts(key, value).map(Option::some));
+    }
+
+    private static Result<Duration> parts(String key, String value) {
+        return Arrays.stream(value.split(" "))
+                     .map(part -> part(key, value, part))
+                     .reduce(success(Duration.ZERO),
+                             (sofar, next) -> sofar.flatMap(total -> next.map(total::plus)),
+                             (first, second) -> first);
+    }
+
+    private static Result<Duration> part(String key, String value, String part) {
+        var matched = SPAN_PART.matcher(part);
+
+        return matched.matches() && SPAN_UNITS.containsKey(matched.group(2))
+               ? success(Duration.ofNanos(Math.round(Double.parseDouble(matched.group(1)) * SPAN_UNITS.get(matched.group(2)))))
+               : HostError.Malformed.malformed(WHAT, "property " + key + " is not a time span: " + value).result();
     }
 
     private static Result<UtcInstant> timestamp(String key, String value) {

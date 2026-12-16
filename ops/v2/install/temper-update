@@ -80,7 +80,8 @@ READY_SECONDS = 120
 REAL = {"git": "/usr/bin/git", "useradd": "/usr/sbin/useradd", "userdel": "/usr/sbin/userdel", "getent": "/usr/bin/getent", "id": "/usr/bin/id", 
         "chown": "/usr/bin/chown", "pgrep": "/usr/bin/pgrep", "systemd-run": "/usr/bin/systemd-run", "systemctl": "/usr/bin/systemctl", "curl": "/usr/bin/curl", "runuser": "/usr/sbin/runuser",
         "journalctl": "/usr/bin/journalctl", "env": "/usr/bin/env", "python3": "/usr/bin/python3", "kill": "/usr/bin/kill"}
-CONF_KEYS = ("host", "q0", "digest", "login-key", "tunnel-key", "admin", "exception", "move", "through")
+CONF_KEYS = ("host", "digest", "login-key", "tunnel-key", "admin", "exception", "move", "through")
+RETIRED_KEYS = ("q0",)  # RETIRED_KEY (#381): Q comes from the terms alone; a host's update.conf written before may still hold it. [guess: ignored with a notice, not refused, so no host needs an edit before its next update]
 
 
 class Refuse(Exception):
@@ -230,10 +231,13 @@ def read_conf(ctx):
         f = line.split()
         if not f:
             continue
+        if len(f) == 2 and f[0] in RETIRED_KEYS:
+            print("NOTICE: %s: the key `%s` is retired and ignored (Q is derived from the terms); delete the line when convenient" % (CONF, f[0]))
+            continue
         if len(f) != 2 or f[0] not in CONF_KEYS:
             raise Refuse("%s: cannot read the line %r" % (CONF, line[:80]))
         got.setdefault(f[0], []).append(f[1])
-    for key in ("host", "q0", "digest", "login-key"):
+    for key in ("host", "digest", "login-key"):
         if len(got.get(key, [])) != 1:
             raise Refuse("%s must hold exactly one `%s` line" % (CONF, key))
     return got
@@ -612,7 +616,7 @@ def collect(ctx, sha):
 # ---- 10 install, 11 verify ------------------------------------------------------------------------------------------------------------------
 
 def provision_args(ctx, conf, sha):
-    argv = ["--src", ctx.p(ctx.run_dir + "/root-src"), "--tip", sha, "--host", conf["host"][0], "--q0", conf["q0"][0], "--digest", conf["digest"][0],
+    argv = ["--src", ctx.p(ctx.run_dir + "/root-src"), "--tip", sha, "--host", conf["host"][0], "--digest", conf["digest"][0],
             "--login-key", conf["login-key"][0], "--live"]
     for key in ("tunnel-key", "through"):
         if key in conf:

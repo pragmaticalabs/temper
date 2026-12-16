@@ -3,6 +3,8 @@ package org.pragmatica.temper.v2.agent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import java.time.Duration;
+import org.pragmatica.lang.Option;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.seam.HostError;
@@ -153,5 +155,19 @@ class UnitStatusTest {
         var exit = ExitTable.exit(UnitStatus.read(showing(UnitShowFixture.ended("success", "exited", 0)), UnitShowFixture.MANAGER, UNIT).unwrap()).unwrap();
 
         assertThat(exit).isEqualTo(Exited.exited(0));
+    }
+
+    /// C-398c: the unit's own stop bound is read from the one `show` (`TimeoutStopUSec`, which is where `TimeoutStopSec=` of the unit file shows), as the span `systemctl` prints.
+    @Test
+    void theStopBoundIsTheUnitsOwnAsASpan() {
+        assertThat(loaded(UnitShowFixture.ended("success", "exited", 0)).timeoutStop()).isEqualTo(Option.some(Duration.ofSeconds(30)));
+        assertThat(loaded(UnitShowFixture.ended("success", "exited", 0).replace("TimeoutStopUSec=30s", "TimeoutStopUSec=1min 30s")).timeoutStop()).isEqualTo(Option.some(Duration.ofSeconds(90)));
+        assertThat(loaded(UnitShowFixture.ended("success", "exited", 0).replace("TimeoutStopUSec=30s", "TimeoutStopUSec=infinity")).timeoutStop()).isEqualTo(Option.none());
+    }
+
+    @Test
+    void aStopBoundThatIsMissingOrNotASpanIsMalformedNeverADefault() {
+        assertMalformed(UnitShowFixture.ended("success", "exited", 0).replace("TimeoutStopUSec=30s\n", ""));
+        assertMalformed(UnitShowFixture.ended("success", "exited", 0).replace("TimeoutStopUSec=30s", "TimeoutStopUSec=thirty"));
     }
 }

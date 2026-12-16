@@ -1,21 +1,16 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.util.List;
 
-import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
-import org.pragmatica.lang.io.FileOps;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.book.GrantRecord;
 import org.pragmatica.temper.v2.agent.book.TicketFiles;
 import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
-import org.pragmatica.temper.v2.agent.seam.HostPath;
-import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.window.EventCounts;
+import org.pragmatica.temper.v2.agent.window.OwnSnapshot;
 import org.pragmatica.temper.v2.agent.window.SealWindow;
 import org.pragmatica.temper.v2.agent.window.Window;
 import org.pragmatica.temper.v2.agent.window.WindowReader;
@@ -28,21 +23,21 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// baseline that file holds. The run's own cgroups are named from its id and nothing else (D714), so no other unit's cgroup is
 /// read: the other units' kills are already in the root children's counters (D872-875).
 ///
-/// #354: the job unit's own `memory.events` is gone from the host when the seal reads it (systemd removes the cgroup of a unit that ended), so the unit copies it at its end
-/// (`ExecStopPost`, `UnitArgv`) to `<out>/<id>/own-memory.events` and the seal reads that copy, through the same grammar the live file is read against. A run with no copy there (a copy that failed, a unit
-/// started by an older agent) falls back to the live read, which fails as it did and seals `unreadable`: the window never claims a figure nobody read. An isolated run's slice is still read live.
-public record RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agent, Path out) implements SealWindow {
-    public RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agent, Path out) {
+/// I-W1 (C-364): the job unit's own `memory.events` is read as ONE snapshot, the copy the unit made at its end (`ExecStopPost`, `UnitArgv`) at the host path `<out>/<id>/own-memory.events`, by `OwnSnapshot`; the seal is ordered after it by the unit's end state (C-398, `UnitSettle`), and a copy missing after it is the named cause `OwnSnapshot.COPY_MISSING`. There is no live read of the job unit's cgroup: the one that was here fell back to a cgroup systemd had already removed, and
+/// raced the copy by 2.6 s on the host (#364 B). An isolated run's slice is still read live.
+public record RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agent, String out, OwnSnapshot snapshot) implements SealWindow {
+    public RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agent, String out, OwnSnapshot snapshot) {
         this.files = files;
         this.reader = reader;
         this.agent = agent;
         this.out = out;
+        this.snapshot = snapshot;
         Components.nonNull(this);
     }
 
-    /// A window that reads the job unit's own counters from the copy its unit left in `out` (`<out>/<id>/own-memory.events`).
-    public static RunWindow runWindow(TicketFiles files, WindowReader reader, AgentCgroup agent, Path out) {
-        return new RunWindow(files, reader, agent, out);
+    /// A window that reads the job unit's own counters from the copy its unit left in `out` (`<out>/<id>/own-memory.events`); the caller has settled the unit (`UnitSettle`), so a missing copy is `OwnSnapshot.COPY_MISSING`.
+    public static RunWindow runWindow(TicketFiles files, WindowReader reader, AgentCgroup agent, String out) {
+        return new RunWindow(files, reader, agent, out, OwnSnapshot.ownSnapshot(reader));
     }
 
     /// The text of `grant.json` for a grant: the baseline is read now, and a baseline that cannot be read fails the grant.
@@ -57,35 +52,20 @@ public record RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agen
         return granted(id).flatMap(grant -> reader.close(grant.baseline(), own(id, isolated), exit));
     }
 
-    /// The counters of the run's own cgroups: the job unit's from its copy when it left one, live otherwise; the iso slice's (isolated runs) live.
+    /// The counters of the run's own cgroups: the job unit's snapshot (the copy it left), and the iso slice's (isolated runs) live.
     private Result<EventCounts> own(TicketId id, boolean isolated) {
-        return Result.all(job(id), iso(id, isolated)).map(EventCounts::plus);
+        return snapshot.read(copy(id), iso(id, isolated));
     }
 
-    private Result<EventCounts> job(TicketId id) {
-        return copied(id).flatMap(found -> found.fold(() -> reader.ownEvents(List.of(agent.jobCgroup(id))),
-                                                      Result::success));
+    /// The host path of the copy the unit left (`<out>/<id>/own-memory.events`).
+    private String copy(TicketId id) {
+        return out + "/" + id.value() + "/" + UnitArgv.OWN_EVENTS;
     }
 
-    private Result<EventCounts> iso(TicketId id, boolean isolated) {
+    private List<String> iso(TicketId id, boolean isolated) {
         return isolated
-               ? reader.ownEvents(List.of(agent.isoCgroup(id)))
-               : Result.success(EventCounts.eventCounts(0, 0));
-    }
-
-    /// The copy of the unit's `memory.events`: none when there is no readable file, a failure when the file is there and does not fit the grammar.
-    private Result<Option<EventCounts>> copied(TicketId id) {
-        return FileOps.readBytes(out.resolve(id.value()).resolve(UnitArgv.OWN_EVENTS))
-                      .option()
-                      .fold(() -> Result.success(Option.<EventCounts> none()),
-                            RunWindow::counted);
-    }
-
-    private static Result<Option<EventCounts>> counted(byte[] bytes) {
-        return HostText.captured(HostPath.CGROUP_MEMORY_EVENTS,
-                                 new String(bytes, StandardCharsets.UTF_8))
-                       .flatMap(EventCounts::eventCounts)
-                       .map(Option::some);
+               ? List.of(agent.isoCgroup(id))
+               : List.of();
     }
 
     /// A seal with no `grant.json` has no baseline, and a baseline is never assumed zero.

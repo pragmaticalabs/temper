@@ -42,7 +42,7 @@ final class ProvisionSeedScenarios {
     private static String seedArgv(ProvisionFixture f, String tip, String through) throws Exception {
         var rows = Files.readString(f.src.resolve("ops/v2/gate/rows/host-gates.rows"));
 
-        return "apply --tip " + tip + " --rev " + ProvisionScenarios.md5(rows) + " --q0 " + ProvisionFixture.Q0 + " --src " + f.src + " --terra-tar /srv/temper/incoming/" + TerraFixture.name(TerraFixture.PIN) + " --release-record /srv/temper/incoming/RELEASE-RECORD" + through + " --root " + f.root + " --tools " + f.tools
+        return "apply --tip " + tip + " --rev " + ProvisionScenarios.md5(rows) + " --src " + f.src + " --terra-tar /srv/temper/incoming/" + TerraFixture.name(TerraFixture.PIN) + " --release-record /srv/temper/incoming/RELEASE-RECORD" + through + " --root " + f.root + " --tools " + f.tools
                + " --seam-anchor " + f.work + " --seam-uid " + ProvisionFixture.uid();
     }
 
@@ -611,5 +611,24 @@ final class ProvisionSeedScenarios {
 
         assertThat(r.out()).as("<<stageSame the same set plans SKIP>>").containsPattern("plan seed-host\\s+SKIP");
         assertThat(seedCalls(f)).as("<<stageSame apply not run again>>").isEqualTo(1);
+    }
+
+    /// #381: the commit's seed-host differs from the one that made the last apply (a changed row: a unit, a drop-in): apply runs again though the terms did not change.
+    static void aChangedSeedHostRunsApplyAgainOnUnchangedTerms(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH seedBytes setup>>").isZero();
+
+        // a new commit whose seed-host differs by one comment line: same terms, same stage set, other seed-host bytes
+        var seed = f.src.resolve("ops/v2/provision/seed-host");
+
+        Files.writeString(seed, Files.readString(seed) + "# a changed row\n");
+        f.srcGit("add", "ops/v2/provision/seed-host");
+        f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "seed-host changes");
+
+        var r = f.live(script);
+
+        assertThat(r.out()).as("<<seedBytes another seed-host md5 plans DO>>").containsPattern("plan seed-host\\s+DO");
+        assertThat(seedCalls(f)).as("<<seedBytes apply ran again>>").isEqualTo(2);
     }
 }

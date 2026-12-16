@@ -21,7 +21,7 @@ class SlotUnfilledEligibilityCoreTest {
                          Option.some(1L),
                          Option.some(at(lastPollAfterT0)),
                          Option.none(),
-                         Option.some(Report.report(h, free, List.of(), List.of(), Option.none(), at(releasedAfterT0))));
+                         Option.some(Report.report(h, free, List.of(), List.of(), Option.none(), at(releasedAfterT0), "v1")));
     }
 
     /// h1 as its polls stored it: the reservation held it up to its poll at `reservedAfterT0`.
@@ -39,7 +39,7 @@ class SlotUnfilledEligibilityCoreTest {
 
     /// T submitted at 0, offered to h2 at 58, refused by h2 at `refusedAt` (back to `WAITING`). h1 is free since 0.
     private static List<Ticket> refusedAt(long refusedAt) {
-        return List.of(offered("t00000000001", "h2", 1, 1, 58).refusedBy(host("h2"), 1, "agent-failed", at(refusedAt)));
+        return List.of(offered("t00000000001", "h2", 1, 1, 58).refusedBy(host("h2"), 1, "agent-failed", "v1", at(refusedAt)));
     }
 
     private static List<Host> twoHosts() {

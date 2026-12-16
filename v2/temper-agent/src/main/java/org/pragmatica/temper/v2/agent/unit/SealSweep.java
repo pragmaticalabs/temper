@@ -15,6 +15,7 @@ import org.pragmatica.temper.v2.agent.book.TicketStore;
 import org.pragmatica.temper.v2.agent.book.UnitIdentities;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.Loaded;
+import org.pragmatica.temper.v2.agent.window.OwnSnapshot;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.NetMode;
@@ -124,12 +125,25 @@ public record SealSweep(TicketStore tickets,
     }
 
     private Result<Unit> started(TicketId id, long epoch) {
-        return Result.all(identities.find(id),
-                          tickets.grantedAt(id))
-                     .flatMap((found, granted) -> granted.map(at -> found.isPresent()
-                                                                    ? read(id, epoch)
-                                                                    : unstarted(id, epoch, at))
-                                                         .or(() -> success(unit())));
+        return identities.find(id)
+                         .flatMap(found -> tickets.grantedAt(id)
+                                                  .fold(cause -> unparseableGrant(cause,
+                                                                                  found.isPresent(),
+                                                                                  id,
+                                                                                  epoch),
+                                                        granted -> granted.map(at -> found.isPresent()
+                                                                                     ? read(id, epoch)
+                                                                                     : unstarted(id, epoch, at))
+                                                                          .or(() -> success(unit()))));
+    }
+
+    /// F4 (#364), FER (degrade forward): a started unit whose `grant.json` does not parse (an old agent's shape) is read and sealed ONCE, now, like any ended unit: the seal reads the window from that same `grant.json`,
+    /// fails with the same named cause (`GrantUnparseable`), and `Sealer` absorbs it as an `unreadable` window that carries the cause in the record. What this earns: one terminal record, no alarm on every poll, the ticket
+    /// settled (the sweep skips it). A ticket with no unit (nothing to seal against) and any other grant failure stay the ticket's alarm, as before. Pinned by `UnparseableGrantSealsOnceTest`.
+    private Result<Unit> unparseableGrant(Cause cause, boolean unitStarted, TicketId id, long epoch) {
+        return cause instanceof TicketStore.GrantUnparseable && unitStarted
+               ? read(id, epoch)
+               : cause.result();
     }
 
     /// A ticket with an `accept.json` and no `grant.json` (the grant fails on every poll, or has not been written yet) is left to the controller (#329, v331 F1+F3): its row is RUNNING
@@ -236,10 +250,14 @@ public record SealSweep(TicketStore tickets,
                         done -> success(unit()));
     }
 
+    /// `AlreadySealed` is released again; `OwnSnapshot.Pending` is "not yet" (I-W1: the unit's copy of its own counters is not there, its bound has not passed): nothing is written, no alarm, and the next poll asks again from
+    /// the same two facts, the unit's exit time and the copy, so an agent that restarted meanwhile loses nothing. Anything else is the ticket's failure.
     private Result<Unit> afterRefusal(Cause cause, TicketId id, UnitStatus status) {
-        return cause instanceof UnitError.AlreadySealed
-               ? released(id, status)
-               : cause.result();
+        return switch (cause) {
+            case UnitError.AlreadySealed _ -> released(id, status);
+            case OwnSnapshot.Pending _ -> success(unit());
+            default -> cause.result();
+        };
     }
 
     private Result<Unit> released(TicketId id, UnitStatus status) {

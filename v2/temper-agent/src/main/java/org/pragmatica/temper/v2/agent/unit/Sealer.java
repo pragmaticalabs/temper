@@ -11,11 +11,13 @@ import org.pragmatica.temper.v2.agent.book.RecordBytes;
 import org.pragmatica.temper.v2.agent.book.RecordCodec;
 import org.pragmatica.temper.v2.agent.book.RecordWriter;
 import org.pragmatica.temper.v2.agent.book.TicketStore;
+import org.pragmatica.temper.v2.agent.book.UnitIdentities;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
 import org.pragmatica.temper.v2.agent.report.ReportUnreadable;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.Loaded;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.NotLoaded;
+import org.pragmatica.temper.v2.agent.window.OwnSnapshot;
 import org.pragmatica.temper.v2.agent.window.Window;
 import org.pragmatica.temper.v2.agent.window.SealWindow;
 import org.pragmatica.temper.v2.protocol.check.Components;
@@ -67,8 +69,11 @@ public record Sealer(CommandRunner runner,
                      RecordCodec codec,
                      RecordWriter writer,
                      UnitStop stop,
+                     UnitSettle settle,
                      FindingsSource findings,
-                     ArchiveStore archives) {
+                     ArchiveStore archives,
+                     UnitIdentities identities,
+                     ExitFacts facts) {
     private static final String UNREADABLE = "unreadable";
 
     public Sealer(CommandRunner runner,
@@ -78,8 +83,11 @@ public record Sealer(CommandRunner runner,
                   RecordCodec codec,
                   RecordWriter writer,
                   UnitStop stop,
+                  UnitSettle settle,
                   FindingsSource findings,
-                  ArchiveStore archives) {
+                  ArchiveStore archives,
+                  UnitIdentities identities,
+                  ExitFacts facts) {
         this.runner = runner;
         this.manager = manager;
         this.window = window;
@@ -87,8 +95,11 @@ public record Sealer(CommandRunner runner,
         this.codec = codec;
         this.writer = writer;
         this.stop = stop;
+        this.settle = settle;
         this.findings = findings;
         this.archives = archives;
+        this.identities = identities;
+        this.facts = facts;
         Components.nonNull(this);
     }
 
@@ -99,9 +110,23 @@ public record Sealer(CommandRunner runner,
                                 RecordCodec codec,
                                 RecordWriter writer,
                                 UnitStop stop,
+                                UnitSettle settle,
                                 FindingsSource findings,
-                                ArchiveStore archives) {
-        return new Sealer(runner, manager, window, tickets, codec, writer, stop, findings, archives);
+                                ArchiveStore archives,
+                                UnitIdentities identities,
+                                ExitFacts facts) {
+        return new Sealer(runner,
+                          manager,
+                          window,
+                          tickets,
+                          codec,
+                          writer,
+                          stop,
+                          settle,
+                          findings,
+                          archives,
+                          identities,
+                          facts);
     }
 
     /// Seals the ticket's ended unit and releases it. The result names the ticket and the hash of the bytes written.
@@ -135,8 +160,70 @@ public record Sealer(CommandRunner runner,
         return UnitStatus.read(runner,
                                manager,
                                UnitStatus.unitName(id.value()))
-                         .flatMap(status -> factsOf(job, status))
-                         .flatMap(facts -> archived(job, facts));
+                         .flatMap(status -> grounded(job, status))
+                         .flatMap(this::sealed);
+    }
+
+    private Result<Sealed> sealed(Grounded grounded) {
+        return factsOf(grounded.job(), grounded.status()).flatMap(facts -> archived(grounded.job(), facts));
+    }
+
+    /// The job and the status the seal goes on with: the unit's own, or the exit facts that stand in for a unit the seal's own stop collected, or a job that is lost because the facts are not the unit's.
+    private record Grounded(SealJob job, UnitStatus status) {}
+
+    /// C-398c. A unit parked in `active`/`exited` is about to be stopped by the seal (`UnitSettle`), and the stop collects it (`CollectMode=inactive`): its exit facts are written, durably and once, BEFORE that stop. A retry that finds the unit gone reads them back, but only when
+    /// their `InvocationID` is the one recorded at start; facts of any other invocation seal the ticket lost, with `ExitFacts.FACTS_MISMATCH` as the reason, never borrowed. A ticket whose unit never ran has no facts. A unit that is still running writes none (a write
+    /// is once-only, and a running unit has no exit yet).
+    private Result<Grounded> grounded(SealJob job, UnitStatus status) {
+        return job.unrun()
+                  .isPresent()
+               ? success(new Grounded(job, status))
+               : switch (status) {
+            case NotLoaded gone -> retried(job, gone);
+            case Loaded loaded -> parked(loaded)
+                                  ? written(job, loaded)
+                                  : success(new Grounded(job, loaded));
+        };
+    }
+
+    private static boolean parked(Loaded loaded) {
+        return "active".equals(loaded.activeState()) && "exited".equals(loaded.subState());
+    }
+
+    private Result<Grounded> written(SealJob job, Loaded loaded) {
+        var id = job.builder().id();
+
+        return facts.find(id)
+                    .flatMap(found -> found.map(earlier -> earlier.invocationId()
+                                                                  .equals(loaded.invocationId())
+                                                           ? success(new Grounded(job, loaded))
+                                                           : mismatched(job, earlier))
+                                           .or(() -> facts.record(id, loaded)
+                                                          .map(done -> new Grounded(job, loaded))));
+    }
+
+    private Result<Grounded> retried(SealJob job, NotLoaded gone) {
+        var id = job.builder().id();
+
+        return facts.find(id)
+                    .flatMap(found -> found.map(earlier -> identified(job, earlier))
+                                           .or(() -> success(new Grounded(job, gone))));
+    }
+
+    private Result<Grounded> identified(SealJob job, Loaded earlier) {
+        return identities.find(job.builder().id())
+                         .flatMap(recorded -> recorded.filter(identity -> identity.name()
+                                                                                  .equals(earlier.unit()) && identity.invocationId()
+                                                                                                                     .equals(earlier.invocationId()))
+                                                      .isPresent()
+                                              ? success(new Grounded(job, earlier))
+                                              : mismatched(job, earlier));
+    }
+
+    private static Result<Grounded> mismatched(SealJob job, Loaded earlier) {
+        return success(new Grounded(job.factsMismatch(ExitFacts.Mismatch.mismatch(earlier.unit(),
+                                                                                  "invocation " + earlier.invocationId())),
+                                    new NotLoaded(earlier.unit(), "exit-facts-mismatch")));
     }
 
     /// The archive is assembled first, so the record carries its pointer before the record's hash is taken; it is kept before the
@@ -308,13 +395,16 @@ public record Sealer(CommandRunner runner,
     }
 
     private Result<SealFacts> closed(SealJob job, UnitStatus status, Exit exit) {
-        return window(job, exit).map(window -> SealFacts.sealFacts(exit, startedAt(status), endedAt(status), window));
+        return window(job, status, exit).map(window -> SealFacts.sealFacts(exit,
+                                                                           startedAt(status),
+                                                                           endedAt(status),
+                                                                           window));
     }
 
-    private Result<Window> window(SealJob job, Exit exit) {
+    private Result<Window> window(SealJob job, UnitStatus status, Exit exit) {
         return neverRan(exit)
                ? success(Window.window(WindowKills.NONE, WindowDeltas.quiet()))
-               : read(job, exit);
+               : read(job, status, exit);
     }
 
     /// #329, FER (degrade forward): a failed job's unit stays loaded but its own cgroup is gone, so the end read of the window fails on every poll and the ticket
@@ -322,12 +412,23 @@ public record Sealer(CommandRunner runner,
     /// the cause of the read (`cause`), and the window claims nothing (never a made-up zero: `VerdictRules` reads `oom` with an `unreadable` window as lost, never
     /// as the run's own limit, and a run that exited by itself keeps its own outcome whatever the window says, `WindowTable`). What this earns: a record for every ended job whatever
     /// its counters did. Pinned by `TicketTerminalTableTest`.
-    private Result<Window> read(SealJob job, Exit exit) {
-        return window.atSeal(job.builder().id(),
-                             job.isolated(),
-                             exit)
-                     .fold(cause -> success(Window.unreadable(cause)),
+    ///
+    /// The one failure that is NOT absorbed is `OwnSnapshot.Pending` (I-W1): the unit's copy of its own counters cannot be there yet (the unit has not reached its end state, `UnitSettle`), so there is no window to read and the seal is not made; it
+    /// goes back to the sweep, which asks again on the next poll. Past the hang guard the same step is `UnitSettle.NotSettled` and the window is `unreadable` with that cause; a copy missing after the end state is `OwnSnapshot.COPY_MISSING`.
+    private Result<Window> read(SealJob job, UnitStatus status, Exit exit) {
+        return settle.settled(job.builder().id(),
+                              status)
+                     .flatMap(settled -> window.atSeal(job.builder().id(),
+                                                       job.isolated(),
+                                                       exit))
+                     .fold(Sealer::absorbed,
                            closed -> success(closed));
+    }
+
+    private static Result<Window> absorbed(Cause cause) {
+        return cause instanceof OwnSnapshot.Pending
+               ? cause.<Window> result()
+               : success(Window.unreadable(cause));
     }
 
     private static Option<UtcInstant> startedAt(UnitStatus status) {

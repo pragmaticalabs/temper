@@ -22,7 +22,7 @@ class SlotUnfilledAlarmCoreTest {
                          Option.some(1L),
                          Option.some(at(nowAfterT0 - 1)),
                          Option.none(),
-                         Option.some(Report.report(10, free, List.of(), List.of(), Option.none(), at(releasedAfterT0))));
+                         Option.some(Report.report(10, free, List.of(), List.of(), Option.none(), at(releasedAfterT0), "v1")));
     }
 
     private static List<String> alarms(List<Ticket> tickets, Host host, long nowAfterT0) {
@@ -70,7 +70,7 @@ class SlotUnfilledAlarmCoreTest {
                              Option.some(1L),
                              Option.some(at(30)),
                              Option.none(),
-                             Option.some(Report.report(30, 10, List.of(), List.of(), Option.none(), at(0))));
+                             Option.some(Report.report(30, 10, List.of(), List.of(), Option.none(), at(0), "v1")));
         var queue = List.of(waiting("t00000000001", 5, 20), waiting("t00000000002", 0, 1));
 
         assertThat(alarms(queue, host, 31)).isEmpty();
@@ -102,10 +102,10 @@ class SlotUnfilledAlarmCoreTest {
 
     @Test
     void theRelease_isTheTimeOfThePollThatShowedMoreFreeThanThePollBefore() {
-        var first = Report.report(10, 4, List.of(), List.of(), Option.none(), at(5));
-        var fuller = Report.report(10, 6, List.of(), List.of(), Option.some(first), at(10));
-        var same = Report.report(10, 6, List.of(), List.of(), Option.some(fuller), at(15));
-        var taken = Report.report(10, 3, List.of(), List.of(), Option.some(same), at(20));
+        var first = Report.report(10, 4, List.of(), List.of(), Option.none(), at(5), "v1");
+        var fuller = Report.report(10, 6, List.of(), List.of(), Option.some(first), at(10), "v1");
+        var same = Report.report(10, 6, List.of(), List.of(), Option.some(fuller), at(15), "v1");
+        var taken = Report.report(10, 3, List.of(), List.of(), Option.some(same), at(20), "v1");
 
         assertThat(first.releasedAt()).isEqualTo(Option.some(at(5)));
         assertThat(fuller.releasedAt()).isEqualTo(Option.some(at(10)));

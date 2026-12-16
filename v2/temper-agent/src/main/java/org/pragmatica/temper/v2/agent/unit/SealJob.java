@@ -46,4 +46,9 @@ public record SealJob(RecordBuilder builder, boolean isolated, Option<Exit> unru
                            Option.some(Exit.Lost.lost(LostReason.ARCHIVE_FAILED)),
                            Option.some(cause));
     }
+
+    /// The same job for a ticket whose exit facts are not those of its unit (C-398c): it seals as a unit that is gone (the exit the table gives it), the cause is the reason in the record's absent findings.
+    public SealJob factsMismatch(Cause cause) {
+        return new SealJob(builder, isolated, unrun, Option.some(cause));
+    }
 }
