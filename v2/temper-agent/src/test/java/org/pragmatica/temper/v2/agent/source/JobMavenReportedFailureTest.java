@@ -26,7 +26,9 @@ class JobMavenReportedFailureTest {
     private static final String FAE_ONE_FAILURE = """
         [INFO] Reactor Summary for parent 1.0:
         [INFO] core ............................................... SUCCESS [  1.2 s]
-        [INFO] app ................................................ FAILURE [  0.4 s]
+        [INFO] app-tests .......................................... FAILURE [  0.4 s]
+        [INFO] terra-example-app-tests ............................ FAILURE [  0.9 s]
+        [INFO] docs ............................................... SKIPPED
         [INFO] BUILD SUCCESS""";
 
     @TempDir
@@ -47,18 +49,18 @@ class JobMavenReportedFailureTest {
 
     @Test
     void exit0WithBuildFailureAndEverySkippedModuleIsExit9() throws Exception {
-        var done = run(TICKET_SHAPE, "-fn", "-DskipTests", "install");
+        var done = run(TICKET_SHAPE, "-B", "-fn", "-DskipTests", "-pl", "jbct/jbct-maven-plugin,jbct/jbct-parser,!.", "-am", "install", "org.pragmatica-lite:jbct-maven-plugin:check");
 
         assertThat(done.exit()).as(done.output()).isEqualTo(9);
-        assertThat(done.output()).contains("Maven reported BUILD FAILURE with exit 0");
+        assertThat(done.output()).contains("Maven reported BUILD FAILURE with exit 0").doesNotContain("FAILURE modules");
     }
 
     @Test
-    void failAtEndWithOneFailureRowIsExit9() throws Exception {
+    void failAtEndWithTwoFailureRowsIsExit9AndNamesBoth() throws Exception {
         var done = run(FAE_ONE_FAILURE, "-fae", "verify");
 
         assertThat(done.exit()).as(done.output()).isEqualTo(9);
-        assertThat(done.output()).contains("Maven reported a FAILURE or SKIPPED module with exit 0");
+        assertThat(done.output()).contains("Maven reported a FAILURE or SKIPPED module with exit 0; FAILURE modules: app-tests, terra-example-app-tests");
     }
 
     @Test

@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// the production findings seam (`ReportFindings`). The counts stay as parsed (0/0 here).
 class MavenReportedFailureSealsFailedTest {
     private static final TicketId ID = SealFixture.TICKET;
-    private static final String SAID = "Maven reported BUILD FAILURE with exit 0 (--fail-never or --fail-at-end)";
+    private static final String SAID = "Maven reported BUILD FAILURE with exit 0 (--fail-never or --fail-at-end); FAILURE modules: app-tests, terra-example-app-tests";
     private static final String FAILED_RC9 = UnitShowFixture.shown("failed", "failed", "exit-code", "exited", 9);
 
     private static TicketRecord sealed(Path root, Path state) throws Exception {

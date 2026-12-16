@@ -134,14 +134,16 @@ maven_said() {
   if grep -Eq '^\[(INFO|ERROR)\] BUILD FAILURE$' "$1"; then echo "BUILD FAILURE"
   elif grep -Eq '^\[[A-Z]+\] .+ \.{3,} +(FAILURE|SKIPPED)( |$)' "$1"; then echo "a FAILURE or SKIPPED module"; fi
 }
-i=1 failed=0 said=
+# maven_failed_modules LOG: the names of the reactor rows that say FAILURE, comma-separated (MARKED GUESS: read from the log's reactor summary, not from the findings' summary.modules, which holds only modules that wrote reports).
+maven_failed_modules() { sed -n -E 's/^\[[A-Z]+\] (.+) \.{3,} +FAILURE( .*)?$/\1/p' "$1" | awk '!seen[$0]++' | paste -sd, - | sed 's/,/, /g'; }
+i=1 failed=0 said= names=
 while [ "$i" -le "$runs" ]; do
   step run; mkdir -p "$out/runs/$i"
   TEMPER_RUN_DIR="$out/runs/$i" mvn_in_ws "$@" > "$out/runs/$i/mvn.log" 2>&1
   rc=$?
   echo $rc > "$out/runs/$i/exit"
   [ "$rc" = 0 ] || failed=1
-  [ "$rc" != 0 ] || [ -n "$said" ] || said=$(maven_said "$out/runs/$i/mvn.log")
+  if [ "$rc" = 0 ] && [ -z "$said" ]; then said=$(maven_said "$out/runs/$i/mvn.log"); names=$(maven_failed_modules "$out/runs/$i/mvn.log"); fi
   [ "$i" -lt "$runs" ] && keep_reports "$i"
   i=$((i + 1))
 done
@@ -149,5 +151,5 @@ done
 step status
 if [ -n "$(git -C "$ws" status --porcelain)" ]; then echo true; else echo false; fi > "$out/tree-changed"
 [ "$failed" = 0 ] || exit 6
-[ -z "$said" ] || { echo "Maven reported $said with exit 0 (--fail-never or --fail-at-end)" > "$out/maven-reported-failure"; exit 9; }
+[ -z "$said" ] || { echo "Maven reported $said with exit 0 (--fail-never or --fail-at-end)${names:+; FAILURE modules: $names}" > "$out/maven-reported-failure"; exit 9; }
 exit 0
