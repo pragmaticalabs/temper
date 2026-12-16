@@ -77,7 +77,7 @@ class TunnelSshdTest {
 
     /// The provisioner's output served by a real sshd. `agentSock` is a running ssh-agent's socket.
     final class Rig {
-        final int port = freePort();
+        int port;
         final int fwd = freePort();
         final Path clientKey;
         final Path loginKey;
@@ -131,15 +131,54 @@ class TunnelSshdTest {
             Files.writeString(ak, keyEdit.apply(keys.replace("127.0.0.1:8443", "127.0.0.1:" + fwd)));
 
             var match = dropinEdit.apply(dropin).replace("Match User temper", "Match User " + user).replace("/etc/ssh/authorized_keys/%u", ak.toString());
-            var conf = "Port " + port + "\nListenAddress 127.0.0.1\nHostKey " + work.resolve(tag + "-host-key") + "\nPidFile " + work.resolve(tag + "-sshd.pid")
+            var conf = "Port @PORT@\nListenAddress 127.0.0.1\nHostKey " + work.resolve(tag + "-host-key") + "\nPidFile " + work.resolve(tag + "-sshd.pid")
                        + "\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\nStrictModes no\nX11Forwarding yes"
                        + "\nAllowAgentForwarding yes\nAllowTcpForwarding yes\nAllowStreamLocalForwarding yes\nPermitTTY yes\nLogLevel DEBUG1\n" + global + match;
 
-            Files.writeString(work.resolve(tag + "-sshd.conf"), conf);
-            beforeSshd.accept(port);
-            spawn(List.of(SSHD.toString(), "-D", "-e", "-f", work.resolve(tag + "-sshd.conf").toString()), Map.of(), sshdLog);
+            startSshd(conf);
             spawn(List.of(AGENT.toString(), "-D", "-a", agentSock.toString()), Map.of(), work.resolve(tag + "-agent.out"));
-            await(() -> listening(port), "sshd listening: " + text(sshdLog));
+        }
+
+        /// The port is picked here, not earlier: the longer a freed port waits for its sshd, the likelier another test fork takes it. Readiness is sshd's own
+        /// "Server listening on 127.0.0.1 port N" line, not a connect: a stranger holding the port answers a connect, and ssh then reports only "Connection closed".
+        /// A failed bind (or no confirmation in time) abandons that port for a fresh one; every port tried and its sshd log end in the final failure.
+        private void startSshd(String confTemplate) throws Exception {
+            var tried = new StringBuilder();
+
+            for (var attempt = 1; attempt <= 5; attempt++) {
+                port = freePort();
+                Files.writeString(work.resolve(tag + "-sshd.conf"), confTemplate.replace("@PORT@", String.valueOf(port)));
+                beforeSshd.accept(port);
+
+                var sshd = spawn(List.of(SSHD.toString(), "-D", "-e", "-f", work.resolve(tag + "-sshd.conf").toString()), Map.of(), sshdLog);
+
+                if (confirmedListening(sshd)) {
+                    return;
+                }
+
+                var log = text(sshdLog);
+
+                tried.append("port ").append(port).append(": ").append(log.substring(Math.max(0, log.length() - 600))).append('\n');
+                sshd.destroyForcibly();
+                sshd.waitFor(5, TimeUnit.SECONDS);
+            }
+
+            throw new AssertionError("sshd did not come up on any of 5 ports: " + tried);
+        }
+
+        private boolean confirmedListening(Process sshd) throws Exception {
+            var wanted = "Server listening on 127.0.0.1 port " + port;
+            var end = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+
+            while (System.nanoTime() < end && sshd.isAlive()) {
+                if (text(sshdLog).contains(wanted)) {
+                    return true;
+                }
+
+                Thread.sleep(50);
+            }
+
+            return sshd.isAlive() && text(sshdLog).contains(wanted);
         }
 
         private void run(List<String> command) throws Exception {
@@ -266,68 +305,18 @@ class TunnelSshdTest {
     }
 
     @Test
-    void probeRefusalRepeatedOnOneRigUnderLoad() throws Exception {
-        var rig = new Rig();
-        var bad = new java.util.concurrent.ConcurrentLinkedQueue<String>();
-        var pool = java.util.concurrent.Executors.newFixedThreadPool(6);
-        var futures = new ArrayList<java.util.concurrent.Future<?>>();
-
-        for (var t = 0; t < 6; t++) {
-            futures.add(pool.submit(() -> {
-                for (var i = 0; i < 40; i++) {
-                    try {
-                        var f = rig.forward("-R", "" + rig.fwd + ":127.0.0.1:" + rig.fwd);
-
-                        f.exitedWithin(15);
-
-                        if (!text(f.out()).contains("remote port forwarding failed")) {
-                            bad.add(text(f.out()));
-                        }
-                    } catch (Exception e) {
-                        bad.add(e.toString());
-                    }
-                }
-                return null;
-            }));
-        }
-
-        for (var f : futures) {
-            f.get(600, TimeUnit.SECONDS);
-        }
-
-        pool.shutdownNow();
-        assertThat(bad).as("refusals without the forward message: %s", text(rig.sshdLog).lines().filter(l -> l.contains("reauth") || l.contains("preauth") || l.contains("drop") || l.contains("MaxStartups")).limit(40).toList()).isEmpty();
-    }
-
-    @Test
-    void probeRefusalOnFreshRigs() throws Exception {
-        var bad = new ArrayList<String>();
-
-        for (var i = 0; i < 25; i++) {
-            var rig = new Rig("p" + i, UnaryOperator.identity(), UnaryOperator.identity(), "");
-            var f = rig.forward("-R", "" + rig.fwd + ":127.0.0.1:" + rig.fwd);
-
-            f.exitedWithin(15);
-
-            if (!text(f.out()).contains("remote port forwarding failed")) {
-                bad.add(text(f.out()) + " | sshd: " + text(rig.sshdLog));
-            }
-        }
-
-        assertThat(bad).isEmpty();
-    }
-
-    @Test
-    void probeASquatterOnTheRigPort() throws Exception {
+    void aStrangerHoldingTheFirstPickedPortDoesNotFoolTheRig() throws Exception {
         var squatters = new ArrayList<ServerSocket>();
 
-        beforeSshd = p -> squat(p, squatters);
+        beforeSshd = p -> squatFirst(p, squatters);
 
         try {
             var rig = new Rig();
             var f = rig.forward("-R", "" + rig.fwd + ":127.0.0.1:" + rig.fwd);
 
             f.exitedWithin(15);
+            assertThat(squatters).as("the stranger held the first port").hasSize(1);
+            assertThat(rig.port).as("the rig moved off the stranger's port").isNotEqualTo(squatters.get(0).getLocalPort());
             assertThat(text(f.out())).as("ssh output; sshd said: %s", text(rig.sshdLog)).contains("remote port forwarding failed");
         } finally {
             for (var s : squatters) {
@@ -336,7 +325,11 @@ class TunnelSshdTest {
         }
     }
 
-    private void squat(int port, List<ServerSocket> into) {
+    private void squatFirst(int port, List<ServerSocket> into) {
+        if (!into.isEmpty()) {
+            return;
+        }
+
         try {
             var s = new ServerSocket(port, 5, java.net.InetAddress.getLoopbackAddress());
 
