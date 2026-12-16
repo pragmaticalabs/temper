@@ -131,13 +131,13 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
     }
 
     /// `WAITING` ticket, as the walk left it: when every host that can take the ticket (ACTIVE or DRAINING, not pinned elsewhere) has a refusal that stands at
-    /// that host's current agent version in `fleet`, it seals `REFUSED(<reason>)`; the reason is that of the latest such refusal when the hosts refused for different ones
-    /// (MARKED GUESS: the verdict names one reason). A DRAINING host still counts as capacity (#380) and may admit the ticket once undrained, so it blocks the seal until it
+    /// that host's current agent version in `fleet`, it seals `REFUSED(<reason>)`; the seal's detail names every distinct standing refusal as `reason@host/version` (C-352c, [VersionRefusal#detailOf]); the verdict
+    /// keeps one reason, the first in that order. A DRAINING host still counts as capacity (#380) and may admit the ticket once undrained, so it blocks the seal until it
     /// has refused too; RETIRED and NEW hosts are not asked, and no eligible host at all never seals. Any other row, and a ticket with a host that has not refused at its current version, is returned unchanged.
     public Ticket sealedWhenRefusedByAll(Fleet fleet, UtcInstant at) {
         return isWaiting() && !refusals.isEmpty()
-               ? refusedByAll(fleet).fold(() -> this,
-                                          reason -> withState(Sealed.sealed(Verdict.Refused.refused(reason), at)))
+               ? refusedByAll(fleet).flatMap(standing -> sealedOver(standing, at))
+                                    .fold(() -> this, this::withState)
                : this;
     }
 
@@ -147,7 +147,16 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
                        .anyMatch(refusal -> refusal.standsAt(host));
     }
 
-    private Option<RefusalReason> refusedByAll(Fleet fleet) {
+    /// `REFUSED(<reason>)` carrying every standing refusal as its detail; the verdict's reason is that of the first refusal in the detail's order, so it too is independent of arrival order.
+    private static Option<Sealed> sealedOver(List<VersionRefusal> standing, UtcInstant at) {
+        return Option.from(standing.stream()
+                                   .min(VersionRefusal.STABLE))
+                     .map(first -> Sealed.sealedWith(Verdict.Refused.refused(first.reason()),
+                                                     at,
+                                                     Option.some(VersionRefusal.detailOf(standing))));
+    }
+
+    private Option<List<VersionRefusal>> refusedByAll(Fleet fleet) {
         var askable = fleet.hosts()
                            .stream()
                            .filter(host -> host.state()
@@ -158,11 +167,10 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
         return askable.isEmpty() || !askable.stream()
                                             .allMatch(this::refusedAt)
                ? Option.none()
-               : Option.from(refusals.stream()
+               : Option.some(refusals.stream()
                                      .filter(refusal -> askable.stream()
                                                                .anyMatch(refusal::standsAt))
-                                     .reduce((_, later) -> later)
-                                     .map(VersionRefusal::reason));
+                                     .toList());
     }
 
     private static Option<RefusalReason> knownRefusal(String reason) {

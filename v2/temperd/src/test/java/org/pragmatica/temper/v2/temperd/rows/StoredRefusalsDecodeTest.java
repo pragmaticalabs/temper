@@ -9,6 +9,7 @@ import org.pragmatica.temper.v2.controller.HostName;
 import org.pragmatica.temper.v2.controller.Report;
 import org.pragmatica.temper.v2.controller.Submission;
 import org.pragmatica.temper.v2.controller.Ticket;
+import org.pragmatica.temper.v2.controller.TicketState.Sealed;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.controller.VersionRefusal;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
@@ -17,6 +18,7 @@ import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -98,5 +100,17 @@ class StoredRefusalsDecodeTest {
 
         assertThat(read.refusals()).isEqualTo(held);
         assertThat(read).isEqualTo(written);
+    }
+
+    @Test
+    void aRefusedSealsDetail_survivesEncodeAndDecode_andASealWithoutOneDecodesWithNone() {
+        var at = UtcInstant.fromWire("2026-12-01T10:00:00Z");
+        var detail = "net-isolated-unsupported@h1/v1; run-deadline-over-max@h2/v2";
+        var withDetail = Sealed.sealedWith(Verdict.Refused.refused(RefusalReason.NET_ISOLATED_UNSUPPORTED), at, Option.some(detail));
+        var columns = StateCodec.encode(withDetail, List.of()).unwrap();
+        var without = StateCodec.encode(Sealed.sealed(Verdict.Cancelled.cancelled(), at), List.of()).unwrap();
+
+        assertThat(StateCodec.decode(columns.state(), columns.detail()).unwrap()).isEqualTo(withDetail);
+        assertThat(((Sealed) StateCodec.decode(without.state(), without.detail()).unwrap()).detail().isPresent()).isFalse();
     }
 }

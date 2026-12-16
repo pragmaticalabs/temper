@@ -64,9 +64,14 @@ public sealed interface TicketState {
     }
 
     /// `SEALED(<verdict>)` written by the controller: `REFUSED`, `CANCELLED`, `EXPIRED`, `LOST(agent-unknown | host-retired)`.
-    record Sealed(Verdict verdict, UtcInstant at) implements TicketState {
+    /// `detail` is what the verdict's single value cannot hold: a `REFUSED` seal names there every distinct refusal as `reason@host/version` (C-352c); absent otherwise.
+    record Sealed(Verdict verdict, UtcInstant at, Option<String> detail) implements TicketState {
         public static Sealed sealed(Verdict verdict, UtcInstant at) {
-            return new Sealed(verdict, at);
+            return new Sealed(verdict, at, Option.none());
+        }
+
+        public static Sealed sealedWith(Verdict verdict, UtcInstant at, Option<String> detail) {
+            return new Sealed(verdict, at, detail);
         }
 
         @Override

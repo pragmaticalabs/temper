@@ -1,5 +1,8 @@
 package org.pragmatica.temper.v2.controller;
 
+import java.util.Comparator;
+import java.util.List;
+import java.util.stream.Collectors;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 
 
@@ -16,5 +19,19 @@ public record VersionRefusal(HostName host, String version, RefusalReason reason
                         .equals(host) && candidate.agentVersion()
                                                   .filter(version::equals)
                                                   .isPresent();
+    }
+
+    static final Comparator<VersionRefusal> STABLE = Comparator.comparing((VersionRefusal refusal) -> refusal.reason().text())
+                                                                       .thenComparing(refusal -> refusal.host().text())
+                                                                       .thenComparing(VersionRefusal::version);
+
+    /// The seal's detail (C-352c): every distinct refusal as `reason@host/version`, joined by `; `, sorted by reason, then host, then version, identical entries once. The same
+    /// set of refusals gives the same string whatever order they arrived in.
+    public static String detailOf(List<VersionRefusal> refusals) {
+        return refusals.stream()
+                       .distinct()
+                       .sorted(STABLE)
+                       .map(refusal -> refusal.reason().text() + "@" + refusal.host().text() + "/" + refusal.version())
+                       .collect(Collectors.joining("; "));
     }
 }

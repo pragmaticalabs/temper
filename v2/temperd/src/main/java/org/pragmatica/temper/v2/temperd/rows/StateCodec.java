@@ -124,7 +124,7 @@ public sealed interface StateCodec {
         }
 
         static Detail ofSealed(Sealed sealed) {
-            return detail(none(),
+            return detail(sealed.detail(),
                           none(),
                           none(),
                           none(),
@@ -262,7 +262,7 @@ public sealed interface StateCodec {
         return Result.all(required(fields.verdict(),
                                    "verdict").flatMap(Verdict::verdict),
                           instant(fields))
-                     .map(Sealed::sealed);
+                     .map((verdict, at) -> Sealed.sealedWith(verdict, at, fields.refusal()));
     }
 
     private static Result<TicketState> ingested(Detail fields) {
