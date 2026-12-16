@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.agent.mutate.adapter;
 
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 
@@ -27,7 +28,11 @@ public sealed interface WorkspaceFiles {
 
     /// The file's text, `none` when it is not there.
     static Result<Option<String>> find(Path workspace, String relative) {
-        return confined(workspace, relative).flatMap(file -> HostAdapters.findNoFollow(file, relative));
+        return confined(workspace, relative).flatMap(file -> HostAdapters.findNoFollow(file, relative))
+                       .fold(cause -> cause instanceof MissingParent
+                                      ? Result.success(Option.<String> none())
+                                      : cause.<Option<String>> result(),
+                             Result::success);
     }
 
     /// The file's text replaced by `text`; the file must be there.
@@ -58,12 +63,25 @@ public sealed interface WorkspaceFiles {
     private static Result<Path> parentWithin(Path root, Path file, String relative) {
         return Option.option(file.getParent())
                      .toResult(OUTSIDE.apply(relative))
-                     .flatMap(parent -> Result.lift(Causes::fromThrowable,
+                     .flatMap(parent -> Result.lift(WorkspaceFiles::parentCause,
                                                     (ThrowingFn0<Path>) parent::toRealPath))
                      .flatMap(real -> Verify.ensure(real,
                                                     found -> found.startsWith(root),
                                                     _ -> OUTSIDE.apply(relative)))
                      .map(real -> real.resolve(file.getFileName()));
+    }
+
+    /// A directory on the way to the file is not there, so the file is not either (#406: `absent`, not a raw `NoSuchFileException`); `write` still fails on it.
+    record MissingParent(String message) implements Cause {
+        public static MissingParent missingParent(String message) {
+            return new MissingParent(message);
+        }
+    }
+
+    private static Cause parentCause(Throwable thrown) {
+        return thrown instanceof NoSuchFileException
+               ? MissingParent.missingParent(thrown.toString())
+               : Causes.fromThrowable(thrown);
     }
 
     record unused() implements WorkspaceFiles {}

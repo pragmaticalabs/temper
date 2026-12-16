@@ -28,7 +28,7 @@ public sealed interface WorkspaceMutants {
     }
 
     private static Result<Document> document(String text) {
-        return MAPPER.readString(text, Document.class);
+        return MAPPER.readString(text, Document.class).mapError(cause -> Refused.refused("not definitions: " + cause.message()));
     }
 
     private static Cause refused(Cause cause) {
