@@ -216,7 +216,7 @@ class SubmitVerbsTest {
         git(work, "update-ref", "refs/remotes/origin/main", "HEAD~2");
         realSources = GitSources.GIT;
 
-        var refused = run("build", "--src", work.toString(), "--base", "HEAD~1", "--repo", "o/r", "--lane", "lane-a", "--", "verify");
+        var refused = run("build", "--src", work.toString(), "--base", "HEAD~1", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
 
         assertThat(refused.code()).isEqualTo(30);
         assertThat(refused.err()).contains("no remote-tracking branch");
