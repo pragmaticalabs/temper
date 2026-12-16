@@ -120,6 +120,17 @@ class CauseTableTest {
         assertThat(CauseTable.ROWS.stream().map(CauseTable.Row::number).toList()).containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 9, 10);
     }
 
+    /// #414: the docker rows' place in the table cannot change a verdict: for every lost reason at most one row matches, so the order of rows 5 and 12 does not decide anything.
+    @Test
+    void everyLostReason_isMatchedByAtMostOneRow() {
+        for (var reason : LostReason.values()) {
+            var verdict = Verdict.Lost.lost(reason);
+            var matching = CauseTable.ROWS.stream().filter(row -> row.match().apply(Rec.rec().build(), verdict).isPresent()).count();
+
+            assertThat(matching).as(reason.text()).isLessThanOrEqualTo(1);
+        }
+    }
+
     @Test
     void diskLow_is512MiB_andAnUnknownDiskIsNotLow() {
         assertThat(CauseTable.DISK_LOW_BYTES).isEqualTo(512L * 1024 * 1024);
