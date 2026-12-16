@@ -179,6 +179,28 @@ class SubmitVerbsTest {
     }
 
     @Test
+    void aBaseNoRemoteTrackingRefHolds_isRefusedWith30NamingTheCommit_andNothingIsUploadedOrSubmitted() throws Exception {
+        var work = Files.createDirectories(directory.resolve("work"));
+
+        git(work, "init", "-q", "-b", "main");
+        Files.writeString(work.resolve("a.txt"), "one\n");
+        git(work, "add", "-A");
+        git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base");
+        Files.writeString(work.resolve("a.txt"), "two\n");
+        git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-am", "local only");
+        Files.writeString(work.resolve("a.txt"), "three\n");
+        git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-am", "third");
+        git(work, "update-ref", "refs/remotes/origin/main", "HEAD~2");
+        realSources = GitSources.GIT;
+
+        var refused = run("build", "--src", work.toString(), "--base", "HEAD~1", "--repo", "o/r", "--lane", "lane-a", "--", "verify");
+
+        assertThat(refused.code()).isEqualTo(30);
+        assertThat(refused.err()).contains("no remote-tracking branch");
+        assertThat(calls).as("nothing is uploaded or submitted").isEmpty();
+    }
+
+    @Test
     void theSubmitBody_carriesNoAgentVersion_theControllerStampsTheFleetsOwn() {
         assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify").code()).isZero();
         assertThat(submitted).hasSize(1);

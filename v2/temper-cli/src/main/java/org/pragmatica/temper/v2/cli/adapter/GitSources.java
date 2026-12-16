@@ -25,7 +25,8 @@ import org.pragmatica.temper.v2.cli.Sources;
 /// The partner is the agent's `SourceWorkspace`, which carries what this side does not, on purpose: its git runs under a pinned
 /// environment and a deadline because the bundle it reads is untrusted, while this git is the user's own, on their own repository, run
 /// from their terminal (their config applies and Ctrl-C bounds it). Both sides refuse a tree that is not the committed one: this one
-/// before the bundle, the agent after the checkout.
+/// before the bundle, the agent after the checkout. A base no remote-tracking ref of the clone holds is refused before the bundle too
+/// (#387), naming the commit: the host's mirror cannot have it, and the run would only cost a queue cycle and a lost ticket.
 /// Standard error is read after standard output: git writes only a line to it, so it never fills while output is pending.
 public sealed interface GitSources {
     Sources GIT = new Working();
@@ -92,7 +93,48 @@ public sealed interface GitSources {
         return git(directory, "rev-parse", "HEAD").map(output -> new String(output, StandardCharsets.UTF_8).strip());
     }
 
+    /// The prerequisites of `<base>..HEAD`, the commits `git bundle create` lists: the boundary lines (`-<sha>`) of `rev-list --boundary`.
+    /// Each must be held by some remote-tracking ref (`for-each-ref --contains` lists the `refs/remotes/*` refs whose history reaches it,
+    /// itself included): a prerequisite no remote holds is one the host's mirror cannot have, so the prepare would fail after a queue cycle
+    /// (#387). The first one that is not is refused, naming it; a clone with no remote-tracking ref refuses the same way. An empty range
+    /// has no boundary and is left to `git bundle create`, which refuses it.
+    private static Result<Unit> pushed(String directory, String base) {
+        return git(directory, "rev-list", "--boundary", base + "..HEAD").map(GitSources::prerequisites)
+                  .flatMap(shas -> everyOneHeld(directory, shas));
+    }
+
+    private static List<String> prerequisites(byte[] listing) {
+        return new String(listing, StandardCharsets.UTF_8).lines()
+                                                          .filter(line -> line.startsWith("-"))
+                                                          .map(line -> line.substring(1)
+                                                                           .strip())
+                                                          .toList();
+    }
+
+    private static Result<Unit> everyOneHeld(String directory, List<String> shas) {
+        return shas.isEmpty()
+               ? Result.success(Unit.unit())
+               : held(directory, shas.getFirst()).flatMap(_ -> everyOneHeld(directory,
+                                                                            shas.subList(1, shas.size())));
+    }
+
+    private static Result<Unit> held(String directory, String sha) {
+        return git(directory, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", sha, "refs/remotes").flatMap(refs -> refs.length > 0
+                                                                                                                                     ? Result.success(Unit.unit())
+                                                                                                                                     : unpushed(sha));
+    }
+
+    private static Result<Unit> unpushed(String sha) {
+        return Refusal.usage("the bundle needs commit " + sha.substring(0,
+                                                                        Math.min(12, sha.length()))
+                            + ", which no remote-tracking branch of this clone holds, so the host cannot have it: push it, or pass --base at a pushed commit").<Unit> result();
+    }
+
     private static Result<Sources.Bundle> bundled(String directory, String base, String head) {
+        return pushed(directory, base).flatMap(_ -> bundle(directory, base, head));
+    }
+
+    private static Result<Sources.Bundle> bundle(String directory, String base, String head) {
         return git(directory, "bundle", "create", "--quiet", "-", base + "..HEAD").map(content -> Sources.Bundle.bundle(head,
                                                                                                                         content));
     }

@@ -31,6 +31,8 @@ class GitSourcesTest {
         git(work, "init", "-q", "-b", "main");
         Files.writeString(work.resolve("a.txt"), "one\n");
         base = commit("base");
+        // #387: a clone's base is a pushed commit, held by a remote-tracking ref
+        git(work, "update-ref", "refs/remotes/origin/main", base);
         Files.writeString(work.resolve("a.txt"), "two\n");
         commit("second");
         Files.writeString(work.resolve("b.txt"), "three\n");
@@ -95,6 +97,44 @@ class GitSourcesTest {
 
         assertThat(failure).isInstanceOf(Refusal.class);
         assertThat(((Refusal) failure).code()).isEqualTo(30);
+    }
+
+    @Test
+    void bundle_ofABaseNoRemoteTrackingRefHolds_isUsage30NamingTheCommit() throws Exception {
+        var local = git(work, "rev-parse", "HEAD~1").strip();
+
+        var failure = GitSources.GIT.bundle(work.toString(), local).fold(cause -> cause, _ -> null);
+
+        assertThat(failure).as("a base the host's mirror cannot have is refused at submit").isInstanceOf(Refusal.class);
+        assertThat(((Refusal) failure).code()).isEqualTo(30);
+        assertThat(failure.message()).contains(local.substring(0, 12)).contains("--base");
+    }
+
+    @Test
+    void bundle_ofABaseAtTheRemoteTip_passes() throws Exception {
+        var tip = git(work, "rev-parse", "HEAD~1").strip();
+
+        git(work, "update-ref", "refs/remotes/origin/main", tip);
+
+        assertThat(bundled(tip).head()).isEqualTo(head);
+    }
+
+    @Test
+    void bundle_ofABaseBehindTheRemoteTip_passes() throws Exception {
+        git(work, "update-ref", "refs/remotes/origin/main", head);
+
+        assertThat(bundled(base).head()).isEqualTo(head);
+    }
+
+    @Test
+    void bundle_inACloneWithNoRemoteTrackingRef_isRefusedNamingTheBase() throws Exception {
+        git(work, "update-ref", "-d", "refs/remotes/origin/main");
+
+        var failure = GitSources.GIT.bundle(work.toString(), base).fold(cause -> cause, _ -> null);
+
+        assertThat(failure).isInstanceOf(Refusal.class);
+        assertThat(((Refusal) failure).code()).isEqualTo(30);
+        assertThat(failure.message()).contains(base.substring(0, 12));
     }
 
     @Test
