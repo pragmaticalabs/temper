@@ -32,7 +32,8 @@ public sealed interface VerdictRules {
     /// (a job refused before the control) as `REFUSED(preflight-undecided)`, not `FAILED(rc)`; the corpus below holds records of both (`controlRedRecords`), so the digest moved and is pinned under 4. A change
     /// of what any rule decides changes the digest `VerdictRulesDigestTest` pins, and fails it until this number is bumped and the new digest pinned.
     /// Version 5 (#329): the window `unreadable` is a value of the corpus, and `oom` under it is `LOST(host-oom)` like `none` and `other` (no proof of the run's own limit); the digest moved and is pinned under 5.
-    int VERDICT_RULES_VERSION = 5;
+    /// Version 6 (#414): rule 5 reads a selection whose testcases all skipped themselves as `EMPTY`, like one with no testcase; `Counts` carries `skipped`.
+    int VERDICT_RULES_VERSION = 6;
 
     /// One rule: its number in VR1 and its match, `none` when it does not apply.
     record Rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
@@ -101,13 +102,13 @@ public sealed interface VerdictRules {
         return record.exitedZero() && record.lacksRequiredFindings();
     }
 
-    /// VR1 rule 5's predicate: `rc = 0` with a non-empty manifest and no testcase at all.
+    /// VR1 rule 5's predicate: `rc = 0` with a non-empty manifest and no testcase that ran: none at all, or every one skipped itself (#414).
     static boolean emptyRule(TicketRecord record) {
         return record.rcIsZero()
                && record.manifest()
                         .hasExpected()
                && record.counts()
-                        .testcases() == 0;
+                        .ran() == 0;
     }
 
     /// "Would not pass": the run's own outcome is not a pass, so a kill the run's limit does not explain takes it over.
