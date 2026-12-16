@@ -23,13 +23,15 @@ import static org.pragmatica.lang.Unit.unit;
 /// A unit whose main process exited 0 does NOT get there by itself: `RemainAfterExit=yes` (`UnitArgv`) parks it in `active`/`exited`, and `ExecStopPost` does not run until the unit is stopped (service.c `service_enter_running`).
 /// Before C-398 the only stop was the release after the record, so the seal waited a bound for a copy that its own later release would make (c14/c15 smokes: end 04:51:50, "Stopping" 04:52:01.429, copy 04:52:01). So an `active` unit is
 /// stopped HERE, through the identity-checked `UnitStop`; `systemctl stop` returns only when the job finished, `ExecStopPost` included (`TimeoutStopSec=30` bounds it), which is the event. A unit already `inactive`/`failed` (a failed
-/// exit ran `ExecStopPost` itself) is settled; any other state (`deactivating`, `activating`) is `OwnSnapshot.Pending` (the poll asks again) until `HANG_GUARD` has passed since the main exit, then `NOT_SETTLED`.
+/// exit ran `ExecStopPost` itself) is settled; any other state (`deactivating`, `activating`) is `OwnSnapshot.Pending` (the poll asks again) until `HANG_GUARD` has passed since the main exit, then `NOT_SETTLED`. A stop that fails or is refused (the identity check: name, `FragmentPath` and `InvocationID` must equal the recorded ones, exactly as the release's) is `StopFailed`, `STOP_FAILED`, the third named cause.
 ///
 /// MARKED GUESS, hazard: the stop collects the unit (`CollectMode=inactive`), so a seal that fails after this stop and before its record is written finds the unit gone on retry and seals it as a lost exit. The release after the
 /// record is then a no-op (`IdentityStop`: not loaded is released). `HANG_GUARD` 90 s is three times `TimeoutStopSec`, a guess; it is only a guard, never an ordering.
 public record UnitSettle(UnitStop stop, Clock clock) {
     /// The stable name of the cause "the unit did not reach inactive or failed within the hang guard" (#392 types it).
     public static final String NOT_SETTLED = "unit did not reach inactive or failed within the hang guard";
+    /// The stable name of the cause "the seal's stop of the parked unit failed or was refused" (identity mismatch, command failure, timeout; #392 types it).
+    public static final String STOP_FAILED = "the seal's stop of the unit failed";
     public static final Duration HANG_GUARD = Duration.ofSeconds(90);
 
     public UnitSettle(UnitStop stop, Clock clock) {
@@ -55,6 +57,19 @@ public record UnitSettle(UnitStop stop, Clock clock) {
         }
     }
 
+    /// The seal's own stop of the parked unit failed or was refused (another ticket's or a newer run's unit is never stopped: `IdentityStop` refuses it); `reason` is the underlying cause's message.
+    public record StopFailed(String unit, String message) implements Cause {
+        public StopFailed(String unit, String message) {
+            this.unit = unit;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        public static StopFailed stopFailed(String unit, Cause reason) {
+            return new StopFailed(unit, STOP_FAILED + ": " + unit + ": " + reason.message());
+        }
+    }
+
     /// Success once the unit is in its end state (stopped here when it was parked), `OwnSnapshot.Pending` while it is on its way there, `NotSettled` past the guard.
     public Result<Unit> settled(TicketId id, UnitStatus status) {
         return switch (status) {
@@ -66,9 +81,20 @@ public record UnitSettle(UnitStop stop, Clock clock) {
     private Result<Unit> settled(TicketId id, Loaded loaded) {
         return switch (loaded.activeState()) {
             case "inactive", "failed" -> success(unit());
-            case "active" -> stop.stop(id);
+            case "active" -> parked(id, loaded);
             default -> waiting(loaded);
         };
+    }
+
+    /// Only a unit whose main process has already exited (`active`/`exited`) is stopped here; a still-running unit (`active`/`running`) is not the seal's to stop (its deadline and cancel have their own path) and is waited for.
+    private Result<Unit> parked(TicketId id, Loaded loaded) {
+        return "exited".equals(loaded.subState())
+               ? stop.stop(id)
+                     .fold(cause -> StopFailed.stopFailed(loaded.unit(),
+                                                          cause)
+                                              .<Unit> result(),
+                           stopped -> success(unit()))
+               : waiting(loaded);
     }
 
     private Result<Unit> waiting(Loaded loaded) {

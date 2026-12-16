@@ -76,6 +76,7 @@ final class SealFixture {
     private RecordWriter writer = new Fake();
     private Option<Result<Unit>> writeFails = Option.none();
     private Option<Result<Unit>> stopFails = Option.none();
+    private Option<Result<Unit>> settleFails = Option.none();
     private UnitStop stopper = this::stop;
     private WindowSample baseline;
     private FindingsSource findings = (id, spec) -> Result.success(FINDINGS);
@@ -174,6 +175,12 @@ final class SealFixture {
     /// The stop is this one, not the logging fake.
     SealFixture stopWith(UnitStop value) {
         stopper = value;
+        return this;
+    }
+
+    /// The seal's own stop of a parked unit (`UnitSettle`) fails with `failure`.
+    SealFixture settleStopFails(Result<Unit> failure) {
+        settleFails = Option.some(failure);
         return this;
     }
 
@@ -303,7 +310,7 @@ final class SealFixture {
     /// The seal's own stop of a unit parked in `active`/`exited` (C-398, `UnitSettle`): logged apart from the release's `stop`, so the order "settle, window, record, release" can be told.
     private Result<Unit> settleStop(TicketId id) {
         events.add("settle-stop");
-        return Result.success(unit());
+        return settleFails.or(() -> Result.success(unit()));
     }
 
     private Result<Unit> stop(TicketId id) {
