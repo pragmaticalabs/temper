@@ -200,7 +200,9 @@ public sealed interface AgentMain {
                                                                                                         dir.resolve("ws")),
                                                                                                  onHost(host,
                                                                                                         dir.resolve("out"))),
-                                                               onDisk));
+                                                               onDisk),
+                                   identities,
+                                   ExitFactsFile.exitFactsFile(onDisk));
         var client = HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build();
         var uploads = worker("temper-agent-uploads");
         var prepares = worker("temper-agent-prepares");

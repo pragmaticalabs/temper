@@ -1,7 +1,6 @@
 package org.pragmatica.temper.v2.agent.unit;
 
 import java.time.Clock;
-import java.time.Duration;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
@@ -23,16 +22,18 @@ import static org.pragmatica.lang.Unit.unit;
 /// A unit whose main process exited 0 does NOT get there by itself: `RemainAfterExit=yes` (`UnitArgv`) parks it in `active`/`exited`, and `ExecStopPost` does not run until the unit is stopped (service.c `service_enter_running`).
 /// Before C-398 the only stop was the release after the record, so the seal waited a bound for a copy that its own later release would make (c14/c15 smokes: end 04:51:50, "Stopping" 04:52:01.429, copy 04:52:01). So an `active` unit is
 /// stopped HERE, through the identity-checked `UnitStop`; `systemctl stop` returns only when the job finished, `ExecStopPost` included (`TimeoutStopSec=30` bounds it), which is the event. A unit already `inactive`/`failed` (a failed
-/// exit ran `ExecStopPost` itself) is settled; any other state (`deactivating`, `activating`) is `OwnSnapshot.Pending` (the poll asks again) until `HANG_GUARD` has passed since the main exit, then `NOT_SETTLED`. A stop that fails or is refused (the identity check: name, `FragmentPath` and `InvocationID` must equal the recorded ones, exactly as the release's) is `StopFailed`, `STOP_FAILED`, the third named cause.
+/// exit ran `ExecStopPost` itself) is settled; any other state (`deactivating`, `activating`) is `OwnSnapshot.Pending` (the poll asks again) until the hang guard has passed since the main exit, then `NOT_SETTLED`. A stop that fails or is refused (the identity check: name, `FragmentPath` and `InvocationID` must equal the recorded ones, exactly as the release's) is `StopFailed`, `STOP_FAILED`, the third named cause.
 ///
 /// MARKED GUESS, hazard: the stop collects the unit (`CollectMode=inactive`), so a seal that fails after this stop and before its record is written finds the unit gone on retry and seals it as a lost exit. The release after the
-/// record is then a no-op (`IdentityStop`: not loaded is released). `HANG_GUARD` 90 s is three times `TimeoutStopSec`, a guess; it is only a guard, never an ordering.
+/// record is then a no-op (`IdentityStop`: not loaded is released). The hang guard is three times the unit's own `TimeoutStopSec` (a guess, `GUARD_FACTOR`; a unit with no stop bound has no guard and is waited for); it is only a guard, never an ordering.
+/// The hazard above is C-398c's: the exit facts are written before the stop (`ExitFacts`, `Sealer`), so the retry of a seal killed after the stop seals the exit the unit had, not a lost one.
 public record UnitSettle(UnitStop stop, Clock clock) {
     /// The stable name of the cause "the unit did not reach inactive or failed within the hang guard" (#392 types it).
     public static final String NOT_SETTLED = "unit did not reach inactive or failed within the hang guard";
     /// The stable name of the cause "the seal's stop of the parked unit failed or was refused" (identity mismatch, command failure, timeout; #392 types it).
     public static final String STOP_FAILED = "the seal's stop of the unit failed";
-    public static final Duration HANG_GUARD = Duration.ofSeconds(90);
+    /// MARKED GUESS: the hang guard is three times the unit's own `TimeoutStopSec` (read from the unit, `UnitStatus.Loaded.timeoutStop`): one for its stop to run, two of slack for the manager's own steps. Only a guard, never an ordering.
+    public static final int GUARD_FACTOR = 3;
 
     public UnitSettle(UnitStop stop, Clock clock) {
         this.stop = stop;
@@ -97,11 +98,18 @@ public record UnitSettle(UnitStop stop, Clock clock) {
                : waiting(loaded);
     }
 
+    private boolean withinGuard(Loaded loaded) {
+        return loaded.timeoutStop()
+                     .map(bound -> loaded.execMainExit()
+                                         .map(ended -> clock.instant()
+                                                            .isBefore(ended.value()
+                                                                           .plus(bound.multipliedBy(GUARD_FACTOR))))
+                                         .or(false))
+                     .or(true);
+    }
+
     private Result<Unit> waiting(Loaded loaded) {
-        return loaded.execMainExit()
-                     .map(ended -> clock.instant()
-                                        .isBefore(ended.value().plus(HANG_GUARD)))
-                     .or(false)
+        return withinGuard(loaded)
                ? OwnSnapshot.Pending.pending(loaded.unit(),
                                              loaded.activeState() + "/" + loaded.subState())
                                     .<Unit> result()

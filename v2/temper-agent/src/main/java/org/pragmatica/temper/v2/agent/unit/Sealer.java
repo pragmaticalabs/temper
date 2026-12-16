@@ -11,6 +11,7 @@ import org.pragmatica.temper.v2.agent.book.RecordBytes;
 import org.pragmatica.temper.v2.agent.book.RecordCodec;
 import org.pragmatica.temper.v2.agent.book.RecordWriter;
 import org.pragmatica.temper.v2.agent.book.TicketStore;
+import org.pragmatica.temper.v2.agent.book.UnitIdentities;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
 import org.pragmatica.temper.v2.agent.report.ReportUnreadable;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
@@ -70,7 +71,9 @@ public record Sealer(CommandRunner runner,
                      UnitStop stop,
                      UnitSettle settle,
                      FindingsSource findings,
-                     ArchiveStore archives) {
+                     ArchiveStore archives,
+                     UnitIdentities identities,
+                     ExitFacts facts) {
     private static final String UNREADABLE = "unreadable";
 
     public Sealer(CommandRunner runner,
@@ -82,7 +85,9 @@ public record Sealer(CommandRunner runner,
                   UnitStop stop,
                   UnitSettle settle,
                   FindingsSource findings,
-                  ArchiveStore archives) {
+                  ArchiveStore archives,
+                  UnitIdentities identities,
+                  ExitFacts facts) {
         this.runner = runner;
         this.manager = manager;
         this.window = window;
@@ -93,6 +98,8 @@ public record Sealer(CommandRunner runner,
         this.settle = settle;
         this.findings = findings;
         this.archives = archives;
+        this.identities = identities;
+        this.facts = facts;
         Components.nonNull(this);
     }
 
@@ -105,8 +112,21 @@ public record Sealer(CommandRunner runner,
                                 UnitStop stop,
                                 UnitSettle settle,
                                 FindingsSource findings,
-                                ArchiveStore archives) {
-        return new Sealer(runner, manager, window, tickets, codec, writer, stop, settle, findings, archives);
+                                ArchiveStore archives,
+                                UnitIdentities identities,
+                                ExitFacts facts) {
+        return new Sealer(runner,
+                          manager,
+                          window,
+                          tickets,
+                          codec,
+                          writer,
+                          stop,
+                          settle,
+                          findings,
+                          archives,
+                          identities,
+                          facts);
     }
 
     /// Seals the ticket's ended unit and releases it. The result names the ticket and the hash of the bytes written.
@@ -140,8 +160,70 @@ public record Sealer(CommandRunner runner,
         return UnitStatus.read(runner,
                                manager,
                                UnitStatus.unitName(id.value()))
-                         .flatMap(status -> factsOf(job, status))
-                         .flatMap(facts -> archived(job, facts));
+                         .flatMap(status -> grounded(job, status))
+                         .flatMap(this::sealed);
+    }
+
+    private Result<Sealed> sealed(Grounded grounded) {
+        return factsOf(grounded.job(), grounded.status()).flatMap(facts -> archived(grounded.job(), facts));
+    }
+
+    /// The job and the status the seal goes on with: the unit's own, or the exit facts that stand in for a unit the seal's own stop collected, or a job that is lost because the facts are not the unit's.
+    private record Grounded(SealJob job, UnitStatus status) {}
+
+    /// C-398c. A unit parked in `active`/`exited` is about to be stopped by the seal (`UnitSettle`), and the stop collects it (`CollectMode=inactive`): its exit facts are written, durably and once, BEFORE that stop. A retry that finds the unit gone reads them back, but only when
+    /// their `InvocationID` is the one recorded at start; facts of any other invocation seal the ticket lost, with `ExitFacts.FACTS_MISMATCH` as the reason, never borrowed. A ticket whose unit never ran has no facts. A unit that is still running writes none (a write
+    /// is once-only, and a running unit has no exit yet).
+    private Result<Grounded> grounded(SealJob job, UnitStatus status) {
+        return job.unrun()
+                  .isPresent()
+               ? success(new Grounded(job, status))
+               : switch (status) {
+            case NotLoaded gone -> retried(job, gone);
+            case Loaded loaded -> parked(loaded)
+                                  ? written(job, loaded)
+                                  : success(new Grounded(job, loaded));
+        };
+    }
+
+    private static boolean parked(Loaded loaded) {
+        return "active".equals(loaded.activeState()) && "exited".equals(loaded.subState());
+    }
+
+    private Result<Grounded> written(SealJob job, Loaded loaded) {
+        var id = job.builder().id();
+
+        return facts.find(id)
+                    .flatMap(found -> found.map(earlier -> earlier.invocationId()
+                                                                  .equals(loaded.invocationId())
+                                                           ? success(new Grounded(job, loaded))
+                                                           : mismatched(job, earlier))
+                                           .or(() -> facts.record(id, loaded)
+                                                          .map(done -> new Grounded(job, loaded))));
+    }
+
+    private Result<Grounded> retried(SealJob job, NotLoaded gone) {
+        var id = job.builder().id();
+
+        return facts.find(id)
+                    .flatMap(found -> found.map(earlier -> identified(job, earlier))
+                                           .or(() -> success(new Grounded(job, gone))));
+    }
+
+    private Result<Grounded> identified(SealJob job, Loaded earlier) {
+        return identities.find(job.builder().id())
+                         .flatMap(recorded -> recorded.filter(identity -> identity.name()
+                                                                                  .equals(earlier.unit()) && identity.invocationId()
+                                                                                                                     .equals(earlier.invocationId()))
+                                                      .isPresent()
+                                              ? success(new Grounded(job, earlier))
+                                              : mismatched(job, earlier));
+    }
+
+    private static Result<Grounded> mismatched(SealJob job, Loaded earlier) {
+        return success(new Grounded(job.factsMismatch(ExitFacts.Mismatch.mismatch(earlier.unit(),
+                                                                                  "invocation " + earlier.invocationId())),
+                                    new NotLoaded(earlier.unit(), "exit-facts-mismatch")));
     }
 
     /// The archive is assembled first, so the record carries its pointer before the record's hash is taken; it is kept before the

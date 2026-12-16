@@ -70,4 +70,18 @@ class UnitSettleTest {
         assertThat(cause(settled(host, running))).isInstanceOf(OwnSnapshot.Pending.class);
         assertThat(host.stopped()).isFalse();
     }
+
+    /// C-398c: the hang guard is three times the unit's own stop bound (a guess), not a literal: a unit bounded at 10 s is given up on at 30 s after its main exit, not at 90.
+    @Test
+    void theHangGuardIsThreeTimesTheUnitsOwnStopBound() {
+        var deactivating = UnitShowFixture.shown("deactivating", "stop-post", "success", "exited", 0).replace("TimeoutStopUSec=30s", "TimeoutStopUSec=10s");
+        var host = new StopFixture().showing(deactivating);
+        var status = UnitStatus.unitStatus(StopFixture.NAME, org.pragmatica.temper.v2.agent.seam.UnitProperties.unitProperties(deactivating).unwrap()).unwrap();
+        var ended = Instant.parse("2026-12-04T20:49:30Z");
+        var inside = Clock.fixed(ended.plusSeconds(30).minusMillis(1), ZoneOffset.UTC);
+        var past = Clock.fixed(ended.plusSeconds(30), ZoneOffset.UTC);
+
+        assertThat(cause(UnitSettle.unitSettle(IdentityStop.identityStop(host, StopFixture.MANAGER, host.identities), inside).settled(StopFixture.TICKET, status))).isInstanceOf(OwnSnapshot.Pending.class);
+        assertThat(cause(UnitSettle.unitSettle(IdentityStop.identityStop(host, StopFixture.MANAGER, host.identities), past).settled(StopFixture.TICKET, status))).isInstanceOf(UnitSettle.NotSettled.class);
+    }
 }

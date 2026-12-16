@@ -78,6 +78,10 @@ final class SealFixture {
     private Option<Result<Unit>> stopFails = Option.none();
     private Option<Result<Unit>> settleFails = Option.none();
     private UnitStop stopper = this::stop;
+    /// The identity recorded at start (`unit.json`), the one `UnitShowFixture` units carry.
+    final StopFixture.Identities identities = new StopFixture.Identities().holding(StopFixture.STARTED);
+    /// The exit facts written before the seal's stop (`exit-facts.json`), in memory; its writes and reads are in `events`.
+    final FakeExitFacts exitFacts = new FakeExitFacts(events);
     private WindowSample baseline;
     private FindingsSource findings = (id, spec) -> Result.success(FINDINGS);
 
@@ -167,6 +171,12 @@ final class SealFixture {
         return this;
     }
 
+    /// The record writes again (the seal that died after its stop is retried).
+    SealFixture writeSucceeds() {
+        writeFails = Option.none();
+        return this;
+    }
+
     SealFixture writeFails(Result<Unit> failure) {
         writeFails = Option.some(failure);
         return this;
@@ -181,6 +191,12 @@ final class SealFixture {
     /// The seal's own stop of a parked unit (`UnitSettle`) fails with `failure`.
     SealFixture settleStopFails(Result<Unit> failure) {
         settleFails = Option.some(failure);
+        return this;
+    }
+
+    /// The unit the host shows from now on is this `show` text (the seal's stop collected it, or another invocation took its name).
+    SealFixture showing(String text) {
+        show = text;
         return this;
     }
 
@@ -256,7 +272,7 @@ final class SealFixture {
     }
 
     private Sealer sealerOver(RendersEnvironment commands, Fn1<ArchiveStore, ArchiveStore> wrap) {
-        return Sealer.sealer(commands, MANAGER, window(), BookStores.jsonStore(files), codec, writer, stopper, UnitSettle.unitSettle(this::settleStop, Clock.fixed(WindowFixture.START, ZoneOffset.UTC)), findings, wrap.apply(DiskArchiveStore.diskArchiveStore(archives, archives.resolveSibling("no-ws"), archives.resolveSibling("no-out"))));
+        return Sealer.sealer(commands, MANAGER, window(), BookStores.jsonStore(files), codec, writer, stopper, UnitSettle.unitSettle(this::settleStop, Clock.fixed(WindowFixture.START, ZoneOffset.UTC)), findings, wrap.apply(DiskArchiveStore.diskArchiveStore(archives, archives.resolveSibling("no-ws"), archives.resolveSibling("no-out"))), identities, exitFacts);
     }
 
     private Result<CommandOutput> underManager(String uid, List<String> argv) {

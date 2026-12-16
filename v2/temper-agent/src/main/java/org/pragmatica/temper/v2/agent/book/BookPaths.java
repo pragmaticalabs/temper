@@ -15,6 +15,8 @@ public sealed interface BookPaths {
     String GRANT = "grant.json";
     /// IB1 step 4: the identity of the started unit (name, `FragmentPath`, `InvocationID`), written once at start, read by every stop.
     String UNIT = "unit.json";
+    /// C-398c: the exit facts of the unit, written once before the seal's stop of it (`ExitFacts`), beside `unit.json` in the agent-owned ticket directory (MARKED GUESS: not the job-writable out dir, which the job can write).
+    String EXIT_FACTS = "exit-facts.json";
     /// The agent's own record of a cancel it received for the ticket, written before the revoke stops the unit (`Cancellation`); the seal reads it
     /// into the record's `cancelRequested`.
     String CANCEL = "cancel.json";

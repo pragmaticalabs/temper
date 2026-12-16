@@ -19,6 +19,7 @@ import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 import org.pragmatica.temper.v2.agent.adapter.HostDirectories;
 import org.pragmatica.temper.v2.agent.adapter.JobBookWriter;
 import org.pragmatica.temper.v2.agent.adapter.DiskRecordWriter;
+import org.pragmatica.temper.v2.agent.adapter.ExitFactsFile;
 import org.pragmatica.temper.v2.agent.adapter.RecordEncoding;
 import org.pragmatica.temper.v2.agent.unit.SealSweep;
 import org.pragmatica.temper.v2.agent.unit.Sealer;
@@ -85,7 +86,9 @@ class JobBookWriterStartsTheJobTest {
                                                                                        stop,
                                                                                        UnitSettle.unitSettle(stop, Clock.systemUTC()),
                                                                                        (id, spec) -> Result.success(SealFixture.FINDINGS),
-                                                                                       DiskArchiveStore.diskArchiveStore(tickets, tickets.resolveSibling("no-ws"), tickets.resolveSibling("no-out"))),
+                                                                                       DiskArchiveStore.diskArchiveStore(tickets, tickets.resolveSibling("no-ws"), tickets.resolveSibling("no-out")),
+                                                                                       identities,
+                                                                                       ExitFactsFile.exitFactsFile(tickets)),
                                                                          "cloudbb-9",
                                                                          "v2-test",
                                                                          Clock.systemUTC(),

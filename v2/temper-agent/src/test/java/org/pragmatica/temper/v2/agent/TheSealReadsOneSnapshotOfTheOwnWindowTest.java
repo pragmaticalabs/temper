@@ -101,7 +101,7 @@ class TheSealReadsOneSnapshotOfTheOwnWindowTest {
         var run = SealedRealRun.begin(root, state, hostRoot, UnitShowFixture.shown("deactivating", "stop-post", "success", "exited", 0), host -> {}, out -> {}, workspace -> {}, clock);
 
         run.poll();
-        clock.advance(UnitSettle.HANG_GUARD.minusMillis(1));
+        clock.advance(Duration.ofSeconds(30).multipliedBy(UnitSettle.GUARD_FACTOR).minusMillis(1));
         run.poll();
         assertThat(run.sealed()).as("one millisecond inside the guard: still waiting").isFalse();
         assertThat(run.stops()).as("a unit that is already stopping is not stopped again").isZero();
