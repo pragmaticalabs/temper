@@ -1597,7 +1597,12 @@ def cmd_install_tarball(c, args):
 # verb beside it (plan mode runs it). The verifier terra_tree_check gates install-terra before the rename; no verb adopts an existing dir (C-361c).
 TERRA_DEST = re.compile(r"m2-seed-terra-([0-9a-f]{12})")
 TERRA_PIN = re.compile(r"[0-9a-f]{40}")
-TERRA_PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~-]*")
+TERRA_PART = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._-]*")  # a path component of the terra tar (C-383d): [A-Za-z0-9._-]+, not starting with '-'; a leading '_' or '.' is allowed (Maven's _remote.repositories)
+
+
+def terra_part_ok(part):
+    """the one rule for a terra tar path component: TERRA_PART, and neither . nor .."""
+    return TERRA_PART.fullmatch(part) is not None and part not in (".", "..")
 TERRA_STAMP = "FROM-TAR"  # written by install-terra into the dir: the sha256 of the tar it came from; seed-host keeps a dir only when this matches
 TERRA_MAX_ENTRIES = 200000
 TERRA_MAX_BYTES = 4 << 30
@@ -1652,7 +1657,7 @@ def terra_plan(fileobj):
         if name in ("", "."):
             continue
         parts = name.split("/")
-        if not all(TERRA_PART.fullmatch(p) and p not in (".", "..") for p in parts):
+        if not all(terra_part_ok(p) for p in parts):
             refuse("the terra tar has an entry named %r: not a plain relative name" % m.name)
         if m.isdir():
             kind = "dir"
