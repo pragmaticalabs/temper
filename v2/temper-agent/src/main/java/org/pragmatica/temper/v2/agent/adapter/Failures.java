@@ -40,6 +40,13 @@ public final class Failures {
         return unit();
     }
 
+    /// The host-level entry of `step` (a failure with no ticket) leaves the list: its cause is gone (`ImagePuller`).
+    public synchronized Unit clear(String step) {
+        byStep.remove(step + " (sweep)");
+
+        return unit();
+    }
+
     public synchronized List<String> listed() {
         return new ArrayList<>(byStep.values());
     }

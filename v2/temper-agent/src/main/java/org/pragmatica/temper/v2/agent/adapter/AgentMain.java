@@ -29,8 +29,10 @@ import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.memory.CgroupMount;
 import org.pragmatica.temper.v2.agent.mutate.adapter.MutateProcess;
 import org.pragmatica.temper.v2.agent.unit.IdentityStop;
+import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.unit.DockerProbe;
 import org.pragmatica.temper.v2.agent.unit.JobStart;
+import org.pragmatica.temper.v2.agent.unit.PinnedImage;
 import org.pragmatica.temper.v2.agent.unit.SealSweep;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import org.pragmatica.temper.v2.agent.unit.Sealer;
@@ -53,8 +55,6 @@ import static org.pragmatica.lang.Unit.unit;
 /// epochs: `JobBookWriter`) and the unit stop (`IdentityStop`) are wired (S-START); `revoked[]`, `cancels[]` and `410` are wired:
 /// `Revocation` and `Retirement`.
 public sealed interface AgentMain {
-    /// #414 MARKED GUESS: the image the docker probe starts (never pulls). It is the image the container ITs themselves use, so any host that has run them holds it; a host that does not is `infra`, not `unavailable`.
-    String DOCKER_PROBE_IMAGE = "postgres:16-alpine";
     /// The deadline of one `systemctl`, `systemd-run` or window read: a hung command fails the poll, never holds it.
     Duration COMMAND_LIMIT = Duration.ofSeconds(30);
     /// The host's root: the production agent reads the machine it runs on.
@@ -185,6 +185,12 @@ public sealed interface AgentMain {
         var failures = Failures.failures();
         var restarts = Restarts.restarts(dir, HostClock.system());
         Consumer<TicketAlarm> alarms = ((Consumer<TicketAlarm>) failures::record).andThen(seams.alarms());
+        var images = seams.keepImages()
+                     ? keptImages(runner,
+                                  argv.manager().uid(),
+                                  alarms,
+                                  failures)
+                     : Unit.unit();
         var sealer = Sealer.sealer(runner,
                                    argv.manager(),
                                    window,
@@ -247,7 +253,8 @@ public sealed interface AgentMain {
                                                                    sources,
                                                                    DockerProbe.dockerProbe(runner,
                                                                                            argv.manager().uid(),
-                                                                                           DOCKER_PROBE_IMAGE,
+                                                                                           PinnedImage.REQUIRED,
+                                                                                           PinnedImage.POSTGRES,
                                                                                            probes,
                                                                                            alarms)),
                                                  EpochDiscard.epochDiscard(tickets, ticketFiles, revocation),
@@ -303,6 +310,16 @@ public sealed interface AgentMain {
                                                        alarms),
                                  FileEpochStore.fileEpochStore(dir),
                                  hooks);
+    }
+
+    /// #414: the pinned images are kept in the background, one thread, never on a ticket's path; the host-level alarm is `failures`' entry and clears when the images are there.
+    private static Unit keptImages(CommandRunner runner, String uid, Consumer<TicketAlarm> alarms, Failures failures) {
+        ImagePuller.imagePuller(runner, uid, PinnedImage.REQUIRED, alarms, failures::clear).start(Executors.newSingleThreadScheduledExecutor(task -> Thread.ofPlatform()
+                                                                                                                                                           .daemon()
+                                                                                                                                                           .name("temper-agent-images")
+                                                                                                                                                           .unstarted(task)));
+
+        return Unit.unit();
     }
 
     /// A background worker: ONE thread (daemon), so what it runs is serialised and a hung task shows as one stuck worker. There is one per kind of work (uploads, prepares: C-V241-R1 ruling), so a hung upload never delays a prepare.

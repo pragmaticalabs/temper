@@ -24,6 +24,7 @@ import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.unit.DockerProbe;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import org.pragmatica.temper.v2.agent.unit.FindingsSource;
+import org.pragmatica.temper.v2.agent.unit.PinnedImage;
 import org.pragmatica.temper.v2.agent.unit.RecordFindings;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
@@ -59,8 +60,8 @@ class DockerProbeTest {
         @Override
         public Result<CommandOutput> run(List<String> argv) {
             commands.add(argv);
-            return Result.success(argv.contains("info")
-                                  ? CommandOutput.commandOutput(0, "Server Version: 29.10.1")
+            return Result.success(argv.contains("info") || argv.contains("inspect")
+                                  ? CommandOutput.commandOutput(0, "[]")
                                   : CommandOutput.commandOutput(runExit, runOutput));
         }
     }
@@ -96,7 +97,7 @@ class DockerProbeTest {
     }
 
     private static DockerProbe probe(CommandRunner runner, ProbeStore store, List<TicketAlarm> alarms) {
-        return DockerProbe.dockerProbe(runner, "1002", "postgres:16-alpine", store, alarms::add);
+        return DockerProbe.dockerProbe(runner, "1002", PinnedImage.REQUIRED, PinnedImage.POSTGRES, store, alarms::add);
     }
 
     @Test
@@ -106,8 +107,8 @@ class DockerProbeTest {
         var done = probe(docker, new Memory(), new ArrayList<>()).probe(ID);
 
         assertThat(done.isSuccess()).isTrue();
-        assertThat(docker.commands).singleElement()
-                                   .satisfies(command -> assertThat(command).containsSubsequence("-H", "unix:///run/user/1002/docker.sock", "run", "--rm", "--pull=never", "postgres:16-alpine"));
+        assertThat(docker.commands.getLast()).containsSubsequence("-H", "unix:///run/user/1002/docker.sock", "run", "--rm", "--pull=never", "--entrypoint", "true", PinnedImage.POSTGRES.reference());
+        assertThat(docker.commands).as("both pinned images are inspected first").hasSize(3);
     }
 
     @Test
@@ -135,14 +136,19 @@ class DockerProbeTest {
     }
 
     @Test
-    void aMissingProbeImage_isInfra_notACapabilityFailure() {
+    void aMissingPinnedImage_isInfra_notACapabilityFailure_andIsNotPulled() {
         var store = new Memory();
-        var alarms = new ArrayList<TicketAlarm>();
+        var commands = new ArrayList<List<String>>();
+        CommandRunner noImage = argv -> {
+            commands.add(argv);
+            return Result.success(CommandOutput.commandOutput(1, "Error: No such image"));
+        };
 
-        probe(new Docker(125, "Unable to find image 'postgres:16-alpine' locally\ndocker: Error response from daemon: pull access denied"), store, alarms).probe(ID);
+        probe(noImage, store, new ArrayList<>()).probe(ID);
 
         assertThat(store.held.get(ID.value()).kind()).isEqualTo(ProbeOutcome.Kind.INFRA);
-        assertThat(alarms).singleElement().satisfies(alarm -> assertThat(alarm.step()).isEqualTo("docker-probe-infra"));
+        assertThat(store.held.get(ID.value()).reason()).contains(PinnedImage.POSTGRES.reference());
+        assertThat(commands).as("the probe never pulls or runs").noneMatch(command -> command.contains("pull") || command.contains("run"));
     }
 
     @Test

@@ -1,7 +1,9 @@
 package org.pragmatica.temper.v2.agent.unit;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -21,7 +23,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// The docker probe (#414, C-414-1): at the start of every ticket the agent STARTS AND REMOVES a container from `image`, on the job uid's rootless
 /// socket, and records the outcome before the ticket's unit is started. `docker info` is not enough: #413 was a daemon that answered while its runtime
 /// could not place a container (`unable to start unit docker-<id>.scope`, polkit asking for authentication), so only a started container proves the capability the
-/// container ITs need. The probe never pulls (`--pull=never`): an image the host does not hold is `infra` (the probe is blind: the host is not proven bad, but PASSED needs a probe that passed, so it blocks too, under its own cause `docker-probe-infra`), any
+/// container ITs need. The probe never pulls (`--pull=never`; `ImagePuller` keeps the pinned images, C-414-2): a required image the host does not hold is `infra` (the probe is blind: the host is not proven bad, but PASSED needs a probe that passed, so it blocks too, under its own cause `docker-probe-infra`; the host-level alarm of that name is the puller's), any
 /// other failure is `unavailable`. The seal reads the outcome (`ProbedFindings`): an `unavailable` or `infra` ticket never seals `PASSED`. The ticket still runs and its counts
 /// stay readable; the host is not drained, it is alarmed (`TicketAlarm`, step `docker-unavailable` or `docker-probe-infra`, listed in every poll until it is evicted).
 /// An outcome already recorded for the ticket (a restarted agent, a start retried by the next poll) is kept: the probe runs once per ticket. Out of scope: docker dying
@@ -35,9 +37,15 @@ public record DockerProbe(CommandRunner runner,
     static final String NO_SUCH_IMAGE = "No such image";
     static final int REASON_WIDTH = 160;
 
-    public DockerProbe(CommandRunner runner, String uid, String image, ProbeStore store, Consumer<TicketAlarm> alarms) {
+    public DockerProbe(CommandRunner runner,
+                       String uid,
+                       List<PinnedImage> required,
+                       PinnedImage image,
+                       ProbeStore store,
+                       Consumer<TicketAlarm> alarms) {
         this.runner = runner;
         this.uid = uid;
+        this.required = List.copyOf(required);
         this.image = image;
         this.store = store;
         this.alarms = alarms;
@@ -46,10 +54,11 @@ public record DockerProbe(CommandRunner runner,
 
     public static DockerProbe dockerProbe(CommandRunner runner,
                                           String uid,
-                                          String image,
+                                          List<PinnedImage> required,
+                                          PinnedImage image,
                                           ProbeStore store,
                                           Consumer<TicketAlarm> alarms) {
-        return new DockerProbe(runner, uid, image, store, alarms);
+        return new DockerProbe(runner, uid, required, image, store, alarms);
     }
 
     /// Probes for the ticket unless an outcome is already recorded; a failure to record is the failure of the start (the next poll tries again).
@@ -70,8 +79,7 @@ public record DockerProbe(CommandRunner runner,
     private Unit alarmed(TicketId id, ProbeOutcome outcome) {
         return switch (outcome.kind()) {
             case UNAVAILABLE -> raised("docker-unavailable", id, outcome);
-            case INFRA -> raised("docker-probe-infra", id, outcome);
-            case PASSED -> unit();
+            case INFRA, PASSED -> unit();
         };
     }
 
@@ -83,21 +91,41 @@ public record DockerProbe(CommandRunner runner,
         return unit();
     }
 
+    /// Both pinned images must be on the host (`image inspect` by digest: the probe never pulls, `ImagePuller` does); then the container is started with `--entrypoint true` (never a server) and removed.
     private ProbeOutcome outcome() {
-        return runner.run(command())
+        return required.stream()
+                       .map(this::absent)
+                       .flatMap(Optional::stream)
+                       .findFirst()
+                       .orElseGet(this::started);
+    }
+
+    private Optional<ProbeOutcome> absent(PinnedImage wanted) {
+        return runner.run(docker("image",
+                                 "inspect",
+                                 wanted.reference()))
+                     .fold(failure -> Optional.of(unavailable(failure.message())),
+                           output -> output.exit() == 0
+                                     ? Optional.<ProbeOutcome> empty()
+                                     : Optional.of(ProbeOutcome.probeOutcome(ProbeOutcome.Kind.INFRA,
+                                                                             "image absent: " + wanted.reference())));
+    }
+
+    private ProbeOutcome started() {
+        return runner.run(docker("run",
+                                 "--rm",
+                                 "--pull=never",
+                                 "--entrypoint",
+                                 "true",
+                                 image.reference()))
                      .fold(failure -> unavailable(failure.message()),
                            DockerProbe::read);
     }
 
-    private List<String> command() {
-        return List.of("docker",
-                       "-H",
-                       "unix:///run/user/" + uid + "/docker.sock",
-                       "run",
-                       "--rm",
-                       "--pull=never",
-                       image,
-                       "true");
+    private List<String> docker(String... words) {
+        return Stream.concat(Stream.of("docker", "-H", "unix:///run/user/" + uid + "/docker.sock"),
+                             Stream.of(words))
+                     .toList();
     }
 
     private static ProbeOutcome read(CommandOutput output) {
