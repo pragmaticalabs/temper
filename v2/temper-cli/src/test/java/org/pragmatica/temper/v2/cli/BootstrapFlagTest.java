@@ -62,7 +62,7 @@ class BootstrapFlagTest {
 
     @Test
     void withoutTheFlagTheSpecHasNoBootstrap() {
-        var answer = Cli.run(List.of("build", "--src", "/src", "--repo", "o/r", "--lane", "lane-a", "--deadline", "60", "--", "verify"), Result.success(env()));
+        var answer = Cli.run(List.of("build", "--src", "/src", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify"), Result.success(env()));
 
         assertThat(answer.code()).as(answer.err()).isZero();
         assertThat(bodies.getFirst()).as("the spec has no bootstrap key").doesNotContain("bootstrap");
@@ -78,7 +78,7 @@ class BootstrapFlagTest {
     private Cli.Answer run(String kind, String modules) {
         calls.clear();
         bodies.clear();
-        return Cli.run(List.of(kind, "--src", "/src", "--repo", "o/r", "--lane", "lane-a", "--deadline", "60", "--bootstrap", modules, "--", kind.equals("exec") ? "mvn" : "verify"), Result.success(env()));
+        return Cli.run(List.of(kind, "--src", "/src", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--bootstrap", modules, "--", kind.equals("exec") ? "mvn" : "verify"), Result.success(env()));
     }
 
     private Env env() {

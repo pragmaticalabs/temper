@@ -14,12 +14,13 @@ import org.pragmatica.lang.parse.Number;
 import org.pragmatica.temper.v2.cli.wait.ReadFailure;
 import org.pragmatica.temper.v2.protocol.spec.BootstrapModules;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 
 
 /// `build`, `exec` and `mutate` (C-S5M-VERBS, TK2 D:1119-1121): bundle `<base>..HEAD` of `--src`, upload it, submit a spec that names the
 /// `HEAD` sha and the uploaded blob, print the controller's line. Everything the CLI can refuse it refuses first (exit 30), so
 /// nothing is uploaded for a run the CLI already knows is wrong. The Maven arguments (`build`) or the argv (`exec`) follow `--`.
-/// MARKED GUESSES: `--base` defaults to `origin/main`; `--repo` is required; `--deadline` is required (#407), in minutes (as on `wait`), and travels
+/// MARKED GUESSES: `--base` defaults to `origin/main`; `--repo` is required; `--deadline` is minutes (as on `wait`) and travels
 /// as seconds; `--sha` (a commit already on GitHub, no bundle) is refused because the controller's `source` names a blob. The CLI sends
 /// no agent version: VR8's key takes the fleet's, which the controller stamps.
 /// `mutate` (C-MUTATE-WIRE) submits kind `mutate`: `--spec` is the definitions file, which must be `.temper/mutants.json` of `--src` (`MutantsFile`); its ids are the spec's `mutantIds`; the Maven arguments follow `--`.
@@ -124,19 +125,23 @@ public sealed interface SubmitVerbs {
                             required(kind, flags, "--repo"),
                             required(kind, flags, "--lane"),
                             commandOf(kind, command),
-                            options(flags)).flatMap((src, repo, lane, argv, options) -> definitions(kind, flags).map(file -> Ask.ask(src,
-                                                                                                                                     flags.value("--base")
-                                                                                                                                          .or(DEFAULT_BASE),
-                                                                                                                                     lane,
-                                                                                                                                     flags.value("--host"),
-                                                                                                                                     file,
-                                                                                                                                     (sha, ids) -> spec(kind,
-                                                                                                                                                        repo,
-                                                                                                                                                        sha,
-                                                                                                                                                        argv,
-                                                                                                                                                        ids,
-                                                                                                                                                        flags,
-                                                                                                                                                        options))));
+                            options(kind, flags)).flatMap((src, repo, lane, argv, options) -> buildChecked(kind,
+                                                                                                           argv,
+                                                                                                           options).flatMap(checked -> definitions(kind,
+                                                                                                                                                   flags))
+                                                                                                          .map(file -> Ask.ask(src,
+                                                                                                                               flags.value("--base")
+                                                                                                                                    .or(DEFAULT_BASE),
+                                                                                                                               lane,
+                                                                                                                               flags.value("--host"),
+                                                                                                                               file,
+                                                                                                                               (sha, ids) -> spec(kind,
+                                                                                                                                                  repo,
+                                                                                                                                                  sha,
+                                                                                                                                                  argv,
+                                                                                                                                                  ids,
+                                                                                                                                                  flags,
+                                                                                                                                                  options))));
     }
 
     /// A commit named by `--sha` has no bundle; for a mutate, whose definitions travel in the bundle of `--src`, the two flags together are refused by name.
@@ -183,6 +188,12 @@ public sealed interface SubmitVerbs {
                     .toResult(Refusal.usage(kind + " needs " + name + " <value>"));
     }
 
+    private static Result<List<String>> buildChecked(String kind, List<String> argv, Options options) {
+        return kind.equals("build")
+               ? BuildCheck.check(argv, options)
+               : Result.success(argv);
+    }
+
     private static Result<List<String>> commandOf(String kind, List<String> command) {
         return command.isEmpty()
                ? Refusal.usage(kind + (kind.equals("exec")
@@ -191,23 +202,34 @@ public sealed interface SubmitVerbs {
                : ReactorCheck.check(kind, List.copyOf(command));
     }
 
-    private static Result<Options> options(Flags flags) {
+    private static Result<Options> options(String kind, Flags flags) {
         return Result.all(list(flags, "--tests"),
                           list(flags, "--its"),
                           positive(flags, "--mem"),
                           positive(flags, "--repeat").map(count -> count.or(1)),
                           Result.success(flags.value("--net").or("host")),
-                          deadline(flags),
+                          deadline(kind, flags),
                           bootstrap(flags))
                      .map(Options::options);
     }
 
-    /// #407 (T-407-1 (b), MARKED GUESS: refusal over a default): `--deadline <min>` is required, because the agent refuses a unit without a run deadline (C-S11-DEADLINE) and
-    /// a default would hide the run budget; the refusal names the flag.
-    private static Result<Option<Integer>> deadline(Flags flags) {
-        return positive(flags, "--deadline").flatMap(minutes -> minutes.map(value -> value * 60)
-                                                                       .toResult(Refusal.usage("submit needs --deadline <minutes>: the run's time budget, explicit")))
-                       .map(Option::some);
+    /// `--deadline` in minutes, as seconds: required, because the agent refuses a spec with no run deadline (C-S11-DEADLINE, `NO_RUN_DEADLINE`) on every offer and the ticket would
+    /// wait out its 24 h life with no signal (#352). There is no default: the bound is the caller's to state.
+    private static Result<Option<Integer>> deadline(String kind, Flags flags) {
+        return flags.value("--deadline")
+                    .toResult(Refusal.usage(kind + " needs --deadline <min>: the agent refuses a run with no deadline"))
+                    .flatMap(_ -> positive(flags, "--deadline"))
+                    .flatMap(SubmitVerbs::withinMax)
+                    .map(minutes -> minutes.map(value -> value * 60));
+    }
+
+    /// `--deadline` is minutes: one above `Spec.RUN_DEADLINE_MAX_SECONDS` is refused here, naming the maximum, because every agent refuses it at the offer (`run-deadline-over-max`).
+    private static Result<Option<Integer>> withinMax(Option<Integer> minutes) {
+        return minutes.filter(value -> value > Spec.RUN_DEADLINE_MAX_SECONDS / 60)
+                      .isPresent()
+               ? Refusal.usage("--deadline is in minutes and at most " + Spec.RUN_DEADLINE_MAX_SECONDS / 60
+                              + " (24 h): longer runs are refused by every agent").result()
+               : Result.success(minutes);
     }
 
     private static Result<List<String>> list(Flags flags, String name) {

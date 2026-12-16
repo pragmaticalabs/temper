@@ -13,6 +13,7 @@ import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.spec.NetMode;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 
 import static org.pragmatica.lang.Result.success;
 
@@ -26,7 +27,7 @@ public record Admission(HostFiles files,
                         long agentTerm) {
     /// D_max: the longest run deadline the agent accepts, so a unit is stopped (`RuntimeMaxSec`) before the collection could reach its ticket: `GcPlan.TICKET_LIFE` (L_gc, 7 days) exceeds `Ticket.OFFER_LIFETIME` (15 s, controller) + D_max + `GcPlan.RUN_MARGIN` (2 days), pinned by `TicketLifeCoversTheOfferAndTheRunTest` (e2e-tests; `GcLimitsTest` pins D_max + RUN_MARGIN alone).
     /// [guess: 24 hours, the longest legitimate v1 run; no v1 duration figure is recorded in cutover-metrics.md; settle: CTO from the v1 queue]
-    public static final int DEADLINE_MAX_SECONDS = 24 * 60 * 60;
+    public static final int DEADLINE_MAX_SECONDS = Spec.RUN_DEADLINE_MAX_SECONDS;
     private static final String MEM_TOTAL = "MemTotal";
 
     private static final Cause NEGATIVE_TERM = Causes.cause("The agent term A is a byte count and cannot be negative");

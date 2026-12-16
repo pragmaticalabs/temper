@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.temperd.rows;
 
+import java.util.List;
+
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
@@ -7,12 +9,14 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.controller.HostName;
 import org.pragmatica.temper.v2.controller.TicketState;
+import org.pragmatica.temper.v2.controller.VersionRefusal;
 import org.pragmatica.temper.v2.controller.TicketState.Ingested;
 import org.pragmatica.temper.v2.controller.TicketState.Offered;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.controller.TicketState.Sealed;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
@@ -42,6 +46,25 @@ public sealed interface StateCodec {
         }
     }
 
+    /// One `VersionRefusal` as stored (#352): the refusing host, the agent version it refused at and the reason's spelling.
+    record Held(String host, String version, String reason) {
+        public static Held held(String host, String version, String reason) {
+            return new Held(host, version, reason);
+        }
+
+        static Held of(VersionRefusal refusal) {
+            return held(refusal.host().text(),
+                        refusal.version(),
+                        refusal.reason().text());
+        }
+
+        Result<VersionRefusal> parsed() {
+            return Result.all(HostName.hostName(host),
+                              RefusalReason.refusalReason(reason))
+                         .map((name, why) -> VersionRefusal.versionRefusal(name, version, why));
+        }
+    }
+
     /// The fields of every variant in one object; a field the variant has not is absent.
     record Detail(Option<String> refusal,
                   Option<String> host,
@@ -50,7 +73,8 @@ public sealed interface StateCodec {
                   Option<String> at,
                   Option<Boolean> cancelRequested,
                   Option<String> verdict,
-                  Option<String> hash) {
+                  Option<String> hash,
+                  Option<List<Held>> refusals) {
         public static Detail detail(Option<String> refusal,
                                     Option<String> host,
                                     Option<Long> epoch,
@@ -58,11 +82,12 @@ public sealed interface StateCodec {
                                     Option<String> at,
                                     Option<Boolean> cancelRequested,
                                     Option<String> verdict,
-                                    Option<String> hash) {
-            return new Detail(refusal, host, epoch, seq, at, cancelRequested, verdict, hash);
+                                    Option<String> hash,
+                                    Option<List<Held>> refusals) {
+            return new Detail(refusal, host, epoch, seq, at, cancelRequested, verdict, hash, refusals);
         }
 
-        static Detail ofWaiting(Waiting waiting) {
+        static Detail ofWaiting(Waiting waiting, List<VersionRefusal> refusals) {
             return detail(waiting.refusal(),
                           none(),
                           none(),
@@ -70,10 +95,11 @@ public sealed interface StateCodec {
                           waiting.since().map(UtcInstant::text),
                           none(),
                           none(),
-                          none());
+                          none(),
+                          held(refusals));
         }
 
-        static Detail ofOffered(Offered offered) {
+        static Detail ofOffered(Offered offered, List<VersionRefusal> refusals) {
             return detail(none(),
                           some(offered.host().text()),
                           some(offered.epoch()),
@@ -81,7 +107,8 @@ public sealed interface StateCodec {
                           some(offered.at().text()),
                           none(),
                           none(),
-                          none());
+                          none(),
+                          held(refusals));
         }
 
         static Detail ofRunning(Running running) {
@@ -91,6 +118,7 @@ public sealed interface StateCodec {
                           none(),
                           running.since().map(UtcInstant::text),
                           some(running.cancelRequested()),
+                          none(),
                           none(),
                           none());
         }
@@ -103,6 +131,7 @@ public sealed interface StateCodec {
                           some(sealed.at().text()),
                           none(),
                           some(sealed.verdict().text()),
+                          none(),
                           none());
         }
 
@@ -114,7 +143,15 @@ public sealed interface StateCodec {
                           some(ingested.at().text()),
                           none(),
                           none(),
-                          some(ingested.hash()));
+                          some(ingested.hash()),
+                          none());
+        }
+
+        /// The refusals as stored: absent when there are none, so a row without any is the row older releases wrote.
+        private static Option<List<Held>> held(List<VersionRefusal> refusals) {
+            return refusals.isEmpty()
+                   ? none()
+                   : some(refusals.stream().map(Held::of).toList());
         }
     }
 
@@ -137,8 +174,13 @@ public sealed interface StateCodec {
     }
 
     static Result<Columns> encode(TicketState state) {
+        return encode(state, List.of());
+    }
+
+    /// The columns of `state` with the ticket's version-bound refusals, which only a `WAITING` or `OFFERED` row keeps (#352).
+    static Result<Columns> encode(TicketState state, List<VersionRefusal> refusals) {
         return ProtocolJson.mapper()
-                           .writeAsString(detailOf(state))
+                           .writeAsString(detailOf(state, refusals))
                            .map(json -> Columns.columns(name(state),
                                                         json));
     }
@@ -149,10 +191,21 @@ public sealed interface StateCodec {
                            .flatMap(fields -> decoded(state, fields));
     }
 
-    private static Detail detailOf(TicketState state) {
+    /// The version-bound refusals a stored row holds; none for a row written before they were kept, or one that is not queued.
+    static Result<List<VersionRefusal>> refusals(String detail) {
+        return ProtocolJson.mapper()
+                           .readString(detail, Detail.class)
+                           .flatMap(fields -> Result.allOf(fields.refusals()
+                                                                 .or(List.of())
+                                                                 .stream()
+                                                                 .map(Held::parsed)
+                                                                 .toList()));
+    }
+
+    private static Detail detailOf(TicketState state, List<VersionRefusal> refusals) {
         return switch (state) {
-            case Waiting waiting -> Detail.ofWaiting(waiting);
-            case Offered offered -> Detail.ofOffered(offered);
+            case Waiting waiting -> Detail.ofWaiting(waiting, refusals);
+            case Offered offered -> Detail.ofOffered(offered, refusals);
             case Running running -> Detail.ofRunning(running);
             case Sealed sealed -> Detail.ofSealed(sealed);
             case Ingested ingested -> Detail.ofIngested(ingested);

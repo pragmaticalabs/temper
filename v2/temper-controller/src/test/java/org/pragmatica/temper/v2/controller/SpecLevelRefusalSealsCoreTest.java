@@ -40,7 +40,7 @@ class SpecLevelRefusalSealsCoreTest {
 
         for (var reason : RefusalReason.values()) {
             if (reason.specLevel()) {
-                var sealed = row.refusedBy(host("h1"), 1, reason.text(), at(5));
+                var sealed = row.refusedBy(host("h1"), 1, reason.text(), "v1", at(5));
 
                 assertThat(sealed.state()).as(reason.text()).isEqualTo(Sealed.sealed(Verdict.Refused.refused(reason), at(5)));
             }
@@ -48,7 +48,7 @@ class SpecLevelRefusalSealsCoreTest {
         var current = row;
 
         for (int cycle = 0; cycle < 5; cycle++) {
-            current = current.refusedBy(host("h1"), 1, "run-deadline-over-max", at(5 + cycle));
+            current = current.refusedBy(host("h1"), 1, "raw-selector", "v1", at(5 + cycle));
             assertThat(current.state()).as("cycle " + cycle).isInstanceOf(Sealed.class);
         }
     }
@@ -59,16 +59,16 @@ class SpecLevelRefusalSealsCoreTest {
 
         for (var reason : RefusalReason.values()) {
             if (!reason.specLevel()) {
-                assertThat(row.refusedBy(host("h1"), 1, reason.text(), at(5)).state()).as(reason.text()).isEqualTo(Waiting.waitingAfterRefusal(reason.text(), at(5)));
+                assertThat(row.refusedBy(host("h1"), 1, reason.text(), "v1", at(5)).state()).as(reason.text()).isEqualTo(Waiting.waitingAfterRefusal(reason.text(), at(5)));
             }
         }
-        assertThat(row.refusedBy(host("h1"), 1, "no-room", at(5)).state()).as("a reason the table does not know").isEqualTo(Waiting.waitingAfterRefusal("no-room", at(5)));
+        assertThat(row.refusedBy(host("h1"), 1, "no-room", "v1", at(5)).state()).as("a reason the table does not know").isEqualTo(Waiting.waitingAfterRefusal("no-room", at(5)));
     }
 
     @Test
-    void theClassification_namesTheAgentsFiveOfferTimeReasonsAsTheCtoRuled() {
+    void theClassification_namesNoRunDeadlineAndTheSubmitSideReasonsSpecLevel() {
         assertThat(RefusalReason.NO_RUN_DEADLINE.specLevel()).isTrue();
-        assertThat(RefusalReason.RUN_DEADLINE_OVER_MAX.specLevel()).isTrue();
+        assertThat(RefusalReason.RUN_DEADLINE_OVER_MAX.specLevel()).as("version-bound (C-352b), sealed by the all-hosts walk, not at the first refusal").isFalse();
         assertThat(RefusalReason.NET_ISOLATED_UNSUPPORTED.specLevel()).isFalse();
         assertThat(RefusalReason.OVER_HEADROOM.specLevel()).isFalse();
         assertThat(RefusalReason.AGENT_FAILED.specLevel()).isFalse();
@@ -78,6 +78,6 @@ class SpecLevelRefusalSealsCoreTest {
     void aRefusalOfAnEpochThatIsNotTheOffers_leavesTheRowOffered() {
         var row = offered("t00000000001", "h1", 1, 1, 0);
 
-        assertThat(row.refusedBy(host("h1"), 2, "no-run-deadline", at(5)).state()).isInstanceOf(Offered.class);
+        assertThat(row.refusedBy(host("h1"), 2, "no-run-deadline", "v1", at(5)).state()).isInstanceOf(Offered.class);
     }
 }
