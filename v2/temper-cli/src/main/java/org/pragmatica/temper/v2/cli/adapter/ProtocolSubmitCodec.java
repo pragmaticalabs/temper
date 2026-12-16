@@ -1,11 +1,16 @@
 package org.pragmatica.temper.v2.cli.adapter;
 
+import java.util.List;
+
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.cli.MutantsFile;
+import org.pragmatica.temper.v2.cli.Refusal;
 import org.pragmatica.temper.v2.cli.SubmitAnswer;
 import org.pragmatica.temper.v2.cli.SubmitCodec;
 import org.pragmatica.temper.v2.cli.SubmitRequest;
 import org.pragmatica.temper.v2.cli.wait.ReadFailure;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 
 
 /// The submit's JSON through the protocol's one mapper, as every other body of the CLI.
@@ -23,7 +28,26 @@ public sealed interface ProtocolSubmitCodec {
                                .mapError(cause -> ReadFailure.Protocol.protocol("submit answer",
                                                                                 cause.message()));
         }
+
+        @Override
+        public Result<List<MutantDef>> definitions(String text) {
+            return ProtocolJson.mapper()
+                               .readString(text, Document.class)
+                               .map(Document::mutants)
+                               .mapError(cause -> Refusal.usage("mutate: " + MutantsFile.FIXED
+                                                               + " is not " + MutantsFile.SHAPE
+                                                               + ": " + cause.message()));
+        }
     };
+
+    /// The file's shape: `{"mutants": [...]}`; no `mutants` is none listed.
+    record Document(List<MutantDef> mutants) {
+        public Document(List<MutantDef> mutants) {
+            this.mutants = mutants == null
+                           ? List.of()
+                           : mutants;
+        }
+    }
 
     record unused() implements ProtocolSubmitCodec {}
 }

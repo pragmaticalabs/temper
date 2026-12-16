@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.cli.Refusal;
 import org.pragmatica.temper.v2.cli.Sources;
+import org.pragmatica.temper.v2.protocol.spec.WorkspaceConfinement;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -167,6 +168,69 @@ class GitSourcesTest {
         assertThat(failure).isInstanceOf(Refusal.class);
         assertThat(((Refusal) failure).code()).isEqualTo(30);
         assertThat(failure.message()).contains("2 changed paths");
+    }
+
+    private static final String FIXED = ".temper/mutants.json";
+
+    private String definitionsText() {
+        return GitSources.GIT.definitions(work.toString(), work.resolve(FIXED).toString()).fold(cause -> "refused: " + cause.message(), text -> text);
+    }
+
+    /// #406 (v421a F2): the agent refuses a definitions file that is a link or lies behind a link leading out (`WorkspaceFiles`), so submit refuses it with the agent's own text (`WorkspaceConfinement.OUTSIDE`), code 30.
+    private void assertRefusedAsOutside() {
+        var failure = GitSources.GIT.definitions(work.toString(), work.resolve(FIXED).toString()).fold(cause -> cause, text -> null);
+
+        assertThat(failure).as("submit must refuse what the agent refuses, got: " + definitionsText()).isInstanceOf(Refusal.class);
+        assertThat(((Refusal) failure).code()).isEqualTo(30);
+        assertThat(failure.message()).contains(WorkspaceConfinement.OUTSIDE.apply(FIXED).message());
+    }
+
+    @Test
+    void definitions_ofARegularFile_areItsText() throws Exception {
+        Files.createDirectories(work.resolve(".temper"));
+        Files.writeString(work.resolve(FIXED), "{\"mutants\":[]}");
+
+        assertThat(definitionsText()).isEqualTo("{\"mutants\":[]}");
+    }
+
+    @Test
+    void definitions_ofASymlinkedFile_areRefusedAsTheAgentRefusesThem() throws Exception {
+        var outside = Files.writeString(directory.resolve("outside.json"), "{\"mutants\":[]}");
+
+        Files.createDirectories(work.resolve(".temper"));
+        Files.createSymbolicLink(work.resolve(FIXED), outside);
+
+        assertRefusedAsOutside();
+    }
+
+    @Test
+    void definitions_ofASymlinkedFileInsideTheTree_areRefusedToo() throws Exception {
+        var inside = Files.writeString(work.resolve("elsewhere.json"), "{\"mutants\":[]}");
+
+        Files.createDirectories(work.resolve(".temper"));
+        Files.createSymbolicLink(work.resolve(FIXED), inside);
+
+        assertRefusedAsOutside();
+    }
+
+    @Test
+    void definitions_behindASymlinkedDirectoryLeadingOut_areRefusedAsTheAgentRefusesThem() throws Exception {
+        var outside = Files.createDirectories(directory.resolve("outside-dir"));
+
+        Files.writeString(outside.resolve("mutants.json"), "{\"mutants\":[]}");
+        Files.createSymbolicLink(work.resolve(".temper"), outside);
+
+        assertRefusedAsOutside();
+    }
+
+    @Test
+    void definitions_behindASymlinkedDirectoryThatStaysInside_areRead() throws Exception {
+        var inside = Files.createDirectories(work.resolve("real-temper"));
+
+        Files.writeString(inside.resolve("mutants.json"), "{\"mutants\":[]}");
+        Files.createSymbolicLink(work.resolve(".temper"), inside);
+
+        assertThat(definitionsText()).isEqualTo("{\"mutants\":[]}");
     }
 
     private String commit(String message) throws Exception {

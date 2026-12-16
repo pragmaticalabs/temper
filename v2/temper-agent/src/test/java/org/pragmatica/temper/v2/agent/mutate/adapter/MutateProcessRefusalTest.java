@@ -26,6 +26,39 @@ class MutateProcessRefusalTest {
         return MutateProcess.start(List.of(file.toString()));
     }
 
+    private String reason() throws Exception {
+        return Files.readString(root.resolve("refused")).trim();
+    }
+
+    @Test
+    void anAbsentDefinitionsFile_leavesItsReasonBesideTheLogForTheSeal() throws Exception {
+        startWith(".temper/mutants.json");
+
+        assertThat(reason()).isEqualTo("absent: .temper/mutants.json");
+    }
+
+    /// #406, ticket jmew1zfxseky: the lane's file names the text fields `old`/`new`, the agent reads `old_text`/`new_text`.
+    @Test
+    void theV4011Definitions_endRefusedAndNameTheFieldTheyLack() throws Exception {
+        var workspace = Files.createDirectories(root.resolve("ws/.temper"));
+
+        Files.writeString(workspace.resolve("mutants.json"),
+                          "{\"selector\":\"x\",\"mutants\":[{\"id\":\"m1\",\"file\":\"A.java\",\"old\":\"a\",\"new\":\"b\",\"expect\":[\"ATest.m\"]}]}");
+
+        assertThat(startWith(".temper/mutants.json")).isEqualTo(ExitCodes.exitCode(WaitOutcome.REFUSED));
+        assertThat(reason()).startsWith("not definitions:").contains("oldText");
+    }
+
+    @Test
+    void aReasonThatCannotBeWritten_stillEndsRefused() throws Exception {
+        Files.writeString(root.resolve("not-a-directory"), "x");
+        var workspace = Files.createDirectories(root.resolve("ws"));
+        var job = new JobFile(workspace.toString(), root.resolve("rows").toString(), root.resolve("no-cgroup").toString(), 1L << 30, 1L << 20, "", List.of("mvn"), ".temper/mutants.json", root.resolve("not-a-directory/log").toString());
+        var file = Files.writeString(root.resolve("job.json"), ProtocolJson.mapper().writeAsString(job).unwrap());
+
+        assertThat(MutateProcess.start(List.of(file.toString()))).isEqualTo(ExitCodes.exitCode(WaitOutcome.REFUSED));
+    }
+
     @Test
     void anAbsentDefinitionsFile_endsRefused() throws Exception {
         assertThat(startWith(".temper/mutants.json")).isEqualTo(ExitCodes.exitCode(WaitOutcome.REFUSED));

@@ -107,7 +107,7 @@ class RefusingVerbsTest {
             var file = work.resolve(".temper/mutants.json");
 
             Files.createDirectories(file.getParent());
-            Files.writeString(file, "{\"mutants\":[{\"id\":\"m1\"}]}");
+            Files.writeString(file, "{\"mutants\":[{\"id\":\"m1\",\"file\":\"A.java\",\"old_text\":\"a\",\"new_text\":\"b\",\"expect\":[\"RedTest\"]}]}");
 
             return List.of("mutate", "--src", work.toString(), "--spec", file.toString(), "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
         } catch (java.io.IOException failure) {

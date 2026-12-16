@@ -1,6 +1,9 @@
 package org.pragmatica.temper.v2.cli;
 
+import java.util.List;
+
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 
 
 /// The JSON of a submit, kept out of the verbs: the adapter writes the request the controller reads and reads the answer it
@@ -8,4 +11,6 @@ import org.pragmatica.lang.Result;
 public interface SubmitCodec {
     Result<String> write(SubmitRequest request);
     Result<SubmitAnswer> read(String body);
+    /// The definitions of a mutate's file, read through the record the agent reads them with (`MutantDef`): a file the agent could not read is a usage refusal here (#406).
+    Result<List<MutantDef>> definitions(String text);
 }

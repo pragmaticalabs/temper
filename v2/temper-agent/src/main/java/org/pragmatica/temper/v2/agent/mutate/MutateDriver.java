@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent.mutate;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.mutate.Edits.Original;
