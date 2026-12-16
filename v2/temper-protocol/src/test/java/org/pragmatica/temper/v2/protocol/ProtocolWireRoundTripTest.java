@@ -70,7 +70,8 @@ class ProtocolWireRoundTripTest {
                                                                       Map.entry("WireMixins", "the mapper's mixins"),
                                                                       Map.entry("WireName", "the enum contract, no value"),
                                                                       Map.entry("RecordBound", "the upload's size bound and field names, constants with no value"),
-                                                                      Map.entry("SealBound", "the preparation bound the controller's backstop adds, a constant with no value"));
+                                                                      Map.entry("SealBound", "the preparation bound the controller's backstop adds, a constant with no value"),
+                                                                      Map.entry("WorkspaceConfinement", "the refusal text of a file outside the workspace shared by agent and CLI, a constant with no value"));
 
     private static Spec spec() {
         return Spec.parse(RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, "build", List.of("verify"), List.of("FooTest#bar"), List.of(), some(8), 1, false, List.of(), true, "isolated", some(900)),
