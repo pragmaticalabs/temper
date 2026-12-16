@@ -115,19 +115,16 @@ PY
 # its SHA256SUMS line, no jar unlisted) and tarred in a fixed order with fixed owner and mtime. While the pin is unchanged the previous release's tar is REUSED, keyed by pin12 AND that tar's
 # sha256 in its RELEASE-RECORD (a tar whose bytes no longer hash to its record is not reused), so every host installs identical bytes across releases; only a pin bump makes a new tar.
 terra_py() {
-  TERRA_ROOT_IO="$wd/ops/v2/lib/root-io" python3 -B -I -S - "$@" <<'PY'
-import hashlib, importlib.machinery, importlib.util, os, re, sys, tarfile
+  TERRA_NAMES="$wd/ops/v2/release/terra-names" python3 -B -I -S - "$@" <<'PY'
+import hashlib, os, re, sys, tarfile
 mode, pin, where = sys.argv[1], sys.argv[2], sys.argv[3]
 def fail(why):
     print(why); sys.exit(1)
-# THE terra path rule (C-383d): the predicate install-terra applies on the host, imported from this checkout's root-io (no .py suffix, so by SourceFileLoader), never copied
-sys.dont_write_bytecode = True  # importing root-io must leave no __pycache__ .pyc beside it (a tree gate reads ops/ as text)
-_loader = importlib.machinery.SourceFileLoader("root_io", os.environ["TERRA_ROOT_IO"])
-_rootio = importlib.util.module_from_spec(importlib.util.spec_from_loader("root_io", _loader))
-_loader.exec_module(_rootio)
+# THE terra path rule (C-383d): ops/v2/release/terra-names of this checkout judges every member name with the predicate install-terra applies on the host (one predicate, imported there, never copied)
 def names_ok(names):
-    for n in names:
-        if not all(_rootio.terra_part_ok(p) for p in n.split("/")): fail("the terra tar would hold a member named %r: install-terra refuses that name" % n)  # pyguard:terra-names
+    import subprocess
+    r = subprocess.run([sys.executable, "-B", "-I", "-S", os.environ["TERRA_NAMES"]], input="\0".join(names).encode("utf-8", "surrogateescape"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if r.returncode != 0: fail(r.stdout.decode("utf-8", "replace").strip() or "terra-names failed")  # pyguard:terra-names
 def check(files):
     """files: {relative path: bytes}; SOURCE-SHA is the pin and SHA256SUMS lists exactly the jars, each with its hash"""
     if files.get("SOURCE-SHA") != (pin + "\n").encode(): fail("SOURCE-SHA is not the pin %s" % pin)
