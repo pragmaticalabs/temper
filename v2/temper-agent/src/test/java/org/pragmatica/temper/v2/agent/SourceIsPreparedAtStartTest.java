@@ -121,7 +121,7 @@ class SourceIsPreparedAtStartTest {
     @Test
     void aPrepareThatOutlastsItsDeadline_isSealedLost_andOneThatEndsAfterwardsStartsNothing(@TempDir Path root, @TempDir Path state, @TempDir Path quiet) throws Exception {
         try (var path = new StartPathFixture(root).holding()) {
-            var wiring = path.wiring(state, Duration.ofMillis(300));
+            var wiring = path.wiringCountingPrepares(state, Duration.ofMillis(300));
             var loop = path.loop(wiring, quiet, new ArrayList<>());
 
             wiring.grantedFrom(StartPathFixture.ID, StartPathFixture.SOURCE);
@@ -130,16 +130,14 @@ class SourceIsPreparedAtStartTest {
             assertThat(StartPathFixture.pollsUntil(loop, () -> wiring.has(StartPathFixture.ID, BookPaths.DURABLE), SECONDS)).as("the deadline passed: the ticket is sealed").isTrue();
             assertThat(StartPathFixture.verdictOf(StartPathFixture.recordOf(wiring))).as("an expired prepare is LOST").isEqualTo("LOST(start-failed)");
             path.release();
-            Thread.sleep(500);
-            var calls = path.git.size();
+            assertThat(path.cancelledPrepareEnded(SECONDS)).as("the cancelled prepare's thread has ended: its last git call is behind us").isTrue();
 
             for (var poll = 0; poll < 5; poll++) {
                 StartPathFixture.pollsOnTime(loop, SECONDS);
             }
-            Thread.sleep(200);
             assertThat(path.started).as("a prepare that ended after the seal starts no unit").isEmpty();
             assertThat(wiring.has(StartPathFixture.ID, BookPaths.UNIT)).as("unit.json").isFalse();
-            assertThat(path.git.size()).as("a sealed ticket that running[] still states is not prepared again").isEqualTo(calls);
+            assertThat(path.preparesBegun()).as("a sealed ticket that running[] still states is not prepared again (a prepare is handed to the executor inside the poll that begins it)").isEqualTo(1);
         }
     }
 

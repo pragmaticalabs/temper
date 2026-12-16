@@ -62,6 +62,7 @@ final class StartPathFixture implements AutoCloseable {
     final CountDownLatch entered = new CountDownLatch(1);
     /// The source step of `wiringObservingEnd`: counts down when the prepare of the ticket has ended.
     private volatile EndedPreparations observed;
+    private final CountedPrepares prepares = new CountedPrepares();
     private volatile CountDownLatch gate = new CountDownLatch(0);
     /// A record `PUT` waits here when a test hangs the uploads; `recordEntered` counts down when one has reached the controller.
     final CountDownLatch recordEntered = new CountDownLatch(1);
@@ -185,6 +186,27 @@ final class StartPathFixture implements AutoCloseable {
         return mirrored(new ProductionWiringFixture(state, this::run, host, controllerUrl(), observed));
     }
 
+    /// The wiring whose source step is the production `JobSources` with the prepare deadline `deadline`, its prepares run on a `CountedPrepares` executor: a test then
+    /// waits on the thread of a cancelled prepare having ended (`cancelledPrepareEnded`) and counts the prepares begun (`preparesBegun`), instead of sleeping.
+    ProductionWiringFixture wiringCountingPrepares(Path state, Duration deadline) throws IOException {
+        var host = this.host.root();
+        var key = AgentKey.agentKey(EntryFixtures.KEY_VALUE).unwrap();
+        var fetch = HttpSourceFetch.httpSourceFetch(HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build(), URI.create(controllerUrl()), key);
+        var jobSources = JobSources.jobSources(fetch, this::run, host.resolve("state/mirror"), host.resolve("state/ws"), deadline, HostClock.system(), prepares);
+
+        return mirrored(new ProductionWiringFixture(state, this::run, host, controllerUrl(), jobSources));
+    }
+
+    /// True once the thread of the first prepare has left its task (a cancelled prepare ends only when its last git call has returned), within `seconds`.
+    boolean cancelledPrepareEnded(int seconds) throws InterruptedException {
+        return prepares.ended.await(seconds, TimeUnit.SECONDS);
+    }
+
+    /// How many prepares were handed to the executor: counted on the poll thread inside `begin`, so a prepare begun by a poll is counted when that poll returns.
+    int preparesBegun() {
+        return prepares.begun.get();
+    }
+
     /// True once the prepare of the ticket has ended (made or failed), within `seconds`; only after `wiringObservingEnd`.
     boolean prepareEnded(int seconds) throws InterruptedException {
         return observed.ended.await(seconds, TimeUnit.SECONDS);
@@ -302,6 +324,7 @@ final class StartPathFixture implements AutoCloseable {
     public void close() {
         gate.countDown();
         recordGate.countDown();
+        prepares.shutdownNow();
         controller.stop(0);
     }
 }
