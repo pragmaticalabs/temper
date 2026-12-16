@@ -264,6 +264,58 @@ class TunnelSshdTest {
     }
 
     @Test
+    void probeRefusalRepeatedOnOneRigUnderLoad() throws Exception {
+        var rig = new Rig();
+        var bad = new java.util.concurrent.ConcurrentLinkedQueue<String>();
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(6);
+        var futures = new ArrayList<java.util.concurrent.Future<?>>();
+
+        for (var t = 0; t < 6; t++) {
+            futures.add(pool.submit(() -> {
+                for (var i = 0; i < 40; i++) {
+                    try {
+                        var f = rig.forward("-R", "" + rig.fwd + ":127.0.0.1:" + rig.fwd);
+
+                        f.exitedWithin(15);
+
+                        if (!text(f.out()).contains("remote port forwarding failed")) {
+                            bad.add(text(f.out()));
+                        }
+                    } catch (Exception e) {
+                        bad.add(e.toString());
+                    }
+                }
+                return null;
+            }));
+        }
+
+        for (var f : futures) {
+            f.get(600, TimeUnit.SECONDS);
+        }
+
+        pool.shutdownNow();
+        assertThat(bad).as("refusals without the forward message: %s", text(rig.sshdLog).lines().filter(l -> l.contains("reauth") || l.contains("preauth") || l.contains("drop") || l.contains("MaxStartups")).limit(40).toList()).isEmpty();
+    }
+
+    @Test
+    void probeRefusalOnFreshRigs() throws Exception {
+        var bad = new ArrayList<String>();
+
+        for (var i = 0; i < 25; i++) {
+            var rig = new Rig("p" + i, UnaryOperator.identity(), UnaryOperator.identity(), "");
+            var f = rig.forward("-R", "" + rig.fwd + ":127.0.0.1:" + rig.fwd);
+
+            f.exitedWithin(15);
+
+            if (!text(f.out()).contains("remote port forwarding failed")) {
+                bad.add(text(f.out()) + " | sshd: " + text(rig.sshdLog));
+            }
+        }
+
+        assertThat(bad).isEmpty();
+    }
+
+    @Test
     void aRemoteForwardOnAnotherPortIsRefused() throws Exception {
         remoteRefused("127.0.0.1:OTHER:127.0.0.1:PORT", "other port");
     }
