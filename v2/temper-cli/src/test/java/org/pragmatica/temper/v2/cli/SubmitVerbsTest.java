@@ -109,6 +109,21 @@ class SubmitVerbsTest {
     }
 
     @Test
+    void aDeadlineOverTheMaximum_isUsageNamingTheMaximum_andAsksNothing() {
+        var over = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "2400", "--", "verify");
+
+        assertThat(over.code()).isEqualTo(30);
+        assertThat(over.err()).contains("--deadline").contains("1440");
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "1441", "--", "verify").code()).isEqualTo(30);
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void aDeadlineAtTheMaximum_isAccepted() {
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "1440", "--", "verify").code()).isZero();
+    }
+
+    @Test
     void aMissingSourceRepoOrLane_isUsageNamingIt_andAsksNothing() {
         assertThat(run("build", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").err()).contains("--src");
         assertThat(run("build", "--src", "work", "--lane", "lane-a", "--deadline", "30", "--", "verify").err()).contains("--repo");

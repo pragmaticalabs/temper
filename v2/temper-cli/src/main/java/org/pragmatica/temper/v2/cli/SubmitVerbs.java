@@ -14,6 +14,7 @@ import org.pragmatica.lang.parse.Number;
 import org.pragmatica.temper.v2.cli.wait.ReadFailure;
 import org.pragmatica.temper.v2.protocol.spec.BootstrapModules;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 
 
 /// `build`, `exec` and `mutate` (C-S5M-VERBS, TK2 D:1119-1121): bundle `<base>..HEAD` of `--src`, upload it, submit a spec that names the
@@ -208,7 +209,17 @@ public sealed interface SubmitVerbs {
         return flags.value("--deadline")
                     .toResult(Refusal.usage(kind + " needs --deadline <min>: the agent refuses a run with no deadline"))
                     .flatMap(_ -> positive(flags, "--deadline"))
+                    .flatMap(SubmitVerbs::withinMax)
                     .map(minutes -> minutes.map(value -> value * 60));
+    }
+
+    /// `--deadline` is minutes: one above `Spec.RUN_DEADLINE_MAX_SECONDS` is refused here, naming the maximum, because every agent refuses it at the offer (`run-deadline-over-max`).
+    private static Result<Option<Integer>> withinMax(Option<Integer> minutes) {
+        return minutes.filter(value -> value > Spec.RUN_DEADLINE_MAX_SECONDS / 60)
+                      .isPresent()
+               ? Refusal.usage("--deadline is in minutes and at most " + Spec.RUN_DEADLINE_MAX_SECONDS / 60
+                              + " (24 h): longer runs are refused by every agent").result()
+               : Result.success(minutes);
     }
 
     private static Result<List<String>> list(Flags flags, String name) {

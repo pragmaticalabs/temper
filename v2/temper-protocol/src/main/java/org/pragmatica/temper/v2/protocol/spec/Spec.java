@@ -50,6 +50,9 @@ public record Spec(String repo,
                    NetMode net,
                    Option<Integer> runDeadlineSeconds,
                    Option<List<String>> bootstrap) {
+    /// D_max, the longest run deadline an agent accepts (C-V2-GC-LIMITS (c)): the one source the agent's admission and the CLI's `--deadline` check read, so the CLI refuses at submit
+    /// what every agent of this build refuses at the offer (`run-deadline-over-max`). [guess: 24 hours, the longest legitimate v1 run; settle: CTO from the v1 queue]
+    public static final int RUN_DEADLINE_MAX_SECONDS = 24 * 60 * 60;
     private static final long GIB = 1L<< 30;
     private static final Pattern SHA = Pattern.compile("^[0-9a-f]{40}$");
     private static final Pattern REPO = Pattern.compile("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$");
