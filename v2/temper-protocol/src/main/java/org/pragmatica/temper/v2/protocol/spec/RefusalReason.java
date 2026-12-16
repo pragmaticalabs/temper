@@ -42,7 +42,7 @@ public enum RefusalReason implements WireName {
     /// host would give it, so a retry on any host fails the same way and the controller seals `REFUSED(reason)` instead of re-queueing; a host-level reason depends on the host's
     /// standing (headroom, book, disk, memory, capability, an agent step), so another host or a later poll may accept the same spec and the row returns to `WAITING`.
     /// `non-positive-budget` is host-level: an exclusive offer's budget is derived from the host's headroom. `budget-over-score-bound` is host-level at an offer: the bound is `0.75 * MemTotal` of the refusing host. `net-isolated-unsupported` is host-level: it is the agent's
-    /// capability (builds run `--net host` until AD7), not the spec's fault. The submit-side reasons (VR4) are spec-level: they judge the spec text alone.
+    /// capability (builds run `--net host` until AD7), not the spec's fault. The submit-side reasons (VR4) are spec-level: they judge the spec text alone. `agent-failed` is host-level: the agent lists it in `refused[]` when a step for the id failed on that host (C-POLL-ISOLATE-A). `preflight-undecided` is not an admission reason: a mutate unit gives it as a seal verdict after it starts, never in `refused[]`, so `specLevel` is never asked of it (`false` here only keeps the switch total). If no active host supports `--net isolated` a ticket refused `net-isolated-unsupported` still loops: a known remaining case.
     public boolean specLevel() {
         return switch (this) {
             case RAW_SELECTOR, RAW_REPO_LOCAL, REPEATED_TEST_GOAL, WHITESPACE_ARGUMENT, UNKNOWN_ARGUMENT, NO_PHASE_OR_GOAL, NO_RUN_DEADLINE, RUN_DEADLINE_OVER_MAX -> true;
