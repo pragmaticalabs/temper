@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent.mutate;
 import java.util.List;
 import java.util.stream.Stream;
 
+import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Result;

@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.mutate;
 
+import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.protocol.check.Components;

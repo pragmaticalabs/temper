@@ -9,7 +9,7 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.mutate.Edits;
-import org.pragmatica.temper.v2.agent.mutate.MutantDef;
+import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.protocol.check.Components;
 

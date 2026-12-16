@@ -6,7 +6,9 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.pragmatica.temper.v2.agent.mutate.MutantDef;
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.protocol.spec.MutantDef;
+import org.pragmatica.temper.v2.protocol.spec.WorkspaceConfinement;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -64,12 +66,14 @@ class WorkspaceMutantsTest {
     void aDotDotPathOutOfTheWorkspace_isRefused() throws Exception {
         outside();
 
-        assertThat(WorkspaceMutants.read(workspace(), "../outside.json").isFailure()).isTrue();
+        refusedOutside(WorkspaceMutants.read(workspace(), "../outside.json"), "../outside.json");
     }
 
     @Test
     void anAbsolutePath_isRefused() throws Exception {
-        assertThat(WorkspaceMutants.read(workspace(), outside().toString()).isFailure()).isTrue();
+        var absolute = outside().toString();
+
+        refusedOutside(WorkspaceMutants.read(workspace(), absolute), absolute);
     }
 
     @Test
@@ -77,7 +81,7 @@ class WorkspaceMutantsTest {
         var workspace = workspace();
         Files.createSymbolicLink(workspace.resolve("mutants.json"), outside());
 
-        assertThat(WorkspaceMutants.read(workspace, "mutants.json").isFailure()).isTrue();
+        refusedOutside(WorkspaceMutants.read(workspace, "mutants.json"), "mutants.json");
     }
 
     @Test
@@ -96,6 +100,25 @@ class WorkspaceMutantsTest {
         Files.writeString(outsideDir.resolve("mutants.json"), JSON);
         Files.createSymbolicLink(workspace.resolve("defs"), outsideDir);
 
-        assertThat(WorkspaceMutants.read(workspace, "defs/mutants.json").isFailure()).isTrue();
+        refusedOutside(WorkspaceMutants.read(workspace, "defs/mutants.json"), "defs/mutants.json");
+    }
+
+    @Test
+    void aSymlinkedParentDirectoryThatStaysInside_isRead() throws Exception {
+        var workspace = workspace();
+        var inside = Files.createDirectories(workspace.resolve("real"));
+
+        Files.writeString(inside.resolve("mutants.json"), JSON);
+        Files.createSymbolicLink(workspace.resolve("defs"), inside);
+
+        assertThat(WorkspaceMutants.read(workspace, "defs/mutants.json").unwrap()).hasSize(1);
+    }
+
+    /// The reason every escape gives is `WorkspaceConfinement.OUTSIDE` (produced by `WorkspaceFiles`), the text the CLI gives at submit for the same file.
+    private static void refusedOutside(Result<List<MutantDef>> result, String relative) {
+        assertThat(result.isFailure()).isTrue();
+        result.onFailure(cause -> assertThat(cause).isInstanceOf(WorkspaceMutants.Refused.class)
+                                                   .extracting(found -> ((WorkspaceMutants.Refused) found).reason())
+                                                   .isEqualTo(WorkspaceConfinement.OUTSIDE.apply(relative).message()));
     }
 }

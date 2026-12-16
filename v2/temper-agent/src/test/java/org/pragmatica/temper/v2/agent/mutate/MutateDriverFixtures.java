@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.mutate;
 
+import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;

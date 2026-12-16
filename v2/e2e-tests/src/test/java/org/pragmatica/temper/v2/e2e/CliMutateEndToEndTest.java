@@ -361,8 +361,8 @@ class CliMutateEndToEndTest {
         commit(work, "base");
         Files.createDirectories(work.resolve(".temper"));
         Files.writeString(work.resolve(".temper/mutants.json"),
-                          "{\"mutants\":[{\"id\":\"m1\",\"file\":\"a.txt\",\"old_text\":\"one\",\"new_text\":\"two\",\"expect\":\"red\"},"
-                          + "{\"id\":\"m2\",\"file\":\"a.txt\",\"old_text\":\"one\",\"new_text\":\"three\",\"expect\":\"red\"}]}\n");
+                          "{\"mutants\":[{\"id\":\"m1\",\"file\":\"a.txt\",\"old_text\":\"one\",\"new_text\":\"two\",\"expect\":[\"RedTest\"]},"
+                          + "{\"id\":\"m2\",\"file\":\"a.txt\",\"old_text\":\"one\",\"new_text\":\"three\",\"expect\":[\"RedTest\"]}]}\n");
         git(work, "add", "-A");
         commit(work, "definitions");
 

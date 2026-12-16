@@ -6,7 +6,7 @@ import java.util.List;
 import org.pragmatica.json.JsonMapper;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
-import org.pragmatica.temper.v2.agent.mutate.MutantDef;
+import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 
@@ -28,7 +28,7 @@ public sealed interface WorkspaceMutants {
     }
 
     private static Result<Document> document(String text) {
-        return MAPPER.readString(text, Document.class);
+        return MAPPER.readString(text, Document.class).mapError(cause -> Refused.refused("not definitions: " + cause.message()));
     }
 
     private static Cause refused(Cause cause) {

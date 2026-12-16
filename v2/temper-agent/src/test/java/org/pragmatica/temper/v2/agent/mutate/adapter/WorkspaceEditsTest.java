@@ -6,7 +6,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.pragmatica.temper.v2.agent.mutate.MutantDef;
+import org.pragmatica.temper.v2.agent.seam.HostError;
+import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -58,6 +59,16 @@ class WorkspaceEditsTest {
     @Test
     void aFileOutsideTheWorkspace_isRefused() {
         assertThat(WorkspaceEdits.workspaceEdits(workspace).apply(def("../outside.java", "a")).isFailure()).isTrue();
+    }
+
+    /// #406: a file under a directory that is not there is absent for `apply` (typed `Absent`, so the mutant is `APPLY-INVALID`), and nothing is created.
+    @Test
+    void aFileUnderAMissingDirectory_isAbsent_andNothingIsCreated() {
+        var failure = WorkspaceEdits.workspaceEdits(workspace).apply(def("no/such/A.java", "a"));
+
+        assertThat(failure.isFailure()).isTrue();
+        failure.onFailure(cause -> assertThat(cause).isInstanceOf(HostError.Absent.class));
+        assertThat(workspace.resolve("no")).doesNotExist();
     }
 
     // ---- C-V242-R1 item 3: ONE confinement, checked at the open

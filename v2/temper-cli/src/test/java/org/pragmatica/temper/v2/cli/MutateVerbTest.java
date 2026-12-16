@@ -41,8 +41,13 @@ class MutateVerbTest {
 
         src = work.toString();
         spec = work.resolve(".temper/mutants.json").toString();
-        write(spec, "{\"mutants\":[{\"id\":\"m1\",\"file\":\"A.java\",\"old_text\":\"a\",\"new_text\":\"b\",\"expect\":\"red\"},"
-                    + "{\"id\":\"m2\",\"file\":\"B.java\",\"old_text\":\"c\",\"new_text\":\"d\",\"expect\":\"red\"}]}");
+        write(spec, "{\"mutants\":[{\"id\":\"m1\",\"file\":\"A.java\",\"old_text\":\"a\",\"new_text\":\"b\",\"expect\":[\"RedTest\"]},"
+                    + "{\"id\":\"m2\",\"file\":\"B.java\",\"old_text\":\"c\",\"new_text\":\"d\",\"expect\":[\"RedTest\"]}]}");
+    }
+
+    /// A whole definition, as `MutantDef` reads it.
+    private static String definition(String id) {
+        return "{\"id\":\"" + id + "\",\"file\":\"A.java\",\"old_text\":\"a\",\"new_text\":\"b\",\"expect\":[\"RedTest\"]}";
     }
 
     private static void write(String path, String text) throws Exception {
@@ -118,9 +123,9 @@ class MutateVerbTest {
     @Test
     void definitionsThatNameNoUsableIds_areRefusedBeforeTheBundleIsUploaded() throws Exception {
         var bad = new String[][]{{"{\"mutants\":[]}", "no mutants"},
-                                 {"{\"mutants\":[{\"id\":\"m1\"},{\"id\":\"m1\"}]}", "m1"},
-                                 {"{\"mutants\":[{\"id\":\"a b\"}]}", "a b"},
-                                 {"{\"mutants\":[{\"file\":\"A.java\"}]}", "id"},
+                                 {"{\"mutants\":[" + definition("m1") + "," + definition("m1") + "]}", "m1"},
+                                 {"{\"mutants\":[" + definition("a b") + "]}", "a b"},
+                                 {"{\"mutants\":[{\"file\":\"A.java\",\"old_text\":\"a\",\"new_text\":\"b\",\"expect\":[\"RedTest\"]}]}", "id"},
                                  {"not json", "mutants.json"}};
 
         for (var row : bad) {
