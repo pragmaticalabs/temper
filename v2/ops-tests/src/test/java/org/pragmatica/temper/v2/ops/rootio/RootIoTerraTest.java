@@ -7,6 +7,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -180,6 +181,36 @@ class RootIoTerraTest {
         assertThat(names()).containsExactly("incoming");
     }
 
+    /// C-383d: a component may start with `_` or `.` (Maven writes `_remote.repositories` beside every artifact); the rule is [A-Za-z0-9._-]+, never `.`, `..` or a leading `-`.
+    @Test
+    void aLeadingUnderscoreOrDotComponentIsAccepted() throws Exception {
+        var digest = stage(TerraFixture.tar(PIN, "JAR-BYTES", "JAR-BYTES", "org/pragmatica-lite/core/1.0/_remote.repositories", "core-1.0.jar>central=\n", "org/pragmatica-lite/core/1.0/.meta", "k=v\n"));
+        var out = install(digest, DEST);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(Files.readString(temper.resolve("m2-seed-terra-" + P12 + "/org/pragmatica-lite/core/1.0/_remote.repositories"))).contains("central");
+        assertThat(Files.exists(temper.resolve("m2-seed-terra-" + P12 + "/org/pragmatica-lite/core/1.0/.meta"))).isTrue();
+    }
+
+    /// The release's own tar (rework rule 5: #383 passed review without meeting its real input). It sits on the build host only: the test runs where
+    /// -Dterra.real.tar or the default path names an existing file (bigboy, as aether), and is skipped elsewhere.
+    @Test
+    void theRealReleaseTarPassesTheTarCheck() throws Exception {
+        var real = Path.of(System.getProperty("terra.real.tar", "/home/aether/work/release/c3a28a663883a629327f82077c9c2c6ce8eff584/terra-96f7df9ae661.tar"));
+
+        Assumptions.assumeTrue(Files.isRegularFile(real), "no real terra tar at " + real);
+
+        var target = fx.root.resolve("srv/temper/incoming/terra-" + P12 + ".tar");
+
+        Files.copy(real, target);
+        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rw-r--r--"));
+
+        var out = fx.call().run("terra-sha256", "--pin", "96f7df9ae661d0235019338aae47fb5f48b4d521", "--tar", TAR);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(out.out()).isEqualTo(TerraFixture.sha256(Files.readAllBytes(real)) + "\n");
+    }
+
     private List<String> everything() throws IOException {
         try (var all = Files.walk(fx.root)) {
             return all.map(p -> fx.root.relativize(p).toString()).sorted().toList();
@@ -189,6 +220,14 @@ class RootIoTerraTest {
     private static final String[][] HOSTILE = {
         {"/etc/cron.d/x", "0", ""},
         {"../../escape", "0", ""},
+        {"..", "0", ""},
+        {"-rf", "0", ""},
+        {"org/-rf", "0", ""},
+        {"ok$bad", "0", ""},
+        {"ok\n", "0", ""},
+        {"org/ok$bad/x", "0", ""},
+        {"a//b", "0", ""},
+        {"oké", "0", ""},
         {"org/../../escape", "0", ""},
         {"link", "2", "/etc"},
         {"hard", "1", "SOURCE-SHA"},
