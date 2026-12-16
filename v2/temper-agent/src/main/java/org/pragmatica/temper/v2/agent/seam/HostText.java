@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.seam;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -373,6 +374,23 @@ public sealed interface HostText {
                : directlyUnderQueue(name.substring(0, slash))
                  ? noHolder(controlGroup, "its parent is the queue's own temper.slice")
                  : Result.success(name.substring(0, slash));
+    }
+
+    /// The cgroup paths from the first name down to `path` itself, one per level (`/a/b/c` gives `/a`, `/a/b`, `/a/b/c`): where a window reads the siblings of the path to a unit.
+    static List<String> levels(String path) {
+        var parts = withoutTrailingSlashes(path).substring(1).split("/");
+
+        return IntStream.rangeClosed(1, parts.length)
+                        .mapToObj(count -> "/" + String.join("/",
+                                                             Arrays.copyOfRange(parts, 0, count)))
+                        .toList();
+    }
+
+    /// The last name of a cgroup path (`/a/b/c` -> `c`, `c` -> `c`): the name the cgroup itself carries, where a window tells a job unit or the queue's slice from any other.
+    static String lastName(String path) {
+        var name = withoutTrailingSlashes(path);
+
+        return name.substring(name.lastIndexOf('/') + 1);
     }
 
     /// The name of a cgroup from the path `/proc/<pid>/cgroup` gives (`/a/b/c` -> `a/b/c`, the spelling of `HostPath.in`): trailing slashes are not

@@ -214,7 +214,7 @@ final class SealFixture {
 
     /// The end read of the window over the baseline `job` took before the unit ended.
     private SealWindow window() {
-        return (id, isolated, exit) -> windows().close(baseline, List.of(JOB), exit);
+        return (id, isolated, exit, endedAt) -> windows().close(baseline, host.ownOf(List.of(JOB)), exit);
     }
 
     /// The command seam of the host: the unit's `show`, the window's reads.

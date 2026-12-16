@@ -66,7 +66,7 @@ class JobBookWriterStartsTheJobTest {
                                       .docker(3, ENTERED, WindowFixture.DOCKER_GROUP, 5).own("temper.slice/temper-job-1.service", 0, 0).reader();
             var writer = JobBookWriter.jobBookWriter(store,
                                                      DiskTicketCreation.diskTicketCreation(tickets),
-                                                     RunWindow.runWindow(files, window, BookFixture.AGENT_CG, java.nio.file.Path.of("no-copy-of-the-unit")),
+                                                     RunWindow.runWindow(files, window, BookFixture.AGENT_CG, "no-copy-of-the-unit", java.time.Clock.systemUTC()),
                                                      JobStart.jobStart(store, identities, starter, new ReadyPreparations()),
                                                      EpochDiscard.epochDiscard(store, files, revocation),
                                                      revocation,
@@ -77,7 +77,7 @@ class JobBookWriterStartsTheJobTest {
                                                                          StopFixture.MANAGER,
                                                                          Sealer.sealer(host,
                                                                                        StopFixture.MANAGER,
-                                                                                       RunWindow.runWindow(files, window, BookFixture.AGENT_CG, java.nio.file.Path.of("no-copy-of-the-unit")),
+                                                                                       RunWindow.runWindow(files, window, BookFixture.AGENT_CG, "no-copy-of-the-unit", java.time.Clock.systemUTC()),
                                                                                        store,
                                                                                        RecordEncoding.jsonCodec(),
                                                                                        DiskRecordWriter.diskRecordWriter(tickets),

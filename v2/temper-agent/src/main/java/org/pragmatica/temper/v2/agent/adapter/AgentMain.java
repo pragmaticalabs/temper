@@ -174,7 +174,8 @@ public sealed interface AgentMain {
         var window = RunWindow.runWindow(ticketFiles,
                                          WindowAdapters.reader(host, runner, HostClock.system()),
                                          agent,
-                                         onHost(host, dir.resolve("out")));
+                                         dir.resolve("out").toString(),
+                                         seams.clock());
         var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop, agent);
         var unknowns = Unknowns.unknowns();
         var failures = Failures.failures();

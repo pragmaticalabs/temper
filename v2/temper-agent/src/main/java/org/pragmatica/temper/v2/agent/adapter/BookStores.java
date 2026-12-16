@@ -23,9 +23,9 @@ import static org.pragmatica.lang.Result.success;
 /// The job book's JSON boundary: `accept.json` and `grant.json` read from the text a `TicketFiles` returns, and `accept.json`
 /// written as text. A text that is not a record is a failure, never an absent file.
 public sealed interface BookStores {
-    JsonMapper MAPPER = ProtocolJson.mapper();
+    JsonMapper MAPPER = ProtocolJson.mapper(BaselineMixins.ALL);
     /// `grant.json` is read with every creator property required: a baseline primitive that is missing is a failure, never a zero.
-    JsonMapper GRANT_MAPPER = ProtocolJson.requiredMapper();
+    JsonMapper GRANT_MAPPER = ProtocolJson.requiredMapper(BaselineMixins.ALL);
 
     static TicketStore jsonStore(TicketFiles files) {
         return new JsonTickets(files);
@@ -48,7 +48,8 @@ public sealed interface BookStores {
 
     /// The reading `grantText` inverts.
     static Result<GrantRecord> grantRecord(String text) {
-        return GRANT_MAPPER.readString(text, GrantRecord.class);
+        return GRANT_MAPPER.readString(text, GrantRecord.class).fold(parse -> TicketStore.GrantUnparseable.grantUnparseable(parse).<GrantRecord> result(),
+                                                                     Result::success);
     }
 
     /// The budget of a `grant.json`; the other fields are ignored.
