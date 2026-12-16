@@ -28,6 +28,9 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
     private static final String JOB = "temper.slice/temper-job-" + ID_TEXT + ".service";
     private static final String ENTERED = "Thu 2026-12-03 09:00:00 UTC";
     private static final String HOLDER = "temper.slice/user@1001.service/app.slice";
+    private static final java.time.Clock CLOCK = java.time.Clock.fixed(WindowFixture.START, java.time.ZoneOffset.UTC);
+    /// The unit's main exit, long before `CLOCK`: a seal with no copy is past the bound.
+    private static final org.pragmatica.lang.Option<org.pragmatica.temper.v2.protocol.time.UtcInstant> ENDED = org.pragmatica.lang.Option.some(org.pragmatica.temper.v2.protocol.time.UtcInstant.utcInstant(WindowFixture.START.minusSeconds(3600)).unwrap());
     private static final String COPY_NONE = "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n";
     private static final String COPY_OWN_OOM = "low 0\nhigh 0\nmax 4\noom 1\noom_kill 1\noom_group_kill 0\n";
 
@@ -85,13 +88,13 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
 
     // ---- the seal reads the copy
 
-    private record Run(WindowFixture host, RunWindow window, Path out) {
+    private record Run(WindowFixture host, RunWindow window, String out) {
         static Run granted(Path root) {
             var host = WindowFixture.under(root.resolve("host")).vmstat(10).root("user.slice", 4, 0).root("temper.slice", 1, 1).queueLocal(2)
                                     .docker(3, ENTERED, WindowFixture.DOCKER_GROUP, 5).own(JOB, 0, 0);
             var tickets = FakeTickets.empty();
-            var out = root.resolve("out");
-            var window = RunWindow.runWindow(tickets, host.reader(), BookFixture.AGENT_CG, out);
+            var out = "/out";
+            var window = RunWindow.runWindow(tickets, host.reader(), BookFixture.AGENT_CG, out, CLOCK);
 
             tickets.file(ID_TEXT, BookPaths.GRANT, window.grantText(1, 3, 100).unwrap());
             return new Run(host, window, out);
@@ -99,13 +102,13 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
 
         /// What the unit's `ExecStopPost` left, and the unit's cgroup gone as systemd removes it.
         Run unitEnded(String copy) throws IOException {
-            ReportFixture.text(out.resolve(ID_TEXT).resolve(UnitArgv.OWN_EVENTS), copy);
+            host.unitCopyText(out, ID_TEXT, copy);
             host.ownGone(JOB);
             return this;
         }
 
         WindowKills seal(Exit exit) {
-            return window.atSeal(ID, false, exit).unwrap().kills();
+            return window.atSeal(ID, false, exit, ENDED).unwrap().kills();
         }
     }
 
@@ -113,7 +116,7 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
     void theWindowIsReadableAtSealOfAUnitWhoseCgroupIsGone(@TempDir Path root) throws IOException {
         var run = Run.granted(root).unitEnded(COPY_NONE);
 
-        assertThat(run.window().atSeal(ID, false, Exit.Exited.exited(1)).isSuccess()).isTrue();
+        assertThat(run.window().atSeal(ID, false, Exit.Exited.exited(1), ENDED).isSuccess()).isTrue();
         assertThat(run.seal(Exit.Exited.exited(0))).isEqualTo(WindowKills.NONE);
     }
 
@@ -123,7 +126,7 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
 
         run.host().root("temper.slice", 2, 2);
 
-        var window = run.window().atSeal(ID, false, Exit.Oom.oom()).unwrap();
+        var window = run.window().atSeal(ID, false, Exit.Oom.oom(), ENDED).unwrap();
 
         assertThat(window.kills()).isEqualTo(WindowKills.OWN);
         assertThat(window.kills().lostReason().isPresent()).isFalse();
@@ -152,24 +155,25 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
         var run = Run.granted(root);
 
         run.host().own(JOB, 0, 0).root("temper.slice", 2, 2);
-        ReportFixture.text(run.out().resolve(ID_TEXT).resolve(UnitArgv.OWN_EVENTS), COPY_OWN_OOM);
+        run.host().unitCopyText(run.out(), ID_TEXT, COPY_OWN_OOM);
 
         assertThat(run.seal(Exit.Oom.oom())).isEqualTo(WindowKills.OWN);
     }
 
+    /// I-W1: no copy is never a live read of the cgroup (here present and quiet): past the bound it is a failure, and so it is with the cgroup gone.
     @Test
-    void aUnitWithNoCopyIsReadLiveAndWithNeitherTheWindowFailsNeverReadsZero(@TempDir Path root) {
+    void aUnitWithNoCopyIsNeverReadLiveWhetherItsCgroupIsThereOrGone(@TempDir Path root) {
         var run = Run.granted(root);
 
-        assertThat(run.window().atSeal(ID, false, Exit.Exited.exited(1)).isSuccess()).isTrue();
+        assertThat(run.window().atSeal(ID, false, Exit.Exited.exited(1), ENDED).isFailure()).isTrue();
         run.host().ownGone(JOB);
-        assertThat(run.window().atSeal(ID, false, Exit.Exited.exited(1)).isFailure()).isTrue();
+        assertThat(run.window().atSeal(ID, false, Exit.Exited.exited(1), ENDED).isFailure()).isTrue();
     }
 
     @Test
     void aCopyThatFitsNoMemoryEventsGrammarFailsNeverReadsZero(@TempDir Path root) throws IOException {
         var run = Run.granted(root).unitEnded("oom_kill many\n");
 
-        assertThat(run.window().atSeal(ID, false, Exit.Oom.oom()).isFailure()).isTrue();
+        assertThat(run.window().atSeal(ID, false, Exit.Oom.oom(), ENDED).isFailure()).isTrue();
     }
 }

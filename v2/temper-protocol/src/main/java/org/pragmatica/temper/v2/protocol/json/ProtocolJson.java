@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.protocol.json;
 
+import java.util.Map;
+
 import org.pragmatica.json.JsonMapper;
 import org.pragmatica.json.JsonMapper.JsonMapperBuilder;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
@@ -30,6 +32,21 @@ import tools.jackson.databind.type.LogicalType;
 public sealed interface ProtocolJson {
     static JsonMapper mapper() {
         return configured().build();
+    }
+
+    /// The protocol's mapper with a wire form (mixin) added for each of another module's types, so that module's domain types carry no framework annotation: the key is the type, the value its mixin.
+    static JsonMapper mapper(Map<Class<?>, Class<?>> mixins) {
+        return withMixins(configured(), mixins).build();
+    }
+
+    /// `requiredMapper()` with another module's mixins (see `mapper(Map)`).
+    static JsonMapper requiredMapper(Map<Class<?>, Class<?>> mixins) {
+        return withMixins(configured().configure(builder -> builder.enable(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)),
+                          mixins).build();
+    }
+
+    private static JsonMapperBuilder withMixins(JsonMapperBuilder builder, Map<Class<?>, Class<?>> mixins) {
+        return builder.configure(configured -> mixins.forEach(configured::addMixIn));
     }
 
     /// The protocol's mapper for a file whose every creator property is required: a property missing from the text fails the

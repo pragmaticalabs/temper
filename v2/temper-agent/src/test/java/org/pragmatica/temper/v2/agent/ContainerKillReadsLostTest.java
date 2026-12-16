@@ -21,8 +21,9 @@ import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// C-R1-OOM-ATTRIB. INVARIANT: if the kernel kills anything in the cgroups holding the job containers of temper's rootless docker
-/// during a job's window, that job ends `LOST(host-oom)`, never `RED` or `ACCEPT`. Over the layout rehearsed on r1: the containers
+/// C-R1-OOM-ATTRIB, restated by I-W2 (C-364). INVARIANT: if the kernel kills anything in a cgroup beside the docker unit that holds no job unit (a job container that is still there when the window is read) during a job's
+/// window, that job ends `LOST(host-oom)`, never `RED` or `ACCEPT`. The cgroup that holds the docker unit holds every job unit, so its own counter is not read (it showed a job's own kill as a kill beside docker, #364 A): a
+/// container whose cgroup is gone before the read is NOT seen any more (pinned below). Over the layout rehearsed on r1: the containers
 /// sit in `app.slice/<64-hex id>`, a sibling of `app.slice/temper-docker.service`, so a read of the docker unit's own cgroup never
 /// sees them. Lapses when #256 (the systemd cgroup driver) lands: containers then sit under a unit the window already reads.
 class ContainerKillReadsLostTest {
@@ -53,7 +54,7 @@ class ContainerKillReadsLostTest {
     }
 
     private static WindowKills closedAfter(WindowFixture fixture, WindowSample baseline, Exit exit) {
-        return fixture.reader().close(baseline, OWN, exit).unwrap().kills();
+        return fixture.reader().close(baseline, fixture.ownOf(OWN), exit).unwrap().kills();
     }
 
     /// The input as the brief states it: only the container's cgroup moves (and the `app.slice` that holds it).
@@ -118,16 +119,59 @@ class ContainerKillReadsLostTest {
         assertThat(closedAfter(fixture, baseline, FAILED)).isEqualTo(WindowKills.HOST_OOM);
     }
 
-    /// [guess] the other side of the same reading: the read is the cgroup that holds the docker unit, not its whole user manager,
-    /// so a kill outside `app.slice` (the manager's `session.slice`) moves no counter the window reads.
+    private static final String APP = WindowFixture.R1_DOCKER_GROUP.substring(1, WindowFixture.R1_DOCKER_GROUP.lastIndexOf('/'));
+
+    private static WindowKills closedWithOwn(WindowFixture fixture, WindowSample baseline, List<String> own, Exit exit) {
+        return fixture.reader().close(baseline, fixture.ownOf(own), exit).unwrap().kills();
+    }
+
+    /// I-W2 by containment (v365a P1a): a sibling of the docker unit that holds a job unit one level down, with that job's own kill in it, is refused whatever its name; the kill is the job's own, never `host-oom`.
     @Test
-    void aKillOutsideTheDockerServicesAppSliceIsNotCounted(@TempDir Path root) {
+    void aSiblingHoldingAJobUnitOneLevelDownIsRefusedWhateverItsName(@TempDir Path root) {
+        var nested = APP + "/wrapper.service/temper-job-9.service";
+        var fixture = host(root);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.vmstat(11).root("temper.slice", 2, 2).beside(GROUP, "wrapper.service", 0, 1).own(nested, 1, 1).serviceEvents(GROUP, 0, 1);
+
+        assertThat(closedWithOwn(fixture, baseline, List.of(nested), Exit.Oom.oom())).isEqualTo(WindowKills.OWN);
+    }
+
+    /// The same two levels down: containment is the subtree, not the child.
+    @Test
+    void aSiblingHoldingAJobUnitTwoLevelsDownIsRefusedWhateverItsName(@TempDir Path root) {
+        var nested = APP + "/wrapper.service/inner.slice/temper-job-9.service";
+        var fixture = host(root);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.vmstat(11).root("temper.slice", 2, 2).beside(GROUP, "wrapper.service", 0, 1)
+               .own(APP + "/wrapper.service/inner.slice", 0, 1).own(nested, 1, 1).serviceEvents(GROUP, 0, 1);
+
+        assertThat(closedWithOwn(fixture, baseline, List.of(nested), Exit.Oom.oom())).isEqualTo(WindowKills.OWN);
+    }
+
+    /// The guard stays green: a job-free sibling killed beside a job-holding one still reads `host-oom`.
+    @Test
+    void aJobFreeSiblingStillReadsHostOomBesideAJobHoldingOne(@TempDir Path root) {
+        var nested = APP + "/wrapper.service/temper-job-9.service";
+        var fixture = host(root);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.vmstat(11).root("temper.slice", 2, 2).beside(GROUP, "wrapper.service", 0, 0).own(nested, 0, 0)
+               .beside(GROUP, CONTAINER, 0, 1).serviceEvents(GROUP, 0, 1);
+
+        assertThat(closedWithOwn(fixture, baseline, List.of(nested), FAILED)).isEqualTo(WindowKills.HOST_OOM);
+    }
+
+    /// C-364 ruling: the comparison cgroups are the exact complement of the path from the root to the job units, so a sibling of `app.slice` under the user manager (its `session.slice`) holds no job unit and its kill is a real one.
+    @Test
+    void aKillInASiblingOfTheJobUnitsSliceUnderTheUserManagerReadsHostOom(@TempDir Path root) {
         var fixture = host(root);
         var baseline = fixture.reader().baseline().unwrap();
 
         fixture.vmstat(11).root("temper.slice", 2, 2).own("temper.slice/user@1001.service/session.slice", 1, 1);
 
-        assertThat(closedAfter(fixture, baseline, FAILED)).isEqualTo(WindowKills.OTHER);
+        assertThat(closedAfter(fixture, baseline, FAILED)).isEqualTo(WindowKills.HOST_OOM);
     }
 
     /// The job's own unit is outside the docker user service; its kill stays an own kill, and a quiet service adds nothing.
@@ -161,7 +205,7 @@ class ContainerKillReadsLostTest {
 
         fixture.vmstat(11).root("temper.slice", 2, 2).own(OWN.getFirst(), 1, 1)
                .beside(GROUP, CONTAINER, 0, 1).serviceEvents(GROUP, 0, 1);
-        var window = fixture.reader().close(baseline, OWN, Exit.Oom.oom()).unwrap();
+        var window = fixture.reader().close(baseline, fixture.ownOf(OWN), Exit.Oom.oom()).unwrap();
 
         assertThat(window.kills()).isEqualTo(WindowKills.HOST_OOM);
         assertThat(verdict(window, Exit.Oom.oom())).isEqualTo("LOST(host-oom)");
@@ -172,20 +216,54 @@ class ContainerKillReadsLostTest {
         assertThat(closed(host(root), FAILED)).isEqualTo(WindowKills.NONE);
     }
 
-    /// The service's counter follows the unit's rule: a restart of the unit may begin its cgroup again at zero (the end is the
-    /// delta); without a restart a lower end is a failure, never a delta.
+    /// I-W2, the failure input of #364 A in the reader's own terms: the holder's hierarchical counter shows the job's own kill (and would show every other job's), and nothing beside the docker unit moved. The holder is
+    /// not read, so the kill is the job's own.
     @Test
-    void theServiceCounterResetsLikeTheUnitsAndOtherwiseNeverGoesBackwards(@TempDir Path root) {
-        var fixture = host(root).docker(0, ENTER, GROUP, 0).serviceEvents(GROUP, 0, 5);
+    void aKillThatShowsOnlyInTheCounterOfTheCgroupHoldingTheDockerUnitIsNotBesideDocker(@TempDir Path root) {
+        var fixture = host(root);
         var baseline = fixture.reader().baseline().unwrap();
 
-        fixture.serviceEvents(GROUP, 0, 2);
-        assertThat(fixture.reader().close(baseline, OWN, FAILED).isFailure()).isTrue();
+        fixture.vmstat(11).serviceEvents(GROUP, 1, 1).own(OWN.getFirst(), 1, 1);
+        var window = fixture.reader().close(baseline, fixture.ownOf(OWN), Exit.Oom.oom()).unwrap();
 
-        fixture.docker(1, ENTER, GROUP, 0).serviceEvents(GROUP, 0, 2);
-        var window = fixture.reader().close(baseline, OWN, FAILED).unwrap();
+        assertThat(window.deltas().serviceOomKill()).isZero();
+        assertThat(window.kills()).isEqualTo(WindowKills.OWN);
+    }
+
+    /// A cgroup beside the docker unit is read one by one: the one that was made again under its name (a unit that restarted) counts what it holds now, and one that is not read at the end is dropped. A decrease is never a failure and never a negative delta.
+    @Test
+    void aBesideCgroupMadeAgainUnderItsNameCountsWhatItHoldsAndNeverGoesBackwards(@TempDir Path root) {
+        var fixture = host(root).beside(GROUP, CONTAINER, 0, 5);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.beside(GROUP, CONTAINER, 0, 2);
+        var window = fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED).unwrap();
         assertThat(window.deltas().serviceOomKill()).isEqualTo(2);
+        assertThat(window.kills()).isEqualTo(WindowKills.HOST_OOM);
+    }
+
+    /// The docker unit's own cgroup is not a cgroup beside it: its kills are `dep` (row 4) and its restart resets it, so it is not summed here.
+    @Test
+    void theDockerUnitsOwnCgroupIsNotCountedBesideItself(@TempDir Path root) {
+        var fixture = host(root).docker(0, ENTER, GROUP, 0);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.docker(1, ENTER, GROUP, 3);
+        var window = fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED).unwrap();
+        assertThat(window.deltas().serviceOomKill()).isZero();
         assertThat(window.kills()).isEqualTo(WindowKills.DOCKER_RESTART);
+    }
+
+    /// I-W2: a job unit or an iso slice in the holder is a cgroup that holds a job unit; its kill is that job's own, never a kill beside docker.
+    @Test
+    void aJobUnitOrIsoSliceInTheHolderIsNotACgroupBesideDocker(@TempDir Path root) {
+        var fixture = host(root);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.vmstat(11).beside(GROUP, "temper-job-t00000000009.service", 1, 1).beside(GROUP, "temper-iso-t00000000009.slice", 1, 1);
+        var window = fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED).unwrap();
+        assertThat(window.deltas().serviceOomKill()).isZero();
+        assertThat(window.kills()).isEqualTo(WindowKills.OTHER);
     }
 
     /// A service cgroup that cannot be read is a failure of the close, never "no kills" (as every host read).
@@ -194,28 +272,27 @@ class ContainerKillReadsLostTest {
         var fixture = host(root);
         var baseline = fixture.reader().baseline().unwrap();
 
-        fixture.ownGone(WindowFixture.parentOf(GROUP).substring(1));
+        fixture.goneHolder(GROUP);
 
-        assertThat(fixture.reader().close(baseline, OWN, FAILED).isFailure()).isTrue();
+        assertThat(fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED).isFailure()).isTrue();
     }
 
-    /// C-R1-OOM-ATTRIB-2: the `app.slice` counter is hierarchical, so a killed container's own cgroup vanishing with it loses
-    /// nothing. Verdict mapping, unchanged: `VerdictRules.lostInWindow` (VerdictRules.java:159-165, `wouldNotPass` :113) turns a window's `lostReason`
-    /// into LOST only for a run that would not pass; `CauseTable.oom` (CauseTable.java:80) names host-oom an oom cause.
-
+    /// C-R1-OOM-ATTRIB-2, given up by I-W2 and accepted as a stated loss by the CTO (C-364, #256): the holder's hierarchical `app.slice` counter kept a killed container's kill after the container's own cgroup vanished, but the holder
+    /// holds every job unit, so it is no comparison counter. A container that is gone before the window is read is not seen: the global counter moved and no counted cgroup shows it, so the window is `other` and a red job stays red.
+    /// Lapses when #256 (the systemd cgroup driver) puts the containers under a unit the window reads.
     @Test
-    void aRedJobWhoseNeighbourContainerVanishedKilledReadsLostHostOom(@TempDir Path root) {
+    void aRedJobWhoseNeighbourContainerVanishedKilledReadsOtherNotLostUntil256(@TempDir Path root) {
         var window = vanishedKill(root, 1);
 
-        assertThat(window.kills()).isEqualTo(WindowKills.HOST_OOM);
-        assertThat(verdict(window, Exit.Exited.exited(1))).isEqualTo("LOST(host-oom)");
+        assertThat(window.kills()).as("#256: a container whose cgroup is gone is a stated loss, read as other").isEqualTo(WindowKills.OTHER);
+        assertThat(verdict(window, Exit.Exited.exited(1))).isEqualTo("FAILED(rc)");
     }
 
     @Test
     void aGreenJobInTheSameWindowStaysPassed(@TempDir Path root) {
         var window = vanishedKill(root, 1);
 
-        assertThat(window.kills()).isEqualTo(WindowKills.HOST_OOM);
+        assertThat(window.kills()).isEqualTo(WindowKills.OTHER);
         assertThat(verdict(window, Exit.Exited.exited(0))).isEqualTo("PASSED");
     }
 
@@ -227,14 +304,14 @@ class ContainerKillReadsLostTest {
         assertThat(verdict(window, Exit.Exited.exited(1))).isEqualTo("FAILED(rc)");
     }
 
-    /// The container's `<id>` cgroup is created and gone inside the window, so only the hierarchical `app.slice` counter shows it.
+    /// The container's `<id>` cgroup is created and gone inside the window; the holder's hierarchical counter shows it, and the window does not read that counter.
     private static Window vanishedKill(Path root, long kills) {
         var fixture = host(root);
         var baseline = fixture.reader().baseline().unwrap();
 
-        fixture.beside(GROUP, CONTAINER, 0, kills).serviceEvents(GROUP, 0, kills).goneBeside(GROUP, CONTAINER);
+        fixture.vmstat(10 + kills).beside(GROUP, CONTAINER, 0, kills).serviceEvents(GROUP, 0, kills).goneBeside(GROUP, CONTAINER);
 
-        return fixture.reader().close(baseline, OWN, FAILED).unwrap();
+        return fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED).unwrap();
     }
 
     private static String verdict(Window window, Exit exit) {

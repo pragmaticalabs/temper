@@ -28,12 +28,19 @@ class BootstrapSealsWithCauseTest {
     private static final String FAILED_RC6 = UnitShowFixture.shown("failed", "failed", "exit-code", "exited", 6);
 
     private static TicketRecord sealed(Path root, Path state, String shown) throws Exception {
+        return sealed(root, state, shown, true);
+    }
+
+    private static TicketRecord sealed(Path root, Path state, String shown, boolean ownMemoryCopy) throws Exception {
         var host = SealFixture.of(root, shown);
         var wiring = new ProductionWiringFixture(state, host.runner(), host.root(), Option.none());
         var out = wiring.ticket(ID).getParent().getParent().resolve("out").resolve(ID.value());
 
         Files.createDirectories(out);
         Files.writeString(out.resolve("bootstrap-exit"), "1\n");
+        if (ownMemoryCopy) {
+            Files.writeString(out.resolve("own-memory.events"), SealedRealRun.QUIET_COPY);
+        }
         wiring.started(ID, host.windows().baseline().unwrap());
 
         var loop = wiring.loopReplying(ProductionWiringFixture.running(List.of(ID)));
@@ -54,6 +61,14 @@ class BootstrapSealsWithCauseTest {
         assertThat(record.cause()).isEqualTo(Option.some("bootstrap"));
         assertThat(VerdictRules.verdict(record).unwrap()).as("the verdict never reads the cause").isInstanceOf(Verdict.Failed.class);
         assertThat(CauseTable.cause(record, VerdictRules.verdict(record).unwrap())).as("`temper show` names the cause: bootstrap, not product").isEqualTo(TicketCause.BOOTSTRAP);
+    }
+
+    @Test
+    void exit8WithTheOwnMemoryCopyAbsentNamesBootstrapFirstThenTheWindowAndStillYieldsBootstrap(@TempDir Path root, @TempDir Path state) throws Exception {
+        var record = sealed(root, state, FAILED_RC8, false);
+
+        assertThat(record.cause().or("")).startsWith("bootstrap; window unreadable");
+        assertThat(CauseTable.cause(record, VerdictRules.verdict(record).unwrap())).isEqualTo(TicketCause.BOOTSTRAP);
     }
 
     @Test

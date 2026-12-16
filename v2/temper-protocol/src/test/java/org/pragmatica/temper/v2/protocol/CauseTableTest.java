@@ -127,4 +127,14 @@ class CauseTableTest {
 
         assertThat(CauseTable.cause(noDisk, Verdict.Failed.failed(FailureKind.RC))).isEqualTo(TicketCause.PRODUCT);
     }
+
+    @Test
+    void bootstrapMatchesTheLeadingReason_notTheWholeText() {
+        var red = Verdict.Failed.failed(FailureKind.RC);
+
+        assertThat(CauseTable.cause(Rec.rec().cause("bootstrap").build(), red)).isEqualTo(TicketCause.BOOTSTRAP);
+        assertThat(CauseTable.cause(Rec.rec().cause("bootstrap; window unreadable: no copy").build(), red)).isEqualTo(TicketCause.BOOTSTRAP);
+        assertThat(CauseTable.cause(Rec.rec().cause("bootstrapped").build(), red)).isEqualTo(TicketCause.PRODUCT);
+        assertThat(CauseTable.cause(Rec.rec().cause("rc 8; bootstrap").build(), red)).isEqualTo(TicketCause.PRODUCT);
+    }
 }

@@ -3,7 +3,6 @@ package org.pragmatica.temper.v2.agent.window;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
-import org.pragmatica.temper.v2.protocol.record.WindowDeltas.RootChild;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
 
 import static org.pragmatica.lang.Option.none;
@@ -11,13 +10,13 @@ import static org.pragmatica.lang.Option.some;
 
 
 /// AD5a's one verdict table (D852-872), first match wins. IK: a kill is explained by the nearest cgroup with its own limit that
-/// raised `oom` in the window, and a kill no such cgroup explains is global. The table is the agent's half of the verdict; S1's
+/// raised `oom` in the window, and a kill no such cgroup explains is global. Row 2 reads only counters of cgroups that hold no job unit (I-W2, `ComparisonCgroups`; the root-children comparison `V > sum k(X)` is gone with it: `V` is global and counts the job units' kills, and `temper.slice`, which holds them, is no comparison cgroup). The table is the agent's half of the verdict; S1's
 /// `WindowKills.lostReason()` is the other (a passing run's own outcome stands whatever the window says).
 ///
 /// | # | Evidence | Value |
 /// |---|----------|-------|
 /// | 1 | `NRestarts` or `ActiveEnterTimestamp` of `temper-docker.service` changed | `docker-restart` |
-/// | 2 | `V > sum k(X)`; or a root child with `dk > do`; or a kill beside `temper-docker.service` in its cgroup; or the journal line | `host-oom` |
+/// | 2 | a root child that holds no job unit with `dk > do`; or a kill beside `temper-docker.service` in a cgroup that holds no job unit; or the journal line | `host-oom` |
 /// | 3 | `exit = oom` and `dk(own) = 0` | `oomd` |
 /// | 4 | `dk(dep) > 0` | `standing-oom` |
 /// | 5 | `do_local(temper.slice) > 0` | `queue-oom` |
@@ -43,23 +42,16 @@ public sealed interface WindowTable {
         return row(deltas.dockerRestarted(), WindowKills.DOCKER_RESTART);
     }
 
-    /// The journal line is a tie-break: it adds this row (D837-838), nothing in the table removes it. A kill in the docker user
-    /// service's cgroup that is not dockerd's own (a job container, or another unit beside it) is a kill that is not the run's own,
+    /// The journal line is a tie-break: it adds this row (D837-838), nothing in the table removes it. A kill beside the docker user
+    /// service, in a cgroup that holds no job unit (a job container, or another unit that is not a job's), is a kill that is not the run's own,
     /// so it reads here too (C-R1-OOM-ATTRIB; lapses with #256). A kill of dockerd itself stays row 4.
     private static Option<WindowKills> globalKill(WindowDeltas deltas) {
-        return row(outrunsRootChildren(deltas) || killedWithoutLimitEvent(deltas) || killedBesideDocker(deltas) || deltas.journalGlobalKill(),
+        return row(killedWithoutLimitEvent(deltas) || killedBesideDocker(deltas) || deltas.journalGlobalKill(),
                    WindowKills.HOST_OOM);
     }
 
     private static boolean killedBesideDocker(WindowDeltas deltas) {
-        return deltas.serviceOomKill() > deltas.depOomKill();
-    }
-
-    private static boolean outrunsRootChildren(WindowDeltas deltas) {
-        return deltas.vmstatOomKill() > deltas.rootChildren()
-                                              .stream()
-                                              .mapToLong(RootChild::oomKill)
-                                              .sum();
+        return deltas.serviceOomKill() > 0;
     }
 
     private static boolean killedWithoutLimitEvent(WindowDeltas deltas) {

@@ -125,19 +125,21 @@ public sealed interface SubmitVerbs {
                             required(kind, flags, "--repo"),
                             required(kind, flags, "--lane"),
                             commandOf(kind, command),
-                            options(kind, flags)).flatMap((src, repo, lane, argv, options) -> definitions(kind, flags).map(file -> Ask.ask(src,
-                                                                                                                                           flags.value("--base")
-                                                                                                                                                .or(DEFAULT_BASE),
-                                                                                                                                           lane,
-                                                                                                                                           flags.value("--host"),
-                                                                                                                                           file,
-                                                                                                                                           (sha, ids) -> spec(kind,
-                                                                                                                                                              repo,
-                                                                                                                                                              sha,
-                                                                                                                                                              argv,
-                                                                                                                                                              ids,
-                                                                                                                                                              flags,
-                                                                                                                                                              options))));
+                            options(kind, flags)).flatMap((src, repo, lane, argv, options) -> buildChecked(kind, argv, options).flatMap(checked -> definitions(kind,
+                                                                                                                                                         flags))
+                                                                                                    .map(file -> Ask.ask(src,
+                                                                                                                         flags.value("--base")
+                                                                                                                              .or(DEFAULT_BASE),
+                                                                                                                         lane,
+                                                                                                                         flags.value("--host"),
+                                                                                                                         file,
+                                                                                                                         (sha, ids) -> spec(kind,
+                                                                                                                                            repo,
+                                                                                                                                            sha,
+                                                                                                                                            argv,
+                                                                                                                                            ids,
+                                                                                                                                            flags,
+                                                                                                                                            options))));
     }
 
     /// A commit named by `--sha` has no bundle; for a mutate, whose definitions travel in the bundle of `--src`, the two flags together are refused by name.
@@ -182,6 +184,12 @@ public sealed interface SubmitVerbs {
     private static Result<String> required(String kind, Flags flags, String name) {
         return flags.value(name)
                     .toResult(Refusal.usage(kind + " needs " + name + " <value>"));
+    }
+
+    private static Result<List<String>> buildChecked(String kind, List<String> argv, Options options) {
+        return kind.equals("build")
+               ? BuildCheck.check(argv, options)
+               : Result.success(argv);
     }
 
     private static Result<List<String>> commandOf(String kind, List<String> command) {

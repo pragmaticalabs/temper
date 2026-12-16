@@ -20,7 +20,13 @@ import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
-import org.pragmatica.temper.v2.agent.window.SealWindow;
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.window.Window;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.window.OwnSnapshot;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
@@ -38,6 +44,11 @@ class RunWindowTest {
     private static final String JOB = "temper.slice/temper-job-700000000000.service";
     private static final String ISO = "temper.slice/temper-iso-700000000000.slice";
     private static final String ENTERED = "Thu 2026-12-03 09:00:00 UTC";
+    private static final String OUT = "/out";
+    private static final String COPY = OUT + "/700000000000/own-memory.events";
+    private static final Clock CLOCK = Clock.fixed(WindowFixture.START, ZoneOffset.UTC);
+    /// The unit's main exit, long before `CLOCK`: a seal with no copy is past the bound.
+    private static final Option<UtcInstant> ENDED = Option.some(UtcInstant.utcInstant(WindowFixture.START.minus(OwnSnapshot.BOUND.multipliedBy(100))).unwrap());
     private static final String GLOBAL_LINE = "Out of memory: Killed process 4242 (java) total-vm:1kB\n";
 
     /// A host with one run granted: the baseline is read now and sits in the ticket's `grant.json`.
@@ -45,20 +56,20 @@ class RunWindowTest {
         static Run granted(Path root, boolean isolated) {
             var host = baselineHost(root, isolated);
             var tickets = FakeTickets.empty();
-            var window = RunWindow.runWindow(tickets, host.reader(), BookFixture.AGENT_CG, java.nio.file.Path.of("no-copy-of-the-unit"));
+            var window = RunWindow.runWindow(tickets, host.reader(), BookFixture.AGENT_CG, OUT, CLOCK);
 
             tickets.file("700000000000", BookPaths.GRANT, window.grantText(1, 3, 100).unwrap());
             return new Run(host, tickets, window);
         }
 
         WindowKills seal(Exit exit) {
-            return window.atSeal(ID, false, exit).unwrap().kills();
+            return window.atSeal(ID, false, exit, ENDED).unwrap().kills();
         }
     }
 
     private static WindowFixture baselineHost(Path root, boolean isolated) {
         var host = WindowFixture.under(root).vmstat(10).root("user.slice", 4, 0).root("temper.slice", 1, 1).queueLocal(2)
-                                .docker(3, ENTERED, WindowFixture.DOCKER_GROUP, 5).own(JOB, 0, 0);
+                                .docker(3, ENTERED, WindowFixture.DOCKER_GROUP, 5).unitCopy(OUT, "700000000000", 0, 0);
 
         return isolated ? host.own(ISO, 0, 0) : host;
     }
@@ -85,12 +96,15 @@ class RunWindowTest {
         assertThat(run.seal(FAILED)).isEqualTo(WindowKills.DOCKER_RESTART);
     }
 
+    /// I-W2 (C-364): the global counter alone is no evidence of a host kill (it counts the job units' kills); a global kill line in the journal is.
     @Test
-    void row2AKillNoRootChildCountsReadsHostOomAndIsLost(@TempDir Path root) {
+    void row2AGlobalKillLineReadsHostOomAndIsLostAndTheGlobalCounterAloneDoesNot(@TempDir Path root) {
         var run = Run.granted(root, false);
 
         run.host().vmstat(11);
-        var window = run.window().atSeal(ID, false, FAILED).unwrap();
+        assertThat(run.seal(FAILED)).isEqualTo(WindowKills.OTHER);
+        run.host().journal(GLOBAL_LINE);
+        var window = run.window().atSeal(ID, false, FAILED, ENDED).unwrap();
 
         assertThat(window.kills()).isEqualTo(WindowKills.HOST_OOM);
         assertThat(window.kills().lostReason().isPresent()).isTrue();
@@ -171,7 +185,7 @@ class RunWindowTest {
     void row6TheRunsOwnLimitReadsOwnAndAnOomExitIsItsOwnOutcome(@TempDir Path root) {
         var run = Run.granted(root, false);
 
-        run.host().own(JOB, 1, 1).root("temper.slice", 2, 2);
+        run.host().unitCopy(OUT, "700000000000", 1, 1).root("temper.slice", 2, 2);
 
         assertThat(run.seal(OOM)).isEqualTo(WindowKills.OWN);
     }
@@ -186,37 +200,38 @@ class RunWindowTest {
     }
 
     @Test
-    void aReleasedNeighboursOwnLimitKillReadsOtherAndItsCgroupIsNeverRead(@TempDir Path root) throws Exception {
+    void aReleasedNeighboursOwnLimitKillReadsOther(@TempDir Path root) throws Exception {
         var neighbour = "user.slice/app-neighbour.scope";
         var run = Run.granted(root, false);
         run.host().own(neighbour, 0, 0);
         var seen = new ArrayList<String>();
-        var sealing = RunWindow.runWindow(run.tickets(), run.host().readerOver(recording(run.host(), seen)), BookFixture.AGENT_CG, java.nio.file.Path.of("no-copy-of-the-unit"));
+        var sealing = RunWindow.runWindow(run.tickets(), run.host().readerOver(recording(run.host(), seen)), BookFixture.AGENT_CG, OUT, CLOCK);
 
         Files.delete(run.host().onDisk(HostPath.CGROUP_MEMORY_EVENTS.in(neighbour).unwrap()));
         run.host().vmstat(11).root("user.slice", 5, 1);
-        var window = sealing.atSeal(ID, false, FAILED).unwrap();
+        var window = sealing.atSeal(ID, false, FAILED, ENDED).unwrap();
 
         assertThat(window.kills()).isEqualTo(WindowKills.OTHER);
-        assertThat(seen).noneMatch(path -> path.contains("neighbour"));
     }
 
     @Test
-    void theSealReadsOnlyTheRootChildrenTheQueueTheDockerUnitItsServiceCgroupAndTheRunsOwnCgroups(@TempDir Path root) {
+    void theSealReadsOnlyTheCountedRootChildrenTheQueueTheDockerUnitTheUnitsCopyAndTheIsoSlice(@TempDir Path root) {
         var run = Run.granted(root, true);
         var seen = new ArrayList<String>();
-        var sealing = RunWindow.runWindow(run.tickets(), run.host().readerOver(recording(run.host(), seen)), BookFixture.AGENT_CG, java.nio.file.Path.of("no-copy-of-the-unit"));
+        var sealing = RunWindow.runWindow(run.tickets(), run.host().readerOver(recording(run.host(), seen)), BookFixture.AGENT_CG, OUT, CLOCK);
 
-        sealing.atSeal(ID, true, FAILED).unwrap();
+        sealing.atSeal(ID, true, FAILED, ENDED).unwrap();
 
         assertThat(seen).containsExactlyInAnyOrder(HostPath.VMSTAT.path(),
                                                    events(HostPath.CGROUP_MEMORY_EVENTS, "user.slice"),
-                                                   events(HostPath.CGROUP_MEMORY_EVENTS, "temper.slice"),
                                                    events(HostPath.CGROUP_MEMORY_EVENTS_LOCAL, "temper.slice"),
                                                    events(HostPath.CGROUP_MEMORY_EVENTS, WindowFixture.DOCKER_GROUP),
-                                                   events(HostPath.CGROUP_MEMORY_EVENTS, WindowFixture.parentOf(WindowFixture.DOCKER_GROUP)),
-                                                   events(HostPath.CGROUP_MEMORY_EVENTS, JOB),
+                                                   COPY,
                                                    events(HostPath.CGROUP_MEMORY_EVENTS, ISO));
+        assertThat(seen).as("never a cgroup that holds a job unit: temper.slice, the docker unit's holder, the job unit's own cgroup")
+                        .doesNotContain(events(HostPath.CGROUP_MEMORY_EVENTS, "temper.slice"),
+                                        events(HostPath.CGROUP_MEMORY_EVENTS, WindowFixture.parentOf(WindowFixture.DOCKER_GROUP)),
+                                        events(HostPath.CGROUP_MEMORY_EVENTS, JOB));
     }
 
     @Test
@@ -224,39 +239,73 @@ class RunWindowTest {
         var plain = Run.granted(root.resolve("plain"), false);
         var isolated = Run.granted(root.resolve("iso"), true);
 
-        plain.host().own(JOB, 0, 0);
+        plain.host().unitCopy(OUT, "700000000000", 0, 0);
         isolated.host().own(ISO, 1, 1).root("temper.slice", 2, 2);
 
         assertThat(plain.seal(OOM)).isEqualTo(WindowKills.OOMD);
-        assertThat(isolated.window().atSeal(ID, true, OOM).unwrap().kills()).isEqualTo(WindowKills.OWN);
-        assertThat(isolated.window().atSeal(ID, false, OOM).unwrap().kills()).isEqualTo(WindowKills.OOMD);
+        assertThat(isolated.window().atSeal(ID, true, OOM, ENDED).unwrap().kills()).isEqualTo(WindowKills.OWN);
+        assertThat(isolated.window().atSeal(ID, false, OOM, ENDED).unwrap().kills()).isEqualTo(WindowKills.OOMD);
         assertThat(BookFixture.AGENT_CG.isoCgroup(ID)).isEqualTo(ISO);
     }
 
+    /// I-W1 (C-364), the unit twin: the job unit's counters are the snapshot the unit left, whatever the live cgroup says; no snapshot is `Pending` inside the bound, counted from the unit's main exit, and
+    /// `unreadable` from the bound on, never a live read of the cgroup (here present and quiet, the input on which a live read claims a window nobody snapshotted) and never zero.
     @Test
-    void theEndIsReadBeforeTheReleaseAndAfterItTheOwnCgroupIsGone(@TempDir Path root) throws Exception {
+    void aSnapshotThatIsNotThereIsPendingInsideTheBoundAndUnreadableAtItAndNeverALiveRead(@TempDir Path root) throws Exception {
         var run = Run.granted(root, false);
-        SealWindow hook = run.window();
 
-        assertThat(hook.atSeal(ID, false, FAILED).isSuccess()).isTrue();
-        Files.delete(run.host().onDisk(HostPath.CGROUP_MEMORY_EVENTS.in(JOB).unwrap()));
-        assertThat(hook.atSeal(ID, false, FAILED).isFailure()).isTrue();
+        run.host().own(JOB, 0, 0);
+        Files.delete(run.host().onDisk(COPY));
+        assertThat(atSeal(run, 2_600)).as("the host case: 2.6 s after the end").isInstanceOf(OwnSnapshot.Pending.class);
+        assertThat(atSeal(run, OwnSnapshot.BOUND.toMillis() - 1)).isInstanceOf(OwnSnapshot.Pending.class);
+        assertThat(atSeal(run, OwnSnapshot.BOUND.toMillis())).isNotInstanceOf(OwnSnapshot.Pending.class);
+        assertThat(atSeal(run, OwnSnapshot.BOUND.toMillis()).message()).contains("no copy");
+        assertThat(atSeal(run, 30_000)).isNotInstanceOf(OwnSnapshot.Pending.class);
+        assertThat(atSeal(run, 30_000).message()).contains("no copy");
+    }
+
+    @Test
+    void aUnitWithNoMainExitWillLeaveNoSnapshotAndIsUnreadableAtOnce(@TempDir Path root) throws Exception {
+        var run = Run.granted(root, false);
+
+        Files.delete(run.host().onDisk(COPY));
+
+        assertThat(failure(run.window().atSeal(ID, false, FAILED, Option.none()))).isNotInstanceOf(OwnSnapshot.Pending.class);
+    }
+
+    @Test
+    void theSnapshotIsReadOnceItIsThereWhateverTheBoundSays(@TempDir Path root) {
+        var run = Run.granted(root, false);
+
+        assertThat(run.window().atSeal(ID, false, FAILED, endedBefore(0)).isSuccess()).isTrue();
+    }
+
+    private static Option<UtcInstant> endedBefore(long millis) {
+        return Option.some(UtcInstant.utcInstant(WindowFixture.START.minusMillis(millis)).unwrap());
+    }
+
+    private static Cause atSeal(Run run, long millisSinceTheEnd) {
+        return failure(run.window().atSeal(ID, false, FAILED, endedBefore(millisSinceTheEnd)));
+    }
+
+    private static Cause failure(Result<Window> sealed) {
+        return sealed.fold(cause -> cause, window -> Causes.cause("the seal succeeded"));
     }
 
     @Test
     void aSealWithoutAGrantFileHasNoBaselineAndFails(@TempDir Path root) {
         var host = baselineHost(root, false);
-        var window = RunWindow.runWindow(FakeTickets.empty().bare("700000000000"), host.reader(), BookFixture.AGENT_CG, java.nio.file.Path.of("no-copy-of-the-unit"));
+        var window = RunWindow.runWindow(FakeTickets.empty().bare("700000000000"), host.reader(), BookFixture.AGENT_CG, OUT, CLOCK);
 
-        assertThat(window.atSeal(ID, false, FAILED).isFailure()).isTrue();
+        assertThat(window.atSeal(ID, false, FAILED, ENDED).isFailure()).isTrue();
     }
 
     @Test
     void aGrantFileWithoutABaselineFailsNeverReadsAsAZeroBaseline(@TempDir Path root) {
         var host = baselineHost(root, false);
-        var window = RunWindow.runWindow(FakeTickets.empty().granted("700000000000", 100), host.reader(), BookFixture.AGENT_CG, java.nio.file.Path.of("no-copy-of-the-unit"));
+        var window = RunWindow.runWindow(FakeTickets.empty().granted("700000000000", 100), host.reader(), BookFixture.AGENT_CG, OUT, CLOCK);
 
-        assertThat(window.atSeal(ID, false, FAILED).isFailure()).isTrue();
+        assertThat(window.atSeal(ID, false, FAILED, ENDED).isFailure()).isTrue();
     }
 
     @Test
@@ -270,12 +319,12 @@ class RunWindowTest {
         var baseline = WindowAdapters.reader(root, systemctl, Clock.fixed(WindowFixture.START, ZoneOffset.UTC)).baseline().unwrap();
 
         assertThat(baseline.vmstat()).isEqualTo(10);
-        assertThat(baseline.roots()).containsOnlyKeys("user.slice", "temper.slice");
+        assertThat(baseline.roots().counters()).containsOnlyKeys("user.slice");
         assertThat(baseline.docker().restarts()).isEqualTo(3);
     }
 
     private static boolean grantFails(WindowFixture host) {
-        return RunWindow.runWindow(FakeTickets.empty(), host.reader(), BookFixture.AGENT_CG, java.nio.file.Path.of("no-copy-of-the-unit")).grantText(1, 3, 100).isFailure();
+        return RunWindow.runWindow(FakeTickets.empty(), host.reader(), BookFixture.AGENT_CG, OUT, CLOCK).grantText(1, 3, 100).isFailure();
     }
 
     @Test
@@ -296,7 +345,7 @@ class RunWindowTest {
 
     @Test
     void theProductionRunWindowReadsTheHostFromTheRootAndTheSystemClock() {
-        var reader = RunWindow.runWindow(FakeTickets.empty(), WindowAdapters.reader(java.nio.file.Path.of("/"), HostAdapters.boundedRunner(java.time.Duration.ofSeconds(30)), HostClock.system()), BookFixture.AGENT_CG, java.nio.file.Path.of("no-copy-of-the-unit")).reader();
+        var reader = RunWindow.runWindow(FakeTickets.empty(), WindowAdapters.reader(java.nio.file.Path.of("/"), HostAdapters.boundedRunner(java.time.Duration.ofSeconds(30)), HostClock.system()), BookFixture.AGENT_CG, OUT, CLOCK).reader();
 
         assertThat(reader.files().present("/etc/hosts").unwrap()).isTrue();
         assertThat(Duration.between(reader.clock().instant(), Instant.now()).abs()).isLessThan(Duration.ofMinutes(1));

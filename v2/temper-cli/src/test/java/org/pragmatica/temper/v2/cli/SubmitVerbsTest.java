@@ -42,7 +42,7 @@ class SubmitVerbsTest {
     void build_bundlesUploadsThenSubmitsASpecNamingTheHeadAndTheBlob() {
         var answer = run("build", "--src", "work", "--repo", "pragmaticalabs/temper", "--lane", "lane-a", "--mem", "8",
                          "--tests", "FooTest#bar,BazTest", "--net", "isolated", "--deadline", "15", "--host", "cloudbb-11",
-                         "--", "verify", "-pl", "v2", "-am");
+                         "--", "test", "-pl", "v2", "-am");
 
         assertThat(answer.code()).as(answer.err()).isZero();
         assertThat(answer.out()).isEqualTo("ticket t-9\n");
@@ -57,7 +57,7 @@ class SubmitVerbsTest {
         assertThat(body.spec().sha()).isEqualTo(HEAD);
         assertThat(body.spec().repo()).isEqualTo("pragmaticalabs/temper");
         assertThat(body.spec().kind()).isEqualTo("build");
-        assertThat(body.spec().args()).containsExactly("verify", "-pl", "v2", "-am");
+        assertThat(body.spec().args()).containsExactly("test", "-pl", "v2", "-am");
         assertThat(body.spec().tests()).containsExactly("FooTest#bar", "BazTest");
         assertThat(body.spec().memGiB()).isEqualTo(Option.some(8));
         assertThat(body.spec().net()).isEqualTo("isolated");

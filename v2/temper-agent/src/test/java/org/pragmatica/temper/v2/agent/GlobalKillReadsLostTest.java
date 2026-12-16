@@ -5,6 +5,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.agent.window.Window;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
@@ -22,17 +23,28 @@ class GlobalKillReadsLostTest {
                             .dockerQuiet().own(OWN.getFirst(), 0, 0);
     }
 
+    /// I-W2 (C-364): the global counter is no comparison counter (it counts the job units' kills too), so a kill that no counted cgroup shows reads `host-oom` through the journal's global line, and does not by the
+    /// counter alone.
     @Test
-    void aKillNoRootChildCountsReadsHostOom(@TempDir Path root) {
-        var fixture = host(root);
+    void aGlobalKillLineReadsHostOomAndTheGlobalCounterAloneDoesNot(@TempDir Path root) {
+        var fixture = host(root).journal("Out of memory: Killed process 4242 (java) total-vm:1kB\n");
         var baseline = fixture.reader().baseline().unwrap();
 
         fixture.vmstat(11);
-        var window = fixture.reader().close(baseline, OWN, FAILED).unwrap();
+        var window = fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED).unwrap();
 
         assertThat(window.kills()).isEqualTo(WindowKills.HOST_OOM);
         assertThat(window.kills().lostReason().unwrap()).isEqualTo(LostReason.HOST_OOM);
         assertThat(window.deltas().vmstatOomKill()).isEqualTo(1);
+        assertThat(closedQuiet(root).kills()).isEqualTo(WindowKills.OTHER);
+    }
+
+    private static Window closedQuiet(Path root) {
+        var fixture = host(root.resolve("quiet"));
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.vmstat(11);
+        return fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED).unwrap();
     }
 
     @Test
@@ -41,7 +53,7 @@ class GlobalKillReadsLostTest {
         var baseline = fixture.reader().baseline().unwrap();
 
         fixture.vmstat(13).root("user.slice", 6, 0);
-        var window = fixture.reader().close(baseline, OWN, FAILED).unwrap();
+        var window = fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED).unwrap();
 
         assertThat(window.kills()).isEqualTo(WindowKills.HOST_OOM);
         assertThat(window.deltas().rootChildren()).anySatisfy(child -> {
@@ -56,7 +68,7 @@ class GlobalKillReadsLostTest {
         var fixture = host(root);
         var baseline = fixture.reader().baseline().unwrap();
 
-        var window = fixture.reader().close(baseline, OWN, FAILED).unwrap();
+        var window = fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED).unwrap();
 
         assertThat(window.kills()).isEqualTo(WindowKills.NONE);
         assertThat(window.kills().lostReason().isPresent()).isFalse();

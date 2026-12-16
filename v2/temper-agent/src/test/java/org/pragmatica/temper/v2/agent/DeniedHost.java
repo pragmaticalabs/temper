@@ -36,6 +36,23 @@ final class DeniedHost {
         }
     }
 
+    /// Runs the action with `dir` traversable but not listable (execute only): a file under it that is named is still read, its subdirectories cannot be listed. Skipped where that does not hold (root, an ACL): `readable` must
+    /// still open and `dir` must not list.
+    static <T> T listingDenied(Path dir, Path readable, Supplier<T> action) {
+        Set<PosixFilePermission> before = permissions(dir);
+
+        try {
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("--x------"));
+            assumeTrue(reachable(readable) && !reachable(dir), "execute-only does not deny listing and keep naming for this user on " + dir);
+
+            return action.get();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            restore(dir, before);
+        }
+    }
+
     static String message(Result<?> result) {
         return result.fold(cause -> cause.message(),
                            value -> "success " + value);

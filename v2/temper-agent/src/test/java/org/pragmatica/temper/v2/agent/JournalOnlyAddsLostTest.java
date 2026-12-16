@@ -41,7 +41,7 @@ class JournalOnlyAddsLostTest {
         var fixture = host(root).journal("-- kernel --\n" + GLOBAL_LINE);
         var baseline = fixture.reader().baseline().unwrap();
 
-        assertThat(fixture.reader().close(baseline, OWN, FAILED).unwrap().kills()).isEqualTo(WindowKills.HOST_OOM);
+        assertThat(fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED).unwrap().kills()).isEqualTo(WindowKills.HOST_OOM);
     }
 
     @Test
@@ -49,7 +49,7 @@ class JournalOnlyAddsLostTest {
         var fixture = host(root).journal(MEMCG_LINE);
         var baseline = fixture.reader().baseline().unwrap();
 
-        assertThat(fixture.reader().close(baseline, OWN, FAILED).unwrap().kills()).isEqualTo(WindowKills.NONE);
+        assertThat(fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED).unwrap().kills()).isEqualTo(WindowKills.NONE);
     }
 
     @Test
@@ -58,7 +58,7 @@ class JournalOnlyAddsLostTest {
         var baseline = fixture.reader().baseline().unwrap();
 
         fixture.queueLocal(1);
-        assertThat(fixture.reader().close(baseline, OWN, FAILED).unwrap().kills()).isEqualTo(WindowKills.QUEUE_OOM);
+        assertThat(fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED).unwrap().kills()).isEqualTo(WindowKills.QUEUE_OOM);
     }
 
     @Test
@@ -67,7 +67,7 @@ class JournalOnlyAddsLostTest {
         var baseline = fixture.reader().baseline().unwrap();
 
         fixture.own(OWN.getFirst(), 1, 1);
-        assertThat(fixture.reader().close(baseline, OWN, Exit.Oom.oom()).unwrap().kills()).isEqualTo(WindowKills.HOST_OOM);
+        assertThat(fixture.reader().close(baseline, fixture.ownOf(OWN), Exit.Oom.oom()).unwrap().kills()).isEqualTo(WindowKills.HOST_OOM);
     }
 
     @Test
@@ -76,14 +76,14 @@ class JournalOnlyAddsLostTest {
         var baseline = fixture.reader().baseline().unwrap();
 
         fixture.queueLocal(1);
-        assertThat(fixture.reader().close(baseline, OWN, FAILED).isFailure()).isTrue();
+        assertThat(fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED).isFailure()).isTrue();
     }
 
     @Test
     void aJournalReaderThatExitsNonZeroIsAFailureEvenWhenItPrintsTheText(@TempDir Path root) {
         var fixture = host(root).journalExit(1, GLOBAL_LINE);
         var baseline = fixture.reader().baseline().unwrap();
-        var closed = fixture.reader().close(baseline, OWN, FAILED);
+        var closed = fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED);
 
         assertThat(closed.isFailure()).isTrue();
         assertThat(message(closed)).contains("journalctl").contains("exit 1");
@@ -94,7 +94,7 @@ class JournalOnlyAddsLostTest {
         var fixture = host(root).journalExit(1, "Hint: insufficient permissions\n");
         var baseline = fixture.reader().baseline().unwrap();
 
-        assertThat(fixture.reader().close(baseline, OWN, FAILED).isFailure()).isTrue();
+        assertThat(fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED).isFailure()).isTrue();
     }
 
     @Test
@@ -102,7 +102,7 @@ class JournalOnlyAddsLostTest {
         var fixture = host(root).journal("note: " + GLOBAL_LINE + "x Out of memory: Killed process 4242 (java)\n");
         var baseline = fixture.reader().baseline().unwrap();
 
-        assertThat(fixture.reader().close(baseline, OWN, FAILED).unwrap().kills()).isEqualTo(WindowKills.NONE);
+        assertThat(fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED).unwrap().kills()).isEqualTo(WindowKills.NONE);
     }
 
     @ParameterizedTest
@@ -112,7 +112,7 @@ class JournalOnlyAddsLostTest {
         var fixture = host(root).journal(text);
         var baseline = fixture.reader().baseline().unwrap();
 
-        assertThat(fixture.reader().close(baseline, OWN, FAILED).isFailure()).as("journal text " + text).isTrue();
+        assertThat(fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED).isFailure()).as("journal text " + text).isTrue();
     }
 
     private static String message(Result<?> result) {
@@ -124,7 +124,7 @@ class JournalOnlyAddsLostTest {
         var fixture = host(root).journal("");
         var baseline = fixture.reader().baseline().unwrap();
 
-        fixture.reader().close(baseline, OWN, FAILED).unwrap();
+        fixture.reader().close(baseline, fixture.ownOf(OWN), FAILED).unwrap();
         assertThat(fixture.journalCalls()).hasSize(1);
         assertThat(fixture.journalCalls().getFirst()).containsSubsequence("--since", "2026-12-03 10:00:00 UTC");
     }

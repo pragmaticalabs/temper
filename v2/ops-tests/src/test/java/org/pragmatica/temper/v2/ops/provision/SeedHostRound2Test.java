@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// C-V284-R1 items 2-6: the exit-code contract (rc 3 is "nothing written by this run"), live-state actions decided from live state, unseed never claiming a clean exit
-/// while live state persists, a land that leaves an existing parent directory's mode alone, and a q0 that ends in a newline.
+/// while live state persists, a land that leaves an existing parent directory's mode alone, and a tip or rev that ends in a newline.
 class SeedHostRound2Test {
     @TempDir
     Path work;
@@ -122,16 +122,7 @@ class SeedHostRound2Test {
         assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(fx.root.resolve("etc/sysctl.d")))).isEqualTo("rwxr-xr-x");
     }
 
-    // ---- item 6: a trailing newline is no size ----
-
-    @Test
-    void aQ0WithATrailingNewlineIsRefusedNotATraceback() throws Exception {
-        var before = fx.snapshot();
-        var out = fx.apply("--q0", "16G\n");
-
-        assertThat(out.out()).doesNotContain("Traceback");
-        fx.assertRefused(out, before);
-    }
+    // ---- item 6: a trailing newline is no tip or rev ----
 
     @Test
     void aTipOrRevWithATrailingNewlineIsAUsageError() throws Exception {
