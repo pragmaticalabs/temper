@@ -21,8 +21,8 @@ import static org.pragmatica.lang.Unit.unit;
 /// The docker probe (#414, C-414-1): at the start of every ticket the agent STARTS AND REMOVES a container from `image`, on the job uid's rootless
 /// socket, and records the outcome before the ticket's unit is started. `docker info` is not enough: #413 was a daemon that answered while its runtime
 /// could not place a container (`unable to start unit docker-<id>.scope`, polkit asking for authentication), so only a started container proves the capability the
-/// container ITs need. The probe never pulls (`--pull=never`): an image the host does not hold is `infra` (the probe is blind, the host is not proven bad), any
-/// other failure is `unavailable`. The seal reads the outcome (`ProbedFindings`): an `unavailable` ticket never seals `PASSED`. The ticket still runs and its counts
+/// container ITs need. The probe never pulls (`--pull=never`): an image the host does not hold is `infra` (the probe is blind: the host is not proven bad, but PASSED needs a probe that passed, so it blocks too, under its own cause `docker-probe-infra`), any
+/// other failure is `unavailable`. The seal reads the outcome (`ProbedFindings`): an `unavailable` or `infra` ticket never seals `PASSED`. The ticket still runs and its counts
 /// stay readable; the host is not drained, it is alarmed (`TicketAlarm`, step `docker-unavailable` or `docker-probe-infra`, listed in every poll until it is evicted).
 /// An outcome already recorded for the ticket (a restarted agent, a start retried by the next poll) is kept: the probe runs once per ticket. Out of scope: docker dying
 /// after the probe, in the middle of the ticket.
