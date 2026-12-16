@@ -1,10 +1,10 @@
 package org.pragmatica.temper.v2.agent.unit;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
@@ -92,21 +92,19 @@ public record DockerProbe(CommandRunner runner,
 
     /// Both pinned images must be on the host (`image inspect` by digest: the probe never pulls, `ImagePuller` does); then the container is started with `--entrypoint true` (never a server) and removed.
     private ProbeOutcome outcome() {
-        return required.stream()
-                       .map(this::absent)
-                       .flatMap(Optional::stream)
-                       .findFirst()
-                       .orElseGet(this::started);
+        return Option.from(required.stream().map(this::absent).filter(Option::isPresent).findFirst())
+                     .flatMap(found -> found)
+                     .or(this::started);
     }
 
-    private Optional<ProbeOutcome> absent(PinnedImage wanted) {
+    private Option<ProbeOutcome> absent(PinnedImage wanted) {
         return runner.run(docker("image",
                                  "inspect",
                                  wanted.reference()))
-                     .fold(failure -> Optional.of(blind(failure.message())),
+                     .fold(failure -> Option.some(blind(failure.message())),
                            output -> output.exit() == 0
-                                     ? Optional.<ProbeOutcome> empty()
-                                     : Optional.of(ProbeOutcome.probeOutcome(ProbeOutcome.Kind.INFRA,
+                                     ? Option.<ProbeOutcome> none()
+                                     : Option.some(ProbeOutcome.probeOutcome(ProbeOutcome.Kind.INFRA,
                                                                              "image absent: " + wanted.reference())));
     }
 

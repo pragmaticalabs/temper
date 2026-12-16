@@ -320,12 +320,10 @@ public sealed interface AgentMain {
 
     /// #414: the pinned images are kept in the background, one thread, never on a ticket's path; the host-level alarm is `failures`' entry and clears when the images are there.
     private static Unit keptImages(CommandRunner runner, String uid, Consumer<TicketAlarm> alarms, Failures failures) {
-        ImagePuller.imagePuller(runner, uid, PinnedImage.REQUIRED, alarms, failures::clear).start(Executors.newSingleThreadScheduledExecutor(task -> Thread.ofPlatform()
-                                                                                                                                                           .daemon()
-                                                                                                                                                           .name("temper-agent-images")
-                                                                                                                                                           .unstarted(task)));
-
-        return Unit.unit();
+        return ImagePuller.imagePuller(runner, uid, PinnedImage.REQUIRED, alarms, failures::clear).start(Executors.newSingleThreadScheduledExecutor(task -> Thread.ofPlatform()
+                                                                                                                                                                  .daemon()
+                                                                                                                                                                  .name("temper-agent-images")
+                                                                                                                                                                  .unstarted(task)));
     }
 
     /// #414: the probe of a ticket's start. Production runs the docker probe on its own thread (never on the poll); a seam that is not about docker records `passed` at once.

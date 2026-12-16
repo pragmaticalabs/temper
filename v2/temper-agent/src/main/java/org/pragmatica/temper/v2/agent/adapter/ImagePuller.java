@@ -125,8 +125,10 @@ public record ImagePuller(CommandRunner runner,
     }
 
     /// The background loop: an attempt now, the next after `delay`; one thread, never blocking a ticket.
-    public void start(ScheduledExecutorService executor) {
+    public Unit start(ScheduledExecutorService executor) {
         executor.schedule(() -> round(executor, 0), 0, TimeUnit.SECONDS);
+
+        return unit();
     }
 
     private void round(ScheduledExecutorService executor, int failures) {
