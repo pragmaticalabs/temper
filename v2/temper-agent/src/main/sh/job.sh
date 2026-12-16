@@ -12,7 +12,7 @@
 # is exit 8 and the main run never starts. The selection, the effective-POM probe, the reports and the findings are the main run's alone: the launch marker is rewritten when the pre-step is done. It runs in the same unit, so the unit's deadline covers both.
 # Exit: 0 done, 2 usage (incl. a --sha that is not 40 lowercase hex, before any git call), 3 refused (<out>/refused),
 # 4 source failed (<out>/source-failed = fetch-failed), 8 the bootstrap pre-step failed (<out>/bootstrap-exit, <out>/bootstrap.log), 7 toolchain missing (<out>/toolchain-missing names the commands), 6 a run's mvn exited non-zero (after every run and the final status are recorded; the
-# unit's exit is read from the unit alone, so a failed run must not read as exited 0).
+# unit's exit is read from the unit alone, so a failed run must not read as exited 0), 9 every mvn exited 0 but its log reports BUILD FAILURE or a FAILURE/SKIPPED reactor row (#404: -fn/-fae; <out>/maven-reported-failure says which).
 # No gate (CTO 2026-12-12): a job runs exactly the goals its ticket names; the repository's own CI is its gate, and a lane that wants `jbct:check` names it in its spec.
 # The effective-POM step (C-S4H-GC-POM item 2): the agent never runs source-supplied code, so the `mvn help:effective-pom` the manifest is computed from runs here, in the confined unit, as ONE mvn call
 # made of the `--pom-arg` tokens (the planner's step, ${ws} already replaced; the tokens carry their own repository, so the call has no MAVEN_ARGS of the spec). It writes the file named by its -Doutput=
@@ -129,13 +129,19 @@ if [ "${#pom[@]}" -gt 0 ]; then
   echo $? > "$out/pom-exit"
 fi
 
-i=1 failed=0
+# maven_said LOG: what Maven's own log says failed under an exit 0 (#404: -fn/-fae exit 0 over BUILD FAILURE with every module SKIPPED): the build line, else a reactor row; empty when it reports neither. -B keeps both lines plain.
+maven_said() {
+  if grep -Eq '^\[(INFO|ERROR)\] BUILD FAILURE$' "$1"; then echo "BUILD FAILURE"
+  elif grep -Eq '^\[[A-Z]+\] .+ \.{3,} +(FAILURE|SKIPPED)( |$)' "$1"; then echo "a FAILURE or SKIPPED module"; fi
+}
+i=1 failed=0 said=
 while [ "$i" -le "$runs" ]; do
   step run; mkdir -p "$out/runs/$i"
   TEMPER_RUN_DIR="$out/runs/$i" mvn_in_ws "$@" > "$out/runs/$i/mvn.log" 2>&1
   rc=$?
   echo $rc > "$out/runs/$i/exit"
   [ "$rc" = 0 ] || failed=1
+  [ "$rc" != 0 ] || [ -n "$said" ] || said=$(maven_said "$out/runs/$i/mvn.log")
   [ "$i" -lt "$runs" ] && keep_reports "$i"
   i=$((i + 1))
 done
@@ -143,4 +149,5 @@ done
 step status
 if [ -n "$(git -C "$ws" status --porcelain)" ]; then echo true; else echo false; fi > "$out/tree-changed"
 [ "$failed" = 0 ] || exit 6
+[ -z "$said" ] || { echo "Maven reported $said with exit 0 (--fail-never or --fail-at-end)" > "$out/maven-reported-failure"; exit 9; }
 exit 0

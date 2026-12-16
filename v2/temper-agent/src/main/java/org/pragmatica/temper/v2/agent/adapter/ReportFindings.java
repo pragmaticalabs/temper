@@ -48,6 +48,9 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     /// `job.sh`'s bootstrap pre-step (#379): its exit code when `install -DskipTests -pl <modules> -am` failed (the main run never started), and the cause `TicketRecord.cause` carries.
     static final int BOOTSTRAP_RC = 8;
     static final String BOOTSTRAP_CAUSE = TicketCause.BOOTSTRAP.text();
+    /// `job.sh`'s exit 9 (#404): every mvn exited 0 under `-fn`/`-fae` but its log reports a failure; `<out>/maven-reported-failure` says what, and that sentence is the cause.
+    static final int MAVEN_REPORTED_FAILURE_RC = 9;
+    static final String MAVEN_REPORTED_FAILURE = "maven-reported-failure";
     static final String RUNS = "runs";
     static final String ROWS = "rows";
 
@@ -121,7 +124,7 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
 
     /// #330: `job.sh` exit 7 is its toolchain preflight; `<out>/<id>/toolchain-missing` names the commands, one per line. The cause is `toolchain-missing: <commands>`, or `toolchain-missing` when the file is
     /// unreadable (the exit alone already names it). #360: exit 3 is its refusal; `<out>/<id>/refused` names the reason, and that name is the cause (`repo-local-in-config`); a build that ended rc 3 and left no
-    /// such file has no cause here. #379: exit 8 is the bootstrap pre-step's failure, the cause `bootstrap`. No other exit has a cause here.
+    /// such file has no cause here. #379: exit 8 is the bootstrap pre-step's failure, the cause `bootstrap`. #404: exit 9 is a build whose Maven exited 0 over a reported failure, the cause the sentence job.sh wrote. No other exit has a cause here.
     @Override
     public Option<String> cause(TicketId id, Exit exit) {
         return exit instanceof Exit.Exited exited
@@ -135,6 +138,7 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
             case TOOLCHAIN_MISSING_RC -> Option.some(toolchainCause(ticketOut));
             case REFUSED_RC -> refusedCause(ticketOut);
             case BOOTSTRAP_RC -> Option.some(BOOTSTRAP_CAUSE);
+            case MAVEN_REPORTED_FAILURE_RC -> Option.some(mavenCause(ticketOut));
             default -> Option.none();
         };
     }
@@ -146,6 +150,15 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
                             names -> names.isEmpty()
                                      ? CAUSE
                                      : CAUSE + ": " + names);
+    }
+
+    private static String mavenCause(Path ticketOut) {
+        return FileOps.readBytes(ticketOut.resolve(MAVEN_REPORTED_FAILURE))
+                      .map(bytes -> HostText.squeezed(new String(bytes, StandardCharsets.UTF_8)))
+                      .fold(_ -> MAVEN_REPORTED_FAILURE,
+                            said -> said.isEmpty()
+                                    ? MAVEN_REPORTED_FAILURE
+                                    : said);
     }
 
     private static Option<String> refusedCause(Path ticketOut) {
