@@ -117,7 +117,7 @@ public record DockerProbe(CommandRunner runner,
                                  "--entrypoint",
                                  "true",
                                  image.reference()))
-                     .fold(failure -> unavailable(failure.message()),
+                     .fold(failure -> blind(failure.message()),
                            DockerProbe::read);
     }
 
@@ -131,6 +131,12 @@ public record DockerProbe(CommandRunner runner,
         return output.exit() == 0
                ? ProbeOutcome.passed()
                : unavailable(output.output());
+    }
+
+    /// A command that could not be run or ran past its deadline (the production runner kills it, `AgentMain.COMMAND_LIMIT`): the probe is blind, the host is not proven bad, and PASSED still needs a probe that
+    /// passed, so it is `infra`: `LOST(docker-probe-infra)`, never `passed`.
+    private static ProbeOutcome blind(String text) {
+        return ProbeOutcome.probeOutcome(ProbeOutcome.Kind.INFRA, oneLine(text));
     }
 
     private static ProbeOutcome unavailable(String text) {

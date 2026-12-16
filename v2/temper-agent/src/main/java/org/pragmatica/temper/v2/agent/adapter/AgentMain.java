@@ -58,6 +58,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// `Revocation` and `Retirement`.
 public sealed interface AgentMain {
     /// The deadline of one `systemctl`, `systemd-run` or window read: a hung command fails the poll, never holds it.
+    int PROBE_WORKERS = 4;
     Duration COMMAND_LIMIT = Duration.ofSeconds(30);
     /// The host's root: the production agent reads the machine it runs on.
     Path HOST = Path.of("/");
@@ -328,10 +329,19 @@ public sealed interface AgentMain {
     }
 
     /// #414: the probe of a ticket's start. Production runs the docker probe on its own thread (never on the poll); a seam that is not about docker records `passed` at once.
-    private static TicketProbe ticketProbe(boolean checked, ProbeStore probes, DockerProbe probe) {
+    public static TicketProbe ticketProbe(boolean checked, ProbeStore probes, DockerProbe probe) {
         return checked
-               ? BackgroundProbe.backgroundProbe(probe, probes, worker("temper-agent-docker-probe"))
+               ? BackgroundProbe.backgroundProbe(probe, probes, probeWorkers())
                : TicketProbe.recording(probes);
+    }
+
+    /// A few threads for the probes (a hung probe holds one until the runner's deadline kills its command, so the other tickets' probes go on): daemon, created on first use.
+    private static ExecutorService probeWorkers() {
+        return Executors.newFixedThreadPool(PROBE_WORKERS,
+                                            task -> Thread.ofPlatform()
+                                                          .daemon()
+                                                          .name("temper-agent-docker-probe")
+                                                          .unstarted(task));
     }
 
     /// A background worker: ONE thread (daemon), so what it runs is serialised and a hung task shows as one stuck worker. There is one per kind of work (uploads, prepares: C-V241-R1 ruling), so a hung upload never delays a prepare.

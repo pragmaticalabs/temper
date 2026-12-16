@@ -151,13 +151,15 @@ class DockerProbeTest {
         assertThat(commands).as("the probe never pulls or runs").noneMatch(command -> command.contains("pull") || command.contains("run"));
     }
 
+    /// The production runner kills a command past its deadline and answers a failure: a hung `docker` is `infra` (LOST(docker-probe-infra)), never `passed`, and never holds the probe.
     @Test
-    void aDockerThatCannotBeRun_isUnavailable() {
+    void aDockerThatCannotBeRunOrHangsPastItsDeadline_isInfra_neverPassed(@TempDir Path root) {
         var store = new Memory();
 
-        probe(argv -> Causes.cause("docker: not found").result(), store, new ArrayList<>()).probe(ID);
+        probe(command -> Causes.cause("docker image inspect: timed out after 30 s").result(), store, new ArrayList<>()).probe(ID);
 
-        assertThat(store.held.get(ID.value()).kind()).isEqualTo(ProbeOutcome.Kind.UNAVAILABLE);
+        assertThat(store.held.get(ID.value()).kind()).isEqualTo(ProbeOutcome.Kind.INFRA);
+        assertThat(VerdictRules.verdict(sealed(root, store.held.get(ID.value()))).unwrap().text()).isEqualTo("LOST(docker-probe-infra)");
     }
 
     @Test
