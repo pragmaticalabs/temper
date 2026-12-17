@@ -20,6 +20,11 @@ import static org.junit.jupiter.api.Assertions.fail;
 ///  - oom: a child `tail /dev/zero` grows until the job's cgroup takes an OOM kill [guess: `tail` is on the job's PATH; a JVM
 ///    allocation would meet the heap limit first, which is not a cgroup OOM].
 class SoakSleepTest {
+    /// The listener IS the fixture, not a picked port: the soak harness reads its number from target/soak-child and expects it bound. A static field holds it for the JVM's life (a local
+    /// would be unreachable when `child()` returns, and the collector's cleaner could close the socket and free the port under the harness). `PortPickGuardArchTest` names this file as
+    /// the one allowed `new ServerSocket(0`, and checks the field is still static.
+    private static ServerSocket held;
+
     @Test
     void sleepsThenActs() throws Exception {
         Thread.sleep(Long.parseLong(System.getProperty("soak.ms", "0")));
@@ -34,9 +39,9 @@ class SoakSleepTest {
 
     private static void child() throws IOException {
         var sleeper = new ProcessBuilder("setsid", "sleep", "3600").start();
-        var listener = new ServerSocket(0);
+        held = new ServerSocket(0);
 
         Files.createDirectories(Path.of("target"));
-        Files.writeString(Path.of("target", "soak-child"), sleeper.pid() + " " + listener.getLocalPort() + "\n");
+        Files.writeString(Path.of("target", "soak-child"), sleeper.pid() + " " + held.getLocalPort() + "\n");
     }
 }

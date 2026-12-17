@@ -1,0 +1,97 @@
+package org.pragmatica.temper.v2.arch;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// The failure inputs of `PortPickGuardArchTest`: each old release-then-use spelling, planted, must be red; the sound spellings and mentions in comments or literals must not. A guard that cannot
+/// go red proves nothing about the real tree staying green.
+class PortPickGuardTest {
+    @TempDir
+    Path repo;
+
+    private static int redCount(String source) {
+        return PortPickGuard.violations("Planted.java", source).size();
+    }
+
+    @Test
+    void theOldPickWithTryWithResources_isRed() {
+        assertThat(redCount("try (var s = new ServerSocket(0)) { port = s.getLocalPort(); }")).isEqualTo(1);
+    }
+
+    @Test
+    void theOldPickWithBacklogAndLoopback_isRed() {
+        assertThat(redCount("try (var s = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) { return s.getLocalPort(); }")).isEqualTo(1);
+    }
+
+    @Test
+    void theNoArgConstructor_isRed() {
+        assertThat(redCount("var s = new ServerSocket(); s.bind(null);")).isEqualTo(1);
+    }
+
+    @Test
+    void whitespaceAndLineBreaksDoNotHideIt() {
+        assertThat(redCount("var s = new   ServerSocket(\n   0 );")).isEqualTo(1);
+    }
+
+    @Test
+    void aKnownPort_aHelperCall_aServerThatBindsItself_areNotRed() {
+        assertThat(redCount("new ServerSocket(port, 5, InetAddress.getLoopbackAddress()); PortAcquisition.listener(); UnlistenedPort.hold();")).isZero();
+        assertThat(redCount("HttpServer.create(new InetSocketAddress(\"127.0.0.1\", 0), 0);")).isZero();
+    }
+
+    @Test
+    void aMentionInACommentOrLiteral_isNotRed() {
+        assertThat(redCount("// new ServerSocket(0) was the old pick\n/// new ServerSocket(0)\n/* new ServerSocket(0) */ var s = \"new ServerSocket(0)\";")).isZero();
+    }
+
+    @Test
+    void aPlantedFileUnderATestTree_isRedAndNamedByItsPath() throws IOException {
+        plant("v2/some-module/src/test/java/p/Bad.java", "class Bad { int p() throws Exception { try (var s = new java.net.ServerSocket(0)) { return s.getLocalPort(); } } }");
+
+        assertThat(PortPickGuard.violationsUnder(repo)).singleElement().asString().startsWith("v2/some-module/src/test/java/p/Bad.java: ");
+    }
+
+    @Test
+    void aPlantedFileUnderOps_isRed() throws IOException {
+        plant("ops/v2/x/src/test/java/p/Bad.java", "class Bad { Object o() throws Exception { return new java.net.ServerSocket(0); } }");
+
+        assertThat(PortPickGuard.violationsUnder(repo)).hasSize(1);
+    }
+
+    @Test
+    void theHelperAtItsOwnPath_isAllowed_aCopyAtAnotherPath_isNot() throws IOException {
+        var spelling = "class PortAcquisition { Object o() throws Exception { return new java.net.ServerSocket(0); } }";
+
+        plant("v2/ops-tests/src/test/java/org/pragmatica/temper/v2/ops/PortAcquisition.java", spelling);
+        assertThat(PortPickGuard.violationsUnder(repo)).isEmpty();
+
+        plant("v2/other/src/test/java/PortAcquisition.java", spelling);
+        assertThat(PortPickGuard.violationsUnder(repo)).hasSize(1);
+    }
+
+    @Test
+    void aMainSourceIsNotScanned() throws IOException {
+        plant("v2/m/src/main/java/p/Main.java", "class Main { Object o() throws Exception { return new java.net.ServerSocket(0); } }");
+
+        assertThat(PortPickGuard.violationsUnder(repo)).isEmpty();
+    }
+
+    @Test
+    void theSoakFixtureIsHeldOnlyByAStaticField() {
+        assertThat(PortPickGuard.holdsItStatically("private static ServerSocket held;")).isTrue();
+        assertThat(PortPickGuard.holdsItStatically("var listener = new ServerSocket(0);")).isFalse();
+    }
+
+    private void plant(String relative, String source) throws IOException {
+        var file = repo.resolve(relative);
+
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, source);
+    }
+}
