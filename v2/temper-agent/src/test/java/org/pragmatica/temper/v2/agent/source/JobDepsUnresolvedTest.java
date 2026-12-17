@@ -35,9 +35,10 @@ class JobDepsUnresolvedTest {
 
     @TempDir
     Path root;
+    private int cases;
 
     private Ended failing(String log, String failOn, String... args) throws Exception {
-        var fx = new JobFixture(root, Map.of()).bundled();
+        var fx = new JobFixture(root.resolve("case" + cases++), Map.of()).bundled();
         var all = new String[args.length + 3];
 
         all[0] = "--bundle";
