@@ -140,7 +140,7 @@ maven_said() {
 }
 # maven_failed_modules LOG: the names of the outer summary's reactor rows that say FAILURE, comma-separated (MARKED GUESS: read from the log's reactor summary, not from the findings' summary.modules, which holds only modules that wrote reports).
 maven_failed_modules() { maven_outer "$1" | sed -n -E 's/^\[[A-Z]+\] (.+) \.+ +FAILURE( .*)?$/\1/p' | awk '!seen[$0]++' | paste -sd, - | sed 's/,/, /g'; }
-# deps_unresolved LOG: #438 (C-438-1), the partner of the agent's UnresolvedArtifact: when the outer build's tail reports an unresolved dependency or plugin, `deps-unresolved; <first coordinate>; <served text>`, else nothing. The log cannot tell a missing host seed from a change naming an artifact that does not exist, so the text says both and never says infra.
+# deps_unresolved LOG: #438 (C-438-1), (a mutate control's mutate.log scan is the follow-up PR): when the outer build's tail reports an unresolved dependency or plugin, `deps-unresolved; <first coordinate>; <served text>`, else nothing. The log cannot tell a missing host seed from a change naming an artifact that does not exist, so the text says both and never says infra.
 deps_unresolved() {
   local hits coord; hits=$(maven_outer "$1" | grep -E 'could not be resolved|Could not find artifact')
   [ -n "$hits" ] || return 0
