@@ -34,13 +34,13 @@ public sealed interface TicketRows {
 
     String COLUMNS = "t.id, t.spec::text AS spec, t.priority, t.submitted_at, t.deadline, t.budget, t.pin, t.pin IS NOT NULL AS pin_set, t.source,"
                    + " t.dedup_key, t.dedup_key IS NOT NULL AS dedup_key_set, t.last_seq, t.state, t.state_detail::text AS state_detail,"
-                   + " t.state_detail IS NOT NULL AS state_detail_set, t.lane";
+                   + " t.state_detail IS NOT NULL AS state_detail_set, t.lane,"
+                   + " t.sealed_hash IS NOT NULL AS sealed_hash_set";
 
     String SELECT_ROWS = "SELECT " + COLUMNS + " FROM tickets t";
 
     String SELECT = "SELECT " + COLUMNS
-                  + ", r.raw AS record_raw, r.raw IS NOT NULL AS record_raw_set, r.hash AS record_hash, t.sealed_hash AS sealed_hash,"
-                  + " t.sealed_hash IS NOT NULL AS sealed_hash_set"
+                  + ", r.raw AS record_raw, r.raw IS NOT NULL AS record_raw_set, r.hash AS record_hash, t.sealed_hash AS sealed_hash"
                   + " FROM tickets t LEFT JOIN records r ON r.id = t.id";
 
     String UPDATE_STATE = "UPDATE tickets SET state = ?, state_detail = ?::jsonb WHERE id = ?";
@@ -203,7 +203,15 @@ public sealed interface TicketRows {
     /// of the record; a chain that does not verify is a [CorruptRow] (500, `record-chain-broken`).
     static Result<Stored> stored(RowAccessor row) {
         return columns(row).flatMap(raw -> verifiedOf(row, raw))
-                      .flatMap(Raw::parsed);
+                      .flatMap(Raw::parsed)
+                      .flatMap(stored -> statedOf(row,
+                                                  stored.ticket()).map(stored::withTicket));
+    }
+
+    /// The ticket with `tickets.sealed_hash` read as stated or not (`sealed_hash_set`): the column is the poll's statement, not part of the state.
+    private static Result<Ticket> statedOf(RowAccessor row, Ticket ticket) {
+        return row.getBoolean("sealed_hash_set")
+                  .map(ticket::statedAs);
     }
 
     private static Result<Raw> verifiedOf(RowAccessor row, Raw raw) {
@@ -235,7 +243,8 @@ public sealed interface TicketRows {
     /// The row mapper of [#SELECT_ROWS]: the core's ticket, no record.
     static Result<Ticket> ticket(RowAccessor row) {
         return columns(row).flatMap(Raw::parsed)
-                      .map(Stored::ticket);
+                      .map(Stored::ticket)
+                      .flatMap(ticket -> statedOf(row, ticket));
     }
 
     /// The UPDATE parameters of every row of `rows`, for one `batch` of [#UPDATE].

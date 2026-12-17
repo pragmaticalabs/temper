@@ -137,7 +137,8 @@ public sealed interface MutateProcess {
                                                                                         SurefireReports.surefireReports(workspace),
                                                                                         HostClock.system(),
                                                                                         MutateProcess::sleep),
-                                                                DiskRowSink.diskRowSink(Path.of(job.rows()))));
+                                                                DiskRowSink.diskRowSink(Path.of(job.rows())),
+                                                                LogNotes.logNotes(Path.of(job.log()))));
     }
 
     private static Result<Unit> sleep(Duration duration) {

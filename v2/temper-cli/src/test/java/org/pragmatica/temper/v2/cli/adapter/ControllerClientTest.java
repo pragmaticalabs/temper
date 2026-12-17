@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.cli.adapter;
 
-import java.net.ServerSocket;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 
@@ -140,16 +139,12 @@ class ControllerClientTest {
 
     @Test
     void noConnection_isUnreach21() throws Exception {
-        int port;
+        try (var nothing = UnlistenedPort.hold()) {
+            var failure = failureOf(ControllerClient.controllerClient("http://127.0.0.1:" + nothing.port(), "k", FakeController.HANG).ticket("t10000000000"));
 
-        try (var socket = new ServerSocket(0)) {
-            port = socket.getLocalPort();
+            assertThat(failure).isInstanceOf(ReadFailure.Unreachable.class);
+            assertThat(failure.code()).isEqualTo(21);
         }
-
-        var failure = failureOf(ControllerClient.controllerClient("http://127.0.0.1:" + port, "k", FakeController.HANG).ticket("t10000000000"));
-
-        assertThat(failure).isInstanceOf(ReadFailure.Unreachable.class);
-        assertThat(failure.code()).isEqualTo(21);
     }
 
     @Test

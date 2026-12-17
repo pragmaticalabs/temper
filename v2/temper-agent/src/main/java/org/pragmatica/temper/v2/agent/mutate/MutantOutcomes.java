@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.agent.mutate;
 
 import java.util.List;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.mutate.Bound.Reading;
 import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
 
@@ -73,6 +74,21 @@ public sealed interface MutantOutcomes {
         return expect.stream()
                      .map(TestId::parse)
                      .anyMatch(entry -> entry.covers(actual));
+    }
+
+    /// The text a `KILLED-ELSEWHERE` outcome carries when a failure is in the class of a method-level `expect` entry but not in its
+    /// method: `expected C#m(Path); failed C#m(String)`, the first such pair. Nothing when no failure is that close.
+    static Option<String> nearMiss(OwnRun run, List<String> expect) {
+        var entries = expect.stream().map(TestId::parse).toList();
+
+        return Option.from(run.failures()
+                              .stream()
+                              .map(TestId::parse)
+                              .flatMap(actual -> entries.stream()
+                                                        .filter(entry -> entry.nearlyCovers(actual))
+                                                        .map(entry -> "expected " + entry.text()
+                                                                     + "; failed " + actual.text()))
+                              .findFirst());
     }
 
     record unused() implements MutantOutcomes {}

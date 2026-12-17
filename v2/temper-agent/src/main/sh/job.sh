@@ -140,7 +140,16 @@ maven_said() {
 }
 # maven_failed_modules LOG: the names of the outer summary's reactor rows that say FAILURE, comma-separated (MARKED GUESS: read from the log's reactor summary, not from the findings' summary.modules, which holds only modules that wrote reports).
 maven_failed_modules() { maven_outer "$1" | sed -n -E 's/^\[[A-Z]+\] (.+) \.+ +FAILURE( .*)?$/\1/p' | awk '!seen[$0]++' | paste -sd, - | sed 's/,/, /g'; }
-i=1 failed=0 said= names=
+# deps_unresolved LOG: #438 (C-438-1), (a mutate control's mutate.log scan is the follow-up PR): when the outer build's tail reports an unresolved dependency or plugin, `deps-unresolved; <first coordinate>; <served text>`, else nothing. The log cannot tell a missing host seed from a change naming an artifact that does not exist, so the text says both and never says infra.
+deps_unresolved() {
+  local hits coord; hits=$(maven_outer "$1" | grep -E 'could not be resolved|Could not find artifact')
+  [ -n "$hits" ] || return 0
+  coord=$(sed -n -E 's/.*Could not find artifact ([^ ]+).*/\1/p' <<< "$hits" | head -n 1)
+  [ -n "$coord" ] || coord=$(sed -n -E 's/.*Plugin ([^ ]+) or one of its dependencies could not be resolved.*/\1/p' <<< "$hits" | head -n 1)
+  [ -n "$coord" ] || coord=$(head -n 1 <<< "$hits" | sed -E 's/^ +//' | cut -c1-160)
+  echo "deps-unresolved; $coord; artifact unresolved: missing host seed OR the change names an artifact that does not exist"
+}
+i=1 failed=0 said= names= deps=
 while [ "$i" -le "$runs" ]; do
   step run; mkdir -p "$out/runs/$i"
   TEMPER_RUN_DIR="$out/runs/$i" mvn_in_ws "$@" > "$out/runs/$i/mvn.log" 2>&1
@@ -148,6 +157,7 @@ while [ "$i" -le "$runs" ]; do
   echo $rc > "$out/runs/$i/exit"
   [ "$rc" = 0 ] || failed=1
   [ -n "$names" ] || names=$(maven_failed_modules "$out/runs/$i/mvn.log")
+  [ -n "$deps" ] || deps=$(deps_unresolved "$out/runs/$i/mvn.log")
   if [ "$rc" = 0 ] && [ -z "$said" ]; then said=$(maven_said "$out/runs/$i/mvn.log"); fi
   [ "$i" -lt "$runs" ] && keep_reports "$i"
   i=$((i + 1))
@@ -156,6 +166,7 @@ done
 step status
 if [ -n "$(git -C "$ws" status --porcelain)" ]; then echo true; else echo false; fi > "$out/tree-changed"
 # A non-zero mvn (-fae and a plain failure exit 1) names its FAILURE modules the same way, so a known red reads without the log; none named, no file.
-[ "$failed" = 0 ] || { [ -z "$names" ] || echo "Maven exited non-zero; FAILURE modules: $names" > "$out/maven-reported-failure"; exit 6; }
-[ -z "$said" ] || { echo "Maven reported $said with exit 0 (--fail-never or --fail-at-end)${names:+; FAILURE modules: $names}" > "$out/maven-reported-failure"; exit 9; }
+# A resolution failure in the log leads the sentence (#438): the cause row `deps-unresolved` matches the leading reason, the modules follow.
+[ "$failed" = 0 ] || { [ -z "$names$deps" ] || echo "${deps:-Maven exited non-zero}${names:+; ${deps:+Maven exited non-zero; }FAILURE modules: $names}" > "$out/maven-reported-failure"; exit 6; }
+[ -z "$said" ] || { echo "${deps:-Maven reported $said with exit 0 (--fail-never or --fail-at-end)}${names:+; FAILURE modules: $names}" > "$out/maven-reported-failure"; exit 9; }
 exit 0

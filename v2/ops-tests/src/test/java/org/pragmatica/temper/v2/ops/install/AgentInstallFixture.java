@@ -33,6 +33,7 @@ final class AgentInstallFixture {
     /// The stub temper-terms' figures: distinct, so a file that holds one of them can only have got it from the program.
     static final String STUB_MAX = "424242421";
     static final String STUB_XMX = "313131313";
+    static final String STUB_NON_HEAP = "100000000";
     static final String CANARY = "TEMPER_AGENT_KEY=CANARY-9f3a7c1e-do-not-read";
 
     record Outcome(int rc, String out, String err) {}
@@ -52,11 +53,45 @@ final class AgentInstallFixture {
         copy(SCRIPT, dir.resolve("lib/install/agent-install"), true);
         copy(UNIT, dir.resolve("lib/agent/temper-agent.service"), false);
         write(dir.resolve("lib/install/temper-keys"), "#!/bin/sh\necho \"$*\" >> \"$FAKE_DIR/keys.log\"\n[ -f \"$FAKE_DIR/keys-rc\" ] && { echo 'temper-keys: keys.gen says switching' >&2; exit \"$(cat \"$FAKE_DIR/keys-rc\")\"; }\nexit 0\n", true);
-        write(dir.resolve("bin/systemctl"), "#!/bin/sh\necho \"$*\" >> \"$FAKE_DIR/systemctl.log\"\nexit 0\n", true);
+        write(dir.resolve("bin/systemctl"), FAKE_SYSTEMCTL, true);
         write(dir.resolve("bin/stat"), "#!/bin/sh\ncase \"$*\" in *agent.env) cat \"$FAKE_DIR/stat-answer\";; *) exec /usr/bin/stat \"$@\";; esac\n", true);
         write(dir.resolve("bin/id"), "#!/bin/sh\ncase \"$*\" in -u) echo \"${FAKE_UID:-1000}\";; *) exec /usr/bin/id \"$@\";; esac\n", true);
         write(dir.resolve("fake/stat-answer"), "root:temper 640\n", false);
         write(etc().resolve("agent.env"), CANARY + "\n", false);
+    }
+
+    /// A stateful user unit: `fake/active` exists while the unit runs. `enable --now` starts a unit that is absent, inactive or failed (one start), `restart` always starts it,
+    /// `is-active` answers from the state. Every start is one line in `fake/starts.log`: the count `temper-update` verify takes from the journal.
+    private static final String FAKE_SYSTEMCTL = """
+            #!/bin/sh
+            echo "$*" >> "$FAKE_DIR/systemctl.log"
+            case "$*" in
+              *is-active*) if [ -f "$FAKE_DIR/active" ]; then cat "$FAKE_DIR/active"; [ -f "$FAKE_DIR/active-rc" ] && exit "$(cat "$FAKE_DIR/active-rc")"; exit 0; fi; echo inactive; exit 3;;
+              *"enable --now"*) if [ ! -f "$FAKE_DIR/active" ] || grep -qx -e inactive -e failed "$FAKE_DIR/active"; then echo active > "$FAKE_DIR/active"; echo start >> "$FAKE_DIR/starts.log"; fi;;
+              *restart*) echo active > "$FAKE_DIR/active"; echo start >> "$FAKE_DIR/starts.log";;
+            esac
+            exit 0
+            """;
+
+    /// the unit's `is-active` answer before the run (`null`: inactive, the unit is not running)
+    void agentState(String state) throws IOException {
+        var flag = dir.resolve("fake/active");
+
+        if (state != null) {
+            Files.writeString(flag, state + "\n");
+        } else {
+            Files.deleteIfExists(flag);
+        }
+    }
+
+    /// the exit status `systemctl is-active` returns from now on, whatever the state file holds (a broken or unreachable systemctl)
+    void isActiveExits(int rc) throws IOException { write(dir.resolve("fake/active-rc"), rc + "\n", false); }
+
+    /// how many times the unit was started since the fixture was made
+    int starts() throws IOException {
+        var log = dir.resolve("fake/starts.log");
+
+        return Files.exists(log) ? Files.readAllLines(log).size() : 0;
     }
 
     Path home() { return dir.resolve("home"); }
@@ -95,7 +130,13 @@ final class AgentInstallFixture {
     static String stubTerms(boolean refuse) {
         return refuse
                ? "import sys\nsys.stderr.write('temper-terms: terms-absent\\n')\nsys.exit(83)\n"
-               : "import sys\nwords = ' '.join(sys.argv[1:])\nfigures = {'derive agent memory_max': '" + STUB_MAX + "', 'derive agent xmx': '" + STUB_XMX + "'}\nif words not in figures:\n    sys.stderr.write('stub: ' + words + '\\n')\n    sys.exit(83)\nprint(figures[words])\n";
+               : stubTerms(STUB_MAX, STUB_XMX, STUB_NON_HEAP);
+    }
+
+    /// The stub with the three figures the installer reads (memory_max, xmx, non_heap) given.
+    static String stubTerms(String max, String xmx, String nonHeap) {
+        return "import sys\nwords = ' '.join(sys.argv[1:])\nfigures = {'derive agent memory_max': '" + max + "', 'derive agent xmx': '" + xmx + "', 'derive agent non_heap': '" + nonHeap
+               + "'}\nif words not in figures:\n    sys.stderr.write('stub: ' + words + '\\n')\n    sys.exit(83)\nprint(figures[words])\n";
     }
 
     /// The bundle's temper-terms as the REAL program: a python launcher that runs the script and appends the non-root test seams

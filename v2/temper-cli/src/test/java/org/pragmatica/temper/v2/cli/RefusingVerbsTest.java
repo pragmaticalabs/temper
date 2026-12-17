@@ -33,6 +33,7 @@ class RefusingVerbsTest {
     private static final Pattern SYNOPSIS_VERBS = Pattern.compile("<([a-z|]+)>");
 
     private final List<String> asked = new ArrayList<>();
+    private String mutateHead = "0".repeat(40);
 
     @Test
     void exactlyOneInvocationIsRefused_andEachNamesItsReason() {
@@ -82,7 +83,7 @@ class RefusingVerbsTest {
         assertThat(answer.err()).as(label).startsWith(label + ":");
     }
 
-    private static Map<String, List<String>> wellFormed() {
+    private Map<String, List<String>> wellFormed() {
         var table = new LinkedHashMap<String, List<String>>();
 
         table.put("build", List.of("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify"));
@@ -101,7 +102,7 @@ class RefusingVerbsTest {
     }
 
     /// A well-formed `mutate`: its definitions file is the one `.temper/mutants.json` of a source directory that exists (the CLI reads it before it asks anything).
-    private static List<String> mutateRow() {
+    private List<String> mutateRow() {
         try {
             var work = Files.createTempDirectory("refusing-verbs-mutate").resolve("work");
             var file = work.resolve(".temper/mutants.json");
@@ -109,11 +110,17 @@ class RefusingVerbsTest {
             Files.createDirectories(file.getParent());
             Files.writeString(file, "{\"mutants\":[{\"id\":\"m1\",\"file\":\"A.java\",\"old_text\":\"a\",\"new_text\":\"b\",\"expect\":[\"RedTest\"]}]}");
 
+            mutateHead = FixtureRepo.commitAll(work, "m");
+
             return List.of("mutate", "--src", work.toString(), "--spec", file.toString(), "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
         } catch (java.io.IOException failure) {
             throw new java.io.UncheckedIOException(failure);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(interrupted);
         }
     }
+
 
     /// Every controller touch is recorded; every read fails with a plain cause, so a `wait` ends (unreachable) instead of
     /// looping, and the clock moves an hour per look.
@@ -140,7 +147,7 @@ class RefusingVerbsTest {
                        _ -> Unit.unit(),
                        Option::none,
                        (_, _) -> Result.success(Unit.unit()),
-                       WorkingSources.bundling(Sources.Bundle.bundle("0".repeat(40), new byte[0])),
+                       WorkingSources.bundling(Sources.Bundle.bundle(mutateHead, new byte[0])),
                        ProtocolSubmitCodec.PROTOCOL);
     }
 

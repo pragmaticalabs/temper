@@ -268,6 +268,7 @@ public sealed interface SubmitVerbs {
                                                              ask.base(),
                                                              ask.repo())
                                                      .flatMap(SubmitVerbs::withinCap)
+                                                     .flatMap(bundle -> holding(ask, env, bundle))
                                                      .flatMap(bundle -> uploaded(bundle, env).flatMap(blob -> body(ask,
                                                                                                                    bundle.head(),
                                                                                                                    mutantIds,
@@ -286,6 +287,17 @@ public sealed interface SubmitVerbs {
                                                 spec)
                                    .flatMap(env.codec()::definitions)
                                    .flatMap(MutantsFile::ids));
+    }
+
+    /// A mutate's definitions must exist at the sha the bundle ends on (#451): the agent reads them from that checkout, and the local file is not evidence of it. The other kinds name no file.
+    private static Result<Sources.Bundle> holding(Ask ask, Env env, Sources.Bundle bundle) {
+        return ask.definitions()
+                  .fold(() -> Result.success(bundle),
+                        _ -> env.sources()
+                                .holds(ask.src(),
+                                       bundle.head(),
+                                       MutantsFile.FIXED)
+                                .map(_ -> bundle));
     }
 
     private static Result<Sources.Bundle> withinCap(Sources.Bundle bundle) {

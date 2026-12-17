@@ -67,11 +67,9 @@ class LogRouteStatusTest {
     void refusedKey_is31_andNoConnection_isUnreach21() throws Exception {
         assertThat(codeOf(logOver(401, ""))).isEqualTo(31);
 
-        var controller = FakeController.serving("/api/v1/tickets/", _ -> new Reply(200, ""));
-        var url = controller.url();
-
-        controller.close();
-        assertThat(codeOf(ControllerClient.controllerClient(url, "k", FakeController.READ).log("t-1"))).isEqualTo(21);
+        try (var nothing = UnlistenedPort.hold()) {
+            assertThat(codeOf(ControllerClient.controllerClient("http://127.0.0.1:" + nothing.port(), "k", FakeController.HANG).log("t-1"))).isEqualTo(21);
+        }
     }
 
     @Test

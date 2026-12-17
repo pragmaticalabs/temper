@@ -5,6 +5,7 @@ import org.pragmatica.aether.resource.db.SqlConnector;
 import org.pragmatica.aether.slice.annotation.Slice;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
+import org.pragmatica.temper.v2.protocol.record.ConflictReason;
 
 
 /// The Agents slice (design 11.1, `/agent/v1/`): the poll, the records upload and the blob store (`sources`). A slice reads rows, calls the core (`PollRound`) and writes
@@ -62,7 +63,7 @@ public interface Agents {
     }
 
     /// IB4's answer: `201` stored, `200` the same hash already stored, `409` not the lease holder (a revoked or never-held epoch) or a
-    /// second hash (the first stays), `410` the host is retired, `404` no such ticket, `400` the body is no record of this host and id,
+    /// second hash (the first stays); a `409` for a sealed ticket or for a hash not stated yet names that reason (`ConflictReason`), `410` the host is retired, `404` no such ticket, `400` the body is no record of this host and id,
     /// `413` the archive is over its bounds (C-S3-ARCHIVE).
     /// Each is a positive statement, so each is a reply; a database failure is a failure of the call.
     record RecordReply(int status, String body) {
@@ -96,6 +97,11 @@ public interface Agents {
 
         public static RecordReply conflict(String message) {
             return new RecordReply(CONFLICT, message);
+        }
+
+        /// A `409` that names its reason (#453): the body is the reason's wire name, which the route writes as the problem `detail`.
+        public static RecordReply conflict(ConflictReason reason) {
+            return new RecordReply(CONFLICT, reason.text());
         }
 
         public static RecordReply tooLarge(String message) {

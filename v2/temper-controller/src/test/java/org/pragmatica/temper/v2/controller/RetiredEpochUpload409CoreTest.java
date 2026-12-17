@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.controller;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.temper.v2.controller.ControllerError.NotLeaseHolder;
+import org.pragmatica.temper.v2.controller.ControllerError.TicketAlreadySealed;
 import org.pragmatica.temper.v2.controller.TicketState.Ingested;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,10 +34,10 @@ class RetiredEpochUpload409CoreTest {
     }
 
     @Test
-    void anUploadAfterRetire_fromTheRetiredEpoch_isNotTheLeaseHolder() {
+    void anUploadAfterRetire_fromTheRetiredEpoch_isForASealedTicket() {
         var lost = running.retiredFrom(host("h1"), at(5));
 
-        assertThat(failureOf(lost.uploaded(host("h1"), 2, "hash-a", at(9)))).isInstanceOf(NotLeaseHolder.class);
+        assertThat(failureOf(lost.uploaded(host("h1"), 2, "hash-a", at(9)))).as("#453: the ticket is sealed, which never heals").isInstanceOf(TicketAlreadySealed.class);
     }
 
     @Test

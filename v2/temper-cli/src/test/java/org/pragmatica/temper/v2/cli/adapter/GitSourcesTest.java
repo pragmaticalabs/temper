@@ -384,6 +384,34 @@ class GitSourcesTest {
         assertThat(definitionsText()).isEqualTo("{\"mutants\":[]}");
     }
 
+    /// #451: the file is asked of the commit's tree, not of the disk.
+    @Test
+    void holds_aCommittedFile_passes_andTheSameFileOnlyOnDisk_isRefusedNamingPathAndSha() throws Exception {
+        Files.createDirectories(work.resolve(".temper"));
+        Files.writeString(work.resolve(FIXED), "{\"mutants\":[]}");
+
+        var onDiskOnly = GitSources.GIT.holds(work.toString(), head, FIXED).fold(cause -> cause, unit -> null);
+
+        assertThat(onDiskOnly).isInstanceOf(Refusal.class);
+        assertThat(((Refusal) onDiskOnly).code()).isEqualTo(30);
+        assertThat(onDiskOnly.message()).contains(FIXED).contains(head);
+
+        var withFile = commit("with the definitions");
+
+        assertThat(GitSources.GIT.holds(work.toString(), withFile, FIXED).isSuccess()).isTrue();
+        assertThat(GitSources.GIT.holds(work.toString(), head, FIXED).isSuccess()).as("the older sha still lacks it").isFalse();
+    }
+
+    @Test
+    void holds_aShaTheRepositoryDoesNotHold_isRefusedAsNotInTheLocalRepo() {
+        var sha = "0123456789abcdef0123456789abcdef01234567";
+        var failure = GitSources.GIT.holds(work.toString(), sha, FIXED).fold(cause -> cause, unit -> null);
+
+        assertThat(failure).isInstanceOf(Refusal.class);
+        assertThat(((Refusal) failure).code()).isEqualTo(30);
+        assertThat(failure.message()).contains("not in the local repo").contains(sha);
+    }
+
     private String commit(String message) throws Exception {
         git(work, "add", "-A");
         git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message);

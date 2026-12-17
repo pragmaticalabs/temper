@@ -33,7 +33,7 @@ public sealed interface CauseTable {
         }
     }
 
-    /// Row labels are citations (VR9 row 9 is `product`, row 10 `passed`): a row added later takes the next free label and is placed where its precedence needs it. #379's `bootstrap` is row 11, matched before row 9.
+    /// Row labels are citations (VR9 row 9 is `product`, row 10 `passed`): a row added later takes the next free label and is placed where its precedence needs it. #379's `bootstrap` is row 11 and #438's `deps-unresolved` row 12, both matched before row 9.
     List<Row> ROWS = List.of(Row.row(1, CauseTable::hostSilent),
                              Row.row(2, CauseTable::unstarted),
                              Row.row(3, CauseTable::oom),
@@ -43,6 +43,7 @@ public sealed interface CauseTable {
                              Row.row(7, CauseTable::ownLimit),
                              Row.row(8, CauseTable::disk),
                              Row.row(11, CauseTable::bootstrap),
+                             Row.row(12, CauseTable::depsUnresolved),
                              Row.row(9, CauseTable::product),
                              Row.row(10, CauseTable::passedRow));
 
@@ -142,11 +143,20 @@ public sealed interface CauseTable {
     /// #379: a red run whose seal names the cause `bootstrap` (job.sh exit 8: the `--bootstrap` pre-step failed and the main run never started) is `bootstrap`, never `product`. The name is the one `TicketRecord.cause` carries
     /// (`TicketCause.BOOTSTRAP.text()`); like every cause it is computed when read, so no stored verdict or column changes. Rows are evaluated in list order: after `disk` (row 8), before `product` (row 9).
     private static Option<TicketCause> bootstrap(TicketRecord record, Verdict verdict) {
+        return leadingReasonRow(record, verdict, TicketCause.BOOTSTRAP);
+    }
+
+    /// #438 (C-438-1): a red build or control whose seal leads with `deps-unresolved` (job.sh wrote it for exit 6/9, the agent read it from `mutate.log` for exit 16) is `deps-unresolved`, never `product`. Same shape as `bootstrap`; the verdict and its exit stay as they were.
+    private static Option<TicketCause> depsUnresolved(TicketRecord record, Verdict verdict) {
+        return leadingReasonRow(record, verdict, TicketCause.DEPS_UNRESOLVED);
+    }
+
+    private static Option<TicketCause> leadingReasonRow(TicketRecord record, Verdict verdict, TicketCause named) {
         return matching(isProductRed(verdict) && record.cause()
                                                        .map(CauseTable::leadingReason)
-                                                       .filter(TicketCause.BOOTSTRAP.text()::equals)
+                                                       .filter(named.text()::equals)
                                                        .isPresent(),
-                        TicketCause.BOOTSTRAP);
+                        named);
     }
 
     /// The cause names its leading reason first; later reasons follow after `; ` (`bootstrap; window unreadable: ...`, #364). Readers match the leading segment, never the whole text.
