@@ -39,6 +39,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.FailureKind;
 import org.pragmatica.temper.v2.protocol.verdict.StoredSeal;
 import org.pragmatica.temper.v2.protocol.verdict.StoredVerdict;
+import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 import org.pragmatica.temper.v2.protocol.wait.WaitEnd;
 import org.pragmatica.temper.v2.protocol.wait.WaitOutcome;
