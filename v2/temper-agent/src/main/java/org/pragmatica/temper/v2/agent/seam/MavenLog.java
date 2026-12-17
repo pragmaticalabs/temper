@@ -91,7 +91,7 @@ public sealed interface MavenLog {
                                .map(found -> Failure.failure(found.group(1),
                                                              Option.option(found.group(2)).or(RESOLUTION),
                                                              found.group(3)))
-                               .findFirst());
+                               .reduce((_, last) -> last));
     }
 
     private static Option<String> first(List<String> lines, Pattern pattern) {
@@ -99,7 +99,7 @@ public sealed interface MavenLog {
                                 .map(pattern::matcher)
                                 .filter(Matcher::find)
                                 .map(found -> found.group(1))
-                                .findFirst());
+                                .reduce((_, last) -> last));
     }
 
     private static List<String> resolutionLines(List<String> before, List<String> tail) {
