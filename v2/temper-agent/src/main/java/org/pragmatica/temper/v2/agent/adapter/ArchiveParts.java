@@ -47,6 +47,8 @@ import static org.pragmatica.lang.Unit.unit;
 public sealed interface ArchiveParts {
     String BUILD_LOG = "mvn.log";
     /// #437: a MUTATE unit execs its driver before the runs loop, so `runs/` is empty; the control's and every mutant's maven output is appended to `<out>/mutate.log` (`job.sh`, `JobFile`). It is the mutate ticket's build log, read after the run logs.
+    /// Known limit (CTO, #443): the record keeps only the last `ArchiveTars.LOG_LIMIT` bytes, so on a GREEN control with much mutant output the control's own
+    /// output can fall out of the kept tail. Accepted: the log exists to diagnose a red control or a failed run, and both end right after their output.
     String MUTATE_LOG = "mutate.log";
     /// #379: the `--bootstrap` pre-step's own log and exit (`job.sh`), kept apart from the runs'. Only a FAILED pre-step puts its log into the log tail: the main run never started, so it is the only log the ticket has.
     String BOOTSTRAP_LOG = "bootstrap.log";
