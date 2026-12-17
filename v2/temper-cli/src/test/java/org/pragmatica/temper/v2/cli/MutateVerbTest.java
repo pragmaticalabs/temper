@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.cli;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -24,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// prepared workspace at the fixed path `.temper/mutants.json`), so `--spec` must name exactly that file of `--src`; a commit named by `--sha` carries no bundle and is refused. Every
 /// refusal is exit 30 and asks the controller nothing.
 class MutateVerbTest {
-    private static final String HEAD = "0123456789abcdef0123456789abcdef01234567";
+    private static final String SHA = "0123456789abcdef0123456789abcdef01234567";
     private static final String BLOB = "b".repeat(64);
 
     @TempDir
@@ -32,6 +33,7 @@ class MutateVerbTest {
 
     private String src;
     private String spec;
+    private String head;
     private final List<String> calls = new ArrayList<>();
     private final List<String> submitted = new ArrayList<>();
 
@@ -43,6 +45,64 @@ class MutateVerbTest {
         spec = work.resolve(".temper/mutants.json").toString();
         write(spec, "{\"mutants\":[{\"id\":\"m1\",\"file\":\"A.java\",\"old_text\":\"a\",\"new_text\":\"b\",\"expect\":[\"RedTest\"]},"
                     + "{\"id\":\"m2\",\"file\":\"B.java\",\"old_text\":\"c\",\"new_text\":\"d\",\"expect\":[\"RedTest\"]}]}");
+        head = commitAll(work, "with the definitions");
+    }
+
+    /// #451: the definitions exist in the working file but the submitted sha does not hold them (the file is ignored, so the tree is clean and the bundle's head lacks it): refused before anything is uploaded, naming the path and the sha.
+    @Test
+    void definitionsTheSubmittedShaDoesNotHold_areRefusedBeforeAnyTicket_namingThePathAndTheSha() throws Exception {
+        var other = Files.createDirectories(directory.resolve("other"));
+        var otherSpec = other.resolve(".temper/mutants.json").toString();
+
+        Files.writeString(other.resolve(".gitignore"), ".temper/\n");
+        write(otherSpec, Files.readString(Path.of(spec)));
+        head = commitAll(other, "without the definitions");
+
+        var answer = run("mutate", "--src", other.toString(), "--spec", otherSpec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+
+        assertThat(answer.code()).as(answer.err()).isEqualTo(30);
+        assertThat(answer.err()).contains(".temper/mutants.json").contains(head);
+        assertThat(calls).as("no upload and no submit: no ticket exists").isEmpty();
+        assertThat(submitted).isEmpty();
+    }
+
+    /// #451: a sha the local repository does not hold cannot be asked for the file; refused, in a message distinct from an absent file, never passed.
+    @Test
+    void aShaTheLocalRepositoryDoesNotHold_isRefusedAsUnknown_notPassed() {
+        head = SHA;
+
+        var answer = run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+
+        assertThat(answer.code()).as(answer.err()).isEqualTo(30);
+        assertThat(answer.err()).contains("not in the local repo").contains(SHA);
+        assertThat(calls).isEmpty();
+    }
+
+    private static String commitAll(Path in, String message) throws Exception {
+        if (!Files.isDirectory(in.resolve(".git"))) {
+            git(in, "init", "-q", "-b", "main");
+        }
+
+        git(in, "add", "-A");
+        git(in, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", message);
+
+        return git(in, "rev-parse", "HEAD").strip();
+    }
+
+    private static String git(Path in, String... args) throws IOException, InterruptedException {
+        var command = new ArrayList<String>(List.of("git", "-C", in.toString(), "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "gc.autoDetach=false"));
+
+        command.addAll(List.of(args));
+
+        var builder = new ProcessBuilder(command).redirectErrorStream(true);
+
+        builder.environment().keySet().removeIf(name -> name.startsWith("GIT_"));
+
+        var process = builder.start();
+        var output = new String(process.getInputStream().readAllBytes());
+
+        assertThat(process.waitFor()).as(String.join(" ", command) + ": " + output).isZero();
+        return output;
     }
 
     /// A whole definition, as `MutantDef` reads it.
@@ -67,7 +127,7 @@ class MutateVerbTest {
         assertThat(body.spec().kind()).isEqualTo("mutate");
         assertThat(body.spec().mutantIds()).containsExactly("m1", "m2");
         assertThat(body.spec().args()).containsExactly("verify", "-pl", "v2", "-am");
-        assertThat(body.spec().sha()).isEqualTo(HEAD);
+        assertThat(body.spec().sha()).isEqualTo(head);
         assertThat(body.source()).isEqualTo(BLOB);
         assertThat(body.spec().memGiB()).isEqualTo(Option.some(8));
         assertThat(body.spec().runDeadlineSeconds()).isEqualTo(Option.some(1800));
@@ -97,12 +157,12 @@ class MutateVerbTest {
 
     @Test
     void srcAndShaTogether_areRefusedNamingBoth_andAShaAloneNamesWhy() {
-        var both = run("mutate", "--src", src, "--sha", HEAD, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+        var both = run("mutate", "--src", src, "--sha", SHA, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
 
         assertThat(both.code()).isEqualTo(30);
         assertThat(both.err()).contains("--src and --sha together");
 
-        var alone = run("mutate", "--sha", HEAD, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+        var alone = run("mutate", "--sha", SHA, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
 
         assertThat(alone.code()).isEqualTo(30);
         assertThat(alone.err()).contains("--sha names a commit with no bundle");
@@ -229,7 +289,7 @@ class MutateVerbTest {
                        _ -> Unit.unit(),
                        Option::none,
                        (_, _) -> Result.success(Unit.unit()),
-                       WorkingSources.bundling(Sources.Bundle.bundle(HEAD, new byte[]{1, 2, 3})),
+                       WorkingSources.bundling(Sources.Bundle.bundle(head, new byte[]{1, 2, 3})),
                        ProtocolSubmitCodec.PROTOCOL);
     }
 }
