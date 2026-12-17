@@ -34,6 +34,8 @@
         <junit.version>5.13.4</junit.version>
         <assertj.version>3.27.7</assertj.version>
         <archunit.version>1.4.1</archunit.version>
+        <!-- #442: one fixed instant for every jar entry, so the same tip gives the same bytes (agent-install refuses same-tip, different-bytes). Honoured by maven-jar-plugin and shade. -->
+        <project.build.outputTimestamp>2026-01-01T12:00:00Z</project.build.outputTimestamp>
         <jbct.skip>false</jbct.skip>
         <jbct.includeTests>false</jbct.includeTests>
     </properties>
