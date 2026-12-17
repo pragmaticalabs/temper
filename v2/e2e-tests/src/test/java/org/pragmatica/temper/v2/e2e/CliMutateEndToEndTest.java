@@ -309,6 +309,9 @@ class CliMutateEndToEndTest {
                           + (brokenBase ? "\n    @Test\n    void brokenBeforeAnyMutant() {\n        fail(\"control\");\n    }\n" : "") + "}\n");
         git(work, "add", "-A");
         commit(work, "base");
+        // #387: the base must be reachable from a remote-tracking ref, as it is in a real clone
+        git(work, "remote", "add", "origin", "https://github.com/" + REPO + ".git");
+        git(work, "update-ref", "refs/remotes/origin/main", "HEAD");
         Files.createDirectories(work.resolve(".temper"));
         Files.writeString(work.resolve(".temper/mutants.json"),
                           "{\"mutants\":[{\"id\":\"m1\",\"file\":\"src/main/java/Calc.java\",\"old_text\":\"a + b\",\"new_text\":\"a - b\",\"expect\":[\"CalcTest\"]},"
@@ -359,6 +362,9 @@ class CliMutateEndToEndTest {
         Files.writeString(work.resolve("a.txt"), "one\n");
         git(work, "add", "-A");
         commit(work, "base");
+        // #387: the base must be reachable from a remote-tracking ref, as it is in a real clone
+        git(work, "remote", "add", "origin", "https://github.com/" + REPO + ".git");
+        git(work, "update-ref", "refs/remotes/origin/main", "HEAD");
         Files.createDirectories(work.resolve(".temper"));
         Files.writeString(work.resolve(".temper/mutants.json"),
                           "{\"mutants\":[{\"id\":\"m1\",\"file\":\"a.txt\",\"old_text\":\"one\",\"new_text\":\"two\",\"expect\":[\"RedTest\"]},"

@@ -34,17 +34,19 @@ public sealed interface SubmitVerbs {
     /// of the `HEAD` sha and the ids of the definitions.
     record Ask(String src,
                String base,
+               String repo,
                String lane,
                Option<String> pin,
                Option<String> definitions,
                Fn2<RawSpec, String, List<String>> spec) {
         public static Ask ask(String src,
                               String base,
+                              String repo,
                               String lane,
                               Option<String> pin,
                               Option<String> definitions,
                               Fn2<RawSpec, String, List<String>> spec) {
-            return new Ask(src, base, lane, pin, definitions, spec);
+            return new Ask(src, base, repo, lane, pin, definitions, spec);
         }
     }
 
@@ -132,6 +134,7 @@ public sealed interface SubmitVerbs {
                                                                                                           .map(file -> Ask.ask(src,
                                                                                                                                flags.value("--base")
                                                                                                                                     .or(DEFAULT_BASE),
+                                                                                                                               repo,
                                                                                                                                lane,
                                                                                                                                flags.value("--host"),
                                                                                                                                file,
@@ -262,7 +265,8 @@ public sealed interface SubmitVerbs {
     private static Result<SubmitAnswer> submitted(Ask ask, Env env) {
         return ids(ask, env).flatMap(mutantIds -> env.sources()
                                                      .bundle(ask.src(),
-                                                             ask.base())
+                                                             ask.base(),
+                                                             ask.repo())
                                                      .flatMap(SubmitVerbs::withinCap)
                                                      .flatMap(bundle -> uploaded(bundle, env).flatMap(blob -> body(ask,
                                                                                                                    bundle.head(),

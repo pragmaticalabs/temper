@@ -9,6 +9,12 @@ public interface Sources {
     /// The bundle of `<base>..HEAD` of the repository at `directory`, with the full sha of its `HEAD`.
     Result<Bundle> bundle(String directory, String base);
 
+    /// The bundle of `<base>..HEAD` for the repository `repo` (`owner/name`, the `--repo` the host mirrors): a source that looks at the clone's remotes counts only the remote whose URL names `repo`.
+    /// A source that reads no remotes ignores `repo`; the adapter that reads the working directory overrides this.
+    default Result<Bundle> bundle(String directory, String base, String repo) {
+        return bundle(directory, base);
+    }
+
     /// The text of the definitions file `spec` of the working directory `directory` (`temper mutate`): `spec` must be `.temper/mutants.json` of `directory`, the one path the driver reads from the prepared workspace
     /// (C-S6-DEFS). A source that reads no files refuses; the adapter that reads the working directory overrides this.
     default Result<String> definitions(String directory, String spec) {

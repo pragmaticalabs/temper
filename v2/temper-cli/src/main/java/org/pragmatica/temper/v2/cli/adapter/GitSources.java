@@ -5,6 +5,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
@@ -26,7 +28,8 @@ import org.pragmatica.temper.v2.protocol.spec.WorkspaceConfinement;
 /// The partner is the agent's `SourceWorkspace`, which carries what this side does not, on purpose: its git runs under a pinned
 /// environment and a deadline because the bundle it reads is untrusted, while this git is the user's own, on their own repository, run
 /// from their terminal (their config applies and Ctrl-C bounds it). Both sides refuse a tree that is not the committed one: this one
-/// before the bundle, the agent after the checkout.
+/// before the bundle, the agent after the checkout. A base no remote-tracking ref of the remote that names `--repo` holds is refused before the bundle too
+/// (#387), naming the commit: the host's mirror cannot have it, and the run would only cost a queue cycle and a lost ticket.
 /// Standard error is read after standard output: git writes only a line to it, so it never fills while output is pending.
 public sealed interface GitSources {
     Sources GIT = new Working();
@@ -35,8 +38,13 @@ public sealed interface GitSources {
     record Working() implements Sources {
         @Override
         public Result<Sources.Bundle> bundle(String directory, String base) {
+            return Refusal.usage("a working directory bundles for a repository: the check of the base needs --repo").result();
+        }
+
+        @Override
+        public Result<Sources.Bundle> bundle(String directory, String base, String repo) {
             return clean(directory).flatMap(_ -> head(directory))
-                        .flatMap(head -> bundled(directory, base, head));
+                        .flatMap(head -> bundled(directory, base, repo, head));
         }
 
         @Override
@@ -84,6 +92,29 @@ public sealed interface GitSources {
     }
 
     /// What a finished git left: its exit status, its standard output as bytes and its standard error as text.
+    /// A remote of the clone: its name and fetch URL.
+    record Remote(String name, String url) {
+        public static Remote remote(String name, String url) {
+            return new Remote(name, url);
+        }
+
+        /// The URL is the repo `owner/name` at `github.com`, the one place the host's mirror is fetched from (`https://github.com/<repo>.git`): https, ssh and scp forms, with or without user info or a port, a trailing slash and `.git`, whatever the case (GitHub names do not differ by case). Another host with the same path does not count.
+        public boolean names(String repo) {
+            var tail = url.strip().toLowerCase(Locale.ROOT).replaceFirst("/+$", "").replaceFirst("\\.git$", "");
+
+            return Pattern.compile("^(?:(?:https?|ssh|git)://)?(?:[^/@]*@)?github\\.com(?::\\d+)?[:/]" + Pattern.quote(repo.strip()
+                                                                                                                           .toLowerCase(Locale.ROOT))
+                                  + "$")
+                          .matcher(tail)
+                          .matches();
+        }
+
+        /// `name=url` with any user info of the URL (a token) left out.
+        public String shown() {
+            return name + "=" + url.replaceFirst("//[^/@]*@", "//");
+        }
+    }
+
     record Ran(int exit, byte[] output, String errors) {
         public static Ran ran(int exit, byte[] output, String errors) {
             return new Ran(exit, output, errors);
@@ -111,7 +142,100 @@ public sealed interface GitSources {
         return git(directory, "rev-parse", "HEAD").map(output -> new String(output, StandardCharsets.UTF_8).strip());
     }
 
-    private static Result<Sources.Bundle> bundled(String directory, String base, String head) {
+    /// The prerequisites of `<base>..HEAD`, the commits `git bundle create` lists: the boundary lines (`-<sha>`) of `rev-list --boundary`.
+    /// Each must be held by a remote-tracking ref (`refs/remotes/<R>/*`) of a remote R whose URL names `repo`, the one repository the
+    /// host mirrors (`for-each-ref --contains` lists the refs whose history reaches it, itself included): a prerequisite only another
+    /// remote (a fork) or no remote holds is one the mirror cannot have, so the prepare would fail after a queue cycle (#387). The first
+    /// one that is not is refused, naming it; a clone with no remote naming `repo` is refused, naming `repo` and the remotes seen; when
+    /// several remotes name it, the refs of any of them count. The check reads the local tracking refs and never fetches, so a ref that
+    /// is stale (the server has moved or dropped the branch since the last fetch) still passes: that is the limit, the check refuses
+    /// the commit no remote was ever seen to hold, not one the server has since lost. A shallow clone is read the same way: its boundary
+    /// commit counts when a tracking ref reaches it, which is how a shallow clone of a remote branch holds its base. An empty range
+    /// has no boundary and is left to `git bundle create`, which refuses it.
+    private static Result<Unit> pushed(String directory, String base, String repo) {
+        return git(directory, "rev-list", "--boundary", base + "..HEAD").map(GitSources::prerequisites)
+                  .flatMap(shas -> shas.isEmpty()
+                                   ? Result.success(Unit.unit())
+                                   : mirrored(directory, repo).flatMap(remotes -> everyOneHeld(directory, shas, remotes)));
+    }
+
+    private static List<String> prerequisites(byte[] listing) {
+        return new String(listing, StandardCharsets.UTF_8).lines()
+                                                          .filter(line -> line.startsWith("-"))
+                                                          .map(line -> line.substring(1)
+                                                                           .strip())
+                                                          .toList();
+    }
+
+    /// The remotes of the clone whose fetch URL names `repo` (`git remote -v` shows the URL as git will use it, rewrites applied).
+    private static Result<List<Remote>> mirrored(String directory, String repo) {
+        return git(directory, "remote", "-v").map(GitSources::remotes)
+                  .flatMap(all -> naming(all, repo));
+    }
+
+    private static List<Remote> remotes(byte[] listing) {
+        return new String(listing, StandardCharsets.UTF_8).lines()
+                                                          .filter(line -> line.endsWith("(fetch)"))
+                                                          .map(line -> line.substring(0,
+                                                                                      line.length() - "(fetch)".length())
+                                                                           .strip()
+                                                                           .split("\\s+", 2))
+                                                          .filter(parts -> parts.length == 2)
+                                                          .map(parts -> Remote.remote(parts[0], parts[1]))
+                                                          .toList();
+    }
+
+    private static Result<List<Remote>> naming(List<Remote> all, String repo) {
+        var matching = all.stream().filter(remote -> remote.names(repo)).toList();
+
+        return matching.isEmpty()
+               ? Refusal.usage("no remote of this clone names --repo " + repo
+                              + " (remotes seen: " + seen(all)
+                              + "), so the host's mirror cannot have the base: push it to that repository, or pass --base at a commit it holds").<List<Remote>> result()
+               : Result.success(matching);
+    }
+
+    private static String seen(List<Remote> all) {
+        return all.isEmpty()
+               ? "none"
+               : String.join(", ",
+                             all.stream().map(Remote::shown).toList());
+    }
+
+    private static Result<Unit> everyOneHeld(String directory, List<String> shas, List<Remote> remotes) {
+        return shas.isEmpty()
+               ? Result.success(Unit.unit())
+               : held(directory, shas.getFirst(), remotes).flatMap(_ -> everyOneHeld(directory,
+                                                                                     shas.subList(1, shas.size()),
+                                                                                     remotes));
+    }
+
+    private static Result<Unit> held(String directory, String sha, List<Remote> remotes) {
+        return git(directory, tracking(sha, remotes)).flatMap(refs -> refs.length > 0
+                                                                      ? Result.success(Unit.unit())
+                                                                      : unpushed(sha, remotes));
+    }
+
+    private static String[] tracking(String sha, List<Remote> remotes) {
+        var command = new ArrayList<>(List.of("for-each-ref", "--count=1", "--format=%(refname)", "--contains", sha));
+
+        remotes.forEach(remote -> command.add("refs/remotes/" + remote.name() + "/"));
+
+        return command.toArray(String[]::new);
+    }
+
+    private static Result<Unit> unpushed(String sha, List<Remote> remotes) {
+        return Refusal.usage("the bundle needs commit " + sha.substring(0,
+                                                                        Math.min(12, sha.length()))
+                            + ", which no remote-tracking branch of " + seen(remotes)
+                            + " holds, so the host cannot have it: push it, or pass --base at a pushed commit").<Unit> result();
+    }
+
+    private static Result<Sources.Bundle> bundled(String directory, String base, String repo, String head) {
+        return pushed(directory, base, repo).flatMap(_ -> bundle(directory, base, head));
+    }
+
+    private static Result<Sources.Bundle> bundle(String directory, String base, String head) {
         return git(directory, "bundle", "create", "--quiet", "-", base + "..HEAD").map(content -> Sources.Bundle.bundle(head,
                                                                                                                         content));
     }
