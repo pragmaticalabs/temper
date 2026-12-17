@@ -138,7 +138,7 @@ public sealed interface ArchiveParts {
                                                                                                                       .equals("0"));
     }
 
-    private static Result<List<Path>> runLogs(Path run) {
+    static Result<List<Path>> runLogs(Path run) {
         var runs = run.resolve(ReportFindings.RUNS);
 
         return directory(runs).flatMap(there -> there
