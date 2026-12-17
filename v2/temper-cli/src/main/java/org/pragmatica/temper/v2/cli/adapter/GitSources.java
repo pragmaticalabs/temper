@@ -52,6 +52,27 @@ public sealed interface GitSources {
             return fixed(directory, spec).flatMap(file -> confined(directory, file))
                         .flatMap(GitSources::readText);
         }
+
+        @Override
+        public Result<Unit> holds(String directory, String sha, String path) {
+            return known(directory, sha).flatMap(_ -> present(directory, sha, path));
+        }
+    }
+
+    /// `git cat-file -e <sha>^{commit}`: a sha the local repository does not hold cannot be asked for the file, and that is its own refusal, never a pass (#451).
+    private static Result<Unit> known(String directory, String sha) {
+        return git(directory, "cat-file", "-e", sha + "^{commit}").mapError(_ -> Refusal.usage("mutate: the submitted sha " + sha
+                                                                                              + " is not in the local repo (" + directory
+                                                                                              + "), so it cannot be asked for " + MutantsFile.FIXED))
+                  .map(_ -> Unit.unit());
+    }
+
+    /// `git cat-file -e <sha>:<path>`: the file is in the commit's tree. The working file is not the answer: an ignored file passes the clean-tree check and is still not in the bundle (#451).
+    private static Result<Unit> present(String directory, String sha, String path) {
+        return git(directory, "cat-file", "-e", sha + ":" + path).mapError(_ -> Refusal.usage("mutate: " + path
+                                                                                             + " does not exist at the submitted sha " + sha
+                                                                                             + ": commit it (an ignored or untracked file is not in the bundle), the agent reads the definitions from that commit"))
+                  .map(_ -> Unit.unit());
     }
 
     private static Result<Path> fixed(String directory, String spec) {

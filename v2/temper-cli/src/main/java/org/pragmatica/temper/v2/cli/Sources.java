@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.cli;
 
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
 
 
 /// Where the code of a `build` or `exec` comes from (D:1119-1121, TK2): the commit at `HEAD` of a working directory, as a git
@@ -19,6 +20,12 @@ public interface Sources {
     /// (C-S6-DEFS). A source that reads no files refuses; the adapter that reads the working directory overrides this.
     default Result<String> definitions(String directory, String spec) {
         return Refusal.usage("mutate: this source reads no definitions file").result();
+    }
+
+    /// That the commit `sha` of the repository at `directory` holds the file `path` (`temper mutate`, #451): the agent reads the definitions from the checkout of the submitted sha, so a sha without the file is refused here, before the ticket exists.
+    /// A source that reads no repository refuses; the adapter that reads the working directory overrides this.
+    default Result<Unit> holds(String directory, String sha, String path) {
+        return Refusal.usage("mutate: this source reads no repository").result();
     }
 
     /// The commit the bundle ends on and the bundle's bytes.
