@@ -54,37 +54,18 @@ public record TestId(String className, Option<String> method) {
         return method.fold(() -> false, _ -> coversClass(failure.className) && !covers(failure));
     }
 
+    /// The entry's spelling is a prefix of the reported one: it is the reported method itself, or it with an invocation index `[n]`
+    /// after it; a bare entry (no parameter list, no index) also takes a parameter list `(...)` after it. Prefix tests only: the
+    /// strip needs no search of the reported text (the `HostReadGateTest` ban on hand parsing).
     private static boolean coversMethod(String name, TestId failure) {
         return failure.method.fold(() -> false,
-                                   reported -> name.equals(reported) || name.equals(withoutIndex(reported)) || isBare(name) && name.equals(bareName(reported)));
+                                   reported -> reported.equals(name) || reported.startsWith(name + "[") || isBare(name) && reported.startsWith(name
+                                                                                                                                              + "("));
     }
 
-    /// A method spelled without a parameter list or an invocation index.
+    /// A method spelled without a parameter list or an invocation index; read by character stream, as `parse` reads.
     private static boolean isBare(String name) {
-        return bareName(name).length() == name.length();
-    }
-
-    /// The method spelling without a trailing invocation index `[n]` (a `[` after the parameter list, so `m(String[])` keeps its).
-    private static String withoutIndex(String name) {
-        var index = lastAt(name, '[');
-
-        return name.endsWith("]") && index > lastAt(name, ')')
-               ? taken(name.chars().limit(index))
-               : name;
-    }
-
-    /// Where `wanted` last stands in `name`, -1 when it does not.
-    private static int lastAt(String name, char wanted) {
-        return IntStream.range(0,
-                               name.length())
-                        .filter(at -> name.charAt(at) == wanted)
-                        .max()
-                        .orElse(-1);
-    }
-
-    /// The method name before its parameter list `(...)` and invocation index `[n]`, whichever comes first.
-    private static String bareName(String name) {
-        return taken(name.chars().takeWhile(character -> character != '(' && character != '['));
+        return taken(name.chars().takeWhile(character -> character != '(' && character != '[')).length() == name.length();
     }
 
     /// Whether this entry names the class the report calls `reported` (a simple name matches its qualified spelling, never a
