@@ -18,18 +18,19 @@ import org.pragmatica.temper.v2.protocol.record.MutateBlock.MutantRow;
 /// The mutate driver (MU1): the control first, then each mutant in order, one at a time. A red control ends the run before any mutant
 /// is built (G6); each other mutant is applied, built in its own sub-cgroup, restored (on every path out of the build), classified
 /// and sealed as one row. A restore that fails ends the run as a failure: the workspace is not trustworthy for the next mutant (MU6).
-public record MutateDriver(Edits edits, MutantBuild builds, RowSink rows) {
+public record MutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes notes) {
     private static final String CONTROL = "control";
 
-    public MutateDriver(Edits edits, MutantBuild builds, RowSink rows) {
+    public MutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes notes) {
         this.edits = edits;
         this.builds = builds;
         this.rows = rows;
+        this.notes = notes;
         Components.nonNull(this);
     }
 
-    public static MutateDriver mutateDriver(Edits edits, MutantBuild builds, RowSink rows) {
-        return new MutateDriver(edits, builds, rows);
+    public static MutateDriver mutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes notes) {
+        return new MutateDriver(edits, builds, rows, notes);
     }
 
     public Result<MutateEnd> run(MutateJob job) {
@@ -91,7 +92,26 @@ public record MutateDriver(Edits edits, MutantBuild builds, RowSink rows) {
 
         return edits.restore(original)
                     .map(_ -> rowOf(definition, bound, ended))
-                    .flatMap(row -> sealed(control, row));
+                    .flatMap(row -> sealed(control, row))
+                    .flatMap(row -> noted(definition, ended, row));
+    }
+
+    /// FER (degrade forward): a `KILLED-ELSEWHERE` row whose failure is in the class of a method-level `expect` entry but not in its
+    /// method gets one line in the build log naming both spellings (#449); the row is already sealed, so a line that cannot be
+    /// written is dropped and the row stands. Pinned by `aNoteThatCannotBeWrittenLeavesTheRowSealed`.
+    private Result<MutantRow> noted(MutantDef definition, Result<BuildEnd> ended, MutantRow row) {
+        return nearMiss(definition, ended, row).fold(() -> Result.success(row),
+                                                     line -> notes.note("mutant " + definition.id()
+                                                                       + " KILLED-ELSEWHERE: " + line)
+                                                                  .fold(_ -> Result.success(row),
+                                                                        _ -> Result.success(row)));
+    }
+
+    private static Option<String> nearMiss(MutantDef definition, Result<BuildEnd> ended, MutantRow row) {
+        return row.outcome() == MutantOutcome.KILLED_ELSEWHERE
+               ? ended.fold(_ -> Option.<String> none(),
+                            end -> MutantOutcomes.nearMiss(end.run(), definition.expect()))
+               : Option.none();
     }
 
     private static MutantRow rowOf(MutantDef definition, Bound bound, Result<BuildEnd> ended) {
