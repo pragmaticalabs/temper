@@ -13,6 +13,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Pattern;
 
 import com.sun.net.httpserver.HttpServer;
+import org.pragmatica.temper.v2.ops.PortAcquisition;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 
@@ -492,8 +493,9 @@ class ProvisionLibMoveTest {
     void anUnreachableApiLeavesCiOkUndecidedAndIsRefused() throws Exception {
         var h = provisionedAtA();
 
-        ci.stop(0);
-        refused(h.f(), h.b(), "is undecided");
+        try (var nothing = PortAcquisition.unlistened()) {
+            refused(h.f(), h.b(), "is undecided", "--live", "--ci-api", "http://127.0.0.1:" + nothing.port());
+        }
     }
 
     @Test
@@ -807,8 +809,12 @@ class ProvisionLibMoveTest {
     }
 
     private void refused(ProvisionFixture f, String tip, String keyword) throws Exception {
+        refused(f, tip, keyword, move());
+    }
+
+    private void refused(ProvisionFixture f, String tip, String keyword, String... args) throws Exception {
         var before = f.snapshot();
-        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, tip, move());
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, tip, args);
 
         assertThat(r.rc()).as("<<lib-move refusal rc>> %s", r.out()).isEqualTo(3);
         assertThat(r.out()).as("<<lib-move refusal names gate-files and why>>").containsPattern("plan gate-files\\s+REFUSE").contains(keyword);

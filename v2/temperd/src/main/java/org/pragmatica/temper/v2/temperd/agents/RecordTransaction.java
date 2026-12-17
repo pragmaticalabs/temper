@@ -14,12 +14,14 @@ import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.controller.Archive;
 import org.pragmatica.temper.v2.controller.ControllerError.ArchiveTooLarge;
+import org.pragmatica.temper.v2.controller.ControllerError.TicketAlreadySealed;
 import org.pragmatica.temper.v2.controller.HostName;
 import org.pragmatica.temper.v2.controller.HostState;
 import org.pragmatica.temper.v2.controller.Ticket;
 import org.pragmatica.temper.v2.controller.Upload;
 import org.pragmatica.temper.v2.controller.Upload.Repeat;
 import org.pragmatica.temper.v2.controller.Upload.Stored;
+import org.pragmatica.temper.v2.protocol.record.ConflictReason;
 import org.pragmatica.temper.v2.protocol.record.RecordBound;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
@@ -172,8 +174,15 @@ sealed interface RecordTransaction {
                                parsed.content().epoch(),
                                parsed.hash(),
                                at)
-                     .fold(cause -> Promise.success(RecordReply.conflict(cause.message())),
+                     .fold(cause -> Promise.success(conflicted(cause)),
                            upload -> accepted(tx, parsed, upload));
+    }
+
+    /// A ticket that is already sealed never takes a record (#453): the reply names it, so the agent stops sending.
+    private static RecordReply conflicted(Cause cause) {
+        return cause instanceof TicketAlreadySealed
+               ? RecordReply.conflict(ConflictReason.TICKET_SEALED)
+               : RecordReply.conflict(cause.message());
     }
 
     private static Promise<RecordReply> accepted(SqlConnector tx, Parsed parsed, Upload upload) {
@@ -209,7 +218,14 @@ sealed interface RecordTransaction {
                                parsed.id(),
                                parsed.hash(),
                                cause.message())
-                      .map(_ -> RecordReply.conflict(cause.message()));
+                      .map(_ -> refusedReply(cause));
+    }
+
+    /// The refusal's own text, but for the one that heals at the next poll (#453): the poll has not stated the record's hash yet.
+    private static RecordReply refusedReply(Cause cause) {
+        return cause.equals(IngestChecks.NOT_STATED)
+               ? RecordReply.conflict(ConflictReason.NOT_STATED)
+               : RecordReply.conflict(cause.message());
     }
 
     /// The ticket row turns `INGESTED`, the `records` row (raw bytes, hash) and the `archives` row are written, in the one

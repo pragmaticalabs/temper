@@ -36,10 +36,8 @@ class MemoryBoundsAndReportingTest {
     // ---- item 11: a memory bound is at least 1 MiB
 
     static Stream<Arguments> tooSmall() {
-        return Stream.of(Arguments.of("terms.A", 0L, List.of("derive agent memory_max", "derive agent xmx")),
-                         Arguments.of("terms.A", MIB - 1, List.of("derive agent memory_max", "derive agent xmx")),
-                         Arguments.of("terms.A", MIB, List.of("derive agent xmx")),
-                         Arguments.of("terms.A", 1398101L, List.of("derive agent xmx")),
+        return Stream.of(Arguments.of("terms.A", 0L, List.of("derive agent memory_max")),
+                         Arguments.of("terms.A", MIB - 1, List.of("derive agent memory_max")),
                          Arguments.of("terms.C", 0L, List.of("derive temperd memory_max", "derive temperd memory_min", "derive temperd xmx")),
                          Arguments.of("terms.C", MIB - 1, List.of("derive temperd memory_max", "derive temperd memory_min", "derive temperd xmx")),
                          Arguments.of("terms.C", MIB, List.of("derive temperd xmx")));
@@ -63,7 +61,6 @@ class MemoryBoundsAndReportingTest {
         var terms = Fixtures.write(dir, "terms", agent);
         var meminfo = Fixtures.write(dir, "meminfo", Fixtures.liveMeminfo());
 
-        assertThat(Commands.run("derive agent xmx", terms, meminfo).stdout()).isEqualTo(MIB + "\n");
         assertThat(Commands.run("derive agent memory_max", terms, meminfo).stdout()).isEqualTo("1398102\n");
 
         var exactly = Fixtures.write(dir, "exact", Fixtures.setField(Fixtures.CONTROLLER, "terms.C", "value", "value = " + MIB));

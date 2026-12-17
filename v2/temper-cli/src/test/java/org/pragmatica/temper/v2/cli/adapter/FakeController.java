@@ -3,8 +3,10 @@ package org.pragmatica.temper.v2.cli.adapter;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -20,8 +22,16 @@ final class FakeController implements AutoCloseable {
         }
     }
 
+    // HANG bounds only the cases that assert Unreachable on a hung or absent controller. Every read that asserts a verdict, record,
+    // hash or status uses READ: the first exchange in a fresh fork is cold (JDK HttpClient init, HttpServer, mapper, JIT) and runs
+    // while 6 forks share the host, so a 300 ms budget there raced the cold start instead of bounding the client (#446).
+    static final Duration HANG = Duration.ofMillis(300);
+    static final Duration READ = Duration.ofSeconds(10);
+
     private final HttpServer server;
     private final List<String> requests = new CopyOnWriteArrayList<>();
+    private final AtomicBoolean firstSeen = new AtomicBoolean();
+    private volatile long firstDelayMillis;
 
     private FakeController(HttpServer server) {
         this.server = server;
@@ -43,10 +53,29 @@ final class FakeController implements AutoCloseable {
         return this;
     }
 
+    /// Delays only the first response by `millis`: the cold first exchange of a fresh fork under contention, made reproducible.
+    FakeController slowFirstResponse(long millis) {
+        firstDelayMillis = millis;
+
+        return this;
+    }
+
+    private void delayIfFirst() {
+        if (firstDelayMillis > 0 && firstSeen.compareAndSet(false, true)) {
+            try {
+                Thread.sleep(firstDelayMillis);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
     private void answer(HttpExchange exchange, Function<String, Reply> route) throws IOException {
         var path = exchange.getRequestURI().getPath();
 
         requests.add(path + "|" + exchange.getRequestHeaders().getFirst("X-API-Key"));
+
+        delayIfFirst();
 
         var reply = route.apply(path);
         var body = reply.body().getBytes(StandardCharsets.UTF_8);

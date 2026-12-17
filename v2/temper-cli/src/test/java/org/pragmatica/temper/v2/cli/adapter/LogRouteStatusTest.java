@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.cli.adapter;
 
-import java.time.Duration;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Result;
@@ -14,7 +13,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// names the controller's reason (exit 30); 500 is the error code (32, MARKED GUESS G2) with the reason, and is NOT the retried UNREACH that
 /// every other route reads a 5xx as; a connection failure is UNREACH (21); a refused key is 31.
 class LogRouteStatusTest {
-    private static final Duration SHORT = Duration.ofMillis(300);
 
     private static String problem(int status, String detail) {
         return "{\"type\":\"about:blank\",\"title\":\"x\",\"status\":" + status + ",\"detail\":\"" + detail + "\"}";
@@ -34,7 +32,7 @@ class LogRouteStatusTest {
 
     private Result<String> logOver(int status, String body) throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> new Reply(status, body))) {
-            return ControllerClient.controllerClient(controller.url(), "k", SHORT).log("t-1");
+            return ControllerClient.controllerClient(controller.url(), "k", FakeController.READ).log("t-1");
         }
     }
 
@@ -69,17 +67,15 @@ class LogRouteStatusTest {
     void refusedKey_is31_andNoConnection_isUnreach21() throws Exception {
         assertThat(codeOf(logOver(401, ""))).isEqualTo(31);
 
-        var controller = FakeController.serving("/api/v1/tickets/", _ -> new Reply(200, ""));
-        var url = controller.url();
-
-        controller.close();
-        assertThat(codeOf(ControllerClient.controllerClient(url, "k", SHORT).log("t-1"))).isEqualTo(21);
+        try (var nothing = UnlistenedPort.hold()) {
+            assertThat(codeOf(ControllerClient.controllerClient("http://127.0.0.1:" + nothing.port(), "k", FakeController.HANG).log("t-1"))).isEqualTo(21);
+        }
     }
 
     @Test
     void theRouteAsked_isTheTicketsLogPath_withTheKey() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> new Reply(200, "x"))) {
-            ControllerClient.controllerClient(controller.url(), "k", SHORT).log("t-1");
+            ControllerClient.controllerClient(controller.url(), "k", FakeController.READ).log("t-1");
 
             assertThat(controller.requests()).containsExactly("/api/v1/tickets/t-1/log|k");
         }

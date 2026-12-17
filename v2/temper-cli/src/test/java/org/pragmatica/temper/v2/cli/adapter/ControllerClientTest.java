@@ -1,8 +1,6 @@
 package org.pragmatica.temper.v2.cli.adapter;
 
-import java.net.ServerSocket;
 import java.security.MessageDigest;
-import java.time.Duration;
 import java.util.HexFormat;
 
 import org.junit.jupiter.api.Test;
@@ -27,7 +25,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// it (verdict, end of the record, hash of the record as the protocol's mapper writes it); a refused key is 31, an answer this CLI
 /// cannot read is 32, a controller that is not reached (refused connection, hung, any other status) is UNREACH (21).
 class ControllerClientTest {
-    private static final Duration SHORT = Duration.ofMillis(300);
     private static final UtcInstant ENDED = UtcInstant.fromWire("2026-12-03T10:00:00Z");
 
     private static TicketRecord record() {
@@ -51,7 +48,11 @@ class ControllerClientTest {
     }
 
     private static ControllerClient client(FakeController controller, String key) {
-        return ControllerClient.controllerClient(controller.url(), key, SHORT);
+        return ControllerClient.controllerClient(controller.url(), key, FakeController.READ);
+    }
+
+    private static ControllerClient hungClient(FakeController controller, String key) {
+        return ControllerClient.controllerClient(controller.url(), key, FakeController.HANG);
     }
 
     @Test
@@ -63,6 +64,16 @@ class ControllerClientTest {
             assertThat(reading.verdict()).isEqualTo(Option.some(Verdict.Passed.passed()));
             assertThat(reading.endedAt()).isEqualTo(Option.some(ENDED));
             assertThat(reading.recordHash()).isEqualTo(Option.some(sha256(recordJson())));
+        }
+    }
+
+    @Test
+    void ticket_aColdFirstResponse_slowerThanTheHangBudget_isStillRead() throws Exception {
+        try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok(served(",\"verdict\":\"PASSED\"", "")))
+                                             .slowFirstResponse(FakeController.HANG.toMillis() + 100)) {
+            var reading = client(controller, "k").ticket("t10000000000").unwrap();
+
+            assertThat(reading.verdict()).isEqualTo(Option.some(Verdict.Passed.passed()));
         }
     }
 
@@ -128,16 +139,12 @@ class ControllerClientTest {
 
     @Test
     void noConnection_isUnreach21() throws Exception {
-        int port;
+        try (var nothing = UnlistenedPort.hold()) {
+            var failure = failureOf(ControllerClient.controllerClient("http://127.0.0.1:" + nothing.port(), "k", FakeController.HANG).ticket("t10000000000"));
 
-        try (var socket = new ServerSocket(0)) {
-            port = socket.getLocalPort();
+            assertThat(failure).isInstanceOf(ReadFailure.Unreachable.class);
+            assertThat(failure.code()).isEqualTo(21);
         }
-
-        var failure = failureOf(ControllerClient.controllerClient("http://127.0.0.1:" + port, "k", SHORT).ticket("t10000000000"));
-
-        assertThat(failure).isInstanceOf(ReadFailure.Unreachable.class);
-        assertThat(failure.code()).isEqualTo(21);
     }
 
     @Test
@@ -146,7 +153,7 @@ class ControllerClientTest {
             sleep(2_000);
             return Reply.ok(served("", ""));
         })) {
-            var failure = failureOf(client(controller, "k").ticket("t10000000000"));
+            var failure = failureOf(hungClient(controller, "k").ticket("t10000000000"));
 
             assertThat(failure).isInstanceOf(ReadFailure.Unreachable.class);
             assertThat(failure.code()).isEqualTo(21);

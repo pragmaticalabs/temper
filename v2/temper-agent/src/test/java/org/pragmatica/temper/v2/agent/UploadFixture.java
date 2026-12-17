@@ -12,6 +12,7 @@ import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
+import org.pragmatica.temper.v2.agent.upload.RecordAnswer;
 import org.pragmatica.temper.v2.agent.upload.RecordTransport;
 import org.pragmatica.temper.v2.agent.upload.RecordUploader;
 import org.pragmatica.temper.v2.agent.upload.UploadBuffer;
@@ -31,7 +32,7 @@ final class UploadFixture {
     final UploadBuffer buffer;
     final List<Put> puts = new ArrayList<>();
     final List<Alarm> alarms = new ArrayList<>();
-    private final Deque<Result<Integer>> script = new ArrayDeque<>();
+    private final Deque<Result<RecordAnswer>> script = new ArrayDeque<>();
 
     private UploadFixture(Path dir) {
         this.dir = dir;
@@ -71,12 +72,14 @@ final class UploadFixture {
         return file(ID, "archive.tar", ARCHIVE).file(ID, "record.json", record).file(ID, BookPaths.DURABLE, new byte[0]);
     }
 
-    /// The controller's next answers, in order: an `Integer` is a status, a `Cause` is a failure to talk. The last one repeats.
+    /// The controller's next answers, in order: an `Integer` is a status, a `RecordAnswer` a status with its reason, a `Cause` a failure to talk. The last one repeats.
     UploadFixture answers(Object... next) {
         for (var answer : next) {
-            script.add(answer instanceof Cause cause
-                       ? cause.<Integer> result()
-                       : Result.success((Integer) answer));
+            script.add(switch (answer) {
+                case Cause cause -> cause.<RecordAnswer> result();
+                case RecordAnswer named -> Result.success(named);
+                default -> Result.success(RecordAnswer.recordAnswer((Integer) answer));
+            });
         }
         return this;
     }
@@ -101,7 +104,7 @@ final class UploadFixture {
         return Files.isRegularFile(dir.resolve(id.value()).resolve(name));
     }
 
-    private Result<Integer> put(TicketId id, byte[] record, byte[] archive) {
+    private Result<RecordAnswer> put(TicketId id, byte[] record, byte[] archive) {
         puts.add(new Put(id, record, archive));
 
         return script.size() > 1
