@@ -52,11 +52,42 @@ final class AgentInstallFixture {
         copy(SCRIPT, dir.resolve("lib/install/agent-install"), true);
         copy(UNIT, dir.resolve("lib/agent/temper-agent.service"), false);
         write(dir.resolve("lib/install/temper-keys"), "#!/bin/sh\necho \"$*\" >> \"$FAKE_DIR/keys.log\"\n[ -f \"$FAKE_DIR/keys-rc\" ] && { echo 'temper-keys: keys.gen says switching' >&2; exit \"$(cat \"$FAKE_DIR/keys-rc\")\"; }\nexit 0\n", true);
-        write(dir.resolve("bin/systemctl"), "#!/bin/sh\necho \"$*\" >> \"$FAKE_DIR/systemctl.log\"\nexit 0\n", true);
+        write(dir.resolve("bin/systemctl"), FAKE_SYSTEMCTL, true);
         write(dir.resolve("bin/stat"), "#!/bin/sh\ncase \"$*\" in *agent.env) cat \"$FAKE_DIR/stat-answer\";; *) exec /usr/bin/stat \"$@\";; esac\n", true);
         write(dir.resolve("bin/id"), "#!/bin/sh\ncase \"$*\" in -u) echo \"${FAKE_UID:-1000}\";; *) exec /usr/bin/id \"$@\";; esac\n", true);
         write(dir.resolve("fake/stat-answer"), "root:temper 640\n", false);
         write(etc().resolve("agent.env"), CANARY + "\n", false);
+    }
+
+    /// A stateful user unit: `fake/active` exists while the unit runs. `enable --now` starts an inactive unit (one start), `restart` always starts it,
+    /// `is-active` answers from the state. Every start is one line in `fake/starts.log`: the count `temper-update` verify takes from the journal.
+    private static final String FAKE_SYSTEMCTL = """
+            #!/bin/sh
+            echo "$*" >> "$FAKE_DIR/systemctl.log"
+            case "$*" in
+              *is-active*) if [ -f "$FAKE_DIR/active" ]; then echo active; exit 0; fi; echo inactive; exit 3;;
+              *"enable --now"*) if [ ! -f "$FAKE_DIR/active" ]; then : > "$FAKE_DIR/active"; echo start >> "$FAKE_DIR/starts.log"; fi;;
+              *restart*) : > "$FAKE_DIR/active"; echo start >> "$FAKE_DIR/starts.log";;
+            esac
+            exit 0
+            """;
+
+    /// the unit's state before the run: a running agent, or the gate-stopped one
+    void agentRunning(boolean running) throws IOException {
+        var flag = dir.resolve("fake/active");
+
+        if (running) {
+            Files.writeString(flag, "");
+        } else {
+            Files.deleteIfExists(flag);
+        }
+    }
+
+    /// how many times the unit was started since the fixture was made
+    int starts() throws IOException {
+        var log = dir.resolve("fake/starts.log");
+
+        return Files.exists(log) ? Files.readAllLines(log).size() : 0;
     }
 
     Path home() { return dir.resolve("home"); }

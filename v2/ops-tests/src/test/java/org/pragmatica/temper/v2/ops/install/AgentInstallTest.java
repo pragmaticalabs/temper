@@ -139,6 +139,30 @@ class AgentInstallTest {
         }
     }
 
+    /// #441: `temper-update` verify allows exactly ONE agent start per install after the journal cursor. The fake unit counts every start (enable --now of
+    /// an inactive unit, every restart), so the count is the verify's own measure. The drain gate leaves the agent stopped; a start of it already loads the new jar.
+    @Test
+    void install_startsTheAgentExactlyOnce_whetherItWasGateStoppedOrRunning(@TempDir Path dir) throws Exception {
+        var table = new LinkedHashMap<String, int[]>();
+
+        table.put("gate-stopped, jar changed", new int[]{0, 1, 1});
+        table.put("running, jar changed", new int[]{1, 1, 1});
+        table.put("running, nothing changed", new int[]{1, 0, 0});
+        for (var row : table.entrySet()) {
+            var host = new AgentInstallFixture(dir.resolve(row.getKey().replace(", ", "-").replace(' ', '_')));
+            var first = host.live(host.bundle(TIP, "jar-one"), TIP);
+
+            assertThat(first.rc()).as("%s: out=%s err=%s", row.getKey(), first.out(), first.err()).isZero();
+            host.agentRunning(row.getValue()[0] == 1);
+
+            var before = host.starts();
+            var again = row.getValue()[1] == 1 ? host.live(host.bundle(TIP2, "jar-two"), TIP2) : host.live(host.bundle(TIP, "jar-one"), TIP);
+
+            assertThat(again.rc()).as("%s: out=%s err=%s", row.getKey(), again.out(), again.err()).isZero();
+            assertThat(host.starts() - before).as("%s: starts caused by the install", row.getKey()).isEqualTo(row.getValue()[2]);
+        }
+    }
+
     @Test
     void sameTipDifferentBytes_isRefused_noUpgradeInPlace(@TempDir Path dir) throws Exception {
         var host = new AgentInstallFixture(dir);

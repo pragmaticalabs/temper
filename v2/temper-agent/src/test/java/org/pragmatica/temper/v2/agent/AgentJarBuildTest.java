@@ -2,8 +2,10 @@ package org.pragmatica.temper.v2.agent;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.List;
+import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.Attributes.Name;
 
@@ -65,5 +67,18 @@ class AgentJarBuildTest {
     @Test
     void execStartJar_isReadFromTheUnit_notAssumed() {
         assertThat(execStartJar(List.of("ExecStart=/usr/bin/java -Xmx${X} -jar %h/.temper/agent/a.jar"))).isEqualTo("%h/.temper/agent/a.jar");
+    }
+
+    /// #442: the same tip must give the same jar bytes, or a re-run after a failed verify is refused by agent-install ("bytes differ under the same tip").
+    /// What makes two builds differ is the entry timestamps; `project.build.outputTimestamp` (v2/pom.xml, 2026-01-01T12:00:00Z) fixes them. Every entry
+    /// of the built jar must carry that one date: a build without the property stamps the build time instead. (A second full build cannot run inside this
+    /// module's own `integration-test`, so the stamp is the pinned cause of equal bytes.)
+    @Test
+    void jar_entriesCarryTheFixedOutputTimestamp_soTheSameTipGivesTheSameBytes() throws Exception {
+        try (var jar = new JarFile(built().toFile())) {
+            var dates = jar.stream().map(JarEntry::getTimeLocal).map(t -> t.toLocalDate()).distinct().toList();
+
+            assertThat(dates).as("every entry carries the one build timestamp").containsExactly(LocalDate.of(2026, 1, 1));
+        }
     }
 }
