@@ -6,12 +6,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Option;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -37,7 +39,7 @@ class AgentNonHeapPeakTest {
             dependencies.append("<dependency><groupId>g").append(d).append("</groupId><artifactId>a").append(d).append("</artifactId><version>1</version></dependency>");
         }
         dependencies.append("</dependencies></project>");
-        CollectorFixture.pomStep(workspace, out, 0, org.pragmatica.lang.Option.some(CollectorFixture.pom(workspace).replace("</project>", dependencies.toString())));
+        CollectorFixture.pomStep(workspace, out, 0, Option.some(CollectorFixture.pom(workspace).replace("</project>", dependencies.toString())));
     }
 
     private static String run(Path dir, String... args) throws IOException, InterruptedException {
@@ -62,7 +64,7 @@ class AgentNonHeapPeakTest {
 
         workspace(workspace, out);
         var java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-        var flags = new ArrayList<String>(java.util.List.of(java, "-XX:+UseCompactObjectHeaders", "-XX:+UseSerialGC", "-Xmx1207959552", "-XX:NativeMemoryTracking=summary", "-cp",
+        var flags = new ArrayList<String>(List.of(java, "-XX:+UseCompactObjectHeaders", "-XX:+UseSerialGC", "-Xmx1207959552", "-XX:NativeMemoryTracking=summary", "-cp",
                                                             System.getProperty("java.class.path"), ManifestLoadChild.class.getName(), workspace.toString(), out.toString(), "" + seconds));
         var child = new ProcessBuilder(flags).redirectErrorStream(true).start();
         var peaks = new LinkedHashMap<String, Long>();
