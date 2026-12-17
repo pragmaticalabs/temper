@@ -86,7 +86,14 @@ class PortPickGuardTest {
     void aPlantedFileUnderATestTree_isRedAndNamedByItsPath() throws IOException {
         plant("v2/some-module/src/test/java/p/Bad.java", "class Bad { int p() throws Exception { try (var s = new java.net.ServerSocket(0)) { return s.getLocalPort(); } } }");
 
-        assertThat(PortPickGuard.violationsUnder(repo)).singleElement().asString().startsWith("v2/some-module/src/test/java/p/Bad.java: ");
+        assertThat(PortPickGuard.violationsUnder(repo)).singleElement().asString().startsWith("v2/some-module/src/test/java/p/Bad.java:1: ");
+    }
+
+    @Test
+    void aViolationNamesItsFileAndLine_andCommentsDoNotShiftTheLine() throws IOException {
+        plant("v2/m/src/test/java/p/Late.java", "/* a\ncomment */\n// new ServerSocket(0)\nclass Late {\n  Object o() throws Exception {\n    return new java.net.ServerSocket(0);\n  }\n}");
+
+        assertThat(PortPickGuard.violationsUnder(repo)).singleElement().asString().contains("Late.java").contains("Late.java:6: ");
     }
 
     @Test

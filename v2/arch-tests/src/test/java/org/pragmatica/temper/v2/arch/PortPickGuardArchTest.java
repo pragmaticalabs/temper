@@ -16,7 +16,9 @@ class PortPickGuardArchTest {
 
     @Test
     void noTestSourcePicksAPortByBindingZeroOutsideTheHelper() throws IOException {
-        assertThat(PortPickGuard.violationsUnder(repo())).as("test sources that bind port 0 themselves: use PortAcquisition (ops-tests) or UnlistenedPort (temper-cli)").isEmpty();
+        var offenders = PortPickGuard.violationsUnder(repo());
+
+        assertThat(offenders).as("test sources that bind port 0 themselves (use PortAcquisition in ops-tests or UnlistenedPort in temper-cli): %s", offenders).isEmpty();
     }
 
     /// Instrument check: the scan reaches the sites #432 named, in v2 and in ops/v2, and the allowed files still exist. A moved directory would make the rule above vacuously green.

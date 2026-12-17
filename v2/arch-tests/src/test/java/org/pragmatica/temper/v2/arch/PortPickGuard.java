@@ -31,14 +31,23 @@ final class PortPickGuard {
 
     private PortPickGuard() {}
 
-    /// Banned spellings in one source, comments and literals removed; empty when none.
+    /// Banned spellings in one source as `name:line: spelling`, comments and literals blanked in place (line numbers stay true); empty when none.
     static List<String> violations(String name, String source) {
-        var code = SELF_BINDING_SERVER.matcher(NOT_CODE.matcher(source).replaceAll(" ")).replaceAll(" ");
+        var code = blank(SELF_BINDING_SERVER, blank(NOT_CODE, source));
         var found = new ArrayList<String>();
 
-        BANNED.matcher(code).results().forEach(m -> found.add(name + ": " + m.group().replaceAll("\\s+", " ")));
+        BANNED.matcher(code).results().forEach(m -> found.add(name + ":" + lineOf(code, m.start()) + ": " + m.group().replaceAll("\\s+", " ")));
 
         return found;
+    }
+
+    /// Every match replaced by spaces of the same length, line breaks kept, so offsets and line numbers of the rest do not move.
+    private static String blank(Pattern pattern, String source) {
+        return pattern.matcher(source).replaceAll(m -> m.group().replaceAll("[^\\n]", " "));
+    }
+
+    private static int lineOf(String code, int offset) {
+        return (int) code.substring(0, offset).chars().filter(c -> c == '\n').count() + 1;
     }
 
     static boolean holdsItStatically(String source) {
