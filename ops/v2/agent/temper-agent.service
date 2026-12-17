@@ -14,8 +14,9 @@ Environment=TEMPER_AGENT_HOST=%H
 # the manager the agent addresses cannot disagree. job.sh sits beside the jar: the bundle carries it, and ~/.temper/agent is the link to the bundle's directory.
 Environment=TEMPER_AGENT_UID=%U
 Environment=TEMPER_AGENT_JOB_SCRIPT=%h/.temper/agent/job.sh
-# #439 (C-439): heap max + non-heap bound + margin <= MemoryMax. The JVM flags before -Xmx cap the non-heap memory the bound is the sum of
-# (temper-terms AGENT_NON_HEAP_MIB, pinned to these flags by AgentUnitCapsTest); Serial GC is named so the GC structures do not depend on the host's ergonomics.
+# #439 (C-439): heap max + non-heap bound + margin <= MemoryMax. Of the bound's shares (temper-terms AGENT_NON_HEAP_MIB) the JVM flags before -Xmx ENFORCE
+# metaspace, code cache and direct buffers (hard caps, pinned to the table by AgentUnitCapsTest); thread stacks hold only while threads stay at or under 128 (an assumption);
+# GC, compiler and other memory are budgets the JVM does not enforce. Serial GC is named so the GC structures do not depend on the host's ergonomics.
 # MALLOC_ARENA_MAX bounds glibc's per-thread malloc arenas, which no JVM flag caps. temper-terms derives -Xmx as what the bound leaves, and agent-install refuses a pair that does not fit.
 Environment=MALLOC_ARENA_MAX=2
 # No host-derived memory figure lives in this file (D1065-1066, C-AG4): MemoryMax and -Xmx come only from `temper-terms derive agent memory_max|xmx`,

@@ -351,12 +351,16 @@ def get_value(terms, name):
 # Per owner: a bound on the non-heap memory of the unit's JVM, and a margin on top of it. An owner with no entry is refused
 # (83 non-heap-unmeasured), never defaulted: temperd has none yet (#440), so its derive below does not use this check.
 #
-# AGENT (#439, measured 2026-12-17). The bound is the sum of the caps ops/v2/agent/temper-agent.service sets on the JVM, so it holds by
-# construction; AgentUnitCapsTest pins the unit's flags to these shares and AgentNonHeapPeakTest runs the real manifest read under them.
-#   metaspace 96 (-XX:MaxMetaspaceSize), code cache 64 (-XX:ReservedCodeCacheSize), direct buffers 64 (-XX:MaxDirectMemorySize),
-#   thread stacks 64 (-Xss512k x at most 128 threads: the JVM has no thread-count cap, so this share is a stated budget),
-#   GC structures 16, compiler arenas 64 (transient), the rest (symbols, internal, native libs, malloc arenas at MALLOC_ARENA_MAX=2) 80.
-# Observed, all below the bound: NMT committed outside the heap in the flat-out manifest read 110 MiB summed over per-category peaks,
+# AGENT (#439, measured 2026-12-17). The bound is the sum of shares, and they are not all enforced:
+#   ENFORCED by the JVM (hard caps in ops/v2/agent/temper-agent.service): metaspace 96 (-XX:MaxMetaspaceSize), code cache 64
+#     (-XX:ReservedCodeCacheSize), direct buffers 64 (-XX:MaxDirectMemorySize).
+#   ENFORCED ONLY WHILE AN ASSUMPTION HOLDS: thread stacks 64 = -Xss512k x at most 128 threads (the JVM has no thread-count cap).
+#   BUDGETED, NOT ENFORCED (the JVM does not cap them): GC structures 16, compiler arenas 64 (transient), the rest (symbols, internal,
+#     native libs, malloc arenas, with MALLOC_ARENA_MAX=2 limiting the last) 80.
+# AgentUnitCapsTest pins the unit's flags to the enforced shares; AgentNonHeapPeakTest runs the real manifest read under them.
+# Why the budgets suffice is evidence, not construction: the largest non-heap use seen in production is at least 267 MiB (below), and the
+# bound is 448 MiB with a further 128 MiB margin, so the budgeted shares (160 MiB) and the thread assumption have room beyond what was seen.
+# Observed (all below the bound; the production figure is the evidence the budgets suffice): NMT committed outside the heap in the flat-out manifest read 110 MiB summed over per-category peaks,
 # VmHWM 1286 MiB against a 1149 MiB heap (137 MiB above it), and the production kernel record on c15 (anon-rss 1419.5 MiB against a
 # 1152 MiB -Xmx: at least 267 MiB outside the heap in the real agent, which also runs the poll loop, HTTP client and uploads).
 # The margin is for what memcg charges besides anonymous memory and the caps cannot bound: kernel stacks and slab, and page cache of the

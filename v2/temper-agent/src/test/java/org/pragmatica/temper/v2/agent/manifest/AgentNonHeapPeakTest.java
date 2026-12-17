@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// heap committed (the per-category peaks happen at different times, so their sum is only an upper bound; it is printed, not asserted). The largest non-heap figure seen, and heap + non-heap, must stay
 /// inside what `derive agent non_heap` and `derive agent memory_max` allow, and the child must end 0 (no `OutOfMemoryError`, no failed read). A build host runs it without root.
 /// The measurement is of the read alone; the production agent also polls, uploads and seals (its kernel record on c15 shows at least 267 MiB outside the heap), which is why the bound pinned in temper-terms
-/// is the sum of the unit's caps and not this figure.
+/// is not this figure: it is the enforced caps plus budgets, and the production figure is the evidence the budgets suffice.
 class AgentNonHeapPeakTest {
     private static final long MIB = 1L << 20;
     private static final Pattern CATEGORY = Pattern.compile("^-\\s+(.+?) \\(reserved=(\\d+)KB, committed=(\\d+)KB\\)");

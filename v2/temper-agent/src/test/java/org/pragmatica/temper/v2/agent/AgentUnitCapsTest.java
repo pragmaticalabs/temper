@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// C-439 (#439): the non-heap bound temper-terms pins for the agent (`AGENT_NON_HEAP_MIB`) is the sum of caps, so it is a bound only while the unit sets them. The unit's JVM flags must be those
+/// C-439 (#439): the non-heap bound temper-terms pins for the agent (`AGENT_NON_HEAP_MIB`) is the sum of shares; three of them (metaspace, code cache, direct) are hard JVM caps and hold only while the unit sets them, the thread share is a stated assumption (128 threads) and the rest are budgets the JVM does not enforce. The unit's JVM flags must be those
 /// shares: Serial GC named, `-XX:MaxMetaspaceSize`, `-XX:ReservedCodeCacheSize`, `-XX:MaxDirectMemorySize` and `-Xss` present and equal to the table, and `MALLOC_ARENA_MAX` set. Drop a cap, or move a
 /// figure on one side only, and this goes red.
 class AgentUnitCapsTest {
