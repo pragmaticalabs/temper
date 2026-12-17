@@ -76,6 +76,12 @@ final class Rec {
         return this;
     }
 
+    /// Only the host-wide counter moved (an agent or neighbour kill): the run's own subtree recorded none.
+    Rec vmstatOomKill(long kills) {
+        deltas = WindowDeltas.windowDeltas(kills, List.of(), 0, 0, 0, 0, 0, false, false);
+        return this;
+    }
+
     Rec testcases(int total, int failed) {
         counts = Counts.counts(Counts.PluginCount.pluginCount(total, failed), Counts.PluginCount.pluginCount(0, 0));
         return this;

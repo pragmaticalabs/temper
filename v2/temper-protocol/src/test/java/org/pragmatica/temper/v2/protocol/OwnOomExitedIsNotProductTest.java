@@ -72,6 +72,17 @@ class OwnOomExitedIsNotProductTest {
     }
 
     @Test
+    void aHostWideKillWithNoOwnKill_neverTripsTheRule_forBuildAndMutateControl() {
+        for (var window : List.of(WindowKills.NONE, WindowKills.OWN, WindowKills.OTHER)) {
+            var control = Rec.rec().spec(Specs.mutate()).exited(16).window(window).vmstatOomKill(1).testcases(0, 0).mutate(noRows()).build();
+            var build = Rec.rec().exited(1).window(window).vmstatOomKill(1).testcases(40, 3).build();
+
+            assertThat(VerdictRules.verdict(control).unwrap().text()).as(window + " control").isEqualTo("FAILED(control-red)");
+            assertThat(VerdictRules.verdict(build).unwrap().text()).as(window + " build").isEqualTo("FAILED(tests)");
+        }
+    }
+
+    @Test
     void anOwnKillWithAZeroExit_isNotFailedOom() {
         var record = Rec.rec().window(WindowKills.OWN).ownOomKill(1).build();
 
