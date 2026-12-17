@@ -58,6 +58,8 @@ class TestIdTest {
                            C#m(String[])[2]  | C#m(String[])[3]         | false
                            C#m               | C#mOther                 | false
                            C#m               | C#mOther(Path)           | false
+                           C#m               | C#m2(Path)               | false
+                           C#m               | C#mOther[1]              | false
                            C#m               | D#m                      | false
                            C#m(Path)         | C#m(String)              | false
                            C#m(Path)         | C#m                      | false
