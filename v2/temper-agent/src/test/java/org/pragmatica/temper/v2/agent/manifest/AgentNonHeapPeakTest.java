@@ -14,6 +14,7 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -77,7 +78,7 @@ class AgentNonHeapPeakTest {
     }
 
     private static String peakRss(long pid) throws IOException {
-        var status = Path.of("/proc/" + pid + "/status");
+        var status = Path.of(HostPath.PROC_STATUS.of(pid));
 
         return Files.exists(status) ? Files.readAllLines(status).stream().filter(l -> l.startsWith("VmHWM")).findFirst().orElse("n/a") : "n/a";
     }
