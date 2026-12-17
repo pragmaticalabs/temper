@@ -69,4 +69,36 @@ class TestIdTest {
     void aBareMethodCoversItsInvocationsASpelledOneStaysExact(String entry, String failure, boolean covered) {
         assertThat(TestId.parse(entry).covers(TestId.parse(failure))).isEqualTo(covered);
     }
+
+    /// C-457-2: the class part of an entry covers the class and the ones nested in it (`Outer` is followed by the end or `$`), for a class
+    /// entry and a method entry alike; the method part of a method entry is still read as C-449-1 reads it.
+    @ParameterizedTest(name = "{0} covers {1}: {2}")
+    @CsvSource(delimiter = '|',
+               textBlock = """
+                           Outer#m           | Outer$Nested#m             | true
+                           Outer#m           | a.b.Outer$Nested#m         | true
+                           a.b.Outer#m       | a.b.Outer$Nested#m         | true
+                           Outer#m           | Outer$A$B#m                | true
+                           Outer#m           | Outer$Nested#m(Path)       | true
+                           Outer#m           | Outer$Nested#m[2]          | true
+                           Outer#m           | Outer$Nested#mOther        | false
+                           Outer#m(Path)     | Outer$Nested#m(String)     | false
+                           Outer#m           | Other$Nested#m             | false
+                           Outer#m           | a.b.Other$Nested#m         | false
+                           Outer#m           | OuterX#m                   | false
+                           Outer#m           | OuterX$Nested#m            | false
+                           Outer#m           | a.b.OuterX$Nested#m        | false
+                           a.b.Outer#m       | c.b.Outer$Nested#m         | false
+                           Outer$Nested#m    | Outer#m                    | false
+                           a.b.Outer#m       | a.b.OuterX#m               | false
+                           a.b.Outer#m       | a.b.OuterX$Nested#m        | false
+                           Outer#m           | a.b.XOuter$Nested#m        | false
+                           a.b.Outer         | a.b.OuterX$Nested#m        | false
+                           a.b.Outer         | a.b.Outer$Nested#m         | true
+                           Outer             | Outer$Nested#m             | true
+                           Outer             | OuterX$Nested#m            | false
+                           """)
+    void anEntryCoversItsClassAndTheOnesNestedInItNeverALongerName(String entry, String failure, boolean covered) {
+        assertThat(TestId.parse(entry).covers(TestId.parse(failure))).isEqualTo(covered);
+    }
 }

@@ -31,13 +31,13 @@ class MutateDriverTest {
         var end = world.driver().run(job("", "m1", "m2")).unwrap();
 
         assertThat(end).isInstanceOf(ControlRed.class);
-        assertThat(world.log).containsExactly("build control");
+        assertThat(world.log).containsExactly("build control", "cause control-failures; org.x.ATest#t");
         assertThat(world.sealed()).isEmpty();
     }
 
     @Test
     void controlRed_hasItsOwnCode_distinctFromEveryOtherEnding() {
-        var code = ControlRed.controlRed().exitCode();
+        var code = ControlRed.controlRed(Control.Failures.failures(List.of("org.x.ATest#t"))).exitCode();
 
         assertThat(code).isEqualTo(ExitCodes.exitCode(WaitOutcome.CONTROL_RED));
         assertThat(code).isNotIn(ExitCodes.exitCode(WaitOutcome.OK),

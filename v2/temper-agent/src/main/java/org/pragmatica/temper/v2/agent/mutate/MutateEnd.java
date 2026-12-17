@@ -34,10 +34,15 @@ public sealed interface MutateEnd {
         }
     }
 
-    /// The control was not green: no mutant was built, no row is sealed.
-    record ControlRed() implements MutateEnd {
-        public static ControlRed controlRed() {
-            return new ControlRed();
+    /// The control was not green: no mutant was built, no row is sealed; `leg` says which of the four ways it was red (#457).
+    record ControlRed(Control leg) implements MutateEnd {
+        public ControlRed(Control leg) {
+            this.leg = leg;
+            Components.nonNull(this);
+        }
+
+        public static ControlRed controlRed(Control leg) {
+            return new ControlRed(leg);
         }
 
         /// C-S6-SPLIT G6: its own code, distinct from killed, survived, error and `INCOMPLETE`.

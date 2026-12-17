@@ -148,7 +148,7 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
             case MAVEN_REPORTED_FAILURE_RC -> led(depsCause(buildReadings(ticketOut)),
                                                   Option.some(mavenCause(ticketOut)));
             case MAVEN_EXITED_RC -> led(depsCause(buildReadings(ticketOut)), namedModules(ticketOut));
-            case MutateBlock.CONTROL_RED_RC -> depsCause(mutateReadings(ticketOut));
+            case MutateBlock.CONTROL_RED_RC -> led(depsCause(mutateReadings(ticketOut)), controlRedCause(ticketOut));
             default -> Option.none();
         };
     }
@@ -233,6 +233,16 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
                             said -> said.isEmpty()
                                     ? Option.<String> none()
                                     : Option.some(said));
+    }
+
+    /// #457: the unit's driver wrote the red control's leg to `<out>/control-red` (`DiskRowSink.sealControlCause`); a record of an older agent, or a write that failed, has no such file and no cause here.
+    private static Option<String> controlRedCause(Path ticketOut) {
+        return FileOps.readBytes(ticketOut.resolve(DiskRowSink.CONTROL_RED_FILE))
+                      .map(bytes -> HostText.squeezed(new String(bytes, StandardCharsets.UTF_8)))
+                      .fold(_ -> Option.<String> none(),
+                            leg -> leg.isEmpty()
+                                   ? Option.<String> none()
+                                   : Option.some(leg));
     }
 
     private static Option<String> refusedCause(Path ticketOut) {

@@ -117,6 +117,39 @@ public sealed interface HostText {
                    .replaceAll("\\s+", " ");
     }
 
+    String MAVEN_ERROR = "[ERROR]";
+    String COMPILER_ERROR_AT = ".java:[";
+    int ERROR_LIMIT = 400;
+
+    /// The first line of a Maven log that is the compiler's own error (`[ERROR] <file>.java:[line,col] <message>`), as one line of single spaces cut at `ERROR_LIMIT`; none when the log holds none (#457).
+    public static Option<String> firstCompilerError(String log) {
+        return log.lines()
+                  .map(String::strip)
+                  .filter(line -> line.startsWith(MAVEN_ERROR) && line.contains(COMPILER_ERROR_AT))
+                  .findFirst()
+                  .map(HostText::oneLine)
+                  .map(Option::option)
+                  .orElseGet(Option::none);
+    }
+
+    /// The first `[ERROR]` line of a Maven log that says something (the bare `[ERROR]` separators do not), as one line cut at `ERROR_LIMIT`; none when the log holds none (#457).
+    public static Option<String> firstMavenError(String log) {
+        return log.lines()
+                  .map(String::strip)
+                  .filter(line -> line.startsWith(MAVEN_ERROR) && !squeezed(line.substring(MAVEN_ERROR.length())).isEmpty())
+                  .findFirst()
+                  .map(HostText::oneLine)
+                  .map(Option::option)
+                  .orElseGet(Option::none);
+    }
+
+    private static String oneLine(String line) {
+        return squeezed(line).chars()
+                       .limit(ERROR_LIMIT)
+                       .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+                       .toString();
+    }
+
     /// A text of mounts: complete lines, one or more, each one mount (`id parent major:minor root point options [optional fields] - type
     /// source super-options`). The table holds, under each filesystem type, the super-options of every mount of that type, in the order
     /// of the lines; the mount options column is the mount's own and is never read.

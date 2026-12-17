@@ -31,6 +31,8 @@ import org.pragmatica.temper.v2.protocol.record.MutateBlock.MutantRow;
 /// row or none. Marked guess (G4): the row is `{id, outcome}`, the outcome in its wire text; the directory is not fsynced.
 public record DiskRowSink(Path rows) implements RowSink {
     private static final JsonMapper MAPPER = ProtocolJson.mapper();
+    /// The file beside `rows/` (and beside the build log) that holds a red control's cause, one line; `ReportFindings.cause` reads it for the control-red exit (#457).
+    public static final String CONTROL_RED_FILE = "control-red";
 
     private static final Fn1<Cause, String> NOT_PLAIN = Causes.forOneValue("A row's id must be a plain file name: %s");
 
@@ -51,6 +53,11 @@ public record DiskRowSink(Path rows) implements RowSink {
                      .flatMap(target -> MAPPER.writeAsString(RowFile.rowFile(row.id(),
                                                                              row.outcome().text())).flatMap(text -> durable(target,
                                                                                                                             text)));
+    }
+
+    @Override
+    public Result<Unit> sealControlCause(String cause) {
+        return durable(rows.resolveSibling(CONTROL_RED_FILE), cause + "\n");
     }
 
     /// The block of the rows sealed in `rows` (C-MUTATE-WIRE-2): every whole `<mid>.json` (a `.tmp` of a sealing that did not finish is not a row), in file-name order. No directory is no row: an empty block (the control-red end seals none). A row that cannot be read, or one

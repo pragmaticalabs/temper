@@ -206,6 +206,28 @@ class MavenLogReaderTest {
         assertThat(cause(fx, root, 16)).isEqualTo(Option.some(LEAD));
     }
 
+    /// #463 x #464: both writers of a red control's cause. The resolution failure leads (CauseTable row 12 reads before row 13), the control leg follows.
+    @Test
+    void exit16WithAResolutionLineAndAControlLeg_leadsWithDepsUnresolvedThenTheLeg() {
+        var fx = fx();
+
+        ReportFixture.text(fx.out.resolve("mutate.log"), PLUGIN_LOG);
+        ReportFixture.text(fx.out.resolve("control-red"), "control-not-built; [ERROR] Could not resolve dependencies\n");
+
+        assertThat(cause(fx, root, 16)).isEqualTo(Option.some(LEAD + "; control-not-built; [ERROR] Could not resolve dependencies"));
+    }
+
+    /// A control leg with no resolution line in the log stays the leg alone.
+    @Test
+    void exit16WithAControlLegAndNoResolutionLine_isTheLegAlone() {
+        var fx = fx();
+
+        ReportFixture.text(fx.out.resolve("mutate.log"), SAME_WITHOUT);
+        ReportFixture.text(fx.out.resolve("control-red"), "control-failures; p.T#a\n");
+
+        assertThat(cause(fx, root, 16)).isEqualTo(Option.some("control-failures; p.T#a"));
+    }
+
     @Test
     void exit16WithNoResolutionLineHasNoCause() {
         var fx = fx();

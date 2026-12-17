@@ -18,19 +18,20 @@ import org.pragmatica.temper.v2.protocol.record.MutateBlock.MutantRow;
 /// The mutate driver (MU1): the control first, then each mutant in order, one at a time. A red control ends the run before any mutant
 /// is built (G6); each other mutant is applied, built in its own sub-cgroup, restored (on every path out of the build), classified
 /// and sealed as one row. A restore that fails ends the run as a failure: the workspace is not trustworthy for the next mutant (MU6).
-public record MutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes notes) {
+public record MutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes notes, BuildLog log) {
     private static final String CONTROL = "control";
 
-    public MutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes notes) {
+    public MutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes notes, BuildLog log) {
         this.edits = edits;
         this.builds = builds;
         this.rows = rows;
         this.notes = notes;
+        this.log = log;
         Components.nonNull(this);
     }
 
-    public static MutateDriver mutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes notes) {
-        return new MutateDriver(edits, builds, rows, notes);
+    public static MutateDriver mutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes notes, BuildLog log) {
+        return new MutateDriver(edits, builds, rows, notes, log);
     }
 
     public Result<MutateEnd> run(MutateJob job) {
@@ -41,14 +42,19 @@ public record MutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes 
     }
 
     private Result<MutateEnd> afterControl(MutateJob job, BuildEnd control) {
-        var verdict = Control.of(control.run(), job.expectAll());
+        var verdict = Control.of(control.run(), job.expectAll(), log);
 
         return switch (verdict) {
-            case CONTROL_RED -> Result.success(ControlRed.controlRed());
-            case GREEN -> Bound.bound(control.cpuUsec(), control.wallMillis()).flatMap(bound -> mutants(job,
-                                                                                                        verdict,
-                                                                                                        bound));
+            case Control.Green _ -> Bound.bound(control.cpuUsec(), control.wallMillis()).flatMap(bound -> mutants(job,
+                                                                                                                  verdict,
+                                                                                                                  bound));
+            case Control.NotBuilt _, Control.Compile _, Control.Failures _, Control.Uncredited _ -> red(verdict);
         };
+    }
+
+    /// The leg is sealed beside the rows before the run ends; a leg that cannot be sealed fails the run (`LOST`), since the record would otherwise carry a red control with no cause.
+    private Result<MutateEnd> red(Control leg) {
+        return Result.allOf(leg.cause().stream().map(rows::sealControlCause)).map(_ -> ControlRed.controlRed(leg));
     }
 
     private Result<MutateEnd> mutants(MutateJob job, Control control, Bound bound) {

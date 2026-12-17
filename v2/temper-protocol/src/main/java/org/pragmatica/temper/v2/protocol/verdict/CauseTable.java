@@ -20,6 +20,12 @@ public sealed interface CauseTable {
     long DISK_LOW_BYTES = 512L<< 20;
     String REASON_SEPARATOR = "; ";
 
+    /// The causes naming which leg of a red mutate control failed (#457).
+    List<TicketCause> CONTROL_LEGS = List.of(TicketCause.CONTROL_NOT_BUILT,
+                                             TicketCause.CONTROL_COMPILE,
+                                             TicketCause.CONTROL_FAILURES,
+                                             TicketCause.CONTROL_UNCREDITED);
+
     /// One row: its number in VR9 and its match.
     record Row(int number, Fn2<Option<TicketCause>, TicketRecord, Verdict> match) {
         public Row(int number, Fn2<Option<TicketCause>, TicketRecord, Verdict> match) {
@@ -33,7 +39,7 @@ public sealed interface CauseTable {
         }
     }
 
-    /// Row labels are citations (VR9 row 9 is `product`, row 10 `passed`): a row added later takes the next free label and is placed where its precedence needs it. #379's `bootstrap` is row 11 and #438's `deps-unresolved` row 12, both matched before row 9.
+    /// Row labels are citations (VR9 row 9 is `product`, row 10 `passed`): a row added later takes the next free label and is placed where its precedence needs it. #379's `bootstrap` is row 11, #438's `deps-unresolved` row 12 and #457's `control` row 13, all matched before row 9; row 12 reads before row 13, so a control that ended on an unresolved artifact is `deps-unresolved`, not a control leg.
     List<Row> ROWS = List.of(Row.row(1, CauseTable::hostSilent),
                              Row.row(2, CauseTable::unstarted),
                              Row.row(3, CauseTable::oom),
@@ -44,6 +50,7 @@ public sealed interface CauseTable {
                              Row.row(8, CauseTable::disk),
                              Row.row(11, CauseTable::bootstrap),
                              Row.row(12, CauseTable::depsUnresolved),
+                             Row.row(13, CauseTable::control),
                              Row.row(9, CauseTable::product),
                              Row.row(10, CauseTable::passedRow));
 
@@ -166,6 +173,21 @@ public sealed interface CauseTable {
         return end < 0
                ? cause
                : cause.substring(0, end);
+    }
+
+    /// #457: a `FAILED(control-red)` run is never `product`: the control ran before any mutant and says nothing of the product under test. The leg is the leading reason the agent sealed into `TicketRecord.cause`
+    /// (`control-not-built; <first error>`, ...); a record that names none (sealed by an agent from before #457) is the bare `control-red`.
+    private static Option<TicketCause> control(TicketRecord record, Verdict verdict) {
+        return matching(verdict instanceof Verdict.Failed failed && failed.kind() == FailureKind.CONTROL_RED,
+                        record.cause()
+                              .map(CauseTable::leadingReason)
+                              .flatMap(CauseTable::leg)
+                              .or(TicketCause.CONTROL_RED));
+    }
+
+    private static Option<TicketCause> leg(String reason) {
+        return Option.from(CONTROL_LEGS.stream().filter(leg -> leg.text()
+                                                                  .equals(reason)).findFirst());
     }
 
     private static Option<TicketCause> product(TicketRecord record, Verdict verdict) {
