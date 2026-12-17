@@ -81,4 +81,14 @@ class AgentJarBuildTest {
             assertThat(dates).as("every entry carries the one build timestamp").containsExactly(LocalDate.of(2026, 1, 1));
         }
     }
+
+    /// #442 (C-442-1): the other source of byte drift is a resource filled at build time. No entry of the jar may be a git-info or build-info file, by name.
+    @Test
+    void jar_holdsNoBuildTimeOrGitInfoResource() throws Exception {
+        try (var jar = new JarFile(built().toFile())) {
+            var names = jar.stream().map(JarEntry::getName).filter(n -> !n.endsWith("/")).toList();
+
+            assertThat(names).noneMatch(n -> n.matches("(?i).*(git\\.properties|git-?info|build-?info|build-?time|build-?number|buildtimestamp).*"));
+        }
+    }
 }
