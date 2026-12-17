@@ -144,11 +144,11 @@ class MutantOutcomesTest {
                textBlock = """
                            Outer#m | a.b.Outer$Nested | a.b.Outer$Nested#m | RED
                            Outer#m | a.b.Outer        | a.b.Outer#m        | RED
-                           Outer#m | a.b.Outer$Nested | a.b.Other$Nested#m | NOT_RUN
+                           Outer#m | a.b.Outer$Nested | a.b.Other$Nested#m | KILLED_ELSEWHERE
                            Outer#m | a.b.OuterX       | a.b.OuterX#m       | NOT_RUN
                            Outer#m | a.b.OuterX$Nested| a.b.OuterX$Nested#m| NOT_RUN
                            a.b.Outer#m | a.b.Outer$Nested | a.b.Outer$Nested#m | RED
-                           a.b.Outer#m | a.b.Outer$Nested | a.b.Other$Nested#m | NOT_RUN
+                           a.b.Outer#m | a.b.Outer$Nested | a.b.Other$Nested#m | KILLED_ELSEWHERE
                            a.b.Outer$Nested#m | a.b.Outer$Nested | a.b.Outer$Nested#m | RED
                            """)
     void aMethodEntryCoversItsClassAndTheOnesNestedInItInTheCreditAndTheKill(String entry, String ranClass, String failure, MutantOutcome expected) {
