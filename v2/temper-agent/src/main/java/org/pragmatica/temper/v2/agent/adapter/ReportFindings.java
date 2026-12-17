@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -17,6 +18,7 @@ import org.pragmatica.temper.v2.agent.manifest.ManifestResults;
 import org.pragmatica.temper.v2.agent.mutate.adapter.DiskRowSink;
 import org.pragmatica.temper.v2.agent.report.LaunchMarker;
 import org.pragmatica.temper.v2.agent.report.Tally;
+import org.pragmatica.temper.v2.agent.seam.MavenLog;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.unit.FindingsSource;
 import org.pragmatica.temper.v2.agent.unit.RecordFindings;
@@ -53,6 +55,8 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     static final String MAVEN_REPORTED_FAILURE = "maven-reported-failure";
     /// `job.sh`'s exit 6 (a run's mvn exited non-zero): the cause is the FAILURE modules the file names, none when the reactor log named none.
     static final int MAVEN_EXITED_RC = 6;
+    /// #438: a mutate control that exited 16 (control-red) has no cause file; its `mutate.log` is read for a resolution failure, by the same reader as the build's logs.
+    static final String MUTATE_LOG = "mutate.log";
     static final String RUNS = "runs";
     static final String ROWS = "rows";
 
@@ -83,7 +87,8 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
                                                                                          .resolve(ROWS)).map(block -> found(tally,
                                                                                                                             ManifestResult.unspecified()).withMutate(named(block,
                                                                                                                                                                            spec))))
-               : ReportCounter.tally(roots, marker).flatMap(tally -> manifest(id, spec, workspace, roots, marker).map(manifest -> found(tally,
+               : ReportCounter.tally(roots, marker).flatMap(tally -> manifest(id, spec, workspace, roots, marker).map(manifest -> found(quoted(tally,
+                                                                                                                                               out.resolve(id.value())),
                                                                                                                                         manifest)));
     }
 
@@ -140,10 +145,67 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
             case TOOLCHAIN_MISSING_RC -> Option.some(toolchainCause(ticketOut));
             case REFUSED_RC, MutateBlock.PREFLIGHT_REFUSED_RC -> refusedCause(ticketOut);
             case BOOTSTRAP_RC -> Option.some(BOOTSTRAP_CAUSE);
-            case MAVEN_REPORTED_FAILURE_RC -> Option.some(mavenCause(ticketOut));
-            case MAVEN_EXITED_RC -> namedModules(ticketOut);
+            case MAVEN_REPORTED_FAILURE_RC -> led(depsCause(buildReadings(ticketOut)),
+                                                  Option.some(mavenCause(ticketOut)));
+            case MAVEN_EXITED_RC -> led(depsCause(buildReadings(ticketOut)), namedModules(ticketOut));
+            case MutateBlock.CONTROL_RED_RC -> depsCause(mutateReadings(ticketOut));
             default -> Option.none();
         };
+    }
+
+    /// #438 (C-438-1): a resolution failure in the log leads the cause (the row `deps-unresolved` matches the leading reason), what the script wrote follows.
+    private static Option<String> led(Option<String> deps, Option<String> said) {
+        return deps.map(lead -> said.map(rest -> lead + "; " + rest)
+                                    .or(lead))
+                   .orElse(() -> said);
+    }
+
+    private static Option<String> depsCause(List<MavenLog.Reading> readings) {
+        return Option.from(readings.stream().flatMap(reading -> reading.depsCause()
+                                                                       .stream()).findFirst());
+    }
+
+    /// The readings of the build's logs, run by run (`runs/<i>/mvn.log`, #460): the one reader of the Maven log. A log that cannot be read says nothing here: FER (degrade forward), the guarantee being that the verdict, the cause class and the exit are what they were without this read; the mechanism is that the read only adds a leading phrase or a summary quote, and `MavenLogReaderTest.noBuildLogMeansNothingQuotedAndNoDepsCause` pins it.
+    private static List<MavenLog.Reading> buildReadings(Path ticketOut) {
+        return ArchiveParts.runLogs(ticketOut).fold(_ -> List.<MavenLog.Reading> of(),
+                                                    logs -> logs.stream()
+                                                                .flatMap(log -> reading(log).stream())
+                                                                .toList());
+    }
+
+    private static List<MavenLog.Reading> mutateReadings(Path ticketOut) {
+        return reading(ticketOut.resolve(MUTATE_LOG)).stream()
+                      .toList();
+    }
+
+    /// The end of a log (the archive's own bound, where a build says why it failed) through the reader; none when the log cannot be read.
+    private static Option<MavenLog.Reading> reading(Path log) {
+        return DiskArchiveStore.tailOf(log).fold(_ -> Option.<MavenLog.Reading> none(),
+                                                 tail -> Option.some(MavenLog.read(new String(tail.last(),
+                                                                                              StandardCharsets.UTF_8))));
+    }
+
+    /// #460: a build that failed before any test report names no failure of its own; the summary then quotes Maven's failed goal and the first compiler line, and names the failed module. Labels only: the verdict and exit are unchanged. A mutate ticket is not quoted: its `mutate.log` ends in the mutants' own red builds, so its last failed goal is not why the ticket is red.
+    private static Tally quoted(Tally tally, Path ticketOut) {
+        return tally.failures()
+                    .isEmpty() && tally.firstError()
+                                       .isEmpty()
+               ? Option.from(buildReadings(ticketOut).stream()
+                                          .filter(reading -> reading.failure()
+                                                                    .isPresent())
+                                          .findFirst())
+                       .map(reading -> quoting(tally, reading))
+                       .or(tally)
+               : tally;
+    }
+
+    private static Tally quoting(Tally tally, MavenLog.Reading reading) {
+        return Tally.tally(tally.counts(),
+                           tally.failures(),
+                           reading.firstError().or(""),
+                           Stream.concat(tally.modules().stream(),
+                                         reading.failedModule().stream()).toList(),
+                           tally.details());
     }
 
     private static String toolchainCause(Path ticketOut) {

@@ -79,7 +79,7 @@ public sealed interface DiskArchiveStore {
                                              : success(new LogTail(new byte[0], 0)));
     }
 
-    private static Result<LogTail> tailOf(Path file) {
+    static Result<LogTail> tailOf(Path file) {
         return Result.lift(unusable(file),
                            (ThrowingFn0<LogTail>)() -> {
                                try (var channel = FileChannel.open(file,

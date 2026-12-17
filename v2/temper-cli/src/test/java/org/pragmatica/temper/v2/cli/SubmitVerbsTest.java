@@ -34,6 +34,7 @@ class SubmitVerbsTest {
     private final List<String> calls = new ArrayList<>();
     private final List<String> bundled = new ArrayList<>();
     private final List<String> submitted = new ArrayList<>();
+    private final List<String> held = new ArrayList<>();
     private Result<Sources.Bundle> bundle = Result.success(Sources.Bundle.bundle(HEAD, new byte[]{1, 2, 3}));
     private Result<String> uploadAnswer = Result.success(BLOB);
     private Result<String> submitAnswer = Result.success("{\"id\":\"t-9\",\"dedup\":false,\"text\":\"ticket t-9\"}");
@@ -75,6 +76,15 @@ class SubmitVerbsTest {
         assertThat(submittedBody().spec().args()).containsExactly("python3", "model.py");
         assertThat(submittedBody().spec().exclusive()).isTrue();
         assertThat(submittedBody().spec().net()).isEqualTo("host");
+    }
+
+    /// #455 NIT: the check that the submitted sha holds the definitions file (#451) belongs to `mutate` alone; the other kinds name no file, so they never ask the repository.
+    @Test
+    void buildAndExec_neverAskTheRepositoryWhetherTheShaHoldsAFile() {
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").code()).isZero();
+        assertThat(run("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "true").code()).isZero();
+        assertThat(calls).containsExactly("upload 3", "submit", "upload 3", "submit");
+        assertThat(held).isEmpty();
     }
 
     @Test
@@ -347,6 +357,13 @@ class SubmitVerbsTest {
                        Option::none,
                        (_, _) -> Result.success(Unit.unit()),
                        new Sources() {
+                           @Override
+                           public Result<Unit> holds(String directory, String sha, String path) {
+                               held.add(directory + "|" + sha + "|" + path);
+
+                               return Result.success(Unit.unit());
+                           }
+
                            @Override
                            public Result<Sources.Bundle> bundle(String src, String base) {
                                throw new AssertionError("a submit bundles for its --repo");

@@ -198,4 +198,13 @@ class MavenLogReaderTest {
         assertThat(cause(fx, root, 16)).isEqualTo(Option.none());
         assertThat(cause(fx(), root, 16)).as("no mutate.log").isEqualTo(Option.none());
     }
+
+    @Test
+    void noBuildLogMeansNothingQuotedAndNoDepsCause() {
+        var fx = fx();
+
+        assertThat(fx.findings().unwrap().summary().firstError()).isEmpty();
+        assertThat(cause(fx, root, 6)).isEqualTo(Option.none());
+        assertThat(cause(fx, root, 9).or("")).doesNotContain("deps-unresolved");
+    }
 }

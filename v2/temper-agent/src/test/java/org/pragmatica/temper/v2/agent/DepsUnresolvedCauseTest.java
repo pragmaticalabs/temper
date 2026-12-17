@@ -20,13 +20,16 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.assertj.core.api.Assertions.assertThat;
 
 
-/// #438 (C-438-1): the cause `deps-unresolved` end to end. A build exit 6 or 9 whose `maven-reported-failure` leads with it (what `job.sh` writes on "Could not find artifact") seals with that cause and reads `deps-unresolved`;
+/// #438 (C-438-1), #460: the cause `deps-unresolved` end to end. A build exit 6 or 9 whose build log (`runs/1/mvn.log`) names an unresolved artifact (read by `MavenLog`, the one reader; `job.sh` no longer scans) seals with that cause leading and reads `deps-unresolved`;
 /// the same exits without it read `product`. Exits and verdicts are as before.
 class DepsUnresolvedCauseTest {
-    private static final String SENTENCE = "deps-unresolved; org.pragmatica-lite:terra-maven-plugin:jar:1.0.0-rc5; " + "artifact unresolved: missing host seed OR the change names an artifact that does not exist";
+    private static final String RESOLUTION_LOG = """
+        [INFO] BUILD FAILURE
+        [ERROR] Failed to execute goal on project app: Could not resolve dependencies: Could not find artifact org.pragmatica-lite:terra-maven-plugin:jar:1.0.0-rc5 in central
+        """;
 
 
-    private static TicketRecord sealed(Path root, Path state, int rc, String file) throws Exception {
+    private static TicketRecord sealed(Path root, Path state, int rc, String file, String log) throws Exception {
         var host = SealFixture.of(root, UnitShowFixture.shown("failed", "failed", "exit-code", "exited", rc));
         var wiring = new ProductionWiringFixture(state, host.runner(), host.root(), Option.none());
         var out = wiring.ticket(SealFixture.TICKET)
@@ -37,6 +40,8 @@ class DepsUnresolvedCauseTest {
 
         Files.createDirectories(out);
         Files.writeString(out.resolve("maven-reported-failure"), file + "\n");
+        Files.createDirectories(out.resolve("runs").resolve("1"));
+        Files.writeString(out.resolve("runs").resolve("1").resolve("mvn.log"), log);
         Files.writeString(out.resolve("own-memory.events"), SealedRealRun.QUIET_COPY);
         wiring.started(SealFixture.TICKET,
                        host.windows().baseline().unwrap());
@@ -61,7 +66,7 @@ class DepsUnresolvedCauseTest {
 
     @Test
     void buildExit6WithTheDepsSentenceReadsDepsUnresolved(@TempDir Path root, @TempDir Path state) throws Exception {
-        var record = sealed(root, state, 6, SENTENCE + "; Maven exited non-zero; FAILURE modules: app");
+        var record = sealed(root, state, 6, "Maven exited non-zero; FAILURE modules: app", RESOLUTION_LOG);
 
         assertThat(record.exit()).isEqualTo(Exit.Exited.exited(6));
         assertThat(read(record)).isEqualTo(TicketCause.DEPS_UNRESOLVED);
@@ -69,7 +74,7 @@ class DepsUnresolvedCauseTest {
 
     @Test
     void buildExit9WithTheDepsSentenceReadsDepsUnresolved(@TempDir Path root, @TempDir Path state) throws Exception {
-        var record = sealed(root, state, 9, SENTENCE);
+        var record = sealed(root, state, 9, "Maven reported BUILD FAILURE with exit 0 (--fail-never or --fail-at-end)", RESOLUTION_LOG);
 
         assertThat(record.exit()).isEqualTo(Exit.Exited.exited(9));
         assertThat(read(record)).isEqualTo(TicketCause.DEPS_UNRESOLVED);
@@ -80,10 +85,11 @@ class DepsUnresolvedCauseTest {
                                                  @TempDir Path state,
                                                  @TempDir Path root2,
                                                  @TempDir Path state2) throws Exception {
-        assertThat(read(sealed(root, state, 6, "Maven exited non-zero; FAILURE modules: app"))).isEqualTo(TicketCause.PRODUCT);
+        assertThat(read(sealed(root, state, 6, "Maven exited non-zero; FAILURE modules: app", "[INFO] BUILD FAILURE\n"))).isEqualTo(TicketCause.PRODUCT);
         assertThat(read(sealed(root2,
                                state2,
                                9,
-                               "Maven reported BUILD FAILURE with exit 0 (--fail-never or --fail-at-end)"))).isEqualTo(TicketCause.PRODUCT);
+                               "Maven reported BUILD FAILURE with exit 0 (--fail-never or --fail-at-end)",
+                               "[INFO] BUILD FAILURE\n"))).isEqualTo(TicketCause.PRODUCT);
     }
 }
