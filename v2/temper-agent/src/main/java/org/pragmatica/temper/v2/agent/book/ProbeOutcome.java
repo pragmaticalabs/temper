@@ -11,7 +11,7 @@ import org.pragmatica.temper.v2.protocol.wire.WireName;
 /// What the docker probe found at the start of a ticket (#414, C-414-1): a container was started and removed (`passed`), the host could not
 /// start one (`unavailable`, the #413 failure: the daemon answers and the runtime cannot place the container), or the probe could not be
 /// judged because its image is not on the host (`infra`: the probe never pulls, so a missing image says nothing about the host's capability).
-/// The text is one line, `<kind>` or `<kind>: <reason>`; it is the file `docker-probe` of the ticket's book directory.
+/// It is the file `docker-probe` of the ticket's book directory (`ProbeFile`: the kind's wire text and the reason).
 public record ProbeOutcome(Kind kind, String reason) {
     private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown docker probe outcome: %s");
 
@@ -42,12 +42,6 @@ public record ProbeOutcome(Kind kind, String reason) {
 
     public static ProbeOutcome passed() {
         return probeOutcome(Kind.PASSED, "");
-    }
-
-    public String text() {
-        return reason.isEmpty()
-               ? kind.text()
-               : kind.text() + ": " + reason;
     }
 
     /// The outcome of its stored parts: the kind by its wire text, the reason as it was.

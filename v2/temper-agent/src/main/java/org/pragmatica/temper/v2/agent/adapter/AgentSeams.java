@@ -68,16 +68,20 @@ public record AgentSeams(CommandRunner runner,
         return new AgentSeams(runner, git, stopping, alarms, findings, prepareDeadline, preparations, clock, false);
     }
 
+    /// The same seams with docker checked: the image puller and the background probe (`dockerChecked`); the one place that sets it is `production()`.
+    public AgentSeams withDockerChecked() {
+        return new AgentSeams(runner, git, stopping, alarms, findings, prepareDeadline, preparations, clock, true);
+    }
+
     /// The production seams: the bounded host runner, the bounded git runner (`SourceWorkspace.GIT_DEADLINE`: a fetch of a bundle outlasts a `systemctl`), the stop undecorated, the alarm on stderr (the unit's journal), the findings from the reports (`AgentMain`).
     public static AgentSeams production() {
-        return new AgentSeams(HostAdapters.boundedRunner(AgentMain.COMMAND_LIMIT),
-                              HostAdapters.boundedRunner(SourceWorkspace.GIT_DEADLINE),
-                              stop -> stop,
-                              alarm -> System.err.println("temper-agent alarm raised: " + alarm.line()),
-                              Option.none(),
-                              PREPARE_DEADLINE,
-                              Option.none(),
-                              HostClock.system(),
-                              true);
+        return agentSeams(HostAdapters.boundedRunner(AgentMain.COMMAND_LIMIT),
+                          HostAdapters.boundedRunner(SourceWorkspace.GIT_DEADLINE),
+                          stop -> stop,
+                          alarm -> System.err.println("temper-agent alarm raised: " + alarm.line()),
+                          Option.none(),
+                          PREPARE_DEADLINE,
+                          Option.none(),
+                          HostClock.system()).withDockerChecked();
     }
 }

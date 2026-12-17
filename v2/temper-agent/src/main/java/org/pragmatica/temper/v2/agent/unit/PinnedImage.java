@@ -29,10 +29,6 @@ public record PinnedImage(String repository, String tag, String digest) {
         Components.nonNull(this);
     }
 
-    public static PinnedImage pinnedImage(String repository, String tag, String digest) {
-        return new PinnedImage(repository, tag, digest);
-    }
-
     /// `repository@sha256:...`: the reference the probe and the pull use.
     public String reference() {
         return repository + "@" + digest;
