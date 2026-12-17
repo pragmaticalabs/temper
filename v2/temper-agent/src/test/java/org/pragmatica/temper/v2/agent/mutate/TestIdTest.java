@@ -90,6 +90,11 @@ class TestIdTest {
                            Outer#m           | a.b.OuterX$Nested#m        | false
                            a.b.Outer#m       | c.b.Outer$Nested#m         | false
                            Outer$Nested#m    | Outer#m                    | false
+                           a.b.Outer#m       | a.b.OuterX#m               | false
+                           a.b.Outer#m       | a.b.OuterX$Nested#m        | false
+                           Outer#m           | a.b.XOuter$Nested#m        | false
+                           a.b.Outer         | a.b.OuterX$Nested#m        | false
+                           a.b.Outer         | a.b.Outer$Nested#m         | true
                            Outer             | Outer$Nested#m             | true
                            Outer             | OuterX$Nested#m            | false
                            """)
