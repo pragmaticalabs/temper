@@ -102,6 +102,23 @@ class MavenLogReaderTest {
         assertThat(summary.failures()).isEmpty();
     }
 
+    /// v463a: under `-fae` two modules fail and Maven prints one failed-goal line per module, in reactor order; the first is the one quoted, never the last.
+    @Test
+    void twoFailedModulesUnderFailAtEnd_quoteTheFirstFailedGoalAndModule() {
+        var fx = buildLog(fx(), 1, """
+            [INFO] Reactor Summary for parent 1.0:
+            [INFO] core ............................................... FAILURE [  1.2 s]
+            [INFO] app ................................................ FAILURE [  0.5 s]
+            [INFO] BUILD FAILURE
+            [ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.14.0:compile (default-compile) on project core: Compilation failure
+            [ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.5.0:test (default-test) on project app: There are test failures.
+            """);
+        var summary = fx.findings().unwrap().summary();
+
+        assertThat(summary.firstError()).startsWith("Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.14.0:compile (default-compile) on project core:");
+        assertThat(summary.modules()).extracting(ModuleCount::module).containsExactly("core");
+    }
+
     @Test
     void aFailingTestcaseKeepsItsOwnFirstError_theLogIsNotQuoted() {
         var fx = buildLog(fx(), 1, COMPILE_FAILURE);
