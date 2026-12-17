@@ -70,15 +70,18 @@ class AgentJarBuildTest {
     }
 
     /// #442: the same tip must give the same jar bytes, or a re-run after a failed verify is refused by agent-install ("bytes differ under the same tip").
-    /// What makes two builds differ is the entry timestamps; `project.build.outputTimestamp` (v2/pom.xml, 2026-01-01T12:00:00Z) fixes them. Every entry
-    /// of the built jar must carry that one date: a build without the property stamps the build time instead. (A second full build cannot run inside this
-    /// module's own `integration-test`, so the stamp is the pinned cause of equal bytes.)
+    /// What makes two builds differ is the entry timestamps; `project.build.outputTimestamp` (v2/pom.xml, 2026-01-01T12:00:00Z) fixes them. Shade copies a
+    /// dependency's entries with the time they have in the dependency's own jar (fixed in the repository, w441a-6 saw them from 2024 to 2026-10), so the entries
+    /// THIS build writes are the ones to pin: the manifest and everything under org/pragmatica/temper/ (this module and the reactor modules it shades).
+    /// A build without the property stamps those with the build time. (A second full build cannot run inside this module's own `integration-test`.)
     @Test
-    void jar_entriesCarryTheFixedOutputTimestamp_soTheSameTipGivesTheSameBytes() throws Exception {
+    void jar_entriesThisBuildWritesCarryTheFixedOutputTimestamp_soTheSameTipGivesTheSameBytes() throws Exception {
         try (var jar = new JarFile(built().toFile())) {
-            var dates = jar.stream().map(JarEntry::getTimeLocal).map(t -> t.toLocalDate()).distinct().toList();
+            var ours = jar.stream().filter(e -> e.getName().equals("META-INF/MANIFEST.MF") || e.getName().startsWith("org/pragmatica/temper/")).toList();
 
-            assertThat(dates).as("every entry carries the one build timestamp").containsExactly(LocalDate.of(2026, 1, 1));
+            assertThat(ours).as("the entries this build writes are in the jar").hasSizeGreaterThan(100);
+            assertThat(ours.stream().map(JarEntry::getTimeLocal).map(t -> t.toLocalDate()).distinct().toList())
+                    .as("every entry this build writes carries the one fixed timestamp").containsExactly(LocalDate.of(2026, 1, 1));
         }
     }
 
