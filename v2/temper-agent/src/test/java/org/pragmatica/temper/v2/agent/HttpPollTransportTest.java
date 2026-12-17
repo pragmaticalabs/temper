@@ -156,16 +156,16 @@ class HttpPollTransportTest {
     }
 
     @Test
-    void unreachableController_isAFailure_notAThrow_andTheKeyIsNotInIt() {
-        var port = server.getAddress().getPort();
-        server.stop(0);
-        var dead = HttpPollTransport.httpPollTransport(HttpClient.newHttpClient(), URI.create("http://127.0.0.1:" + port),
-                                                       AgentKey.agentKey(KEY_VALUE).unwrap(), FaultHook.none());
+    void unreachableController_isAFailure_notAThrow_andTheKeyIsNotInIt() throws Exception {
+        try (var nothing = UnlistenedPort.hold()) {
+            var dead = HttpPollTransport.httpPollTransport(HttpClient.newHttpClient(), URI.create("http://127.0.0.1:" + nothing.port()),
+                                                           AgentKey.agentKey(KEY_VALUE).unwrap(), FaultHook.none());
 
-        var failure = dead.exchange(poll(5));
+            var failure = dead.exchange(poll(5));
 
-        assertThat(failure.isFailure()).isTrue();
-        failure.onSuccess(reply -> org.junit.jupiter.api.Assertions.fail()).onFailure(cause -> assertThat(cause.message()).doesNotContain(KEY_VALUE));
+            assertThat(failure.isFailure()).isTrue();
+            failure.onSuccess(reply -> org.junit.jupiter.api.Assertions.fail()).onFailure(cause -> assertThat(cause.message()).doesNotContain(KEY_VALUE));
+        }
     }
 
     @Test

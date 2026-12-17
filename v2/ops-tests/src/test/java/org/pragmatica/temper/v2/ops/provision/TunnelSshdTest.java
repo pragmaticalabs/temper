@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.ops.provision;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -14,13 +15,17 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.function.IntFunction;
 import java.util.function.UnaryOperator;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.ops.HermeticProcess;
+import org.pragmatica.temper.v2.ops.PortAcquisition;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -37,22 +42,19 @@ class TunnelSshdTest {
     static final Path SSH = Path.of("/usr/bin/ssh");
     static final Path KEYGEN = Path.of("/usr/bin/ssh-keygen");
     static final Path AGENT = Path.of("/usr/bin/ssh-agent");
+    static final int CONTROLLER_PORT = 8443;
 
     @TempDir
     Path work;
 
     private final List<Process> started = new ArrayList<>();
     private java.util.function.IntConsumer beforeSshd = p -> {};
+    /// Called with the picked port just before a forward's ssh is started: the squatter probes take the port here, between pick and use.
+    private java.util.function.IntConsumer beforeForward = p -> {};
 
     @AfterEach
     void stop() {
         started.forEach(Process::destroyForcibly);
-    }
-
-    private static int freePort() throws IOException {
-        try (var s = new ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
-            return s.getLocalPort();
-        }
     }
 
     private Process spawn(List<String> command, Map<String, String> env, Path out) throws IOException {
@@ -78,7 +80,7 @@ class TunnelSshdTest {
     /// The provisioner's output served by a real sshd. `agentSock` is a running ssh-agent's socket.
     final class Rig {
         int port;
-        final int fwd = freePort();
+        final int fwd;
         final Path clientKey;
         final Path loginKey;
         final Path sshdLog;
@@ -96,8 +98,19 @@ class TunnelSshdTest {
             this(tag, keyEdit, dropinEdit, "");
         }
 
+        /// A rig whose tunnel line permits `fwd`: the tests that make sshd or ssh BIND that port pass a port they obtained through `PortAcquisition`. The others only name it as a refused or
+        /// unreached forward's destination or label, never bind it, so the provisioner's own 8443 stands for it.
+        Rig(int fwd, String tag) throws Exception {
+            this(fwd, tag, SAME, SAME, "");
+        }
+
         /// `global` is appended to the main config, before the Match block
         Rig(String tag, UnaryOperator<String> keyEdit, UnaryOperator<String> dropinEdit, String global) throws Exception {
+            this(CONTROLLER_PORT, tag, keyEdit, dropinEdit, global);
+        }
+
+        Rig(int fwd, String tag, UnaryOperator<String> keyEdit, UnaryOperator<String> dropinEdit, String global) throws Exception {
+            this.fwd = fwd;
             this.tag = tag;
             clientKey = work.resolve(tag + "-tunnel-key");
             loginKey = work.resolve(tag + "-login-key");
@@ -139,31 +152,31 @@ class TunnelSshdTest {
             spawn(List.of(AGENT.toString(), "-D", "-a", agentSock.toString()), Map.of(), work.resolve(tag + "-agent.out"));
         }
 
-        /// The port is picked here, not earlier: the longer a freed port waits for its sshd, the likelier another test fork takes it. Readiness is sshd's own
+        /// The port comes from `PortAcquisition.handOff`, picked per attempt: the longer a freed port waits for its sshd, the likelier another test fork takes it. Readiness is sshd's own
         /// "Server listening on 127.0.0.1 port N" line, not a connect: a stranger holding the port answers a connect, and ssh then reports only "Connection closed".
         /// A failed bind (or no confirmation in time) abandons that port for a fresh one; every port tried and its sshd log end in the final failure.
         private void startSshd(String confTemplate) throws Exception {
-            var tried = new StringBuilder();
+            PortAcquisition.handOff("sshd", (p, note) -> bringUp(p, confTemplate, note));
+        }
 
-            for (var attempt = 1; attempt <= 5; attempt++) {
-                port = freePort();
-                Files.writeString(work.resolve(tag + "-sshd.conf"), confTemplate.replace("@PORT@", String.valueOf(port)));
-                beforeSshd.accept(port);
+        private Optional<Integer> bringUp(int p, String confTemplate, Consumer<String> note) throws Exception {
+            port = p;
+            Files.writeString(work.resolve(tag + "-sshd.conf"), confTemplate.replace("@PORT@", String.valueOf(p)));
+            beforeSshd.accept(p);
 
-                var sshd = spawn(List.of(SSHD.toString(), "-D", "-e", "-f", work.resolve(tag + "-sshd.conf").toString()), Map.of(), sshdLog);
+            var sshd = spawn(List.of(SSHD.toString(), "-D", "-e", "-f", work.resolve(tag + "-sshd.conf").toString()), Map.of(), sshdLog);
 
-                if (confirmedListening(sshd)) {
-                    return;
-                }
-
-                var log = text(sshdLog);
-
-                tried.append("port ").append(port).append(": ").append(log.substring(Math.max(0, log.length() - 600))).append('\n');
-                sshd.destroyForcibly();
-                sshd.waitFor(5, TimeUnit.SECONDS);
+            if (confirmedListening(sshd)) {
+                return Optional.of(p);
             }
 
-            throw new AssertionError("sshd did not come up on any of 5 ports: " + tried);
+            var log = text(sshdLog);
+
+            note.accept(log.substring(Math.max(0, log.length() - 600)));
+            sshd.destroyForcibly();
+            sshd.waitFor(5, TimeUnit.SECONDS);
+
+            return Optional.empty();
         }
 
         private boolean confirmedListening(Process sshd) throws Exception {
@@ -254,6 +267,44 @@ class TunnelSshdTest {
         }
     }
 
+    record Forwarded(Rig rig, Fwd f) {}
+
+    record Bound(int port, Fwd f) {}
+
+    /// ssh's own `-v` line once it has finished setting up its forwards and entered the session: with `ExitOnForwardFailure=yes` a failed local bind is fatal BEFORE this line, so seeing it
+    /// proves the local listener is ssh's, which a connect cannot (a stranger answers one). False if ssh died or said nothing within 15 s; the caller then re-picks.
+    private boolean sshOwnsItsListeners(Fwd f, Consumer<String> note) throws Exception {
+        var end = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+
+        while (System.nanoTime() < end && f.p().isAlive() && !text(f.out()).contains("Entering interactive session")) {
+            Thread.sleep(50);
+        }
+
+        if (f.p().isAlive() && text(f.out()).contains("Entering interactive session")) {
+            return true;
+        }
+
+        note.accept(text(f.out()));
+        f.p().destroyForcibly();
+        f.p().waitFor(5, TimeUnit.SECONDS);
+
+        return false;
+    }
+
+    /// An ssh `-L`/`-D` forward whose local listener ssh binds on a port `PortAcquisition.handOff` picks; `spec` renders the forward from that port.
+    private Bound localForward(Rig rig, Path key, String flag, IntFunction<String> spec) throws Exception {
+        return PortAcquisition.handOff("ssh " + flag + " listener",
+                                       (lp, note) -> {
+                                           beforeForward.accept(lp);
+
+                                           var f = rig.forwardWith(key, "-v", flag, spec.apply(lp));
+
+                                           return sshOwnsItsListeners(f, note)
+                                                  ? Optional.of(new Bound(lp, f))
+                                                  : Optional.empty();
+                                       });
+    }
+
     interface Check {
         boolean ok() throws Exception;
     }
@@ -286,22 +337,65 @@ class TunnelSshdTest {
 
     @Test
     void theForwardOfTheControllerPortWorks() throws Exception {
-        var rig = new Rig();
-        var f = rig.forward("-R", "127.0.0.1:" + rig.fwd + ":127.0.0.1:" + rig.fwd);
+        var got = PortAcquisition.handOff("the controller-port forward", (p, note) -> remoteGranted(p, note));
+        var rig = got.rig();
+        var f = got.f();
 
         await(() -> listening(rig.fwd), "the remote listener on 127.0.0.1:" + rig.fwd + "; ssh said: " + text(f.out()) + " sshd said: " + text(rig.sshdLog));
         assertThat(f.p().isAlive()).as(text(f.out())).isTrue();
     }
 
+    /// sshd binds the forwarded port itself, so the attempt proves ownership with ssh's `-v` line "remote forward success for: listen 127.0.0.1:<port>" (the server granted the bind), not a connect.
+    private Optional<Forwarded> remoteGranted(int p, Consumer<String> note) throws Exception {
+        var rig = new Rig(p, "r" + p);
+
+        beforeForward.accept(p);
+
+        var f = rig.forward("-v", "-R", "127.0.0.1:" + p + ":127.0.0.1:" + p);
+        var granted = "remote forward success for: listen 127.0.0.1:" + p;
+        var end = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+
+        while (System.nanoTime() < end && f.p().isAlive() && !text(f.out()).contains(granted)) {
+            Thread.sleep(50);
+        }
+
+        if (f.p().isAlive() && text(f.out()).contains(granted)) {
+            return Optional.of(new Forwarded(rig, f));
+        }
+
+        note.accept("ssh said: " + text(f.out()) + " sshd said: " + text(rig.sshdLog));
+        f.p().destroyForcibly();
+
+        return Optional.empty();
+    }
+
     // ---- everything else is refused ----
 
     private void remoteRefused(String spec, String label) throws Exception {
-        var rig = new Rig();
+        PortAcquisition.handOff("refused forward: " + label, (p, note) -> refusedBySshd(p, spec, label, note));
+    }
+
+    /// A stranger on the forwarded port would make sshd's own bind fail and ssh print the same "remote port forwarding failed" as a refusal by the key. A refusal by the key never reaches a bind,
+    /// so an "Address already in use" in the sshd log means this attempt says nothing about the key: re-pick.
+    private Optional<Boolean> refusedBySshd(int p, String spec, String label, Consumer<String> note) throws Exception {
+        var rig = new Rig(p, "r" + p);
+
+        beforeForward.accept(p);
+
         var f = rig.forward("-R", spec.replace("PORT", String.valueOf(rig.fwd)).replace("OTHER", String.valueOf(rig.fwd + 1)).replace("SOCK", work.resolve("r.sock").toString()));
 
         assertThat(f.exitedWithin(15)).as("%s: ssh must give up, not keep a forward: %s; sshd said: %s", label, text(f.out()), text(rig.sshdLog)).isTrue();
+
+        if (text(rig.sshdLog).contains("Address already in use")) {
+            note.accept("a stranger holds the port; sshd said: " + text(rig.sshdLog));
+
+            return Optional.empty();
+        }
+
         assertThat(f.p().exitValue()).as(label).isNotZero();
         assertThat(text(f.out())).as("%s; sshd said: %s", label, text(rig.sshdLog)).contains("remote port forwarding failed");
+
+        return Optional.of(true);
     }
 
     @Test
@@ -325,13 +419,68 @@ class TunnelSshdTest {
         }
     }
 
+    @Test
+    void aStrangerHoldingTheFirstPickedLocalForwardPortDoesNotFoolTheForward() throws Exception {
+        var squatters = new ArrayList<ServerSocket>();
+
+        beforeForward = p -> squatFirst(p, squatters);
+
+        try (var target = PortAcquisition.listener()) {
+            var rig = new Rig();
+            var b = localForward(rig, rig.clientKey, "-L", lp -> "127.0.0.1:" + lp + ":127.0.0.1:" + target.getLocalPort());
+
+            assertThat(squatters).as("the stranger held the first port").hasSize(1);
+            assertThat(b.port()).as("the forward moved off the stranger's port").isNotEqualTo(squatters.get(0).getLocalPort());
+            assertThat(b.f().p().isAlive()).as(text(b.f().out())).isTrue();
+        } finally {
+            for (var s : squatters) {
+                s.close();
+            }
+        }
+    }
+
+    @Test
+    void aStrangerHoldingTheFirstPickedRemoteForwardPortDoesNotFoolTheForward() throws Exception {
+        var squatters = new ArrayList<ServerSocket>();
+
+        beforeForward = p -> squatFirst(p, squatters);
+
+        try {
+            var got = PortAcquisition.handOff("the controller-port forward", (p, note) -> remoteGranted(p, note));
+
+            assertThat(squatters).as("the stranger held the first port").hasSize(1);
+            assertThat(got.rig().fwd).as("the forward moved off the stranger's port").isNotEqualTo(squatters.get(0).getLocalPort());
+            assertThat(got.f().p().isAlive()).as(text(got.f().out())).isTrue();
+        } finally {
+            for (var s : squatters) {
+                s.close();
+            }
+        }
+    }
+
+    @Test
+    void aStrangerHoldingTheFirstPickedRefusedForwardPortDoesNotChangeTheVerdict() throws Exception {
+        var squatters = new ArrayList<ServerSocket>();
+
+        beforeForward = p -> squatFirst(p, squatters);
+
+        try {
+            remoteRefused("127.0.0.1:OTHER:127.0.0.1:PORT", "other port, stranger on the controller port");
+            assertThat(squatters).as("the stranger held the first port").hasSize(1);
+        } finally {
+            for (var s : squatters) {
+                s.close();
+            }
+        }
+    }
+
     private void squatFirst(int port, List<ServerSocket> into) {
         if (!into.isEmpty()) {
             return;
         }
 
         try {
-            var s = new ServerSocket(port, 5, java.net.InetAddress.getLoopbackAddress());
+            var s = new ServerSocket(port, 5, InetAddress.getLoopbackAddress());
 
             into.add(s);
 
@@ -378,11 +527,12 @@ class TunnelSshdTest {
     void aLocalForwardToAnotherPortReachesNothing() throws Exception {
         var rig = new Rig();
 
-        try (var target = new ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+        try (var target = PortAcquisition.listener()) {
             target.setSoTimeout(3000);
 
-            var lp = freePort();
-            var f = rig.forward("-L", "127.0.0.1:" + lp + ":127.0.0.1:" + target.getLocalPort());
+            var b = localForward(rig, rig.clientKey, "-L", lp -> "127.0.0.1:" + lp + ":127.0.0.1:" + target.getLocalPort());
+            var lp = b.port();
+            var f = b.f();
 
             await(() -> listening(lp), "the local listener; ssh said: " + text(f.out()));
 
@@ -403,11 +553,12 @@ class TunnelSshdTest {
     void aDynamicForwardReachesNothing() throws Exception {
         var rig = new Rig();
 
-        try (var target = new ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+        try (var target = PortAcquisition.listener()) {
             target.setSoTimeout(3000);
 
-            var dp = freePort();
-            var f = rig.forward("-D", "127.0.0.1:" + dp);
+            var b = localForward(rig, rig.clientKey, "-D", dp -> "127.0.0.1:" + dp);
+            var dp = b.port();
+            var f = b.f();
 
             await(() -> listening(dp), "the SOCKS listener; ssh said: " + text(f.out()));
 
@@ -444,8 +595,9 @@ class TunnelSshdTest {
             target.bind(UnixDomainSocketAddress.of(sock));
             target.configureBlocking(false);
 
-            var lp = freePort();
-            var f = rig.forward("-L", "127.0.0.1:" + lp + ":" + sock);
+            var b = localForward(rig, rig.clientKey, "-L", lp -> "127.0.0.1:" + lp + ":" + sock);
+            var lp = b.port();
+            var f = b.f();
 
             await(() -> listening(lp), "the local listener; ssh said: " + text(f.out()));
 
@@ -472,8 +624,9 @@ class TunnelSshdTest {
             target.bind(UnixDomainSocketAddress.of(sock));
             target.configureBlocking(false);
 
-            var lp = freePort();
-            var f = rig.forwardWith(rig.loginKey, "-L", "127.0.0.1:" + lp + ":" + sock);
+            var b = localForward(rig, rig.loginKey, "-L", lp -> "127.0.0.1:" + lp + ":" + sock);
+            var lp = b.port();
+            var f = b.f();
 
             await(() -> listening(lp), "the local listener; ssh said: " + text(f.out()));
 
@@ -501,12 +654,15 @@ class TunnelSshdTest {
     private static final UnaryOperator<String> NO_TCP_PIN = d -> d.replace("AllowTcpForwarding remote\n", "");
     private static final UnaryOperator<String> NO_COMMAND = k -> k.replace("command=\"/usr/sbin/nologin\"", "").replace(",,", ",").replace(",\" ", "\" ").replace(", ", " ");
 
-    private boolean localReached(Rig rig, String bindHost, String destHost) throws Exception {
-        try (var target = new ServerSocket(rig.fwd, 1, java.net.InetAddress.getByName(bindHost))) {
+    /// The controller port is the held target's own, so the rig's tunnel line permits exactly the port the target listens on.
+    private boolean localReached(String tag, UnaryOperator<String> dropinEdit, String bindHost, String destHost) throws Exception {
+        try (var target = PortAcquisition.listener(InetAddress.getByName(bindHost))) {
             target.setSoTimeout(4000);
 
-            var lp = freePort();
-            var f = rig.forward("-L", "127.0.0.1:" + lp + ":" + destHost + ":" + rig.fwd);
+            var rig = new Rig(target.getLocalPort(), tag, SAME, dropinEdit, "");
+            var b = localForward(rig, rig.clientKey, "-L", lp -> "127.0.0.1:" + lp + ":" + destHost + ":" + rig.fwd);
+            var lp = b.port();
+            var f = b.f();
 
             await(() -> listening(lp), "the local listener; ssh said: " + text(f.out()));
 
@@ -530,18 +686,18 @@ class TunnelSshdTest {
 
     @Test
     void aLocalForwardToTheControllerPortItselfIsRefusedAndTheControlWithoutTheTcpPinReachesIt() throws Exception {
-        assertThat(localReached(new Rig("prov", SAME, SAME), "127.0.0.1", "127.0.0.1")).as("PROVISIONED: -L 127.0.0.1:<controller port> reached the listener").isFalse();
-        assertThat(localReached(new Rig("ctl", SAME, NO_TCP_PIN), "127.0.0.1", "127.0.0.1")).as("CONTROL (no AllowTcpForwarding remote): the instrument must see -L reach it").isTrue();
+        assertThat(localReached("prov", SAME, "127.0.0.1", "127.0.0.1")).as("PROVISIONED: -L 127.0.0.1:<controller port> reached the listener").isFalse();
+        assertThat(localReached("ctl", NO_TCP_PIN, "127.0.0.1", "127.0.0.1")).as("CONTROL (no AllowTcpForwarding remote): the instrument must see -L reach it").isTrue();
     }
 
     @Test
     void aLocalForwardToAnotherHostOnTheControllerPortIsRefusedAndTheControlReachesIt() throws Exception {
-        assertThat(localReached(new Rig("prov", SAME, SAME), "127.0.0.2", "127.0.0.2")).as("PROVISIONED: -L reached 127.0.0.2:<controller port>").isFalse();
-        assertThat(localReached(new Rig("ctl", SAME, NO_TCP_PIN), "127.0.0.2", "127.0.0.2")).as("CONTROL: the instrument must see -L reach 127.0.0.2").isTrue();
+        assertThat(localReached("prov", SAME, "127.0.0.2", "127.0.0.2")).as("PROVISIONED: -L reached 127.0.0.2:<controller port>").isFalse();
+        assertThat(localReached("ctl", NO_TCP_PIN, "127.0.0.2", "127.0.0.2")).as("CONTROL: the instrument must see -L reach 127.0.0.2").isTrue();
     }
 
     private boolean stdioReached(Rig rig) throws Exception {
-        try (var target = new ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+        try (var target = PortAcquisition.listener()) {
             target.setSoTimeout(4000);
 
             var out = work.resolve(rig.tag + "-W.out");
