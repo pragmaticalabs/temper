@@ -37,6 +37,7 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.spec.SpecError;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.FailureKind;
+import org.pragmatica.temper.v2.protocol.verdict.StoredSeal;
 import org.pragmatica.temper.v2.protocol.verdict.StoredVerdict;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 import org.pragmatica.temper.v2.protocol.wait.WaitEnd;
@@ -132,6 +133,7 @@ class ProtocolWireRoundTripTest {
         samples.put(Verdict.Lost.class, List.of(Verdict.Lost.lost(LostReason.HOST_OOM)));
         samples.put(Verdict.Failed.class, List.of(Verdict.Failed.failed(FailureKind.RC)));
         samples.put(StoredVerdict.class, List.of(StoredVerdict.storedVerdict(Verdict.Passed.passed(), 1)));
+        samples.put(StoredSeal.class, List.of(StoredSeal.storedSeal(StoredVerdict.storedVerdict(Verdict.Passed.passed(), 1), TicketCause.NONE)));
         samples.put(AdminAct.class, List.of(AdminAct.adminAct(at, "drain", "host-1", "k", "ours").unwrap()));
         var acceptRow = org.pragmatica.temper.v2.protocol.accept.Accept.accept(7, Raw.SHA, org.pragmatica.temper.v2.protocol.accept.AcceptVerdict.ACCEPT, "rev-1", "s55/r.md", at).unwrap();
         samples.put(org.pragmatica.temper.v2.protocol.accept.Accept.class, List.of(acceptRow));
