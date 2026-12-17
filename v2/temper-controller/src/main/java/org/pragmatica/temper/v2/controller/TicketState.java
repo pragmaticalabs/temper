@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.controller;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.StoredSeal;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 
@@ -63,10 +64,15 @@ public sealed interface TicketState {
         }
     }
 
-    /// `SEALED(<verdict>)` written by the controller: `REFUSED`, `CANCELLED`, `EXPIRED`, `LOST(agent-unknown | host-retired)`.
-    record Sealed(Verdict verdict, UtcInstant at) implements TicketState {
+    /// `SEALED(<verdict>)` written by the controller: `REFUSED`, `CANCELLED`, `EXPIRED`, `LOST(agent-unknown | host-retired)`. `seal` is the rules version and the cause stored with the verdict (C-445-1);
+    /// none for a row stored before they were (its cause is then derived on read).
+    record Sealed(Verdict verdict, UtcInstant at, Option<StoredSeal> seal) implements TicketState {
         public static Sealed sealed(Verdict verdict, UtcInstant at) {
-            return new Sealed(verdict, at);
+            return new Sealed(verdict, at, Option.none());
+        }
+
+        public static Sealed sealed(Verdict verdict, UtcInstant at, Option<StoredSeal> seal) {
+            return new Sealed(verdict, at, seal);
         }
 
         @Override
@@ -75,10 +81,15 @@ public sealed interface TicketState {
         }
     }
 
-    /// `INGESTED`: the lease holder's record is stored under `hash` (IB4); `at` is the controller's `ingested_at` (VR1).
-    record Ingested(String hash, UtcInstant at) implements TicketState {
+    /// `INGESTED`: the lease holder's record is stored under `hash` (IB4); `at` is the controller's `ingested_at` (VR1). `seal` is the verdict, rules version and cause derived once when the record was
+    /// stored (C-445-1); none for a row stored before that (its verdict is then served re-derived and labelled).
+    record Ingested(String hash, UtcInstant at, Option<StoredSeal> seal) implements TicketState {
         public static Ingested ingested(String hash, UtcInstant at) {
-            return new Ingested(hash, at);
+            return new Ingested(hash, at, Option.none());
+        }
+
+        public static Ingested ingested(String hash, UtcInstant at, Option<StoredSeal> seal) {
+            return new Ingested(hash, at, seal);
         }
 
         @Override

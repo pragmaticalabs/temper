@@ -20,6 +20,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.SealBound;
+import org.pragmatica.temper.v2.protocol.verdict.StoredSeal;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 
@@ -159,10 +160,10 @@ public record Ticket(Submission submission,
     }
 
     /// `REFUSED(<detail>)`, the detail naming every standing refusal; the verdict's reason is that of the first refusal in the detail's order, so it too is independent of arrival order.
-    private static Option<Sealed> sealedOver(List<VersionRefusal> standing, UtcInstant at) {
-        return Option.from(standing.stream().min(VersionRefusal.STABLE)).map(first -> Sealed.sealed(Verdict.Refused.refusedWith(first.reason(),
-                                                                                                                                VersionRefusal.detailOf(standing)),
-                                                                                                    at));
+    private Option<Sealed> sealedOver(List<VersionRefusal> standing, UtcInstant at) {
+        return Option.from(standing.stream().min(VersionRefusal.STABLE)).map(first -> sealing(Verdict.Refused.refusedWith(first.reason(),
+                                                                                                                          VersionRefusal.detailOf(standing)),
+                                                                                              at));
     }
 
     private Option<List<VersionRefusal>> refusedByAll(Fleet fleet) {
@@ -185,7 +186,7 @@ public record Ticket(Submission submission,
 
     private Ticket refusedFor(RefusalReason known, HostName host, String version, UtcInstant at) {
         return known.specLevel()
-               ? withState(Sealed.sealed(Verdict.Refused.refused(known), at))
+               ? withState(sealing(Verdict.Refused.refused(known), at))
                : waitingAfter(known.text(),
                               at,
                               known.versionBound()
@@ -209,10 +210,10 @@ public record Ticket(Submission submission,
     /// dropped the job at the cancel has nothing left to seal, and the cancel is what ended it (#329).
     public Ticket unknownTo(HostName host, long epoch, UtcInstant at) {
         return isRunningOn(host, epoch)
-               ? withState(Sealed.sealed(cancelRequested()
-                                         ? Verdict.Cancelled.cancelled()
-                                         : Verdict.Lost.lost(LostReason.AGENT_UNKNOWN),
-                                         at))
+               ? withState(sealing(cancelRequested()
+                                   ? Verdict.Cancelled.cancelled()
+                                   : Verdict.Lost.lost(LostReason.AGENT_UNKNOWN),
+                                   at))
                : this;
     }
 
@@ -221,7 +222,7 @@ public record Ticket(Submission submission,
     public Ticket retiredFrom(HostName host, UtcInstant at) {
         return state instanceof Running running && running.host()
                                                           .equals(host)
-               ? withState(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_RETIRED), at))
+               ? withState(sealing(Verdict.Lost.lost(LostReason.HOST_RETIRED), at))
                : this;
     }
 
@@ -241,7 +242,7 @@ public record Ticket(Submission submission,
     /// the lane's own cancel is [#cancelledBy].
     public Result<Ticket> cancelledByRole(UtcInstant at) {
         return switch (state) {
-            case Waiting _, Offered _ -> Result.success(withState(Sealed.sealed(Verdict.Cancelled.cancelled(), at)));
+            case Waiting _, Offered _ -> Result.success(withState(sealing(Verdict.Cancelled.cancelled(), at)));
             case Running running -> Result.success(withState(Running.running(running.host(),
                                                                              running.epoch(),
                                                                              true,
@@ -257,7 +258,7 @@ public record Ticket(Submission submission,
         return switch (state) {
             case Running(var holder, var holderEpoch, _, _) when holder.equals(host) && holderEpoch == epoch -> Result.success(stored(hash,
                                                                                                                                       at));
-            case Ingested(var stored, _) when stored.equals(hash) -> Result.success(Upload.Repeat.repeat(this));
+            case Ingested(var stored, _, _) when stored.equals(hash) -> Result.success(Upload.Repeat.repeat(this));
             case Ingested _ -> RecordConflict.recordConflict(id()).result();
             case Sealed _ -> TicketAlreadySealed.ticketAlreadySealed(id()).result();
             case Waiting _, Offered _, Running _ -> NotLeaseHolder.notLeaseHolder(id()).result();
@@ -299,7 +300,7 @@ public record Ticket(Submission submission,
 
     private Ticket deadlineLapsed(ReadClock clock) {
         return state instanceof Waiting && clock.past(submission.deadline())
-               ? withState(Sealed.sealed(Verdict.Expired.expired(), clock.now()))
+               ? withState(sealing(Verdict.Expired.expired(), clock.now()))
                : this;
     }
 
@@ -307,7 +308,7 @@ public record Ticket(Submission submission,
     /// does. A spec without a run deadline (the agent refuses it, so it seals `REFUSED`) and a row stored before `since` existed is given its `since` by the first poll that reads it (`firstSeenOn`), so it has no bound only until then.
     private Ticket unsealedLapsed(ReadClock clock) {
         return state instanceof Running running && sealOverdue(running, clock)
-               ? withState(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_UNSEALED), clock.now()))
+               ? withState(sealing(Verdict.Lost.lost(LostReason.HOST_UNSEALED), clock.now()))
                : this;
     }
 
@@ -322,6 +323,20 @@ public record Ticket(Submission submission,
                                                                                       .plus(HOST_SEAL_GRACE))
                                                               .map(bound -> clock.pastBy(since, bound)))
                                   .or(false);
+    }
+
+    /// A controller seal: the verdict with the rules version and the cause it is sealed under, stored with it (C-445-1).
+    private Sealed sealing(Verdict verdict, UtcInstant at) {
+        return Sealed.sealed(verdict,
+                             at,
+                             Option.some(StoredSeal.sealingVerdict(verdict, id(), submission.submittedAt())));
+    }
+
+    /// C-445-1: the verdict, rules version and cause the record derives to, stored once on the `INGESTED` row; any other row is unchanged.
+    public Ticket sealedAs(StoredSeal seal) {
+        return state instanceof Ingested ingested
+               ? withState(Ingested.ingested(ingested.hash(), ingested.at(), Option.some(seal)))
+               : this;
     }
 
     private Upload stored(String hash, UtcInstant at) {
