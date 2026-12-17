@@ -2,7 +2,6 @@ package org.pragmatica.temper.v2.cli.adapter;
 
 import java.net.ServerSocket;
 import java.security.MessageDigest;
-import java.time.Duration;
 import java.util.HexFormat;
 
 import org.junit.jupiter.api.Test;
@@ -27,11 +26,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// it (verdict, end of the record, hash of the record as the protocol's mapper writes it); a refused key is 31, an answer this CLI
 /// cannot read is 32, a controller that is not reached (refused connection, hung, any other status) is UNREACH (21).
 class ControllerClientTest {
-    // SHORT bounds only the cases that assert Unreachable on a hung or absent controller. Every read that asserts a verdict, record,
-    // hash or status uses READ: the first exchange in a fresh fork is cold (JDK HttpClient init, HttpServer, mapper, JIT) and runs
-    // while 6 forks share the host, so a 300 ms budget there raced the cold start instead of bounding the client (#446).
-    private static final Duration SHORT = Duration.ofMillis(300);
-    private static final Duration READ = Duration.ofSeconds(10);
     private static final UtcInstant ENDED = UtcInstant.fromWire("2026-12-03T10:00:00Z");
 
     private static TicketRecord record() {
@@ -55,11 +49,11 @@ class ControllerClientTest {
     }
 
     private static ControllerClient client(FakeController controller, String key) {
-        return ControllerClient.controllerClient(controller.url(), key, READ);
+        return ControllerClient.controllerClient(controller.url(), key, FakeController.READ);
     }
 
     private static ControllerClient hungClient(FakeController controller, String key) {
-        return ControllerClient.controllerClient(controller.url(), key, SHORT);
+        return ControllerClient.controllerClient(controller.url(), key, FakeController.HANG);
     }
 
     @Test
@@ -77,7 +71,7 @@ class ControllerClientTest {
     @Test
     void ticket_aColdFirstResponse_slowerThanTheHangBudget_isStillRead() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok(served(",\"verdict\":\"PASSED\"", "")))
-                                             .slowFirstResponse(SHORT.toMillis() + 100)) {
+                                             .slowFirstResponse(FakeController.HANG.toMillis() + 100)) {
             var reading = client(controller, "k").ticket("t10000000000").unwrap();
 
             assertThat(reading.verdict()).isEqualTo(Option.some(Verdict.Passed.passed()));
@@ -152,7 +146,7 @@ class ControllerClientTest {
             port = socket.getLocalPort();
         }
 
-        var failure = failureOf(ControllerClient.controllerClient("http://127.0.0.1:" + port, "k", SHORT).ticket("t10000000000"));
+        var failure = failureOf(ControllerClient.controllerClient("http://127.0.0.1:" + port, "k", FakeController.HANG).ticket("t10000000000"));
 
         assertThat(failure).isInstanceOf(ReadFailure.Unreachable.class);
         assertThat(failure.code()).isEqualTo(21);
