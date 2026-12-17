@@ -65,19 +65,24 @@ final class AgentInstallFixture {
             #!/bin/sh
             echo "$*" >> "$FAKE_DIR/systemctl.log"
             case "$*" in
-              *is-active*) if [ -f "$FAKE_DIR/active" ]; then echo active; exit 0; fi; echo inactive; exit 3;;
-              *"enable --now"*) if [ ! -f "$FAKE_DIR/active" ]; then : > "$FAKE_DIR/active"; echo start >> "$FAKE_DIR/starts.log"; fi;;
-              *restart*) : > "$FAKE_DIR/active"; echo start >> "$FAKE_DIR/starts.log";;
+              *is-active*) if [ -f "$FAKE_DIR/active" ]; then cat "$FAKE_DIR/active"; exit 0; fi; echo inactive; exit 3;;
+              *"enable --now"*) if [ ! -f "$FAKE_DIR/active" ]; then echo active > "$FAKE_DIR/active"; echo start >> "$FAKE_DIR/starts.log"; fi;;
+              *restart*) echo active > "$FAKE_DIR/active"; echo start >> "$FAKE_DIR/starts.log";;
             esac
             exit 0
             """;
 
     /// the unit's state before the run: a running agent, or the gate-stopped one
     void agentRunning(boolean running) throws IOException {
+        agentState(running ? "active" : null);
+    }
+
+    /// the unit's `is-active` answer before the run (`null`: inactive, the unit is not running)
+    void agentState(String state) throws IOException {
         var flag = dir.resolve("fake/active");
 
-        if (running) {
-            Files.writeString(flag, "");
+        if (state != null) {
+            Files.writeString(flag, state + "\n");
         } else {
             Files.deleteIfExists(flag);
         }

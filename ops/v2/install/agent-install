@@ -154,7 +154,9 @@ if [ -z "$live" ]; then
 fi
 [ $reload = 0 ] || { systemctl --user daemon-reload || fail "systemctl --user daemon-reload failed" 1; say "daemon-reload"; }
 # #441: a stopped agent (the drain gate stops it) gets its ONE start from enable --now, which loads the new jar; only a running one needs the restart.
-# Anything but a plain inactive/failed answer (active, activating, unreadable) keeps the restart, so a running old jar is never left in place.
+# Only inactive and failed are 'not running' (systemd: `enable --now` = enable + start, and start on a failed unit starts it; a start-limit refusal fails
+# the call loudly, exit 1). Every other state (active, activating, deactivating, reloading, maintenance, unreadable) may hold or be about to run the old jar, so
+# it keeps the restart: the worst case is one extra start, which verify reports, never a silent stale jar.
 state=$(systemctl --user is-active "$UNIT_NAME" 2>/dev/null || true)
 case "$state" in inactive|failed) stopped=1;; *) stopped=0;; esac
 systemctl --user enable --now "$UNIT_NAME" || fail "systemctl --user enable --now $UNIT_NAME failed" 1

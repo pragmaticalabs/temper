@@ -163,6 +163,25 @@ class AgentInstallTest {
         }
     }
 
+    /// #441: only inactive and failed count as "not running" (enable --now is then a real start of the unit). Every other answer (activating, deactivating,
+    /// reloading, anything unreadable) may be an old jar in memory or in flight, so the restart stays: a stale jar is never left silently, an extra start is
+    /// caught loudly by verify.
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"activating", "deactivating", "reloading", "maintenance"})
+    void install_restartsAnAgentInAnyStateButInactiveOrFailed(String state, @TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+
+        assertThat(host.live(host.bundle(TIP, "jar-one"), TIP).rc()).isZero();
+        host.agentState(state);
+
+        var before = host.starts();
+        var out = host.live(host.bundle(TIP2, "jar-two"), TIP2);
+
+        assertThat(out.rc()).as("%s: out=%s err=%s", state, out.out(), out.err()).isZero();
+        assertThat(host.starts() - before).as("%s: the restart is the one start", state).isEqualTo(1);
+        assertThat(host.systemctlCalls()).as("%s", state).anyMatch(c -> c.contains("restart"));
+    }
+
     @Test
     void sameTipDifferentBytes_isRefused_noUpgradeInPlace(@TempDir Path dir) throws Exception {
         var host = new AgentInstallFixture(dir);
