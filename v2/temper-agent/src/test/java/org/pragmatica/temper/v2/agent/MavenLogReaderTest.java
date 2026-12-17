@@ -74,7 +74,11 @@ class MavenLogReaderTest {
     Path root;
 
     private RunFindingsFixture fx() {
-        return new RunFindingsFixture(root).marked();
+        var fx = new RunFindingsFixture(root).marked();
+
+        ReportFixture.text(fx.workspace.resolve("pom.xml"), "<project/>");
+
+        return fx;
     }
 
     private static RunFindingsFixture buildLog(RunFindingsFixture fx, int run, String log) {
