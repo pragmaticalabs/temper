@@ -5,6 +5,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -22,6 +23,8 @@ final class FakeController implements AutoCloseable {
 
     private final HttpServer server;
     private final List<String> requests = new CopyOnWriteArrayList<>();
+    private final AtomicBoolean firstSeen = new AtomicBoolean();
+    private volatile long firstDelayMillis;
 
     private FakeController(HttpServer server) {
         this.server = server;
@@ -43,10 +46,29 @@ final class FakeController implements AutoCloseable {
         return this;
     }
 
+    /// Delays only the first response by `millis`: the cold first exchange of a fresh fork under contention, made reproducible.
+    FakeController slowFirstResponse(long millis) {
+        firstDelayMillis = millis;
+
+        return this;
+    }
+
+    private void delayIfFirst() {
+        if (firstDelayMillis > 0 && firstSeen.compareAndSet(false, true)) {
+            try {
+                Thread.sleep(firstDelayMillis);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
     private void answer(HttpExchange exchange, Function<String, Reply> route) throws IOException {
         var path = exchange.getRequestURI().getPath();
 
         requests.add(path + "|" + exchange.getRequestHeaders().getFirst("X-API-Key"));
+
+        delayIfFirst();
 
         var reply = route.apply(path);
         var body = reply.body().getBytes(StandardCharsets.UTF_8);

@@ -67,6 +67,16 @@ class ControllerClientTest {
     }
 
     @Test
+    void ticket_aColdFirstResponse_slowerThanTheHangBudget_isStillRead() throws Exception {
+        try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok(served(",\"verdict\":\"PASSED\"", "")))
+                                             .slowFirstResponse(SHORT.toMillis() + 100)) {
+            var reading = client(controller, "k").ticket("t10000000000").unwrap();
+
+            assertThat(reading.verdict()).isEqualTo(Option.some(Verdict.Passed.passed()));
+        }
+    }
+
+    @Test
     void ticket_asksTheTicketPath_withTheKeyHeader() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok(served("", "")))) {
             client(controller, "the-key").ticket("t90000000000");
