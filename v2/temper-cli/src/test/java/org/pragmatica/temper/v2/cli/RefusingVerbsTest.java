@@ -110,46 +110,17 @@ class RefusingVerbsTest {
             Files.createDirectories(file.getParent());
             Files.writeString(file, "{\"mutants\":[{\"id\":\"m1\",\"file\":\"A.java\",\"old_text\":\"a\",\"new_text\":\"b\",\"expect\":[\"RedTest\"]}]}");
 
-            committed(work);
+            mutateHead = FixtureRepo.commitAll(work, "m");
 
             return List.of("mutate", "--src", work.toString(), "--spec", file.toString(), "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
         } catch (java.io.IOException failure) {
             throw new java.io.UncheckedIOException(failure);
-        }
-    }
-
-    /// #451: submit asks the repository whether the submitted sha holds the definitions, so the source directory is a repository whose `HEAD` does, and the bundle ends on that `HEAD`.
-    private void committed(Path work) throws java.io.IOException {
-        for (var args : List.of(List.of("init", "-q", "-b", "main"),
-                                List.of("add", "-A"),
-                                List.of("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "m"))) {
-            git(work, args);
-        }
-
-        mutateHead = git(work, List.of("rev-parse", "HEAD")).strip();
-    }
-
-    private static String git(Path in, List<String> args) throws java.io.IOException {
-        var command = new ArrayList<String>(List.of("git", "-C", in.toString()));
-
-        command.addAll(args);
-
-        var builder = new ProcessBuilder(command).redirectErrorStream(true);
-
-        builder.environment().keySet().removeIf(name -> name.startsWith("GIT_"));
-
-        var process = builder.start();
-        var output = new String(process.getInputStream().readAllBytes());
-
-        try {
-            assertThat(process.waitFor()).as(String.join(" ", command) + ": " + output).isZero();
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            throw new java.io.IOException(interrupted);
+            throw new IllegalStateException(interrupted);
         }
-
-        return output;
     }
+
 
     /// Every controller touch is recorded; every read fails with a plain cause, so a `wait` ends (unreachable) instead of
     /// looping, and the clock moves an hour per look.

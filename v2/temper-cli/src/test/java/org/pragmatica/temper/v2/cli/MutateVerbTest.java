@@ -3,7 +3,6 @@ package org.pragmatica.temper.v2.cli;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -45,7 +44,7 @@ class MutateVerbTest {
         spec = work.resolve(".temper/mutants.json").toString();
         write(spec, "{\"mutants\":[{\"id\":\"m1\",\"file\":\"A.java\",\"old_text\":\"a\",\"new_text\":\"b\",\"expect\":[\"RedTest\"]},"
                     + "{\"id\":\"m2\",\"file\":\"B.java\",\"old_text\":\"c\",\"new_text\":\"d\",\"expect\":[\"RedTest\"]}]}");
-        head = commitAll(work, "with the definitions");
+        head = FixtureRepo.commitAll(work, "with the definitions");
     }
 
     /// #451: the definitions exist in the working file but the submitted sha does not hold them (the file is ignored, so the tree is clean and the bundle's head lacks it): refused before anything is uploaded, naming the path and the sha.
@@ -56,7 +55,7 @@ class MutateVerbTest {
 
         Files.writeString(other.resolve(".gitignore"), ".temper/\n");
         write(otherSpec, Files.readString(Path.of(spec)));
-        head = commitAll(other, "without the definitions");
+        head = FixtureRepo.commitAll(other, "without the definitions");
 
         var answer = run("mutate", "--src", other.toString(), "--spec", otherSpec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
 
@@ -76,33 +75,6 @@ class MutateVerbTest {
         assertThat(answer.code()).as(answer.err()).isEqualTo(30);
         assertThat(answer.err()).contains("not in the local repo").contains(SHA);
         assertThat(calls).isEmpty();
-    }
-
-    private static String commitAll(Path in, String message) throws Exception {
-        if (!Files.isDirectory(in.resolve(".git"))) {
-            git(in, "init", "-q", "-b", "main");
-        }
-
-        git(in, "add", "-A");
-        git(in, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", message);
-
-        return git(in, "rev-parse", "HEAD").strip();
-    }
-
-    private static String git(Path in, String... args) throws IOException, InterruptedException {
-        var command = new ArrayList<String>(List.of("git", "-C", in.toString(), "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "gc.autoDetach=false"));
-
-        command.addAll(List.of(args));
-
-        var builder = new ProcessBuilder(command).redirectErrorStream(true);
-
-        builder.environment().keySet().removeIf(name -> name.startsWith("GIT_"));
-
-        var process = builder.start();
-        var output = new String(process.getInputStream().readAllBytes());
-
-        assertThat(process.waitFor()).as(String.join(" ", command) + ": " + output).isZero();
-        return output;
     }
 
     /// A whole definition, as `MutantDef` reads it.
