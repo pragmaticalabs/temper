@@ -1,7 +1,19 @@
 package org.pragmatica.temper.v2.temperd.admin;
 
 import org.junit.jupiter.api.Test;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.record.Counts;
+import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.ManifestResult;
+import org.pragmatica.temper.v2.protocol.record.Summary;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
+import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
+import org.pragmatica.temper.v2.temperd.agents.TestArchive;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -24,6 +36,20 @@ class StoredVerdictWrittenHttpTest extends AdminTestBase {
         assertThat(upload(HOST_A, id, record).statusCode()).isEqualTo(201);
         assertThat(query("SELECT state FROM tickets WHERE id = '" + id + "'")).isEqualTo("INGESTED");
         assertThat(stored(id)).isEqualTo("REFUSED(raw-selector)/" + VERSION + "/refused");
+    }
+
+    @Test
+    void upload_ofAGreenRecord_storesPassedWithTheCurrentRulesVersionAndCauseNone() throws Exception {
+        var id = "writegreen00";
+        var record = greenRecordJson(id);
+
+        insertHost(HOST_A, "ACTIVE", 1);
+        insertTicket(id, "RUNNING", running(HOST_A, 1), 1);
+        stateSealed(HOST_A, 1, id, record);
+
+        assertThat(upload(HOST_A, id, record).statusCode()).isEqualTo(201);
+        assertThat(query("SELECT state FROM tickets WHERE id = '" + id + "'")).isEqualTo("INGESTED");
+        assertThat(stored(id)).isEqualTo("PASSED/" + VERSION + "/none");
     }
 
     @Test
@@ -52,5 +78,17 @@ class StoredVerdictWrittenHttpTest extends AdminTestBase {
     /// The stored triple of the row, as `verdict/rules_version/cause` read from `state_detail`.
     private String stored(String id) throws Exception {
         return query("SELECT (state_detail->>'verdict') || '/' || (state_detail->>'rules_version') || '/' || (state_detail->>'cause') FROM tickets WHERE id = '" + id + "'");
+    }
+
+    /// A record of a build of host-a, epoch 1, that exited 0, as the agent uploads it (JSON), with the archive reference.
+    private static String greenRecordJson(String id) {
+        var at = UtcInstant.fromWire("2026-12-03T10:00:00Z");
+        var green = TicketRecord.ticketRecord(TicketId.fromWire(id), Option.none(), HOST_A, 1, "v1", at, Option.some(at), Option.some(at), Option.some(at), Option.none(), Exit.Exited.exited(0),
+                                              Option.some(0), false, WindowKills.NONE, WindowDeltas.quiet(), Counts.none(), ManifestResult.unspecified(), Summary.empty(), Option.none(),
+                                              Option.none(), Option.none(), Option.none())
+                                    .unwrap();
+        var json = ProtocolJson.mapper().writeAsString(green).unwrap();
+
+        return json.substring(0, json.length() - 1) + ",\"archive\":{\"sha256\":\"" + TestArchive.sha256(TestArchive.archive()) + "\",\"size\":" + TestArchive.archive().length + "}}";
     }
 }
