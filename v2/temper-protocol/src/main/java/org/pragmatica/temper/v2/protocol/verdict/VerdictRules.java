@@ -32,7 +32,7 @@ public sealed interface VerdictRules {
     /// (a job refused before the control) as `REFUSED(preflight-undecided)`, not `FAILED(rc)`; the corpus below holds records of both (`controlRedRecords`), so the digest moved and is pinned under 4. A change
     /// of what any rule decides changes the digest `VerdictRulesDigestTest` pins, and fails it until this number is bumped and the new digest pinned.
     /// Version 5 (#329): the window `unreadable` is a value of the corpus, and `oom` under it is `LOST(host-oom)` like `none` and `other` (no proof of the run's own limit); the digest moved and is pinned under 5.
-    int VERDICT_RULES_VERSION = 5;
+    int VERDICT_RULES_VERSION = 6;
 
     /// One rule: its number in VR1 and its match, `none` when it does not apply.
     record Rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
@@ -183,8 +183,19 @@ public sealed interface VerdictRules {
         return switch (record.exit()) {
             case Exit.Timeout _ -> some(Verdict.Failed.failed(FailureKind.TIMEOUT));
             case Exit.Oom _ -> matching(record.window() == WindowKills.OWN, Verdict.Failed.failed(FailureKind.OOM));
-            case Exit.Exited _, Exit.Stopped _, Exit.Refused _, Exit.Lost _ -> none();
+            case Exit.Exited _ -> matching(ownKillBeneathNonZeroExit(record), Verdict.Failed.failed(FailureKind.OOM));
+            case Exit.Stopped _, Exit.Refused _, Exit.Lost _ -> none();
         };
+    }
+
+    /// C-436-1: a unit that exited non-zero while its own subtree recorded an OOM kill lost a child (a test fork, a compiler) to the run's own
+    /// limit, so it reads as the `oom` limit, never as a product result: a build as `FAILED(oom)` instead of `FAILED(rc)` or `FAILED(tests)`, a
+    /// mutate control (rc 16) instead of `FAILED(control-red)`. No testcase guard: a fork killed mid-suite still leaves testcases behind.
+    private static boolean ownKillBeneathNonZeroExit(TicketRecord record) {
+        return record.rcIsNonZero()
+               && record.window() == WindowKills.OWN
+               && record.deltas()
+                        .ownOomKill() > 0;
     }
 
     private static Option<Verdict> empty(TicketRecord record) {
