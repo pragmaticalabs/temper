@@ -33,6 +33,7 @@ class RefusingVerbsTest {
     private static final Pattern SYNOPSIS_VERBS = Pattern.compile("<([a-z|]+)>");
 
     private final List<String> asked = new ArrayList<>();
+    private String mutateHead = "0".repeat(40);
 
     @Test
     void exactlyOneInvocationIsRefused_andEachNamesItsReason() {
@@ -82,7 +83,7 @@ class RefusingVerbsTest {
         assertThat(answer.err()).as(label).startsWith(label + ":");
     }
 
-    private static Map<String, List<String>> wellFormed() {
+    private Map<String, List<String>> wellFormed() {
         var table = new LinkedHashMap<String, List<String>>();
 
         table.put("build", List.of("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify"));
@@ -101,7 +102,7 @@ class RefusingVerbsTest {
     }
 
     /// A well-formed `mutate`: its definitions file is the one `.temper/mutants.json` of a source directory that exists (the CLI reads it before it asks anything).
-    private static List<String> mutateRow() {
+    private List<String> mutateRow() {
         try {
             var work = Files.createTempDirectory("refusing-verbs-mutate").resolve("work");
             var file = work.resolve(".temper/mutants.json");
@@ -109,10 +110,45 @@ class RefusingVerbsTest {
             Files.createDirectories(file.getParent());
             Files.writeString(file, "{\"mutants\":[{\"id\":\"m1\",\"file\":\"A.java\",\"old_text\":\"a\",\"new_text\":\"b\",\"expect\":[\"RedTest\"]}]}");
 
+            committed(work);
+
             return List.of("mutate", "--src", work.toString(), "--spec", file.toString(), "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
         } catch (java.io.IOException failure) {
             throw new java.io.UncheckedIOException(failure);
         }
+    }
+
+    /// #451: submit asks the repository whether the submitted sha holds the definitions, so the source directory is a repository whose `HEAD` does, and the bundle ends on that `HEAD`.
+    private void committed(Path work) throws java.io.IOException {
+        for (var args : List.of(List.of("init", "-q", "-b", "main"),
+                                List.of("add", "-A"),
+                                List.of("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "m"))) {
+            git(work, args);
+        }
+
+        mutateHead = git(work, List.of("rev-parse", "HEAD")).strip();
+    }
+
+    private static String git(Path in, List<String> args) throws java.io.IOException {
+        var command = new ArrayList<String>(List.of("git", "-C", in.toString()));
+
+        command.addAll(args);
+
+        var builder = new ProcessBuilder(command).redirectErrorStream(true);
+
+        builder.environment().keySet().removeIf(name -> name.startsWith("GIT_"));
+
+        var process = builder.start();
+        var output = new String(process.getInputStream().readAllBytes());
+
+        try {
+            assertThat(process.waitFor()).as(String.join(" ", command) + ": " + output).isZero();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new java.io.IOException(interrupted);
+        }
+
+        return output;
     }
 
     /// Every controller touch is recorded; every read fails with a plain cause, so a `wait` ends (unreachable) instead of
@@ -140,7 +176,7 @@ class RefusingVerbsTest {
                        _ -> Unit.unit(),
                        Option::none,
                        (_, _) -> Result.success(Unit.unit()),
-                       WorkingSources.bundling(Sources.Bundle.bundle("0".repeat(40), new byte[0])),
+                       WorkingSources.bundling(Sources.Bundle.bundle(mutateHead, new byte[0])),
                        ProtocolSubmitCodec.PROTOCOL);
     }
 
