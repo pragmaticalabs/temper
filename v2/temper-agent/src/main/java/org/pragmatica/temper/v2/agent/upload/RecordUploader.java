@@ -10,6 +10,7 @@ import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.book.TicketBytes;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
 import org.pragmatica.temper.v2.protocol.check.Components;
+import org.pragmatica.temper.v2.protocol.record.ConflictReason;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 import static org.pragmatica.lang.Option.none;
@@ -25,7 +26,8 @@ import static org.pragmatica.lang.Unit.unit;
 /// ONE bounded attempt per call (C-V241-R1 item 1: the transport's timeout is `HttpRecordTransport.TIMEOUT`, 30 s, so the upload worker's queue drains): a failure to talk, `408`, `429` and `5xx` end the call as `Unreachable`, with no wait and no retry in it,
 /// and the next poll's upload is the retry. A `409` is the order
 /// PUT-before-poll (the poll has not yet stated the record's hash): the call ends without an attempt spent and without an alarm, the
-/// buffer is kept, and the next poll cycle's upload is the retry. Every other status and every upload over its bound is a refusal:
+/// buffer is kept, and the next poll cycle's upload is the retry. A `409` that names the reason `ticket-sealed` (#453) ends as `TicketSealed`: that one never heals,
+/// and a `409` that names no reason (an older controller) is still the order PUT-before-poll. Every other status and every upload over its bound is a refusal:
 /// it is not retried, the buffer is kept and `upload-refused` is raised. The next poll cycle calls `upload` again.
 public record RecordUploader(TicketBytes files,
                              UploadBuffer buffer,
@@ -104,18 +106,29 @@ public record RecordUploader(TicketBytes files,
         return transport.put(id,
                              parcel.record(),
                              parcel.archive())
-                        .flatMap(status -> answered(id, status));
+                        .flatMap(answer -> answered(id, answer));
     }
 
-    private Result<Unit> answered(TicketId id, int status) {
+    private Result<Unit> answered(TicketId id, RecordAnswer answer) {
+        var status = answer.status();
+
         return switch (status) {
             case STORED, REPEATED -> buffer.markUploaded(id);
-            case CONFLICT -> UploadError.NotYetStated.notYetStated(id.value()).result();
+            case CONFLICT -> conflict(id, answer).result();
             case REQUEST_TIMEOUT, TOO_MANY -> unreachable(id, status).result();
             default -> status >= 500
                        ? unreachable(id, status).result()
                        : UploadError.Refused.refused(id.value(), status).result();
         };
+    }
+
+    /// A `409` that names a sealed ticket never heals (#453); every other one, naming no reason (an older controller) or naming `not-stated`, is the order PUT-before-poll.
+    private static Cause conflict(TicketId id, RecordAnswer answer) {
+        return answer.reason()
+                     .map(ConflictReason.TICKET_SEALED::equals)
+                     .or(false)
+               ? UploadError.TicketSealed.ticketSealed(id.value())
+               : UploadError.NotYetStated.notYetStated(id.value());
     }
 
     private static Cause unreachable(TicketId id, int status) {

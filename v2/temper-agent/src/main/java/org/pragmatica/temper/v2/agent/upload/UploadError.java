@@ -10,7 +10,7 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// Why a record upload or an acknowledgement does not complete. None names a key, a header or a response body: a ticket, a status,
 /// a reason from the JDK.
 public sealed interface UploadError extends Cause {
-    /// The controller answered with a status that is no storage (every refusal but `409`, which is `NotYetStated`): the record stays in the buffer.
+    /// The controller answered with a status that is no storage (every refusal but `409`, which is `NotYetStated` or `TicketSealed`): the record stays in the buffer.
     record Refused(String ticket, String status, String message) implements UploadError {
         public Refused(String ticket, String status, String message) {
             this.ticket = ticket;
@@ -75,6 +75,24 @@ public sealed interface UploadError extends Cause {
                                                                             NotYetStated::new);
 
         public static NotYetStated notYetStated(String ticket) {
+            return FACTORY.apply(ticket);
+        }
+    }
+
+    /// A `409` that names the reason `ticket-sealed` (#453): the controller sealed the ticket (`LOST(host-unsealed)`, a cancel, a verdict) before its record arrived, and a sealed ticket takes no record, now or
+    /// later. Unlike `NotYetStated` it never heals, so the worker stops sending the record and raises its own alarm; the local copy (`record.json` and `archive.tar` of the ticket's directory) is kept and never deleted
+    /// by this path.
+    record TicketSealed(String ticket, String message) implements UploadError {
+        public TicketSealed(String ticket, String message) {
+            this.ticket = ticket;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<TicketSealed, String> FACTORY = Causes.forOneValue("The controller sealed ticket %s before its record arrived: the record will never be accepted and is not sent again; the local copy (record.json and archive.tar in the ticket's directory) is kept",
+                                                                            TicketSealed::new);
+
+        public static TicketSealed ticketSealed(String ticket) {
             return FACTORY.apply(ticket);
         }
     }

@@ -33,7 +33,8 @@ class RecordBoundHttpTest extends IngestTestBase {
                                                              controller(),
                                                              AgentKey.agentKey(keyOf(HOST_A)).unwrap())
                                         .put(TicketId.fromWire(ID), record.getBytes(StandardCharsets.UTF_8), tar)
-                                        .unwrap();
+                                        .unwrap()
+                                        .status();
 
         assertThat(status).isEqualTo(201);
         assertThat(query("SELECT octet_length(raw) + (SELECT octet_length(tar) FROM archives WHERE id = '" + ID + "') FROM records WHERE id = '" + ID + "'"))
