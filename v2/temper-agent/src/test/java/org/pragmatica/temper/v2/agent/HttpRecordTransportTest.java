@@ -64,9 +64,11 @@ class HttpRecordTransportTest {
     }
 
     private RecordTransport transport() {
-        return HttpRecordTransport.httpRecordTransport(HttpClient.newHttpClient(),
-                                                       URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
-                                                       AgentKey.agentKey(KEY_VALUE).unwrap());
+        return transport(server.getAddress().getPort());
+    }
+
+    private static RecordTransport transport(int port) {
+        return HttpRecordTransport.httpRecordTransport(HttpClient.newHttpClient(), URI.create("http://127.0.0.1:" + port), AgentKey.agentKey(KEY_VALUE).unwrap());
     }
 
     /// Not text at all: the archive is the tar's own bytes, whatever they are.
@@ -141,12 +143,13 @@ class HttpRecordTransportTest {
     }
 
     @Test
-    void aFailureToTalkIsUnreachableAndNeverCarriesTheKey() {
-        server.stop(0);
-        var failed = transport().put(ID, UNTIDY, archive());
+    void aFailureToTalkIsUnreachableAndNeverCarriesTheKey() throws Exception {
+        try (var nothing = UnlistenedPort.hold()) {
+            var failed = transport(nothing.port()).put(ID, UNTIDY, archive());
 
-        assertThat(FixtureCauses.of(failed)).isInstanceOf(UploadError.Unreachable.class);
-        assertThat(FixtureCauses.of(failed).message()).doesNotContain(KEY_VALUE);
+            assertThat(FixtureCauses.of(failed)).isInstanceOf(UploadError.Unreachable.class);
+            assertThat(FixtureCauses.of(failed).message()).doesNotContain(KEY_VALUE);
+        }
     }
 
     @Test

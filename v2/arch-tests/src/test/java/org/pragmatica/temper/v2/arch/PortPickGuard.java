@@ -14,10 +14,11 @@ import java.util.stream.Stream;
 /// repo, as are the other ways to bind port 0 and keep only the number (see `BANNED`); the ways to obtain a port are `PortAcquisition` (ops-tests: a held listener, or a hand-off that proves the consumer owns the port), `UnlistenedPort` (temper-cli: a bound socket that never
 /// listens), or a server that binds port 0 itself (`HttpServer.create(new InetSocketAddress(.., 0), ..)`), none of which spells the banned form. Comments and string literals are not read.
 final class PortPickGuard {
-    /// The only files that may spell the banned form, by path under the repo root. `PortAcquisition` picks and releases (that is its job); `UnlistenedPort` binds port 0 on a socket it HOLDS. `SoakSleepTest` binds a listener that IS its fixture and holds it in
+    /// The only files that may spell the banned form, by path under the repo root. `PortAcquisition` picks and releases (that is its job); `UnlistenedPort` (temper-agent and temper-cli, one copy each: no shared test module) binds port 0 on a socket it HOLDS. `SoakSleepTest` binds a listener that IS its fixture and holds it in
     /// a static field (the soak harness reads the number from `target/soak-child`); `holdsItStatically` is checked for it.
     static final Set<String> ALLOWED = Set.of("v2/ops-tests/src/test/java/org/pragmatica/temper/v2/ops/PortAcquisition.java",
                                               "ops/v2/soak/soak-sleeper/src/test/java/org/pragmatica/soak/SoakSleepTest.java",
+                                              "v2/temper-agent/src/test/java/org/pragmatica/temper/v2/agent/UnlistenedPort.java",
                                               "v2/temper-cli/src/test/java/org/pragmatica/temper/v2/cli/adapter/UnlistenedPort.java");
     static final String SOAK = "ops/v2/soak/soak-sleeper/src/test/java/org/pragmatica/soak/SoakSleepTest.java";
 
