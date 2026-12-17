@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.temper.v2.controller.ControllerError.HostTransitionRefused;
 import org.pragmatica.temper.v2.controller.TicketState.Sealed;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -35,7 +36,7 @@ class RetiredPollGets410AndStopsUnitsCoreTest {
     void theHostsRunningTickets_sealLostHostRetired() {
         var lost = running("t00000000001", "h1", 1).retiredFrom(host("h1"), at(5));
 
-        assertThat(lost.state()).isEqualTo(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_RETIRED), at(5)));
+        assertThat(lost.state()).isEqualTo(sealedWith(Verdict.Lost.lost(LostReason.HOST_RETIRED), at(5), TicketCause.ORPHANED));
     }
 
     @Test

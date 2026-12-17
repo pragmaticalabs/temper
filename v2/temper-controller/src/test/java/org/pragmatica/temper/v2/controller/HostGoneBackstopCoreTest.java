@@ -9,6 +9,7 @@ import org.pragmatica.temper.v2.controller.TicketState.Offered;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.controller.TicketState.Sealed;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -47,7 +48,7 @@ class HostGoneBackstopCoreTest {
         var row = running(false);
 
         assertThat(row.lapsed(clock(0, LONG_AFTER)).state())
-            .isEqualTo(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_UNSEALED), at(LONG_AFTER)));
+            .isEqualTo(sealedWith(Verdict.Lost.lost(LostReason.HOST_UNSEALED), at(LONG_AFTER), TicketCause.ORPHANED));
         assertThat(row.overdue(clock(0, LONG_AFTER))).isTrue();
     }
 
@@ -55,7 +56,7 @@ class HostGoneBackstopCoreTest {
     void aStatedRow_ofAHostThatIsRetired_isLostHostRetired() {
         var gone = running(true).retiredFrom(host("h1"), at(LONG_AFTER));
 
-        assertThat(gone.state()).isEqualTo(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_RETIRED), at(LONG_AFTER)));
+        assertThat(gone.state()).isEqualTo(sealedWith(Verdict.Lost.lost(LostReason.HOST_RETIRED), at(LONG_AFTER), TicketCause.ORPHANED));
     }
 
     /// The condition: the controller's slot accounting is the host's reported `free` (the agent's book leaves a sealed ticket out), never the count of RUNNING rows, so a stated row

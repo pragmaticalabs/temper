@@ -10,6 +10,7 @@ import org.pragmatica.temper.v2.controller.TicketState.Sealed;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Refused;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
+import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -39,7 +40,7 @@ class SpecLevelRefusalSealsCoreTest {
         var round = round(offered("t00000000001", "h1", 1, 1, 0), "no-run-deadline", 5);
 
         assertThat(round.changed()).hasSize(1);
-        assertThat(round.changed().getFirst().state()).isEqualTo(Sealed.sealed(Verdict.Refused.refused(RefusalReason.NO_RUN_DEADLINE), at(5)));
+        assertThat(round.changed().getFirst().state()).isEqualTo(sealedWith(Verdict.Refused.refused(RefusalReason.NO_RUN_DEADLINE), at(5), TicketCause.REFUSED));
         assertThat(round.admission().offers()).as("the offers of the round").isEmpty();
     }
 
@@ -50,7 +51,7 @@ class SpecLevelRefusalSealsCoreTest {
         for (var reason : SPEC_LEVEL) {
             var sealed = row.refusedBy(host("h1"), 1, reason.text(), "v1", at(5));
 
-            assertThat(sealed.state()).as(reason.text()).isEqualTo(Sealed.sealed(Verdict.Refused.refused(reason), at(5)));
+            assertThat(sealed.state()).as(reason.text()).isEqualTo(sealedWith(Verdict.Refused.refused(reason), at(5), TicketCause.REFUSED));
         }
         var current = row;
 

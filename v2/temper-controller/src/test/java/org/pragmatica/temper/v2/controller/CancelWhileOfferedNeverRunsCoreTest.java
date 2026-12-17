@@ -8,6 +8,7 @@ import org.pragmatica.temper.v2.controller.ControllerError.LaneMismatch;
 import org.pragmatica.temper.v2.controller.ControllerError.TicketAlreadySealed;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.controller.TicketState.Sealed;
+import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -21,14 +22,14 @@ class CancelWhileOfferedNeverRunsCoreTest {
     void cancelWhileOffered_sealsCancelled_andTheLateAcceptChangesNothing() {
         var cancelled = offered("t00000000001", "h1", 1, 1, 0).cancelledByRole(at(3)).unwrap();
 
-        assertThat(cancelled.state()).isEqualTo(Sealed.sealed(Verdict.Cancelled.cancelled(), at(3)));
+        assertThat(cancelled.state()).isEqualTo(sealedWith(Verdict.Cancelled.cancelled(), at(3), TicketCause.CANCELLED));
         assertThat(cancelled.accepted(host("h1"), 1, 1, at(0))).isEqualTo(cancelled);
     }
 
     @Test
     void cancelWhileWaiting_sealsCancelled() {
         assertThat(waiting("t00000000001", 0, 1).cancelledByRole(at(3)).unwrap().state())
-            .isEqualTo(Sealed.sealed(Verdict.Cancelled.cancelled(), at(3)));
+            .isEqualTo(sealedWith(Verdict.Cancelled.cancelled(), at(3), TicketCause.CANCELLED));
     }
 
     @Test

@@ -8,6 +8,7 @@ import org.pragmatica.temper.v2.controller.PollRound.Answered;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.controller.TicketState.Sealed;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -49,7 +50,7 @@ class FirstSeenBackstopCoreTest {
         assertThat(written).hasSize(1);
         assertThat(poll(written.getFirst(), BOUND).changed()).isEmpty();
         assertThat(poll(written.getFirst(), BOUND + 1).changed()).extracting(Ticket::state)
-                                                                 .containsExactly(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_UNSEALED), at(BOUND + 1)));
+                                                                 .containsExactly(sealedWith(Verdict.Lost.lost(LostReason.HOST_UNSEALED), at(BOUND + 1), TicketCause.ORPHANED));
     }
 
     @Test
