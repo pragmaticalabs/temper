@@ -4,7 +4,6 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-import org.pragmatica.temper.v2.agent.adapter.UnresolvedArtifact;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -13,9 +12,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// #438 (C-438-1): a build whose outer Maven log names an unresolved dependency or plugin ends exit 6 (Maven exited non-zero) or exit 9 (exit 0 under `-fae` over a reported failure) with `<out>/maven-reported-failure` LEADING
-/// with `deps-unresolved; <first coordinate>; <served text>`; the same logs without such a line read as before. The text is the one `UnresolvedArtifact` serves for a mutate control.
+/// with `deps-unresolved; <first coordinate>; <served text>`; the same logs without such a line read as before.
 class JobDepsUnresolvedTest {
-    private static final String LINE = "deps-unresolved; org.pragmatica-lite:terra-maven-plugin:jar:1.0.0-rc5; " + UnresolvedArtifact.SERVED;
+    private static final String SERVED = "artifact unresolved: missing host seed OR the change names an artifact that does not exist";
+    private static final String LINE = "deps-unresolved; org.pragmatica-lite:terra-maven-plugin:jar:1.0.0-rc5; " + SERVED;
 
     private static final String PLUGIN_LOG = """
         [INFO] Reactor Summary for parent 1.0:
@@ -50,11 +50,6 @@ class JobDepsUnresolvedTest {
                           all);
 
         return new Ended(done.exit(), done.output(), fx.file("maven-reported-failure"));
-    }
-
-    @Test
-    void servedTextIsTheOneTheMutatePathServes() {
-        assertThat(UnresolvedArtifact.SERVED).isEqualTo("artifact unresolved: missing host seed OR the change names an artifact that does not exist");
     }
 
     @Test

@@ -53,8 +53,6 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     static final String MAVEN_REPORTED_FAILURE = "maven-reported-failure";
     /// `job.sh`'s exit 6 (a run's mvn exited non-zero): the cause is the FAILURE modules the file names, none when the reactor log named none.
     static final int MAVEN_EXITED_RC = 6;
-    /// #438: a mutate control that exited 16 (control-red) has no cause file; its `mutate.log` is scanned for a resolution failure (`UnresolvedArtifact`), none when it names none.
-    static final String MUTATE_LOG = "mutate.log";
     static final String RUNS = "runs";
     static final String ROWS = "rows";
 
@@ -128,7 +126,7 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
 
     /// #330: `job.sh` exit 7 is its toolchain preflight; `<out>/<id>/toolchain-missing` names the commands, one per line. The cause is `toolchain-missing: <commands>`, or `toolchain-missing` when the file is
     /// unreadable (the exit alone already names it). #360: exit 3 is its refusal; `<out>/<id>/refused` names the reason, and that name is the cause (`repo-local-in-config`); a build that ended rc 3 and left no
-    /// such file has no cause here. #406: exit 12 is a mutate unit's `REFUSED(preflight-undecided)`; the unit wrote its reason to the same file (`absent: <path>`, `not definitions: <parse message>`), and that line is the cause. #379: exit 8 is the bootstrap pre-step's failure, the cause `bootstrap`. #404: exit 9 is a build whose Maven exited 0 over a reported failure, the cause the sentence job.sh wrote. Exit 6 carries the FAILURE modules job.sh named, when it named any. #438: a build's exit 6/9 whose Maven log names an unresolved artifact leads that file with `deps-unresolved; <coordinate>; ...` (job.sh), and exit 16 reads the same sentence from `mutate.log`. No other exit has a cause here.
+    /// such file has no cause here. #406: exit 12 is a mutate unit's `REFUSED(preflight-undecided)`; the unit wrote its reason to the same file (`absent: <path>`, `not definitions: <parse message>`), and that line is the cause. #379: exit 8 is the bootstrap pre-step's failure, the cause `bootstrap`. #404: exit 9 is a build whose Maven exited 0 over a reported failure, the cause the sentence job.sh wrote. Exit 6 carries the FAILURE modules job.sh named, when it named any. No other exit has a cause here.
     @Override
     public Option<String> cause(TicketId id, Exit exit) {
         return exit instanceof Exit.Exited exited
@@ -144,7 +142,6 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
             case BOOTSTRAP_RC -> Option.some(BOOTSTRAP_CAUSE);
             case MAVEN_REPORTED_FAILURE_RC -> Option.some(mavenCause(ticketOut));
             case MAVEN_EXITED_RC -> namedModules(ticketOut);
-            case MutateBlock.CONTROL_RED_RC -> unresolvedInMutateLog(ticketOut);
             default -> Option.none();
         };
     }
@@ -174,12 +171,6 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
                             said -> said.isEmpty()
                                     ? Option.<String> none()
                                     : Option.some(said));
-    }
-
-    private static Option<String> unresolvedInMutateLog(Path ticketOut) {
-        return FileOps.readBytes(ticketOut.resolve(MUTATE_LOG)).fold(_ -> Option.<String> none(),
-                                                                     bytes -> UnresolvedArtifact.cause(new String(bytes,
-                                                                                                                  StandardCharsets.UTF_8)));
     }
 
     private static Option<String> refusedCause(Path ticketOut) {
