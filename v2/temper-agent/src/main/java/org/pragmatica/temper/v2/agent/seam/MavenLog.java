@@ -99,7 +99,7 @@ public sealed interface MavenLog {
                                 .map(pattern::matcher)
                                 .filter(Matcher::find)
                                 .map(found -> found.group(1))
-                                .reduce((_, last) -> last));
+                                .findFirst());
     }
 
     private static List<String> resolutionLines(List<String> before, List<String> tail) {
