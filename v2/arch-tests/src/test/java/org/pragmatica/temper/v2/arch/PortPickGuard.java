@@ -11,16 +11,21 @@ import java.util.stream.Stream;
 
 /// The rule behind #432, on test SOURCES (the classes of other modules' tests are not on this module's classpath): no test picks a port by binding port 0, reading the number and closing the
 /// socket, because any process on a shared host can take the port before the number is used. `new ServerSocket(0...)` and the no-arg `new ServerSocket()` are banned in every test source of the
-/// repo; the ways to obtain a port are `PortAcquisition` (ops-tests: a held listener, or a hand-off that proves the consumer owns the port), `UnlistenedPort` (temper-cli: a bound socket that never
+/// repo, as are the other ways to bind port 0 and keep only the number (see `BANNED`); the ways to obtain a port are `PortAcquisition` (ops-tests: a held listener, or a hand-off that proves the consumer owns the port), `UnlistenedPort` (temper-cli: a bound socket that never
 /// listens), or a server that binds port 0 itself (`HttpServer.create(new InetSocketAddress(.., 0), ..)`), none of which spells the banned form. Comments and string literals are not read.
 final class PortPickGuard {
-    /// The only files that may spell the banned form, by path under the repo root. The helper picks and releases (that is its job). `SoakSleepTest` binds a listener that IS its fixture and holds it in
+    /// The only files that may spell the banned form, by path under the repo root. `PortAcquisition` picks and releases (that is its job); `UnlistenedPort` binds port 0 on a socket it HOLDS. `SoakSleepTest` binds a listener that IS its fixture and holds it in
     /// a static field (the soak harness reads the number from `target/soak-child`); `holdsItStatically` is checked for it.
     static final Set<String> ALLOWED = Set.of("v2/ops-tests/src/test/java/org/pragmatica/temper/v2/ops/PortAcquisition.java",
-                                              "ops/v2/soak/soak-sleeper/src/test/java/org/pragmatica/soak/SoakSleepTest.java");
+                                              "ops/v2/soak/soak-sleeper/src/test/java/org/pragmatica/soak/SoakSleepTest.java",
+                                              "v2/temper-cli/src/test/java/org/pragmatica/temper/v2/cli/adapter/UnlistenedPort.java");
     static final String SOAK = "ops/v2/soak/soak-sleeper/src/test/java/org/pragmatica/soak/SoakSleepTest.java";
 
-    private static final Pattern BANNED = Pattern.compile("new\\s+(?:[\\w.]+\\.)?ServerSocket\\s*\\(\\s*(0\\s*[,)]|\\))");
+    private static final String ZERO_ADDRESS = "new\\s+(?:[\\w.]+\\.)?InetSocketAddress\\s*\\((?:[^;()]|\\([^;()]*\\))*?\\b0\\s*\\)";
+    /// The forms: `new ServerSocket(0..)` / `new ServerSocket()`; a socket address with port 0 (the argument of `bind(..)`, or held in a variable first); `bind(null)`. `ServerSocketChannel.open().bind(..)`
+    /// and `new ServerSocket()` + `bind(..)` are covered by the last two, whatever the receiver. A server that binds port 0 itself, `HttpServer.create(new InetSocketAddress(.., 0), ..)`, is cut out first.
+    private static final Pattern BANNED = Pattern.compile("new\\s+(?:[\\w.]+\\.)?ServerSocket\\s*\\(\\s*(0\\s*[,)]|\\))|" + ZERO_ADDRESS + "|\\.bind\\s*\\(\\s*null\\s*[,)]");
+    private static final Pattern SELF_BINDING_SERVER = Pattern.compile("HttpServer\\s*\\.\\s*create\\s*\\(\\s*" + ZERO_ADDRESS);
     private static final Pattern NOT_CODE = Pattern.compile("\"\"\"[\\s\\S]*?\"\"\"|/\\*[\\s\\S]*?\\*/|//[^\\n]*|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])'");
     private static final Pattern HELD = Pattern.compile("private\\s+static\\s+ServerSocket\\s+held\\s*;");
 
@@ -28,7 +33,7 @@ final class PortPickGuard {
 
     /// Banned spellings in one source, comments and literals removed; empty when none.
     static List<String> violations(String name, String source) {
-        var code = NOT_CODE.matcher(source).replaceAll(" ");
+        var code = SELF_BINDING_SERVER.matcher(NOT_CODE.matcher(source).replaceAll(" ")).replaceAll(" ");
         var found = new ArrayList<String>();
 
         BANNED.matcher(code).results().forEach(m -> found.add(name + ": " + m.group().replaceAll("\\s+", " ")));

@@ -35,6 +35,33 @@ class PortPickGuardTest {
     }
 
     @Test
+    void aChannelBoundToAddressPortZero_isRed() {
+        assertThat(redCount("var c = ServerSocketChannel.open().bind(new InetSocketAddress(0)); return ((InetSocketAddress) c.getLocalAddress()).getPort();")).isEqualTo(1);
+    }
+
+    @Test
+    void aChannelBoundToNull_isRed() {
+        assertThat(redCount("var c = ServerSocketChannel.open(); c.bind(null);")).isEqualTo(1);
+    }
+
+    @Test
+    void anAddressWithPortZeroForABind_isRed() {
+        assertThat(redCount("s.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));")).isEqualTo(1);
+        assertThat(redCount("var a = new InetSocketAddress(\"127.0.0.1\",\n 0); s.bind(a);")).isEqualTo(1);
+    }
+
+    @Test
+    void aNoArgServerSocketThenBindZero_isRed() {
+        assertThat(redCount("var s = new ServerSocket(); s.bind(new InetSocketAddress(0));")).isEqualTo(2);
+    }
+
+    @Test
+    void aServerThatBindsPortZeroItselfAndANonZeroPort_areNotRed() {
+        assertThat(redCount("HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);")).isZero();
+        assertThat(redCount("HttpServer.create(\n new InetSocketAddress(\"127.0.0.1\", 0), 0); s.bind(new InetSocketAddress(host, 8080)); s.bind(UnixDomainSocketAddress.of(p));")).isZero();
+    }
+
+    @Test
     void theNoArgConstructor_isRed() {
         assertThat(redCount("var s = new ServerSocket(); s.bind(null);")).isEqualTo(1);
     }
