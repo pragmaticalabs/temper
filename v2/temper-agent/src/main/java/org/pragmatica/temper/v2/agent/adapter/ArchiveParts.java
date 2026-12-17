@@ -40,12 +40,16 @@ import static org.pragmatica.lang.Unit.unit;
 /// guards are the agent's (`ReportCounter`: regular files, no link followed, written after the launch marker), so the archive holds exactly the files the record's counts came from, and
 /// the seal is the one place that knows the run has ended.
 ///
-/// `log-tail.txt` is the build log in the order it was written: each run's `mvn.log` by run number. It is the WHOLE log, streamed, never cut here: the cut to the last
+/// `log-tail.txt` is the build log in the order it was written: each run's `mvn.log` by run number, then a mutate unit's `mutate.log` (#437). It is the WHOLE log, streamed, never cut here: the cut to the last
 /// `ArchiveTars.LOG_LIMIT` bytes is `ArchiveTars`', so the `cuts` the record names are exact. `reports.xml` is one `<reports>` document with a `<report path="...">` per report file
 /// of the run (the `TEST-*.xml` of surefire and failsafe in the workspace and in the runs `job.sh` kept), the XML declaration of each dropped so the whole is well formed MARKED GUESS: the member's format is the design's
 /// "the report XML" and names nothing more. A unit that never ran (no launch marker) leaves no reports part; a part that cannot be written is a failure, never an empty part.
 public sealed interface ArchiveParts {
     String BUILD_LOG = "mvn.log";
+    /// #437: a MUTATE unit execs its driver before the runs loop, so `runs/` is empty; the control's and every mutant's maven output is appended to `<out>/mutate.log` (`job.sh`, `JobFile`). It is the mutate ticket's build log, read after the run logs.
+    /// Known limit (CTO, #443): the record keeps only the last `ArchiveTars.LOG_LIMIT` bytes, so on a GREEN control with much mutant output the control's own
+    /// output can fall out of the kept tail. Accepted: the log exists to diagnose a red control or a failed run, and both end right after their output.
+    String MUTATE_LOG = "mutate.log";
     /// #379: the `--bootstrap` pre-step's own log and exit (`job.sh`), kept apart from the runs'. Only a FAILED pre-step puts its log into the log tail: the main run never started, so it is the only log the ticket has.
     String BOOTSTRAP_LOG = "bootstrap.log";
     String BOOTSTRAP_EXIT = "bootstrap-exit";
@@ -107,9 +111,18 @@ public sealed interface ArchiveParts {
 
     /// Each run's log by number: regular files only, a link is not followed (the unit wrote them).
     private static Result<List<Path>> logs(Path run) {
-        return failedBootstrapLog(run).flatMap(bootstrap -> runLogs(run).map(runs -> Stream.concat(bootstrap.stream(),
-                                                                                                   runs.stream())
-                                                                                           .toList()));
+        return Result.all(failedBootstrapLog(run),
+                          runLogs(run),
+                          regularFile(run.resolve(MUTATE_LOG)))
+                     .map(ArchiveParts::inOrder);
+    }
+
+    private static List<Path> inOrder(Option<Path> bootstrap, List<Path> runs, Option<Path> mutate) {
+        return Stream.of(bootstrap.stream(),
+                         runs.stream(),
+                         mutate.stream())
+                     .flatMap(each -> each)
+                     .toList();
     }
 
     /// The log of the bootstrap pre-step when its exit file says it failed (anything but `0`); none when there was no pre-step or it passed.
