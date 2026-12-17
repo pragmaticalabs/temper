@@ -241,15 +241,16 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
     }
 
     /// IB4, `PUT records/<id>`: accepted only from the epoch that holds the lease (`201`, the row turns `INGESTED`), or as a
-    /// repeat of the stored hash (`200`). A different hash for a stored record is a conflict and the first hash stays; every
-    /// other upload is not the lease holder's. Both are `409`.
+    /// repeat of the stored hash (`200`). A different hash for a stored record is a conflict and the first hash stays; a ticket
+    /// that is already sealed names that (`TicketAlreadySealed`, #453: it never heals); every other upload is not the lease holder's. All are `409`.
     public Result<Upload> uploaded(HostName host, long epoch, String hash, UtcInstant at) {
         return switch (state) {
             case Running(var holder, var holderEpoch, _, _) when holder.equals(host) && holderEpoch == epoch -> Result.success(stored(hash,
                                                                                                                                       at));
             case Ingested(var stored, _) when stored.equals(hash) -> Result.success(Upload.Repeat.repeat(this));
             case Ingested _ -> RecordConflict.recordConflict(id()).result();
-            case Waiting _, Offered _, Running _, Sealed _ -> NotLeaseHolder.notLeaseHolder(id()).result();
+            case Sealed _ -> TicketAlreadySealed.ticketAlreadySealed(id()).result();
+            case Waiting _, Offered _, Running _ -> NotLeaseHolder.notLeaseHolder(id()).result();
         };
     }
 

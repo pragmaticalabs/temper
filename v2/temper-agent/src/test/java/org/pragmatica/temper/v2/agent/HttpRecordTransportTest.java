@@ -138,7 +138,7 @@ class HttpRecordTransportTest {
     void everyStatusIsAnAnswer() {
         for (var code : List.of(201, 200, 409, 413, 503)) {
             status.set(code);
-            assertThat(transport().put(ID, UNTIDY, archive()).unwrap()).isEqualTo(code);
+            assertThat(transport().put(ID, UNTIDY, archive()).unwrap().status()).isEqualTo(code);
         }
     }
 
