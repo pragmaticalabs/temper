@@ -59,23 +59,18 @@ final class AgentInstallFixture {
         write(etc().resolve("agent.env"), CANARY + "\n", false);
     }
 
-    /// A stateful user unit: `fake/active` exists while the unit runs. `enable --now` starts an inactive unit (one start), `restart` always starts it,
+    /// A stateful user unit: `fake/active` exists while the unit runs. `enable --now` starts a unit that is absent, inactive or failed (one start), `restart` always starts it,
     /// `is-active` answers from the state. Every start is one line in `fake/starts.log`: the count `temper-update` verify takes from the journal.
     private static final String FAKE_SYSTEMCTL = """
             #!/bin/sh
             echo "$*" >> "$FAKE_DIR/systemctl.log"
             case "$*" in
-              *is-active*) if [ -f "$FAKE_DIR/active" ]; then cat "$FAKE_DIR/active"; exit 0; fi; echo inactive; exit 3;;
-              *"enable --now"*) if [ ! -f "$FAKE_DIR/active" ]; then echo active > "$FAKE_DIR/active"; echo start >> "$FAKE_DIR/starts.log"; fi;;
+              *is-active*) if [ -f "$FAKE_DIR/active" ]; then cat "$FAKE_DIR/active"; [ -f "$FAKE_DIR/active-rc" ] && exit "$(cat "$FAKE_DIR/active-rc")"; exit 0; fi; echo inactive; exit 3;;
+              *"enable --now"*) if [ ! -f "$FAKE_DIR/active" ] || grep -qx -e inactive -e failed "$FAKE_DIR/active"; then echo active > "$FAKE_DIR/active"; echo start >> "$FAKE_DIR/starts.log"; fi;;
               *restart*) echo active > "$FAKE_DIR/active"; echo start >> "$FAKE_DIR/starts.log";;
             esac
             exit 0
             """;
-
-    /// the unit's state before the run: a running agent, or the gate-stopped one
-    void agentRunning(boolean running) throws IOException {
-        agentState(running ? "active" : null);
-    }
 
     /// the unit's `is-active` answer before the run (`null`: inactive, the unit is not running)
     void agentState(String state) throws IOException {
@@ -87,6 +82,9 @@ final class AgentInstallFixture {
             Files.deleteIfExists(flag);
         }
     }
+
+    /// the exit status `systemctl is-active` returns from now on, whatever the state file holds (a broken or unreachable systemctl)
+    void isActiveExits(int rc) throws IOException { write(dir.resolve("fake/active-rc"), rc + "\n", false); }
 
     /// how many times the unit was started since the fixture was made
     int starts() throws IOException {

@@ -146,6 +146,7 @@ class AgentInstallTest {
         var table = new LinkedHashMap<String, int[]>();
 
         table.put("gate-stopped, jar changed", new int[]{0, 1, 1});
+        table.put("failed, jar changed", new int[]{2, 1, 1});
         table.put("running, jar changed", new int[]{1, 1, 1});
         table.put("running, nothing changed", new int[]{1, 0, 0});
         for (var row : table.entrySet()) {
@@ -153,13 +154,16 @@ class AgentInstallTest {
             var first = host.live(host.bundle(TIP, "jar-one"), TIP);
 
             assertThat(first.rc()).as("%s: out=%s err=%s", row.getKey(), first.out(), first.err()).isZero();
-            host.agentRunning(row.getValue()[0] == 1);
+            host.agentState(switch (row.getValue()[0]) {case 1 -> "active"; case 2 -> "failed"; default -> null;});
 
             var before = host.starts();
             var again = row.getValue()[1] == 1 ? host.live(host.bundle(TIP2, "jar-two"), TIP2) : host.live(host.bundle(TIP, "jar-one"), TIP);
 
             assertThat(again.rc()).as("%s: out=%s err=%s", row.getKey(), again.out(), again.err()).isZero();
             assertThat(host.starts() - before).as("%s: starts caused by the install", row.getKey()).isEqualTo(row.getValue()[2]);
+            if (row.getKey().startsWith("failed")) {
+                assertThat(host.systemctlCalls()).as("%s: a failed unit is started by enable --now, not restarted", row.getKey()).noneMatch(c -> c.contains("restart"));
+            }
         }
     }
 
@@ -167,7 +171,7 @@ class AgentInstallTest {
     /// reloading, anything unreadable) may be an old jar in memory or in flight, so the restart stays: a stale jar is never left silently, an extra start is
     /// caught loudly by verify.
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"activating", "deactivating", "reloading", "maintenance"})
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"activating", "deactivating", "reloading", "maintenance", "", "nonsense-word"})
     void install_restartsAnAgentInAnyStateButInactiveOrFailed(String state, @TempDir Path dir) throws Exception {
         var host = new AgentInstallFixture(dir);
 
@@ -180,6 +184,23 @@ class AgentInstallTest {
         assertThat(out.rc()).as("%s: out=%s err=%s", state, out.out(), out.err()).isZero();
         assertThat(host.starts() - before).as("%s: the restart is the one start", state).isEqualTo(1);
         assertThat(host.systemctlCalls()).as("%s", state).anyMatch(c -> c.contains("restart"));
+    }
+
+    /// #441: an is-active that fails to answer (empty output, non-zero exit that is not the inactive/failed answer) is unreadable, so the restart stays.
+    @Test
+    void install_restartsTheAgent_whenIsActiveCannotBeRead(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+
+        assertThat(host.live(host.bundle(TIP, "jar-one"), TIP).rc()).isZero();
+        host.agentState("");
+        host.isActiveExits(1);
+
+        var before = host.starts();
+        var out = host.live(host.bundle(TIP2, "jar-two"), TIP2);
+
+        assertThat(out.rc()).as("out=%s err=%s", out.out(), out.err()).isZero();
+        assertThat(host.starts() - before).as("the restart is the one start").isEqualTo(1);
+        assertThat(host.systemctlCalls()).anyMatch(c -> c.contains("restart"));
     }
 
     @Test
