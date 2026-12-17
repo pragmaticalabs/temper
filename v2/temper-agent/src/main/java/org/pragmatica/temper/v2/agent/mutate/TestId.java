@@ -66,11 +66,20 @@ public record TestId(String className, Option<String> method) {
 
     /// The method spelling without a trailing invocation index `[n]` (a `[` after the parameter list, so `m(String[])` keeps its).
     private static String withoutIndex(String name) {
-        var index = name.lastIndexOf('[');
+        var index = lastAt(name, '[');
 
-        return name.endsWith("]") && index > name.lastIndexOf(')')
+        return name.endsWith("]") && index > lastAt(name, ')')
                ? taken(name.chars().limit(index))
                : name;
+    }
+
+    /// Where `wanted` last stands in `name`, -1 when it does not.
+    private static int lastAt(String name, char wanted) {
+        return IntStream.range(0,
+                               name.length())
+                        .filter(at -> name.charAt(at) == wanted)
+                        .max()
+                        .orElse(-1);
     }
 
     /// The method name before its parameter list `(...)` and invocation index `[n]`, whichever comes first.
