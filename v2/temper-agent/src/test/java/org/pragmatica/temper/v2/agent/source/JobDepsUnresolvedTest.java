@@ -2,7 +2,6 @@ package org.pragmatica.temper.v2.agent.source;
 
 import java.nio.file.Path;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 
 import org.junit.jupiter.api.Test;
@@ -11,12 +10,9 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.assertj.core.api.Assertions.assertThat;
 
 
-/// #438 (C-438-1): a build whose outer Maven log names an unresolved dependency or plugin ends exit 6 (Maven exited non-zero) or exit 9 (exit 0 under `-fae` over a reported failure) with `<out>/maven-reported-failure` LEADING
-/// with `deps-unresolved; <first coordinate>; <served text>`; the same logs without such a line read as before.
+/// #460: the one reader of the Maven log is the agent's (`MavenLog`, pinned by `MavenLogReaderTest`); `job.sh` carries no scan of its own for a resolution failure (#438's shell scan was removed), so a log that names one
+/// still ends exit 6 or 9 with `<out>/maven-reported-failure` holding only what the script itself knows: the FAILURE modules, or what Maven reported under exit 0.
 class JobDepsUnresolvedTest {
-    private static final String SERVED = "artifact unresolved: missing host seed OR the change names an artifact that does not exist";
-    private static final String LINE = "deps-unresolved; org.pragmatica-lite:terra-maven-plugin:jar:1.0.0-rc5; " + SERVED;
-
     private static final String PLUGIN_LOG = """
         [INFO] Reactor Summary for parent 1.0:
         [INFO] core ............................................... SUCCESS [  1.2 s]
@@ -24,12 +20,6 @@ class JobDepsUnresolvedTest {
         [INFO] BUILD FAILURE
         [ERROR] Plugin org.pragmatica-lite:terra-maven-plugin:1.0.0-rc5 or one of its dependencies could not be resolved:
         [ERROR] Could not find artifact org.pragmatica-lite:terra-maven-plugin:jar:1.0.0-rc5 in central""";
-
-    private static final String SAME_WITHOUT = """
-        [INFO] Reactor Summary for parent 1.0:
-        [INFO] core ............................................... SUCCESS [  1.2 s]
-        [INFO] temper v2 controller daemon (S3 Terra app) ......... FAILURE [  0.5 s]
-        [INFO] BUILD FAILURE""";
 
     private record Ended(int exit, String output, String file) {}
 
@@ -54,48 +44,18 @@ class JobDepsUnresolvedTest {
     }
 
     @Test
-    void exit6WithCouldNotFindArtifactLeadsWithDepsUnresolvedAndTheCoordinateThenTheModules() throws Exception {
+    void exit6NamesOnlyTheFailureModules_aResolutionLineInTheLogIsNotScannedHere() throws Exception {
         var done = failing(PLUGIN_LOG, "verify", "verify");
 
         assertThat(done.exit()).as(done.output()).isEqualTo(6);
-        assertThat(done.file()).isEqualTo(LINE
-                                         + "; Maven exited non-zero; FAILURE modules: temper v2 controller daemon (S3 Terra app)\n");
+        assertThat(done.file()).isEqualTo("Maven exited non-zero; FAILURE modules: temper v2 controller daemon (S3 Terra app)\n");
     }
 
     @Test
-    void exit9UnderFaeWithCouldNotFindArtifactLeadsWithDepsUnresolved() throws Exception {
+    void exit9UnderFaeNamesOnlyWhatMavenReported_aResolutionLineInTheLogIsNotScannedHere() throws Exception {
         var done = failing(PLUGIN_LOG, null, "-fae", "verify");
 
         assertThat(done.exit()).as(done.output()).isEqualTo(9);
-        assertThat(done.file()).startsWith(LINE + "; FAILURE modules:");
-    }
-
-    @Test
-    void aPluginLineAloneNamesThePluginCoordinate() throws Exception {
-        var log = PLUGIN_LOG.lines().filter(l -> !l.contains("Could not find")).collect(Collectors.joining("\n"));
-        var done = failing(log, "verify", "verify");
-
-        assertThat(done.exit()).isEqualTo(6);
-        assertThat(done.file()).startsWith("deps-unresolved; org.pragmatica-lite:terra-maven-plugin:1.0.0-rc5; ");
-    }
-
-    @Test
-    void theSameLogsWithoutTheLineCarryNoDepsCause() throws Exception {
-        var six = failing(SAME_WITHOUT, "verify", "verify");
-        var nine = failing(SAME_WITHOUT, null, "-fae", "verify");
-
-        assertThat(six.exit()).isEqualTo(6);
-        assertThat(six.file()).isEqualTo("Maven exited non-zero; FAILURE modules: temper v2 controller daemon (S3 Terra app)\n");
-        assertThat(nine.exit()).isEqualTo(9);
-        assertThat(nine.file()).doesNotContain("deps-unresolved");
-    }
-
-    @Test
-    void aResolutionLineInANestedBuildBeforeTheOuterSummaryIsNotTheCause() throws Exception {
-        var log = "[ERROR] Could not find artifact nested:thing:jar:1 in central\n" + SAME_WITHOUT;
-        var done = failing(log, "verify", "verify");
-
-        assertThat(done.exit()).isEqualTo(6);
-        assertThat(done.file()).doesNotContain("deps-unresolved");
+        assertThat(done.file()).startsWith("Maven reported ").doesNotContain("deps-unresolved");
     }
 }
