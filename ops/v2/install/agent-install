@@ -88,6 +88,10 @@ derive() {
 }
 max=$(derive memory_max) || exit $?
 xmx=$(derive xmx) || exit $?
+# C-439 (#439): the unit is not rendered when its heap and the non-heap bound (plus margin) do not fit its MemoryMax. temper-terms derives an xmx that fits, so this is the
+# render-time check of the pair itself, whatever produced it.
+nonheap=$(derive non_heap) || exit $?
+[ $((xmx + nonheap)) -le "$max" ] || refuse "heap $xmx plus non-heap budget $nonheap exceeds MemoryMax $max (nothing written)"
 printf '[Service]\nMemoryMax=%s\n' "$max" > "$work/10-limits.conf" || refuse "cannot stage the limits"
 printf 'TEMPER_AGENT_XMX=%s\n' "$xmx" > "$work/agent-limits.env" || refuse "cannot stage the limits"
 [ -f "$UNIT_SRC" ] || refuse "unit file $UNIT_SRC is missing"

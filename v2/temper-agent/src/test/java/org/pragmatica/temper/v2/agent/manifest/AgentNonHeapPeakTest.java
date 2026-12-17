@@ -5,9 +5,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
@@ -17,12 +17,17 @@ import org.pragmatica.lang.Option;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// #439 measurement: the agent's manifest read, flat out, in a JVM under the unit's real flags and `-XX:NativeMemoryTracking=summary`. The parent samples `jcmd VM.native_memory`
-/// and the process's peak resident set and reports, per category, the largest committed figure it saw.
+/// C-439 (#439), the enforcer: the agent's manifest read, flat out, in a JVM that runs under the JVM flags of `ops/v2/agent/temper-agent.service` (its caps, Serial GC) and the `-Xmx` temper-terms
+/// derives for the shipped terms, with `-XX:NativeMemoryTracking=summary`. The parent samples `jcmd VM.native_memory` once a second. Per sample the non-heap figure is the total committed minus the Java
+/// heap committed (the per-category peaks happen at different times, so their sum is only an upper bound; it is printed, not asserted). The largest non-heap figure seen, and heap + non-heap, must stay
+/// inside what `derive agent non_heap` and `derive agent memory_max` allow, and the child must end 0 (no `OutOfMemoryError`, no failed read). A build host runs it without root.
+/// The measurement is of the read alone; the production agent also polls, uploads and seals (its kernel record on c15 shows at least 267 MiB outside the heap), which is why the bound pinned in temper-terms
+/// is the sum of the unit's caps and not this figure.
 class AgentNonHeapPeakTest {
     private static final long MIB = 1L << 20;
     private static final Pattern CATEGORY = Pattern.compile("^-\\s+(.+?) \\(reserved=(\\d+)KB, committed=(\\d+)KB\\)");
     private static final Pattern TOTAL = Pattern.compile("^Total: reserved=(\\d+)KB, committed=(\\d+)KB");
+    private static final Path UNIT = Path.of("..", "..", "ops", "v2", "agent", "temper-agent.service");
 
     private static void workspace(Path workspace, Path out) {
         for (var c = 0; c < 1500; c++) {
@@ -42,68 +47,91 @@ class AgentNonHeapPeakTest {
         CollectorFixture.pomStep(workspace, out, 0, Option.some(CollectorFixture.pom(workspace).replace("</project>", dependencies.toString())));
     }
 
-    private static String run(Path dir, String... args) throws IOException, InterruptedException {
-        var process = new ProcessBuilder(args).redirectErrorStream(true).directory(dir.toFile()).start();
+    private static String run(String... args) throws IOException, InterruptedException {
+        var process = new ProcessBuilder(args).redirectErrorStream(true).start();
         var text = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 
         process.waitFor(2, TimeUnit.MINUTES);
         return text;
     }
 
+    /// `derive agent <field>` of the real temper-terms program over the shipped terms fixture (A = 1610625081, the figure on the cloud hosts), on a meminfo big enough for any host.
+    private static long derived(Path root, String field) throws Exception {
+        var terms = root.resolve("terms");
+        var meminfo = root.resolve("meminfo");
+
+        if (!Files.exists(terms)) {
+            Files.copy(Path.of(AgentNonHeapPeakTest.class.getResource("/terms-fixture.toml").toURI()), terms);
+            Files.writeString(meminfo, "MemTotal:       999999999999 kB\nMemFree:        999999999999 kB\nKReclaimable:   1000 kB\n");
+        }
+        var answer = run("python3", "-I", System.getProperty("temper.terms.script"), "derive", "agent", field, "--terms-file", terms.toString(), "--meminfo-file", meminfo.toString());
+
+        return Long.parseLong(answer.trim());
+    }
+
+    /// The JVM flags of the unit's ExecStart that are not the heap or the jar: what the agent runs under in production.
+    private static List<String> unitFlags() throws IOException {
+        var exec = Files.readAllLines(UNIT).stream().filter(line -> line.startsWith("ExecStart=")).findFirst().orElseThrow();
+
+        return Arrays.stream(exec.split(" ")).filter(word -> word.startsWith("-XX:") || word.startsWith("-Xss")).toList();
+    }
+
     private static String peakRss(long pid) throws IOException {
         var status = Path.of("/proc/" + pid + "/status");
 
-        return Files.exists(status) ? Files.readAllLines(status).stream().filter(l -> l.startsWith("VmHWM") || l.startsWith("VmRSS")).reduce("", (a, b) -> a + " " + b) : "n/a";
+        return Files.exists(status) ? Files.readAllLines(status).stream().filter(l -> l.startsWith("VmHWM")).findFirst().orElse("n/a") : "n/a";
     }
 
     @Test
-    void measure(@TempDir Path root) throws Exception {
-        var seconds = Integer.getInteger("temper.measure.seconds", 120);
+    void theManifestReadUnderTheUnitsFlags_staysInsideTheNonHeapBoundAndMemoryMax(@TempDir Path root) throws Exception {
+        var seconds = Integer.getInteger("temper.measure.seconds", 90);
+        var xmx = derived(root, "xmx");
+        var nonHeapBound = derived(root, "non_heap");
+        var memoryMax = derived(root, "memory_max");
         var workspace = root.resolve("ws");
         var out = root.resolve("out");
 
         workspace(workspace, out);
-        var java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-        var flags = new ArrayList<String>(List.of(java, "-XX:+UseCompactObjectHeaders", "-XX:+UseSerialGC", "-Xmx1207959552", "-XX:NativeMemoryTracking=summary", "-cp",
-                                                            System.getProperty("java.class.path"), ManifestLoadChild.class.getName(), workspace.toString(), out.toString(), "" + seconds));
+        var flags = new ArrayList<String>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-XX:NativeMemoryTracking=summary"));
+
+        flags.addAll(unitFlags());
+        flags.addAll(List.of("-Xmx" + xmx, "-cp", System.getProperty("java.class.path"), ManifestLoadChild.class.getName(), workspace.toString(), out.toString(), "" + seconds));
         var child = new ProcessBuilder(flags).redirectErrorStream(true).start();
-        var peaks = new LinkedHashMap<String, Long>();
-        var peakTotal = 0L;
+        var categoryPeaks = new LinkedHashMap<String, Long>();
         var peakNonHeap = 0L;
+        var peakTotal = 0L;
         var rss = "n/a";
 
         while (child.isAlive()) {
             Thread.sleep(1000);
-            var summary = run(root, Path.of(System.getProperty("java.home"), "bin", "jcmd").toString(), "" + child.pid(), "VM.native_memory", "summary");
             long heap = 0;
+            long total = 0;
 
-            for (var line : summary.split("\n")) {
+            for (var line : run(Path.of(System.getProperty("java.home"), "bin", "jcmd").toString(), "" + child.pid(), "VM.native_memory", "summary").split("\n")) {
                 var category = CATEGORY.matcher(line);
-                var total = TOTAL.matcher(line);
+                var sum = TOTAL.matcher(line);
 
                 if (category.find()) {
                     var committed = Long.parseLong(category.group(3)) * 1024;
 
-                    peaks.merge(category.group(1), committed, Math::max);
-                    if (category.group(1).startsWith("Java Heap")) {
-                        heap = committed;
-                    }
-                } else if (total.find()) {
-                    var committed = Long.parseLong(total.group(2)) * 1024;
-
-                    peakTotal = Math.max(peakTotal, committed);
-                    peakNonHeap = Math.max(peakNonHeap, committed - heap);
+                    categoryPeaks.merge(category.group(1), committed, Math::max);
+                    heap = category.group(1).startsWith("Java Heap") ? committed : heap;
+                } else if (sum.find()) {
+                    total = Long.parseLong(sum.group(2)) * 1024;
                 }
             }
-            var now = peakRss(child.pid());
-
-            rss = now.equals("n/a") ? rss : now;
+            peakNonHeap = Math.max(peakNonHeap, total - heap);
+            peakTotal = Math.max(peakTotal, total);
+            rss = peakRss(child.pid()).equals("n/a") ? rss : peakRss(child.pid());
         }
         var output = new String(child.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 
-        System.out.println("NMT-MEASURE child output: " + output.trim());
-        peaks.forEach((name, bytes) -> System.out.println("NMT-MEASURE category " + name + " peak-committed-MiB=" + bytes / MIB));
-        System.out.println("NMT-MEASURE peak-total-committed-MiB=" + peakTotal / MIB + " peak-nonheap-committed-MiB=" + peakNonHeap / MIB + " rss=" + rss);
-        assertThat(child.exitValue()).as(output).isZero();
+        System.out.println("NMT-MEASURE flags=" + flags.subList(0, flags.size() - 6) + " child=" + output.trim());
+        categoryPeaks.forEach((name, bytes) -> System.out.println("NMT-MEASURE category " + name + " peak-committed-MiB=" + bytes / MIB));
+        System.out.println("NMT-MEASURE sum-of-category-peaks-MiB=" + categoryPeaks.entrySet().stream().filter(e -> !e.getKey().startsWith("Java Heap")).mapToLong(e -> e.getValue() / MIB).sum()
+                           + " peak-nonheap-same-sample-MiB=" + peakNonHeap / MIB + " peak-total-MiB=" + peakTotal / MIB + " bound-MiB=" + nonHeapBound / MIB + " memory-max-MiB=" + memoryMax / MIB + " " + rss);
+        assertThat(child.exitValue()).as("the child ends 0: %s", output).isZero();
+        assertThat(peakNonHeap).as("largest non-heap committed in one sample, against the pinned bound").isLessThanOrEqualTo(nonHeapBound);
+        assertThat(peakTotal).as("heap + non-heap committed against MemoryMax").isLessThanOrEqualTo(memoryMax);
     }
 }

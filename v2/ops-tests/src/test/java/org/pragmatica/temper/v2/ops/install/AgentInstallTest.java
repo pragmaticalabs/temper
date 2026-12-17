@@ -90,6 +90,27 @@ class AgentInstallTest {
         assertThat(host.systemctlCalls()).isEmpty();
     }
 
+    /// C-439 (#439): a heap that, with the non-heap budget, does not fit MemoryMax is not rendered; at the 75 % pair the unit had on c14 and c15 (1207959552 of 1610625081) it was.
+    @Test
+    void live_aHeapThatDoesNotFitMemoryMaxBesideTheNonHeapBudget_isRefusedBeforeAnyWrite(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+        var before = host.snapshot();
+        var out = host.live(host.bundle(TIP, "jar", stubTerms("1610625081", "1207959552", "603979776"), List.of()), TIP);
+
+        refused(out, "exceeds MemoryMax");
+        assertThat(host.snapshot()).isEqualTo(before);
+        assertThat(host.systemctlCalls()).isEmpty();
+    }
+
+    @Test
+    void live_aHeapThatJustFitsMemoryMaxBesideTheNonHeapBudget_isWritten(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+        var out = host.live(host.bundle(TIP, "jar", stubTerms("1610625081", "1006632960", "603979776"), List.of()), TIP);
+
+        assertThat(out.rc()).as("out=%s err=%s", out.out(), out.err()).isZero();
+        assertThat(Files.readString(host.home().resolve(".temper/agent-limits.env"))).isEqualTo("TEMPER_AGENT_XMX=1006632960\n");
+    }
+
     @Test
     void live_aFigureThatIsNotADecimalCount_isRefused(@TempDir Path dir) throws Exception {
         var host = new AgentInstallFixture(dir);

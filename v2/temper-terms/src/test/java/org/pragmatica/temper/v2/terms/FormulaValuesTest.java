@@ -18,7 +18,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///   bmax          = floor(0.75 * 67108864000)                                                   = 50331648000
 ///   h_nominal     = q - A = 46472888320 - 1610625081                                            = 44862263239
 ///   headroom_base = memtotal - reserve = 67108864000 - 2214592512                               = 64894271488
-///   f(A)          = floor_MiB(0.75 * 1610625081) = 1151 MiB                                     = 1207959552
+///   xmx(A)        = floor_MiB(1610625081 - 576 MiB non-heap bound and margin) = 960 MiB         = 1006632960
+///   non_heap      = (448 + 128) MiB                                                             = 603979776
 ///   f_t(C)        = floor_MiB(0.75 * 2500000000) = 1788 MiB                                     = 1874853888
 class FormulaValuesTest {
     private static final Map<String, String> EXPECTED = Map.ofEntries(Map.entry("get memtotal", "67108864000"),
@@ -42,7 +43,8 @@ class FormulaValuesTest {
                                                                        Map.entry("derive h_nominal", "44862263239"),
                                                                        Map.entry("derive headroom_base", "64894271488"),
                                                                        Map.entry("derive agent memory_max", "1610625081"),
-                                                                       Map.entry("derive agent xmx", "1207959552"),
+                                                                       Map.entry("derive agent xmx", "1006632960"),
+                                                                       Map.entry("derive agent non_heap", "603979776"),
                                                                        Map.entry("derive temperd memory_max", "2500000000"),
                                                                        Map.entry("derive temperd memory_min", "2500000000"),
                                                                        Map.entry("derive temperd xmx", "1874853888"),
