@@ -63,7 +63,7 @@ class PortPickGuardTest {
 
     @Test
     void theNoArgConstructor_isRed() {
-        assertThat(redCount("var s = new ServerSocket(); s.bind(null);")).isEqualTo(1);
+        assertThat(redCount("var s = new ServerSocket(); s.bind(null);")).as("the constructor and the bind(null) are each a hit").isEqualTo(2);
     }
 
     @Test
