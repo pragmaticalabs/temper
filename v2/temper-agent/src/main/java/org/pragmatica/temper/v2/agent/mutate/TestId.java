@@ -56,12 +56,21 @@ public record TestId(String className, Option<String> method) {
 
     private static boolean coversMethod(String name, TestId failure) {
         return failure.method.fold(() -> false,
-                                   reported -> name.equals(reported) || isBare(name) && name.equals(bareName(reported)));
+                                   reported -> name.equals(reported) || name.equals(withoutIndex(reported)) || isBare(name) && name.equals(bareName(reported)));
     }
 
     /// A method spelled without a parameter list or an invocation index.
     private static boolean isBare(String name) {
         return bareName(name).length() == name.length();
+    }
+
+    /// The method spelling without a trailing invocation index `[n]` (a `[` after the parameter list, so `m(String[])` keeps its).
+    private static String withoutIndex(String name) {
+        var index = name.lastIndexOf('[');
+
+        return name.endsWith("]") && index > name.lastIndexOf(')')
+               ? taken(name.chars().limit(index))
+               : name;
     }
 
     /// The method name before its parameter list `(...)` and invocation index `[n]`, whichever comes first.

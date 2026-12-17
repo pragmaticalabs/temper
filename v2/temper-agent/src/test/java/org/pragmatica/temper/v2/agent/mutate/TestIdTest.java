@@ -54,6 +54,8 @@ class TestIdTest {
                            C#m               | C#m[2]                   | true
                            C#m(Path)         | C#m(Path)                | true
                            C#m(Path)         | C#m(Path)[2]             | true
+                           C#m(String[])     | C#m(String[])[2]         | true
+                           C#m(String[])[2]  | C#m(String[])[3]         | false
                            C#m               | C#mOther                 | false
                            C#m               | C#mOther(Path)           | false
                            C#m               | D#m                      | false
