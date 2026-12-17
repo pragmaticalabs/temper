@@ -21,9 +21,10 @@ public final class TarFixture {
 
     public static byte[] tarGz(E... entries) throws Exception {
         var script = """
-            import sys, io, tarfile
+            import sys, io, tarfile, gzip
             buf = io.BytesIO()
-            with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            # mtime=0 in the gzip header: the same entries give the same bytes (and digest) in every fixture and second; tar entry mtimes are already 0
+            with gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as gz, tarfile.open(fileobj=gz, mode="w") as tf:
                 for line in sys.stdin.read().split("\\n"):
                     if not line:
                         continue
