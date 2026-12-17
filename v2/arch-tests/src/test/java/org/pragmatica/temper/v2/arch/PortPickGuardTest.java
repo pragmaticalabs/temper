@@ -82,6 +82,73 @@ class PortPickGuardTest {
         assertThat(redCount("// new ServerSocket(0) was the old pick\n/// new ServerSocket(0)\n/* new ServerSocket(0) */ var s = \"new ServerSocket(0)\";")).isZero();
     }
 
+    /// #435 F2: spellings the first guard did not see.
+    @Test
+    void aPortZeroHeldInAVariable_isRed() {
+        assertThat(redCount("int z = 0; var s = new ServerSocket(z);")).isEqualTo(1);
+        assertThat(redCount("static final int ANY = 0; var a = new InetSocketAddress(host, ANY); s.bind(a);")).isEqualTo(1);
+        assertThat(redCount("int port = 8080; var s = new ServerSocket(port, 5, host);")).isZero();
+    }
+
+    @Test
+    void aZeroInParenthesesOrOtherRadix_isRed() {
+        assertThat(redCount("var s = new ServerSocket((0));")).isEqualTo(1);
+        assertThat(redCount("var s = new ServerSocket(0x0);")).isEqualTo(1);
+    }
+
+    @Test
+    void aFactoryCreatedServerSocket_isRed() {
+        assertThat(redCount("var s = ServerSocketFactory.getDefault().createServerSocket(0);")).isEqualTo(1);
+        assertThat(redCount("var s = factory.createServerSocket();")).isEqualTo(1);
+        assertThat(redCount("var s = factory.createServerSocket(port, 5);")).isZero();
+    }
+
+    @Test
+    void aDatagramSocketOnAnyPort_isRed() {
+        assertThat(redCount("try (var d = new DatagramSocket(0)) { return d.getLocalPort(); }")).isEqualTo(1);
+        assertThat(redCount("var d = new DatagramSocket();")).isEqualTo(1);
+        assertThat(redCount("var d = new DatagramSocket(port);")).isZero();
+    }
+
+    @Test
+    void anAddressNestedDeeperThanOneParenthesis_isRed() {
+        assertThat(redCount("s.bind(new InetSocketAddress(InetAddress.getByName(host(x)), 0));")).isEqualTo(1);
+        assertThat(redCount("s.bind(new InetSocketAddress(InetAddress.getByName(h(f(x))), 0));")).isEqualTo(1);
+        assertThat(redCount("s.bind(new InetSocketAddress(InetAddress.getByName(h(x)), 8080));")).isZero();
+    }
+
+    @Test
+    void anUnresolvedAddressOnPortZero_isRed() {
+        assertThat(redCount("s.bind(InetSocketAddress.createUnresolved(\"127.0.0.1\", 0));")).isEqualTo(1);
+    }
+
+    @Test
+    void aServerStoppedInATestAfterItsPortWasRead_isRed() {
+        assertThat(redCount("class T { @Test void t() { var port = server.getAddress().getPort(); server.stop(0); use(port); } }")).isEqualTo(1);
+    }
+
+    @Test
+    void aServerStoppedInATestWhoseHelperReadsItsPort_isRed() {
+        assertThat(redCount("class T { String url() { return \"h:\" + ci.getAddress().getPort(); } @Test void t() { ci.stop(0); call(url()); } }")).isEqualTo(1);
+    }
+
+    @Test
+    void aFixtureClosedInATestAfterItsUrlWasRead_isRed() {
+        assertThat(redCount("class T { @Test void t() { var url = controller.url(); controller.close(); call(url); } }")).isEqualTo(1);
+        assertThat(redCount("class T { @Test void t() { var c = held.getLocalPort(); held.close(); call(c); } }")).isEqualTo(1);
+    }
+
+    @Test
+    void aServerStoppedInATeardown_isNotRed() {
+        assertThat(redCount("class T { String url() { return \"h:\" + server.getAddress().getPort(); } @AfterEach void down() { server.stop(0); } }")).isZero();
+        assertThat(redCount("class F { String url() { return \"h:\" + server.getAddress().getPort(); } public void close() { server.stop(0); } }")).isZero();
+    }
+
+    @Test
+    void aStopOfAServerWhosePortWasNeverRead_isNotRed() {
+        assertThat(redCount("class T { @Test void t() { other.getAddress().getPort(); server.stop(0); } }")).isZero();
+    }
+
     @Test
     void aPlantedFileUnderATestTree_isRedAndNamedByItsPath() throws IOException {
         plant("v2/some-module/src/test/java/p/Bad.java", "class Bad { int p() throws Exception { try (var s = new java.net.ServerSocket(0)) { return s.getLocalPort(); } } }");
