@@ -20,7 +20,7 @@ final class PortPickGuard {
                                               "ops/v2/soak/soak-sleeper/src/test/java/org/pragmatica/soak/SoakSleepTest.java");
     static final String SOAK = "ops/v2/soak/soak-sleeper/src/test/java/org/pragmatica/soak/SoakSleepTest.java";
 
-    private static final Pattern BANNED = Pattern.compile("new\\s+ServerSocket\\s*\\(\\s*(0\\s*[,)]|\\))");
+    private static final Pattern BANNED = Pattern.compile("new\\s+(?:[\\w.]+\\.)?ServerSocket\\s*\\(\\s*(0\\s*[,)]|\\))");
     private static final Pattern NOT_CODE = Pattern.compile("\"\"\"[\\s\\S]*?\"\"\"|/\\*[\\s\\S]*?\\*/|//[^\\n]*|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])'");
     private static final Pattern HELD = Pattern.compile("private\\s+static\\s+ServerSocket\\s+held\\s*;");
 

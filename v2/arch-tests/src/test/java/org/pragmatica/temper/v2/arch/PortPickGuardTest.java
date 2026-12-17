@@ -30,6 +30,11 @@ class PortPickGuardTest {
     }
 
     @Test
+    void aQualifiedConstructor_isRed() {
+        assertThat(redCount("return new java.net.ServerSocket(0);")).isEqualTo(1);
+    }
+
+    @Test
     void theNoArgConstructor_isRed() {
         assertThat(redCount("var s = new ServerSocket(); s.bind(null);")).isEqualTo(1);
     }
