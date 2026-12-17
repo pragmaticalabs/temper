@@ -26,6 +26,7 @@ final class MutateDriverFixtures {
     boolean failRestore;
     boolean failApply;
     boolean failNote;
+    BuildLog.LogErrors logErrors = BuildLog.LogErrors.logErrors(Option.none(), Option.none());
 
     static BuildEnd green() {
         return BuildEnd.buildEnd(OwnRun.ownRun(0, Map.of("org.x.ATest", 3), List.of(), false), false, 2_000_000L, 1_000L);
@@ -52,7 +53,7 @@ final class MutateDriverFixtures {
     }
 
     MutateDriver driver(Notes notes) {
-        return MutateDriver.mutateDriver(new FakeEdits(), new FakeBuild(), new FakeRows(), notes);
+        return MutateDriver.mutateDriver(new FakeEdits(), new FakeBuild(), new FakeRows(), notes, () -> logErrors);
     }
 
     static BuildEnd nearMiss() {
@@ -120,6 +121,13 @@ final class MutateDriverFixtures {
         @Override
         public Result<Unit> seal(MutantRow row) {
             log.add("row " + row.id() + " " + row.outcome().text());
+
+            return Result.success(Unit.unit());
+        }
+
+        @Override
+        public Result<Unit> sealControlCause(String cause) {
+            log.add("cause " + cause);
 
             return Result.success(Unit.unit());
         }

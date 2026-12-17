@@ -7,6 +7,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.mutate.Bound.Reading;
 import org.pragmatica.temper.v2.agent.mutate.adapter.SurefireReports;
 import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
@@ -18,6 +19,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `org.pragmatica.temper.v2.agent.mutate.NestedSurefireShapeTest` with `tests="0"`, testcases with `classname` `...NestedSurefireShapeTest$First` and `...$Second`.
 class NestedCreditTest {
     private static final String OUTER = "org.pragmatica.temper.v2.agent.mutate.NestedSurefireShapeTest";
+
+    private static final BuildLog NO_LOG = () -> BuildLog.LogErrors.logErrors(Option.none(), Option.none());
 
     @TempDir
     Path workspace;
@@ -39,22 +42,22 @@ class NestedCreditTest {
 
     @Test
     void aSimpleOuterNameCreditsTheControl() throws IOException {
-        assertThat(Control.of(reportedRun(), List.of("NestedSurefireShapeTest"))).isEqualTo(Control.GREEN);
+        assertThat(Control.of(reportedRun(), List.of("NestedSurefireShapeTest"), NO_LOG)).isEqualTo(Control.GREEN);
     }
 
     @Test
     void aQualifiedOuterNameCreditsTheControl() throws IOException {
-        assertThat(Control.of(reportedRun(), List.of(OUTER))).isEqualTo(Control.GREEN);
+        assertThat(Control.of(reportedRun(), List.of(OUTER), NO_LOG)).isEqualTo(Control.GREEN);
     }
 
     @Test
     void aMethodEntryNamingTheNestedClassCreditsTheControl() throws IOException {
-        assertThat(Control.of(reportedRun(), List.of("NestedSurefireShapeTest$First#passes"))).isEqualTo(Control.GREEN);
+        assertThat(Control.of(reportedRun(), List.of("NestedSurefireShapeTest$First#passes"), NO_LOG)).isEqualTo(Control.GREEN);
     }
 
     @Test
     void aMethodEntryNamingTheOuterClassCreditsTheControlWhenTheMethodIsInANestedOne() throws IOException {
-        assertThat(Control.of(reportedRun(), List.of("NestedSurefireShapeTest#passes"))).isEqualTo(Control.GREEN);
+        assertThat(Control.of(reportedRun(), List.of("NestedSurefireShapeTest#passes"), NO_LOG)).isEqualTo(Control.GREEN);
     }
 
     @Test
@@ -64,5 +67,10 @@ class NestedCreditTest {
 
         assertThat(MutantOutcomes.classify(failed, List.of("NestedSurefireShapeTest#passes"), false, Reading.WITHIN))
                 .isEqualTo(MutantOutcome.RED);
+    }
+
+    @Test
+    void aMethodEntryOfAnotherClassWhoseNameEndsTheSameCreditsNothing() throws IOException {
+        assertThat(Control.of(reportedRun(), List.of("OtherNestedSurefireShapeTest#passes"), NO_LOG)).isInstanceOf(Control.Uncredited.class);
     }
 }

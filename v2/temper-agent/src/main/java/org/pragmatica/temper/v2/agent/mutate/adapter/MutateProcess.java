@@ -138,7 +138,8 @@ public sealed interface MutateProcess {
                                                                                         HostClock.system(),
                                                                                         MutateProcess::sleep),
                                                                 DiskRowSink.diskRowSink(Path.of(job.rows())),
-                                                                LogNotes.logNotes(Path.of(job.log()))));
+                                                                LogNotes.logNotes(Path.of(job.log())),
+                                                                FileBuildLog.fileBuildLog(Path.of(job.log()))));
     }
 
     private static Result<Unit> sleep(Duration duration) {

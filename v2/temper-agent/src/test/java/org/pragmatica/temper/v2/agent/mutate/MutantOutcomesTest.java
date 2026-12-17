@@ -6,6 +6,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.mutate.Bound.Reading;
 import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
 
@@ -14,6 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// MU3 (D1290-1294): the outcome of one mutant from ITS OWN run. Credit needs each expected class with more than 0 testcases;
 /// a class run only by a previous mutant is no credit.
 class MutantOutcomesTest {
+    private static final BuildLog NO_LOG = () -> BuildLog.LogErrors.logErrors(Option.none(), Option.none());
     private static final List<String> EXPECT = List.of("ATest", "BTest#lengthIsChecked");
     private static final Map<String, Integer> RAN = Map.of("org.x.ATest", 3, "org.x.BTest", 2);
 
@@ -165,8 +167,7 @@ class MutantOutcomesTest {
                            Outer#m | a.b.OuterX$Nested| false
                            """)
     void aMethodEntryCreditsTheControlThroughItsNestedClassesOnly(String entry, String ranClass, boolean credited) {
-        assertThat(Control.of(run(0, Map.of(ranClass, 2), List.of()), List.of(entry)))
-                .isEqualTo(credited ? Control.GREEN : Control.CONTROL_RED);
+        assertThat(Control.of(run(0, Map.of(ranClass, 2), List.of()), List.of(entry), NO_LOG) == Control.GREEN).isEqualTo(credited);
     }
 
     @Test
@@ -194,7 +195,7 @@ class MutantOutcomesTest {
 
     @Test
     void aControlWhoseTestsAreAllNestedIsAGreenBaseline() {
-        assertThat(Control.of(run(0, Map.of("org.x.ATest$Nested", 2), List.of()), List.of("ATest"))).isEqualTo(Control.GREEN);
+        assertThat(Control.of(run(0, Map.of("org.x.ATest$Nested", 2), List.of()), List.of("ATest"), NO_LOG)).isEqualTo(Control.GREEN);
     }
 
     /// F2: Maven run with `maven.test.failure.ignore` exits 0 with failures in the XML; the failures decide, not the exit code.

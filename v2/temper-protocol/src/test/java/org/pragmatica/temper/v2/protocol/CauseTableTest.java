@@ -116,8 +116,8 @@ class CauseTableTest {
     }
 
     @Test
-    void rowLabels_keepTheirCitedNumbers_andBootstrapIsRow11BeforeProduct() {
-        assertThat(CauseTable.ROWS.stream().map(CauseTable.Row::number).toList()).containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 11, 9, 10);
+    void rowLabels_keepTheirCitedNumbers_andBootstrapIsRow11AndControlRow13BeforeProduct() {
+        assertThat(CauseTable.ROWS.stream().map(CauseTable.Row::number).toList()).containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 11, 13, 9, 10);
     }
 
     @Test
@@ -136,5 +136,31 @@ class CauseTableTest {
         assertThat(CauseTable.cause(Rec.rec().cause("bootstrap; window unreadable: no copy").build(), red)).isEqualTo(TicketCause.BOOTSTRAP);
         assertThat(CauseTable.cause(Rec.rec().cause("bootstrapped").build(), red)).isEqualTo(TicketCause.PRODUCT);
         assertThat(CauseTable.cause(Rec.rec().cause("rc 8; bootstrap").build(), red)).isEqualTo(TicketCause.PRODUCT);
+    }
+
+    private static final Verdict CONTROL_RED = Verdict.Failed.failed(FailureKind.CONTROL_RED);
+
+    @Test
+    void row13_aRedControlNamesItsLeg_neverProduct() {
+        assertThat(CauseTable.cause(Rec.rec().cause("control-not-built; [ERROR] Could not resolve dependencies").build(), CONTROL_RED)).isEqualTo(TicketCause.CONTROL_NOT_BUILT);
+        assertThat(CauseTable.cause(Rec.rec().cause("control-compile; [ERROR] A.java:[1,1] cannot find symbol").build(), CONTROL_RED)).isEqualTo(TicketCause.CONTROL_COMPILE);
+        assertThat(CauseTable.cause(Rec.rec().cause("control-failures; org.x.ATest#a").build(), CONTROL_RED)).isEqualTo(TicketCause.CONTROL_FAILURES);
+        assertThat(CauseTable.cause(Rec.rec().cause("control-uncredited; ATest").build(), CONTROL_RED)).isEqualTo(TicketCause.CONTROL_UNCREDITED);
+    }
+
+    @Test
+    void row13_aRedControlWithNoLegNamedIsControlRed_notProduct() {
+        assertThat(CauseTable.cause(Rec.rec().build(), CONTROL_RED)).isEqualTo(TicketCause.CONTROL_RED);
+        assertThat(CauseTable.cause(Rec.rec().cause("something else").build(), CONTROL_RED)).isEqualTo(TicketCause.CONTROL_RED);
+    }
+
+    @Test
+    void row13_aLegNamedOnAnotherRedVerdictIsNotReadAsAControlLeg() {
+        assertThat(CauseTable.cause(Rec.rec().cause("control-failures; x").build(), Verdict.Failed.failed(FailureKind.TESTS))).isEqualTo(TicketCause.PRODUCT);
+    }
+
+    @Test
+    void row13_aLowDiskStillReadsFirst() {
+        assertThat(CauseTable.cause(Rec.rec().cause("control-failures; x").disk(LOW).build(), CONTROL_RED)).isEqualTo(TicketCause.DISK);
     }
 }
