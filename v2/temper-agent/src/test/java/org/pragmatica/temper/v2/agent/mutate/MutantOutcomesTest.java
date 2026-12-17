@@ -191,4 +191,26 @@ class MutantOutcomesTest {
         assertThat(MutantOutcomes.classify(run(1, RAN, List.of("org.x.ATest#a")), EXPECT, false, Reading.TIMEOUT_WALL))
                 .isEqualTo(MutantOutcome.TIMEOUT_WALL);
     }
+
+    @Test
+    void aFailureInTheClassOfASpelledEntryButNotItsMethodNamesTheNearMiss() {
+        var run = run(1, RAN, List.of("org.x.BTest#m(String)"));
+
+        assertThat(MutantOutcomes.nearMiss(run, List.of("BTest#m(Path)")).fold(() -> "none", text -> text))
+                .isEqualTo("expected BTest#m(Path); failed org.x.BTest#m(String)");
+    }
+
+    @Test
+    void noNearMissWhenTheFailureIsInAnotherClassOrTheEntryCoversIt() {
+        assertThat(MutantOutcomes.nearMiss(run(1, RAN, List.of("org.x.CTest#m(String)")), List.of("BTest#m(Path)")).isPresent()).isFalse();
+        assertThat(MutantOutcomes.nearMiss(run(1, RAN, List.of("org.x.BTest#m(Path)[2]")), List.of("BTest#m")).isPresent()).isFalse();
+        assertThat(MutantOutcomes.nearMiss(run(1, RAN, List.of("org.x.BTest#other")), List.of("BTest")).isPresent()).isFalse();
+    }
+
+    @Test
+    void aBareExpectedMethodMakesAParameterisedKillRed() {
+        var failing = run(1, RAN, List.of("org.x.BTest#lengthIsChecked(Path)", "org.x.BTest#lengthIsChecked(String, String)[3]"));
+
+        assertThat(of(failing)).isEqualTo(MutantOutcome.RED);
+    }
 }

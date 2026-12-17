@@ -11,7 +11,9 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// mutant's own run. It is the canonical id S4's tally writes, `classname#name` with both attributes exactly as the surefire XML
 /// spells them (feat/v2-s4, `report/ReportScan.java:87`), so `$Nested` stays in the class and a parameterised `m(int)[2]` stays
 /// in the method. A class-level entry (no `#`) covers its class and the classes nested in it (`X$...`); a method-level entry
-/// covers exactly that class and that method name. A bare `m` covers no `m(int)[2]`: the definition spells what the XML spells.
+/// covers exactly that class and that method. A bare `m` (no parameter list, no index) covers every invocation and overload of `m` in
+/// a failure: `m`, `m(Path)`, `m(String, String)[3]` (surefire spells an injected or parameterised method so; C-449-1). A spelled
+/// `m(Path)` or `m(Path)[2]` stays exact. The class part is exact in both.
 public record TestId(String className, Option<String> method) {
     public TestId(String className, Option<String> method) {
         this.className = className;
@@ -43,8 +45,27 @@ public record TestId(String className, Option<String> method) {
 
     /// Whether this entry names the failing testcase `failure`.
     public boolean covers(TestId failure) {
-        return coversClass(failure.className) && method.fold(() -> true,
-                                                             name -> failure.method.fold(() -> false, name::equals));
+        return coversClass(failure.className) && method.fold(() -> true, name -> coversMethod(name, failure));
+    }
+
+    /// Whether this entry is a method entry in the class of `failure` that does not cover it: the failure reads as a near miss of
+    /// the entry ("expected C#m(Path); failed C#m(String)").
+    public boolean nearlyCovers(TestId failure) {
+        return method.fold(() -> false, _ -> coversClass(failure.className) && !covers(failure));
+    }
+
+    /// The entry's spelling is a prefix of the reported one: it is the reported method itself, or it with an invocation index `[n]`
+    /// after it; a bare entry (no parameter list, no index) also takes a parameter list `(...)` after it. Prefix tests only: the
+    /// strip needs no search of the reported text (the `HostReadGateTest` ban on hand parsing).
+    private static boolean coversMethod(String name, TestId failure) {
+        return failure.method.fold(() -> false,
+                                   reported -> reported.equals(name) || reported.startsWith(name + "[") || isBare(name) && reported.startsWith(name
+                                                                                                                                              + "("));
+    }
+
+    /// A method spelled without a parameter list or an invocation index; read by character stream, as `parse` reads.
+    private static boolean isBare(String name) {
+        return taken(name.chars().takeWhile(character -> character != '(' && character != '[')).length() == name.length();
     }
 
     /// Whether this entry names the class the report calls `reported` (a simple name matches its qualified spelling, never a

@@ -2,7 +2,12 @@ package org.pragmatica.temper.v2.agent.mutate;
 
 import java.util.List;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.agent.mutate.adapter.LogNotes;
 import org.pragmatica.temper.v2.agent.mutate.MutateEnd.ControlRed;
 import org.pragmatica.temper.v2.agent.mutate.MutateEnd.Finished;
 import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
@@ -130,5 +135,42 @@ class MutateDriverTest {
         assertThat(MutateJob.mutateJob(List.of(mutant("a/b")), List.of("mvn"), "").isFailure()).isTrue();
         assertThat(MutateJob.mutateJob(List.of(mutant("..")), List.of("mvn"), "").isFailure()).isTrue();
         assertThat(MutateJob.mutateJob(List.of(mutant("")), List.of("mvn"), "").isFailure()).isTrue();
+    }
+
+    private MutateJob spelledJob() {
+        return MutateJob.mutateJob(List.of(MutateDriverFixtures.spelledMutant("m1")), List.of("mvn", "verify"), "").unwrap();
+    }
+
+    @Test
+    void aNearMissKillIsNamedInMutateLogWithBothSpellings(@TempDir Path dir) throws Exception {
+        var log = dir.resolve("mutate.log");
+
+        Files.writeString(log, "the mutant's own output\n");
+        world.ends.put("m1", MutateDriverFixtures.nearMiss());
+
+        world.driver(LogNotes.logNotes(log)).run(spelledJob()).unwrap();
+
+        assertThat(Files.readString(log)).isEqualTo("the mutant's own output\n"
+                                                    + "mutant m1 KILLED-ELSEWHERE: expected ATest#t(Path); failed org.x.ATest#t(String)\n");
+    }
+
+    @Test
+    void aKillThatIsNoNearMissAddsNoLine() {
+        world.ends.put("m1", MutateDriverFixtures.killed());
+
+        world.driver().run(job("", "m1")).unwrap();
+
+        assertThat(world.log).noneMatch(line -> line.startsWith("note "));
+    }
+
+    @Test
+    void aNoteThatCannotBeWrittenLeavesTheRowSealed() {
+        world.ends.put("m1", MutateDriverFixtures.nearMiss());
+        world.failNote = true;
+
+        var end = world.driver().run(spelledJob()).unwrap();
+
+        assertThat(end).isInstanceOf(Finished.class);
+        assertThat(world.log).contains("row m1 KILLED-ELSEWHERE");
     }
 }
