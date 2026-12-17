@@ -310,15 +310,17 @@ public record Ticket(Submission submission,
                : this;
     }
 
+    /// C-453-2: a row whose `sealed_hash` is stated is never overdue by a clock: it leaves RUNNING by its upload or by `retire` (`LOST(host-retired)`), and a dead host that is not
+    /// retired keeps it RUNNING (upload-overdue, not a clock lapse, is the signal). Only an unstated row, whose host never sealed it, has the bound.
     private boolean sealOverdue(Running running, ReadClock clock) {
-        return running.since()
-                      .flatMap(since -> submission.spec()
-                                                  .runDeadlineSeconds()
-                                                  .map(seconds -> Duration.ofSeconds(seconds)
-                                                                          .plus(SealBound.PREPARE)
-                                                                          .plus(HOST_SEAL_GRACE))
-                                                  .map(bound -> clock.pastBy(since, bound)))
-                      .or(false);
+        return ! stated && running.since()
+                                  .flatMap(since -> submission.spec()
+                                                              .runDeadlineSeconds()
+                                                              .map(seconds -> Duration.ofSeconds(seconds)
+                                                                                      .plus(SealBound.PREPARE)
+                                                                                      .plus(HOST_SEAL_GRACE))
+                                                              .map(bound -> clock.pastBy(since, bound)))
+                                  .or(false);
     }
 
     private Upload stored(String hash, UtcInstant at) {
