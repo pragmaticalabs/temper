@@ -9,7 +9,7 @@
 # limits files (put(): each a fresh mktemp file renamed into place with mv -T, never a write into the old path, so a symlink there is replaced and
 # never followed; skipped only when the path is already a regular file, mode 644, same bytes; C-STK-R1 (4)), then the relink ~/.temper/agent (a temp link renamed over
 # the old one: mv -T, one rename(2), so the path is never missing), `systemctl --user daemon-reload` when a unit file changed, `enable --now`, and a
-# `restart` when an installed agent's jar or limits changed (a restart adopts the job units from its book, unit comment). A rerun changes nothing.
+# `restart` when an installed agent's jar or limits changed and it was running (a stopped one's single start is enable --now; a restart adopts the job units from its book, unit comment). A rerun changes nothing.
 #
 # Refusals worth knowing (each pinned by AgentInstallTest): root; a bundle not named agent-<40 hex>.tar; a sha256 that differs; a member other than
 # agent.jar, job.sh, temper-terms (a flat tar of regular files); /etc/temper/agent.env absent or not root:temper 0640 (K2's file: only stat'ed and
@@ -153,9 +153,15 @@ if [ -z "$live" ]; then
   exit 0
 fi
 [ $reload = 0 ] || { systemctl --user daemon-reload || fail "systemctl --user daemon-reload failed" 1; say "daemon-reload"; }
+# #441: a stopped agent (the drain gate stops it) gets its ONE start from enable --now, which loads the new jar; only a running one needs the restart.
+# Only inactive and failed are 'not running' (systemd: `enable --now` = enable + start, and start on a failed unit starts it; a start-limit refusal fails
+# the call loudly, exit 1). Every other state (active, activating, deactivating, reloading, maintenance, unreadable) may hold or be about to run the old jar, so
+# it keeps the restart: the worst case is one extra start, which verify reports, never a silent stale jar.
+state=$(systemctl --user is-active "$UNIT_NAME" 2>/dev/null || true)
+case "$state" in inactive|failed) stopped=1;; *) stopped=0;; esac
 systemctl --user enable --now "$UNIT_NAME" || fail "systemctl --user enable --now $UNIT_NAME failed" 1
 say "enable --now $UNIT_NAME"
-if [ $restart = 1 ] && [ $installed_before = 1 ]; then
+if [ $restart = 1 ] && [ $installed_before = 1 ] && [ $stopped = 0 ]; then
   systemctl --user restart "$UNIT_NAME" || fail "systemctl --user restart $UNIT_NAME failed" 1
   say "restart $UNIT_NAME"
 fi

@@ -52,11 +52,45 @@ final class AgentInstallFixture {
         copy(SCRIPT, dir.resolve("lib/install/agent-install"), true);
         copy(UNIT, dir.resolve("lib/agent/temper-agent.service"), false);
         write(dir.resolve("lib/install/temper-keys"), "#!/bin/sh\necho \"$*\" >> \"$FAKE_DIR/keys.log\"\n[ -f \"$FAKE_DIR/keys-rc\" ] && { echo 'temper-keys: keys.gen says switching' >&2; exit \"$(cat \"$FAKE_DIR/keys-rc\")\"; }\nexit 0\n", true);
-        write(dir.resolve("bin/systemctl"), "#!/bin/sh\necho \"$*\" >> \"$FAKE_DIR/systemctl.log\"\nexit 0\n", true);
+        write(dir.resolve("bin/systemctl"), FAKE_SYSTEMCTL, true);
         write(dir.resolve("bin/stat"), "#!/bin/sh\ncase \"$*\" in *agent.env) cat \"$FAKE_DIR/stat-answer\";; *) exec /usr/bin/stat \"$@\";; esac\n", true);
         write(dir.resolve("bin/id"), "#!/bin/sh\ncase \"$*\" in -u) echo \"${FAKE_UID:-1000}\";; *) exec /usr/bin/id \"$@\";; esac\n", true);
         write(dir.resolve("fake/stat-answer"), "root:temper 640\n", false);
         write(etc().resolve("agent.env"), CANARY + "\n", false);
+    }
+
+    /// A stateful user unit: `fake/active` exists while the unit runs. `enable --now` starts a unit that is absent, inactive or failed (one start), `restart` always starts it,
+    /// `is-active` answers from the state. Every start is one line in `fake/starts.log`: the count `temper-update` verify takes from the journal.
+    private static final String FAKE_SYSTEMCTL = """
+            #!/bin/sh
+            echo "$*" >> "$FAKE_DIR/systemctl.log"
+            case "$*" in
+              *is-active*) if [ -f "$FAKE_DIR/active" ]; then cat "$FAKE_DIR/active"; [ -f "$FAKE_DIR/active-rc" ] && exit "$(cat "$FAKE_DIR/active-rc")"; exit 0; fi; echo inactive; exit 3;;
+              *"enable --now"*) if [ ! -f "$FAKE_DIR/active" ] || grep -qx -e inactive -e failed "$FAKE_DIR/active"; then echo active > "$FAKE_DIR/active"; echo start >> "$FAKE_DIR/starts.log"; fi;;
+              *restart*) echo active > "$FAKE_DIR/active"; echo start >> "$FAKE_DIR/starts.log";;
+            esac
+            exit 0
+            """;
+
+    /// the unit's `is-active` answer before the run (`null`: inactive, the unit is not running)
+    void agentState(String state) throws IOException {
+        var flag = dir.resolve("fake/active");
+
+        if (state != null) {
+            Files.writeString(flag, state + "\n");
+        } else {
+            Files.deleteIfExists(flag);
+        }
+    }
+
+    /// the exit status `systemctl is-active` returns from now on, whatever the state file holds (a broken or unreachable systemctl)
+    void isActiveExits(int rc) throws IOException { write(dir.resolve("fake/active-rc"), rc + "\n", false); }
+
+    /// how many times the unit was started since the fixture was made
+    int starts() throws IOException {
+        var log = dir.resolve("fake/starts.log");
+
+        return Files.exists(log) ? Files.readAllLines(log).size() : 0;
     }
 
     Path home() { return dir.resolve("home"); }
