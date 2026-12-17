@@ -97,6 +97,7 @@ class VerdictRulesDigestTest {
             }
         }
         records.addAll(controlRedRecords());
+        records.addAll(ownKillRecords());
         return records;
     }
 
@@ -114,6 +115,19 @@ class VerdictRulesDigestTest {
                        Rec.rec().spec(Specs.mutate()).exited(12).build(),
                        Rec.rec().spec(Specs.buildVerify()).exited(12).build(),
                        Rec.rec().spec(Specs.buildVerify()).exited(16).build());
+    }
+
+    /// C-436-1 (version 6): a unit that exited non-zero with an own OOM kill, of a build and of a mutate control, with and without testcases and
+    /// without the kill, and the same kill in a window that is not the run's own, so a change of that decision moves the digest.
+    private static List<TicketRecord> ownKillRecords() {
+        var noRows = MutateBlock.mutateBlock(List.of()).unwrap();
+
+        return List.of(Rec.rec().exited(1).window(WindowKills.OWN).ownOomKill(1).testcases(0, 0).build(),
+                       Rec.rec().exited(1).window(WindowKills.OWN).ownOomKill(1).testcases(40, 3).build(),
+                       Rec.rec().exited(1).window(WindowKills.OWN).ownOomKill(0).testcases(40, 3).build(),
+                       Rec.rec().exited(1).window(WindowKills.HOST_OOM).ownOomKill(1).testcases(40, 3).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(16).window(WindowKills.OWN).ownOomKill(1).testcases(0, 0).mutate(noRows).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(16).window(WindowKills.OWN).ownOomKill(0).testcases(0, 0).mutate(noRows).build());
     }
 
     private enum Shape {
