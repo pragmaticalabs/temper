@@ -33,6 +33,7 @@ final class AgentInstallFixture {
     /// The stub temper-terms' figures: distinct, so a file that holds one of them can only have got it from the program.
     static final String STUB_MAX = "424242421";
     static final String STUB_XMX = "313131313";
+    static final String STUB_NON_HEAP = "100000000";
     static final String CANARY = "TEMPER_AGENT_KEY=CANARY-9f3a7c1e-do-not-read";
 
     record Outcome(int rc, String out, String err) {}
@@ -129,7 +130,13 @@ final class AgentInstallFixture {
     static String stubTerms(boolean refuse) {
         return refuse
                ? "import sys\nsys.stderr.write('temper-terms: terms-absent\\n')\nsys.exit(83)\n"
-               : "import sys\nwords = ' '.join(sys.argv[1:])\nfigures = {'derive agent memory_max': '" + STUB_MAX + "', 'derive agent xmx': '" + STUB_XMX + "'}\nif words not in figures:\n    sys.stderr.write('stub: ' + words + '\\n')\n    sys.exit(83)\nprint(figures[words])\n";
+               : stubTerms(STUB_MAX, STUB_XMX, STUB_NON_HEAP);
+    }
+
+    /// The stub with the three figures the installer reads (memory_max, xmx, non_heap) given.
+    static String stubTerms(String max, String xmx, String nonHeap) {
+        return "import sys\nwords = ' '.join(sys.argv[1:])\nfigures = {'derive agent memory_max': '" + max + "', 'derive agent xmx': '" + xmx + "', 'derive agent non_heap': '" + nonHeap
+               + "'}\nif words not in figures:\n    sys.stderr.write('stub: ' + words + '\\n')\n    sys.exit(83)\nprint(figures[words])\n";
     }
 
     /// The bundle's temper-terms as the REAL program: a python launcher that runs the script and appends the non-root test seams
