@@ -10,10 +10,10 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// One spelling of a test, for both sides of a kill: a mutant definition's `expect` entry and a failing testcase of the
 /// mutant's own run. It is the canonical id S4's tally writes, `classname#name` with both attributes exactly as the surefire XML
 /// spells them (feat/v2-s4, `report/ReportScan.java:87`), so `$Nested` stays in the class and a parameterised `m(int)[2]` stays
-/// in the method. A class-level entry (no `#`) covers its class and the classes nested in it (`X$...`); a method-level entry
-/// covers exactly that class and that method. A bare `m` (no parameter list, no index) covers every invocation and overload of `m` in
-/// a failure: `m`, `m(Path)`, `m(String, String)[3]` (surefire spells an injected or parameterised method so; C-449-1). A spelled
-/// `m(Path)` or `m(Path)[2]` stays exact. The class part is exact in both.
+/// in the method. An entry, class-level or method-level, covers its class and the classes nested in it (`X$...`, never a longer name
+/// that merely starts the same way: `Outer` is followed by the end or by `$`); a method-level entry covers that method in them.
+/// A bare `m` (no parameter list, no index) covers every invocation and overload of `m` in a failure: `m`, `m(Path)`, `m(String, String)[3]` (surefire spells an injected or parameterised method so; C-449-1). A spelled
+/// `m(Path)` or `m(Path)[2]` stays exact. The class part is read the same way in both.
 public record TestId(String className, Option<String> method) {
     public TestId(String className, Option<String> method) {
         this.className = className;
@@ -68,10 +68,11 @@ public record TestId(String className, Option<String> method) {
         return taken(name.chars().takeWhile(character -> character != '(' && character != '[')).length() == name.length();
     }
 
-    /// Whether this entry names the class the report calls `reported` (a simple name matches its qualified spelling, never a
-    /// longer simple name that merely ends the same way).
+    /// Whether this entry names the class the report calls `reported`, or a class nested in it (C-457-2: the one predicate of the control
+    /// credit and the mutant credit and kill). A simple name matches its qualified spelling, never a longer simple name that merely
+    /// ends the same way.
     public boolean coversClass(String reported) {
-        return method.fold(() -> enclosing(reported).anyMatch(this::sameClass), _ -> sameClass(reported));
+        return enclosing(reported).anyMatch(this::sameClass);
     }
 
     private boolean sameClass(String reported) {
