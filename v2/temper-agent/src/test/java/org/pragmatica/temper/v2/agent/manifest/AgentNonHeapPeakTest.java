@@ -80,7 +80,11 @@ class AgentNonHeapPeakTest {
     private static String peakRss(long pid) throws IOException {
         var status = Path.of(HostPath.PROC_STATUS.of(pid));
 
-        return Files.exists(status) ? Files.readAllLines(status).stream().filter(l -> l.startsWith("VmHWM")).findFirst().orElse("n/a") : "n/a";
+        try {
+            return Files.readAllLines(status).stream().filter(l -> l.startsWith("VmHWM")).findFirst().orElse("n/a");
+        } catch (IOException e) {
+            return "n/a";
+        }
     }
 
     @Test
@@ -102,6 +106,7 @@ class AgentNonHeapPeakTest {
         var peakNonHeap = 0L;
         var peakTotal = 0L;
         var rss = "n/a";
+        var samples = 0;
 
         while (child.isAlive()) {
             Thread.sleep(1000);
@@ -121,9 +126,12 @@ class AgentNonHeapPeakTest {
                     total = Long.parseLong(sum.group(2)) * 1024;
                 }
             }
+            samples += heap > 0 && total > heap ? 1 : 0;
             peakNonHeap = Math.max(peakNonHeap, total - heap);
             peakTotal = Math.max(peakTotal, total);
-            rss = peakRss(child.pid()).equals("n/a") ? rss : peakRss(child.pid());
+            var current = peakRss(child.pid());
+
+            rss = current.equals("n/a") ? rss : current;
         }
         var output = new String(child.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 
@@ -131,6 +139,8 @@ class AgentNonHeapPeakTest {
         categoryPeaks.forEach((name, bytes) -> System.out.println("NMT-MEASURE category " + name + " peak-committed-MiB=" + bytes / MIB));
         System.out.println("NMT-MEASURE sum-of-category-peaks-MiB=" + categoryPeaks.entrySet().stream().filter(e -> !e.getKey().startsWith("Java Heap")).mapToLong(e -> e.getValue() / MIB).sum()
                            + " peak-nonheap-same-sample-MiB=" + peakNonHeap / MIB + " peak-total-MiB=" + peakTotal / MIB + " bound-MiB=" + nonHeapBound / MIB + " memory-max-MiB=" + memoryMax / MIB + " " + rss);
+        System.out.println("NMT-MEASURE valid-samples=" + samples);
+        assertThat(samples).as("at least one sample parsed with heap > 0 and total > heap (positive control): %s", output).isGreaterThanOrEqualTo(1);
         assertThat(child.exitValue()).as("the child ends 0: %s", output).isZero();
         assertThat(peakNonHeap).as("largest non-heap committed in one sample, against the pinned bound").isLessThanOrEqualTo(nonHeapBound);
         assertThat(peakTotal).as("heap + non-heap committed against MemoryMax").isLessThanOrEqualTo(memoryMax);

@@ -111,6 +111,27 @@ class AgentInstallTest {
         assertThat(Files.readString(host.home().resolve(".temper/agent-limits.env"))).isEqualTo("TEMPER_AGENT_XMX=1006632960\n");
     }
 
+    /// C-439 (#439), the boundary: xmx + non-heap == MemoryMax (MiB-aligned 1536 MiB = 960 + 576) is written; one MiB over is refused before any write. Pins `-le` on both sides of equality.
+    @Test
+    void live_aHeapThatFitsMemoryMaxExactly_isWritten(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+        var out = host.live(host.bundle(TIP, "jar", stubTerms("1610612736", "1006632960", "603979776"), List.of()), TIP);
+
+        assertThat(out.rc()).as("out=%s err=%s", out.out(), out.err()).isZero();
+        assertThat(Files.readString(host.home().resolve(".temper/agent-limits.env"))).isEqualTo("TEMPER_AGENT_XMX=1006632960\n");
+    }
+
+    @Test
+    void live_aHeapOneMiBOverMemoryMax_isRefusedBeforeAnyWrite(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+        var before = host.snapshot();
+        var out = host.live(host.bundle(TIP, "jar", stubTerms("1610612736", "1007681536", "603979776"), List.of()), TIP);
+
+        refused(out, "exceeds MemoryMax");
+        assertThat(host.snapshot()).isEqualTo(before);
+        assertThat(host.systemctlCalls()).isEmpty();
+    }
+
     @Test
     void live_aFigureThatIsNotADecimalCount_isRefused(@TempDir Path dir) throws Exception {
         var host = new AgentInstallFixture(dir);
