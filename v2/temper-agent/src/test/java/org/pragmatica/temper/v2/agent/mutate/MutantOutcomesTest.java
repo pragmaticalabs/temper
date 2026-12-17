@@ -134,17 +134,37 @@ class MutantOutcomesTest {
                 .isEqualTo(MutantOutcome.KILLED_ELSEWHERE);
     }
 
-    @Test
-    void aMethodLevelEntryNamesItsOwnClassOnlyNeverOneNestedInIt() {
-        var ran = Map.of("org.x.Outer$Inner", 2);
-        var failure = List.of("org.x.Outer$Inner#m");
+    /// C-457-2: one `covers` for both legs; a method entry covers its own class and the classes nested in it, not a sibling or a longer name.
+    @ParameterizedTest(name = "{0} entry, ran {1}, failed {2}: {3}")
+    @CsvSource(delimiter = '|',
+               textBlock = """
+                           Outer#m | a.b.Outer$Nested | a.b.Outer$Nested#m | RED
+                           Outer#m | a.b.Outer        | a.b.Outer#m        | RED
+                           Outer#m | a.b.Outer$Nested | a.b.Other$Nested#m | NOT_RUN
+                           Outer#m | a.b.OuterX       | a.b.OuterX#m       | NOT_RUN
+                           Outer#m | a.b.OuterX$Nested| a.b.OuterX$Nested#m| NOT_RUN
+                           a.b.Outer#m | a.b.Outer$Nested | a.b.Outer$Nested#m | RED
+                           a.b.Outer#m | a.b.Outer$Nested | a.b.Other$Nested#m | NOT_RUN
+                           a.b.Outer$Nested#m | a.b.Outer$Nested | a.b.Outer$Nested#m | RED
+                           """)
+    void aMethodEntryCoversItsClassAndTheOnesNestedInItInTheCreditAndTheKill(String entry, String ranClass, String failure, MutantOutcome expected) {
+        assertThat(MutantOutcomes.classify(run(1, Map.of(ranClass, 2), List.of(failure)), List.of(entry), false, Reading.WITHIN))
+                .isEqualTo(expected);
+    }
 
-        assertThat(MutantOutcomes.classify(run(1, ran, failure), List.of("Outer#m"), false, Reading.WITHIN))
-                .isEqualTo(MutantOutcome.NOT_RUN);
-        assertThat(MutantOutcomes.classify(run(1, Map.of("org.x.Outer", 1, "org.x.Outer$Inner", 2), failure),
-                                           List.of("Outer#m"),
-                                           false,
-                                           Reading.WITHIN)).isEqualTo(MutantOutcome.KILLED_ELSEWHERE);
+    @ParameterizedTest(name = "{0} entry, ran {1}: control credit {2}")
+    @CsvSource(delimiter = '|',
+               textBlock = """
+                           Outer#m | a.b.Outer$Nested | true
+                           Outer#m | a.b.Outer        | true
+                           a.b.Outer#m | a.b.Outer$Nested | true
+                           Outer#m | a.b.Other$Nested | false
+                           Outer#m | a.b.OuterX       | false
+                           Outer#m | a.b.OuterX$Nested| false
+                           """)
+    void aMethodEntryCreditsTheControlThroughItsNestedClassesOnly(String entry, String ranClass, boolean credited) {
+        assertThat(Control.of(run(0, Map.of(ranClass, 2), List.of()), List.of(entry)))
+                .isEqualTo(credited ? Control.GREEN : Control.CONTROL_RED);
     }
 
     @Test
