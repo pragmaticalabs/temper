@@ -18,13 +18,17 @@ import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 /// failed (`Failures`, the testcases named), or the build is green but an expected class ran no testcase (`Uncredited`, the
 /// classes named: the spec selected nothing there). The verdict and the exit code are the same for all four.
 public sealed interface Control {
-    Control GREEN = new Green();
+    Control GREEN = Green.green();
     String SEPARATOR = "; ";
     String NO_QUOTE = "the build log holds no [ERROR] line";
     int NAMED_LIMIT = 10;
 
     /// The control is the baseline.
-    record Green() implements Control {}
+    record Green() implements Control {
+        public static Green green() {
+            return new Green();
+        }
+    }
 
     /// The build did not run to its end and compiled nothing wrong: `firstError` is the first Maven error.
     record NotBuilt(String firstError) implements Control {
