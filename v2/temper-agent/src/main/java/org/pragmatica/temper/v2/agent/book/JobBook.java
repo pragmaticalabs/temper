@@ -94,14 +94,6 @@ public final class JobBook {
                       .toList();
     }
 
-    /// The ids of the jobs that run (have a grant): the ones whose cgroup the pinned sampler reads.
-    public List<TicketId> runningIds() {
-        return entries().stream()
-                      .filter(BookEntry::running)
-                      .map(BookEntry::id)
-                      .toList();
-    }
-
     private static JobBook jobBook(Map<TicketId, BookEntry> byId) {
         return new JobBook(byId);
     }

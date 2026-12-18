@@ -14,7 +14,9 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.agent.seam.HostDirectory;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostTable;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
@@ -42,6 +44,7 @@ public record PinnedSampler(HostFiles files,
     public static final String OWN_PINNED = "own-pinned.max";
     /// The period of the schedule.
     public static final long PERIOD_SECONDS = 1;
+    private static final String UNIT_SUFFIX = ".service";
     /// The sampled seconds between two rewrites of the file when the max does not grow.
     public static final long WRITE_EVERY = 10;
 
@@ -91,6 +94,25 @@ public record PinnedSampler(HostFiles files,
                                               AgentCgroup agent,
                                               Supplier<List<TicketId>> running) {
         return new PinnedSampler(files, out, agent, running, new ConcurrentHashMap<>());
+    }
+
+    /// The jobs that run now: the job units that exist in the agent's cgroup parent, named `temper-job-<id>.service` (`AgentCgroup.jobCgroup`). One small directory listing, not the tickets directory. FER (degrade forward): a
+    /// parent that cannot be listed this second names no job, so that second is a missed tick for every job, never a sample; a name that is no ticket id is no job.
+    public static Supplier<List<TicketId>> running(HostDirectory directories, AgentCgroup agent) {
+        return () -> directories.subdirectories(HostPath.cgroupRoot() + "/" + agent.parent())
+                                .fold(_ -> List.<TicketId> of(),
+                                      PinnedSampler::jobs);
+    }
+
+    private static List<TicketId> jobs(List<String> names) {
+        return names.stream()
+                    .filter(name -> name.startsWith(AgentCgroup.JOB_UNIT_PREFIX) && name.endsWith(UNIT_SUFFIX))
+                    .map(name -> name.substring(AgentCgroup.JOB_UNIT_PREFIX.length(),
+                                                name.length() - UNIT_SUFFIX.length()))
+                    .flatMap(raw -> TicketId.ticketId(raw)
+                                            .option()
+                                            .stream())
+                    .toList();
     }
 
     /// One tick (1 s of the schedule): every running job's cgroup is read once.
