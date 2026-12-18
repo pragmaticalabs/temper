@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.FileTime;
 import java.time.Clock;
 import java.time.Instant;
@@ -25,8 +26,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// #471: the collector's reach over `jobs/<id>`, the job's own directory (its temp dir `tmp`), through the production `GcWorker` on a real state directory. A job directory no ticket owns (a crash after it was made, before
 /// its ticket or workspace) is collected once it is older than the keep time, as an orphan workspace is; the job directory of a ticket that still exists and is not yet due (a running job: accepted, not acknowledged) is KEPT,
-/// whatever the directory's own age says; and what is not a plain directory under `jobs/` (a file, a symlink) is neither collected nor followed: the listing that finds orphans (`GcTickets.orphans`, the one the workspaces use) lists directories
-/// only, never a link, so nothing outside `jobs/` can be reached through it.
+/// whatever the directory's own age says; a file under `jobs/` is no job directory and is left; and a symlink under `jobs/` is never followed: once its OWN mtime is past the keep time it is unlinked as an entry (what it names is
+/// untouched), and before that it is left, so nothing outside `jobs/` can be reached through it (v476a F1).
 class GcWorkerJobDirsTest {
     private static final String ORPHAN = "t10000000001";
     private static final String RUNNING = "t10000000002";
@@ -94,7 +95,7 @@ class GcWorkerJobDirsTest {
     }
 
     @Test
-    void aFileAndASymlinkUnderJobsAreNeitherCollectedNorFollowed(@TempDir Path root, @TempDir Path outside) throws Exception {
+    void aYoungSymlinkAndAFileUnderJobsAreLeft_andTheLinkIsNotFollowed(@TempDir Path root, @TempDir Path outside) throws Exception {
         var target = Files.createDirectories(outside.resolve("precious"));
 
         Files.writeString(target.resolve("data"), "keep");
@@ -105,7 +106,24 @@ class GcWorkerJobDirsTest {
 
         assertThat(collected(root)).as("no alarm: nothing failed").isEmpty();
         assertThat(target.resolve("data")).as("what the link names is never reached").exists();
-        assertThat(Files.exists(link, LinkOption.NOFOLLOW_LINKS)).as("a link is not an entry of the listing: left as it was").isTrue();
+        assertThat(Files.exists(link, LinkOption.NOFOLLOW_LINKS)).as("a link younger than the keep time is left").isTrue();
         assertThat(file).as("a file is no job directory").exists();
+    }
+
+    @Test
+    void anAgedSymlinkUnderJobsIsUnlinked_andWhatItNamesIsIntact(@TempDir Path root, @TempDir Path outside) throws Exception {
+        var target = Files.createDirectories(outside.resolve("precious"));
+
+        Files.writeString(target.resolve("data"), "keep");
+        Files.createDirectories(root.resolve("jobs"));
+        var link = Files.createSymbolicLink(root.resolve("jobs").resolve(ORPHAN), target);
+
+        Files.getFileAttributeView(link, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS)
+             .setTimes(FileTime.from(LONG_AGO), null, null);
+
+        assertThat(collected(root)).as("no alarm: nothing failed").isEmpty();
+        assertThat(Files.exists(link, LinkOption.NOFOLLOW_LINKS)).as("the aged link itself is unlinked").isFalse();
+        assertThat(target.resolve("data")).as("what the link names is never reached").hasContent("keep");
+        assertThat(target).as("the link's target directory is not removed").isDirectory();
     }
 }
