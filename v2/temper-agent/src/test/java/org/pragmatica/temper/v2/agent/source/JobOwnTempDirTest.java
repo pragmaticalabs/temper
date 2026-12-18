@@ -15,18 +15,16 @@ import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// #471: each job has its own temp dir and home under its workspace. Two jobs run `job.sh` at the same time with the environment `UnitArgv.jobEnvironment` gives their workspaces; the stub
-/// `mvn` starts a real JVM that creates the SAME file name under `java.io.tmpdir` and under `user.home` (create-new, so a shared directory fails the second), and holds both files until the
-/// other job's JVM has created its own. Both jobs end 0 only when no directory is shared. A shared `/tmp` (the pre-#471 environment) fails the second JVM with `FileAlreadyExistsException`.
-class JobOwnTempAndHomeTest {
+/// #471: each job has its own temp dir, outside its workspace. Two jobs run `job.sh` at the same time with the environment `UnitArgv.jobEnvironment` gives their temp dirs (made before the run, as `JobSources` makes them); the stub `mvn` starts a
+/// real JVM that creates the SAME file name under `java.io.tmpdir` (create-new, so a shared directory fails the second) and holds it until the other job's JVM has created its own. Both jobs end 0 only when no directory is shared. A shared `/tmp`
+/// (the pre-#471 environment) fails the second JVM with `FileAlreadyExistsException`. HOME is not touched: the job's `user.home` is the host's.
+class JobOwnTempDirTest {
     private static final String STUB_JAVA = """
         import java.nio.file.*;
         public class Stub {
             public static void main(String[] a) throws Exception {
                 var tmp = Path.of(System.getProperty("java.io.tmpdir")).resolve(a[0]);
-                var home = Path.of(System.getProperty("user.home")).resolve(a[0]);
                 Files.writeString(tmp, "x", StandardOpenOption.CREATE_NEW);
-                Files.writeString(home, "x", StandardOpenOption.CREATE_NEW);
                 var barrier = Path.of(a[1]);
                 Files.createFile(barrier.resolve("pid-" + ProcessHandle.current().pid()));
                 var until = System.nanoTime() + 10_000_000_000L;
@@ -34,7 +32,6 @@ class JobOwnTempAndHomeTest {
                     Thread.sleep(50);
                 }
                 Files.delete(tmp);
-                Files.delete(home);
             }
         }
         """;
@@ -62,10 +59,19 @@ class JobOwnTempAndHomeTest {
                : prepared;
     }
 
+    /// `<state>/jobs/<id>/tmp`, made the way `JobSources` makes it, before the unit starts.
+    private static String tempOf(JobFixture fx) {
+        try {
+            return Files.createDirectories(fx.root.resolve("jobs/t1/tmp")).toString();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static Map<String, String> environment(JobFixture fx, Path barrier, String name) {
         var env = new HashMap<String, String>();
 
-        UnitArgv.jobEnvironment(fx.ws.toString()).forEach(entry -> env.put(entry.substring(0, entry.indexOf('=')), entry.substring(entry.indexOf('=') + 1)));
+        UnitArgv.jobEnvironment(tempOf(fx)).forEach(entry -> env.put(entry.substring(0, entry.indexOf('=')), entry.substring(entry.indexOf('=') + 1)));
         env.put("STUB_JAVA", fx.root.resolve("Stub.java").toString());
         env.put("STUB_NAME", name);
         env.put("STUB_BARRIER", barrier.toString());
@@ -74,7 +80,7 @@ class JobOwnTempAndHomeTest {
     }
 
     @Test
-    void twoConcurrentJobsThatWriteTheSameNameUnderTmpdirAndHomeBothPass(@TempDir Path first, @TempDir Path second, @TempDir Path barrier) throws Exception {
+    void twoConcurrentJobsThatWriteTheSameNameUnderTmpdirBothPass(@TempDir Path first, @TempDir Path second, @TempDir Path barrier) throws Exception {
         var a = fixture(first);
         var b = fixture(second);
         var name = "DocExample-" + UUID.randomUUID() + ".class";
@@ -83,25 +89,6 @@ class JobOwnTempAndHomeTest {
 
         assertThat(doneA.get().exit()).as(doneA.get().output()).isZero();
         assertThat(doneB.get().exit()).as(doneB.get().output()).isZero();
-    }
-
-    @Test
-    void jobShCreatesTheTempDirAndHomeBeforeTheFirstMvn(@TempDir Path root) throws Exception {
-        var fx = new JobFixture(root, Map.of()).bundled();
-        var done = fx.job("--bundle", fx.bundle.toString(), "--", "test");
-
-        assertThat(done.exit()).as(done.output()).isZero();
-        assertThat(fx.ws.resolve(".tmp")).isDirectory();
-        assertThat(fx.ws.resolve(".home")).isDirectory();
-    }
-
-    @Test
-    void aFileUnderTheJobsScratchDirsIsNoChangeOfTheTree(@TempDir Path root) throws Exception {
-        var fx = new JobFixture(root, Map.of()).bundled();
-        var done = fx.job(Map.of("STUB_SCRATCH", "1"), "--bundle", fx.bundle.toString(), "--", "test");
-
-        assertThat(done.exit()).as(done.output()).isZero();
-        assertThat(fx.file("tree-changed")).isEqualTo("false\n");
     }
 
     private static JobFixture.Done call(JobFixture fx, Map<String, String> env) {

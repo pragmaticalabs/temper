@@ -215,6 +215,8 @@ public sealed interface AgentMain {
                                                                   dir.resolve("mirror")),
                                                            onHost(host,
                                                                   dir.resolve("ws")),
+                                                           onHost(host,
+                                                                  dir.resolve("jobs")),
                                                            seams.prepareDeadline(),
                                                            HostClock.system(),
                                                            prepares));

@@ -135,9 +135,9 @@ class UnitArgvTest {
         }
     }
 
-    // ---- #471: each job has its own temp dir and home under its workspace
+    // ---- #471: each job has its own temp dir under the agent's state dir, outside the workspace
 
-    private static final String WORKSPACE = "/home/temper/.temper/ws/t00000000001";
+    private static final String JOB_TEMP = "/home/temper/.temper/jobs/t00000000001/tmp";
 
     private static List<String> startedInWorkspace(UnitFixture.Shape shape) {
         var layout = UnitArgv.Layout.layout("/home/temper/.temper/ws", "/home/temper/.temper/mirror", "/home/temper/.temper/out");
@@ -146,39 +146,46 @@ class UnitArgvTest {
     }
 
     @Test
-    void everyUnitWithAWorkspaceCarriesItsOwnTmpdirAndHomeUnderTheWorkspace() {
+    void everyUnitWithALayoutCarriesItsOwnTmpdirOutsideTheWorkspace() {
         for (var shape : UnitFixture.shapes()) {
-            var vector = startedInWorkspace(shape);
-
-            assertThat(tokensNaming(vector, "TMPDIR")).as(shape.toString()).containsExactly("--setenv=TMPDIR=" + WORKSPACE + "/.tmp");
-            assertThat(vector.stream().filter(token -> token.startsWith("--setenv=HOME=")).toList()).as(shape.toString()).containsExactly("--setenv=HOME=" + WORKSPACE + "/.home");
+            assertThat(tokensNaming(startedInWorkspace(shape), "TMPDIR")).as(shape.toString()).containsExactly("--setenv=TMPDIR=" + JOB_TEMP);
         }
     }
 
     @Test
-    void everyUnitWithAWorkspaceHandsEveryJvmTheTmpdirAndHomeAsProperties() {
+    void everyUnitWithALayoutHandsEveryJvmTheTmpdirAsTheOnlyJvmOption() {
         for (var shape : UnitFixture.shapes()) {
             assertThat(tokensNaming(startedInWorkspace(shape), "JAVA_TOOL_OPTIONS")).as(shape.toString())
-                .containsExactly("--setenv=JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=" + WORKSPACE + "/.tmp -Duser.home=" + WORKSPACE + "/.home");
+                .containsExactly("--setenv=JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=" + JOB_TEMP);
         }
     }
 
     @Test
-    void theJobEnvironmentIsTheWorkspaceOnly_soTwoWorkspacesShareNoValue() {
-        var first = UnitArgv.jobEnvironment("/ws/a");
-        var second = UnitArgv.jobEnvironment("/ws/b");
-
-        assertThat(first).hasSize(3).doesNotContainAnyElementsOf(second);
+    void homeIsLeftAlone() {
+        for (var shape : UnitFixture.shapes()) {
+            assertThat(startedInWorkspace(shape)).as(shape.toString()).noneMatch(token -> token.startsWith("--setenv=HOME=") || token.contains("user.home"));
+        }
     }
 
     @Test
-    void aVectorWithoutAWorkspaceStatesNoTmpdirHomeOrJvmOptions() {
+    void theJobTempDirLiesBesideTheWorkspacesNotInThem() {
+        var layout = UnitArgv.Layout.layout("/s/ws", "/s/mirror", "/s/out");
+
+        assertThat(layout.jobs()).isEqualTo("/s/jobs");
+    }
+
+    @Test
+    void theJobEnvironmentIsTheTempDirOnly_soTwoJobsShareNoValue() {
+        assertThat(UnitArgv.jobEnvironment("/j/a/tmp")).hasSize(2).doesNotContainAnyElementsOf(UnitArgv.jobEnvironment("/j/b/tmp"));
+    }
+
+    @Test
+    void aVectorWithoutALayoutStatesNoTmpdirOrJvmOptions() {
         for (var shape : UnitFixture.shapes()) {
             var vector = started(shape, 2 * GIB);
 
             assertThat(tokensNaming(vector, "TMPDIR")).as(shape.toString()).isEmpty();
             assertThat(tokensNaming(vector, "JAVA_TOOL_OPTIONS")).as(shape.toString()).isEmpty();
-            assertThat(vector).as(shape.toString()).noneMatch(token -> token.startsWith("--setenv=HOME="));
         }
     }
 

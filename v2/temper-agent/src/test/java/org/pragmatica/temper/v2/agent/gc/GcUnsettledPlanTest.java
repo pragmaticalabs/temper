@@ -19,7 +19,7 @@ class GcUnsettledPlanTest {
     @Test
     void anUnsettledTicketIsCollectedWholeAtItsLifeAndNotASecondBefore() {
         assertThat(GcPlan.plan(ACK.plus(GcPlan.TICKET_LIFE).minusSeconds(1), KEEP, ALL)).isEmpty();
-        assertThat(GcPlan.plan(ACK.plus(GcPlan.TICKET_LIFE), KEEP, ALL)).containsExactly(new GcTarget.Output("t1"), new GcTarget.Workspace("t1"), new GcTarget.TicketDir("t1"));
+        assertThat(GcPlan.plan(ACK.plus(GcPlan.TICKET_LIFE), KEEP, ALL)).containsExactly(new GcTarget.Output("t1"), new GcTarget.JobDir("t1"), new GcTarget.Workspace("t1"), new GcTarget.TicketDir("t1"));
     }
 
     @Test

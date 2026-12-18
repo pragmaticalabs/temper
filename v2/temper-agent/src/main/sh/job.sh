@@ -59,7 +59,7 @@ mvn_in_ws() { ( cd "$ws" && MAVEN_ARGS=$margs mvn -B "$@" ); }
 # keep_reports I: before run I+1 rewrites the report files, MOVE (mv keeps the mtime) run I's regular, marker-newer TEST-*.xml of target/{surefire,failsafe}-reports to <out>/runs/I/reports/<path in the ws>, so a failure of run I is not overwritten (C-V213-R1 item 3).
 # The last run's reports stay in the workspace. The agent applies its own guards (regular, newer than the marker) to both places.
 keep_reports() {
-  ( cd "$ws" && find . \( -name .git -o -name .m2-local -o -name .home -o -name .tmp \) -prune -o -type f -name 'TEST-*.xml' -newer "$out/marker" \( -path '*/target/surefire-reports/*' -o -path '*/target/failsafe-reports/*' \) -print0 \
+  ( cd "$ws" && find . \( -name .git -o -name .m2-local -o -name .home \) -prune -o -type f -name 'TEST-*.xml' -newer "$out/marker" \( -path '*/target/surefire-reports/*' -o -path '*/target/failsafe-reports/*' \) -print0 \
       | while IFS= read -r -d '' f; do mkdir -p "$out/runs/$1/reports/$(dirname "$f")" && mv "$f" "$out/runs/$1/reports/$f"; done )
 }
 # jstr S: S as a JSON string (backslash, quote and the control characters a spec argument can hold).
@@ -111,9 +111,6 @@ if [ -f "$ws/.mvn/maven.config" ] && grep -q 'maven\.repo\.local' "$ws/.mvn/mave
   echo repo-local-in-config > "$out/refused"; exit 3
 fi
 
-# The job's own temp dir and home (#471; UnitArgv.jobEnvironment sets TMPDIR, HOME and the JVM properties to them): they must exist before the first JVM starts.
-mkdir -p "$ws/.tmp" "$ws/.home"
-
 [ -z "$mbudget" ] || mutate_exec "$@"
 
 if [ -n "$bootstrap" ]; then
@@ -158,7 +155,7 @@ while [ "$i" -le "$runs" ]; do
 done
 
 step status
-if [ -n "$(git -C "$ws" status --porcelain -- . ':!.tmp' ':!.home')" ]; then echo true; else echo false; fi > "$out/tree-changed"
+if [ -n "$(git -C "$ws" status --porcelain)" ]; then echo true; else echo false; fi > "$out/tree-changed"
 # A non-zero mvn (-fae and a plain failure exit 1) names its FAILURE modules the same way, so a known red reads without the log; none named, no file.
 [ "$failed" = 0 ] || { [ -z "$names" ] || echo "Maven exited non-zero; FAILURE modules: $names" > "$out/maven-reported-failure"; exit 6; }
 [ -z "$said" ] || { echo "Maven reported $said with exit 0 (--fail-never or --fail-at-end)${names:+; FAILURE modules: $names}" > "$out/maven-reported-failure"; exit 9; }
