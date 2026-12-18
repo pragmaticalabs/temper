@@ -199,10 +199,7 @@ public sealed interface AgentMain {
                                   alarms,
                                   failures)
                      : Unit.unit();
-        var sampled = pinnedSampler(files,
-                                 onHost(host, dir.resolve("out")),
-                                 agent,
-                                 tickets);
+        var sampled = pinnedSampler(files, onHost(host, dir.resolve("out")), agent, tickets);
         var sealer = Sealer.sealer(runner,
                                    argv.manager(),
                                    window,
