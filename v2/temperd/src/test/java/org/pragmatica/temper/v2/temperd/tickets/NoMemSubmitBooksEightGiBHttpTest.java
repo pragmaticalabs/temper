@@ -7,6 +7,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.SHA;
 import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.SUBMIT_KEY;
 import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.json;
 
