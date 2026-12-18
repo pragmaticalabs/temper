@@ -8,6 +8,7 @@ import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.book.GrantRecord;
 import org.pragmatica.temper.v2.agent.book.TicketFiles;
 import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
+import org.pragmatica.temper.v2.agent.memory.PinnedSampler;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.window.EventCounts;
 import org.pragmatica.temper.v2.agent.window.JobMemory;
@@ -53,10 +54,14 @@ public record RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agen
         return granted(id).flatMap(grant -> reader.close(grant.baseline(), own(id, isolated), exit));
     }
 
-    /// The job cgroup's end readings (#470): `memory.peak` and `memory.stat` as the unit's `ExecStopPost` copied them (`<out>/<id>/own-memory.peak`, `own-memory.stat`); a copy that is not there or not readable is an absent figure.
+    /// The job cgroup's end readings (#470): `memory.peak` and `memory.stat` as the unit's `ExecStopPost` copied them (`<out>/<id>/own-memory.peak`, `own-memory.stat`); a copy that is not there or not readable is an absent figure. Auto-sizing S1: and the sampler's `own-pinned.max` and the `oom_kill` of the unit's own `own-memory.events` copy, read the same way.
     @Override
     public JobMemory memoryAtSeal(TicketId id) {
-        return JobMemory.read(reader.files(), copy(id, UnitArgv.OWN_PEAK), copy(id, UnitArgv.OWN_STAT));
+        return JobMemory.read(reader.files(),
+                              copy(id, UnitArgv.OWN_PEAK),
+                              copy(id, UnitArgv.OWN_STAT),
+                              copy(id, PinnedSampler.OWN_PINNED),
+                              copy(id));
     }
 
     /// The counters of the run's own cgroups: the job unit's snapshot (the copy it left), and the iso slice's (isolated runs) live.

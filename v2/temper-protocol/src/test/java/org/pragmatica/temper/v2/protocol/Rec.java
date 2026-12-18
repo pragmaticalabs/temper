@@ -180,6 +180,9 @@ final class Rec {
                                          findingsAbsent,
                                          cause,
                                          memPeak,
-                                         memAnonEnd);
+                                         memAnonEnd,
+                                         none(),
+                                         none(),
+                                         none());
     }
 }

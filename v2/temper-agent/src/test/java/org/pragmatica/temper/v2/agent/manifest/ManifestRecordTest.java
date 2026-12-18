@@ -68,6 +68,9 @@ class ManifestRecordTest {
                                                none(),
                                                none(),
                                                none(),
+                                               none(),
+                                               none(),
+                                               none(),
                                                none()).unwrap();
 
         return VerdictRules.verdict(record).unwrap().text();

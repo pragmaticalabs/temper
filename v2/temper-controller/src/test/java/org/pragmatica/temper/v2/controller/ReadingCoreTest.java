@@ -51,6 +51,9 @@ class ReadingCoreTest {
                                          Option.none(),
                                          Option.none(),
                                          Option.none(),
+                                         Option.none(),
+                                         Option.none(),
+                                         Option.none(),
                                          Option.none())
                            .unwrap();
     }

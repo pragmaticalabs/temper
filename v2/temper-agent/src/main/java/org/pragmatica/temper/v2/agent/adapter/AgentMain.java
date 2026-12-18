@@ -20,17 +20,21 @@ import org.pragmatica.lang.TerminalOperation;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.book.Cancellation;
+import org.pragmatica.temper.v2.agent.book.JobBook;
 import org.pragmatica.temper.v2.agent.book.Retirement;
 import org.pragmatica.temper.v2.agent.book.Revocation;
+import org.pragmatica.temper.v2.agent.book.TicketStore;
 import org.pragmatica.temper.v2.agent.entry.FaultHook;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
 import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.memory.CgroupMount;
+import org.pragmatica.temper.v2.agent.memory.PinnedSampler;
 import org.pragmatica.temper.v2.agent.mutate.adapter.MutateProcess;
 import org.pragmatica.temper.v2.agent.unit.IdentityStop;
 import org.pragmatica.temper.v2.agent.book.ProbeStore;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.unit.DockerProbe;
 import org.pragmatica.temper.v2.agent.unit.JobStart;
 import org.pragmatica.temper.v2.agent.unit.TicketProbe;
@@ -43,6 +47,7 @@ import org.pragmatica.temper.v2.agent.unit.UnitSettle;
 import org.pragmatica.temper.v2.agent.unit.UnitStarter;
 import org.pragmatica.temper.v2.agent.upload.AckHandler;
 import org.pragmatica.temper.v2.agent.upload.RecordUploader;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 import static org.pragmatica.lang.Unit.unit;
 
@@ -194,6 +199,10 @@ public sealed interface AgentMain {
                                   alarms,
                                   failures)
                      : Unit.unit();
+        var sampled = pinnedSampler(files,
+                                 onHost(host, dir.resolve("out")),
+                                 agent,
+                                 tickets);
         var sealer = Sealer.sealer(runner,
                                    argv.manager(),
                                    window,
@@ -316,6 +325,19 @@ public sealed interface AgentMain {
                                                        alarms),
                                  FileEpochStore.fileEpochStore(dir),
                                  hooks);
+    }
+
+    /// Auto-sizing S1: the pinned-memory sampler runs on its own thread and its own fixed-rate schedule, never in the poll loop (whose wait is 5-60 s), and it covers every job the book names as running: after an agent
+    /// restart too, since the book is on disk and the sampler takes its running set from it each tick. FER (degrade forward): a book that cannot be read this second names no job, so that second is a missed tick, never a sample.
+    private static Unit pinnedSampler(HostFiles files, Path out, AgentCgroup agent, TicketStore tickets) {
+        return PinnedSampler.pinnedSampler(files, out, agent, () -> runningJobs(tickets)).start(Executors.newSingleThreadScheduledExecutor(task -> Thread.ofPlatform()
+                                                                                                                                                         .daemon()
+                                                                                                                                                         .name("temper-agent-pinned-sampler")
+                                                                                                                                                         .unstarted(task)));
+    }
+
+    private static List<TicketId> runningJobs(TicketStore tickets) {
+        return JobBook.jobBook(tickets).fold(_ -> List.<TicketId> of(), JobBook::runningIds);
     }
 
     /// #414: the pinned images are kept in the background, one thread, never on a ticket's path; the host-level alarm is `failures`' entry and clears when the images are there.

@@ -30,6 +30,8 @@ import static org.pragmatica.lang.Option.some;
 /// were read. `cause` is the one place a seal names why it is not the ordinary read of its facts (#329): a named cause, free text on the wire, none when the seal needed none. Today the agent writes the cause of a failed end read of the window when `window = unreadable` (a failed job's cgroup is gone); a later writer names its own (an exit that is a missing toolchain, for one). The verdict never reads it: it is a record for the reader, not an input of `VerdictRules`.
 ///
 /// `memPeakBytes` and `memAnonEndBytes` (#470) are the job cgroup's `memory.peak` and its `memory.stat` `anon`, both read at the unit's end (the unit's `ExecStopPost` copies them out of the cgroup before systemd removes it). MEASURED NOTE: `memory.peak` counts page cache, so it is the cgroup's high-water charge and not the process's resident set; `anon` is the cgroup's anonymous memory when the unit ended, so the two are recorded side by side. A figure that could not be read is none (never 0), and a record written before the fields has no key and reads as none. Like `cause`, neither is an input of `VerdictRules`.
+///
+/// `memPinnedMaxBytes`, `memSampledSeconds` and `memOwnOomKills` (auto-sizing S1) are the sizing signal: the max over the run of the job cgroup's pinned bytes (`Pinned.pinned`), as read by the agent's sampler once a second; the seconds of the run the sampler read the cgroup; and the `oom_kill` count of the unit's own `memory.events` copy. Guarantee: the max is at most the true pinned peak (a spike between two samples is missed, never invented). A sampler that could not run gives none for all three, never 0; a record written before the fields has no key and reads as none. None of them is an input of `VerdictRules`.
 public record TicketRecord(TicketId id,
                            Option<Spec> spec,
                            String host,
@@ -53,7 +55,10 @@ public record TicketRecord(TicketId id,
                            Option<FindingsAbsent> findingsAbsent,
                            Option<String> cause,
                            Option<Long> memPeakBytes,
-                           Option<Long> memAnonEndBytes) {
+                           Option<Long> memAnonEndBytes,
+                           Option<Long> memPinnedMaxBytes,
+                           Option<Long> memSampledSeconds,
+                           Option<Long> memOwnOomKills) {
     private static final Fn1<Cause, Exit> EXIT_AND_RC_DISAGREE = Causes.forOneValue("The exit and the build's return code disagree: %s");
 
     /// Every way in is checked by the type itself: the canonical constructor refuses what `ticketRecord` refuses (no exit, or
@@ -82,7 +87,10 @@ public record TicketRecord(TicketId id,
                         Option<FindingsAbsent> findingsAbsent,
                         Option<String> cause,
                         Option<Long> memPeakBytes,
-                        Option<Long> memAnonEndBytes) {
+                        Option<Long> memAnonEndBytes,
+                        Option<Long> memPinnedMaxBytes,
+                        Option<Long> memSampledSeconds,
+                        Option<Long> memOwnOomKills) {
         exit = checked(exit, rc).unwrap();
         this.id = id;
         this.spec = spec;
@@ -108,6 +116,9 @@ public record TicketRecord(TicketId id,
         this.cause = cause;
         this.memPeakBytes = memPeakBytes;
         this.memAnonEndBytes = memAnonEndBytes;
+        this.memPinnedMaxBytes = memPinnedMaxBytes;
+        this.memSampledSeconds = memSampledSeconds;
+        this.memOwnOomKills = memOwnOomKills;
         Components.nonNull(this);
     }
 
@@ -134,7 +145,10 @@ public record TicketRecord(TicketId id,
                                                     Option<FindingsAbsent> findingsAbsent,
                                                     Option<String> cause,
                                                     Option<Long> memPeakBytes,
-                                                    Option<Long> memAnonEndBytes) {
+                                                    Option<Long> memAnonEndBytes,
+                                                    Option<Long> memPinnedMaxBytes,
+                                                    Option<Long> memSampledSeconds,
+                                                    Option<Long> memOwnOomKills) {
         return checked(exit, rc).map(agreed -> new TicketRecord(id,
                                                                 spec,
                                                                 host,
@@ -158,7 +172,10 @@ public record TicketRecord(TicketId id,
                                                                 findingsAbsent,
                                                                 cause,
                                                                 memPeakBytes,
-                                                                memAnonEndBytes));
+                                                                memAnonEndBytes,
+                                                                memPinnedMaxBytes,
+                                                                memSampledSeconds,
+                                                                memOwnOomKills));
     }
 
     /// A submit that VR4 refused is a record like any other (VR7: every exit seals): `exit = refused(reason)`, no spec, no
@@ -185,6 +202,9 @@ public record TicketRecord(TicketId id,
                                 Counts.none(),
                                 ManifestResult.unspecified(),
                                 Summary.empty(),
+                                none(),
+                                none(),
+                                none(),
                                 none(),
                                 none(),
                                 none(),
