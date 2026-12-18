@@ -30,7 +30,11 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 /// same ticket fails the CAS even on the same host and epoch.
 /// `refusals` are the version-bound refusals the ticket holds while it is `WAITING` or `OFFERED` (one per host, `VersionRefusal`): the controller's per-ticket record of who refused it at which agent version,
 /// which the seal decision (`sealedWhenRefusedByAll`) and the offer walk (`refusedAt`) read. It is stored in the row's `state_detail`, so a controller restart keeps it.
-public record Ticket(Submission submission, long lastSeq, TicketState state, List<VersionRefusal> refusals) {
+public record Ticket(Submission submission,
+                     long lastSeq,
+                     TicketState state,
+                     List<VersionRefusal> refusals,
+                     boolean stated) {
     /// `K` = 3 poll intervals (IB3).
     public static final Duration OFFER_LIFETIME = Duration.ofSeconds(15);
     /// #329 backstop: how long past the end of its run (accept + `SealBound.PREPARE` + run deadline: RuntimeMaxSec counts from the unit's start) a RUNNING row waits for its host to seal it before the controller seals it `LOST(host-unsealed)`.
@@ -40,16 +44,22 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
     public static final Duration HOST_SEAL_GRACE = Duration.ofMinutes(10);
 
     public static Ticket ticket(Submission submission, long lastSeq, TicketState state) {
-        return new Ticket(submission, lastSeq, state, List.of());
+        return new Ticket(submission, lastSeq, state, List.of(), false);
     }
 
     public static Ticket ticket(Submission submission, long lastSeq, TicketState state, List<VersionRefusal> refusals) {
-        return new Ticket(submission, lastSeq, state, List.copyOf(refusals));
+        return new Ticket(submission, lastSeq, state, List.copyOf(refusals), false);
     }
 
     /// The `submit` row: a ticket that passed its guards is `WAITING`.
     public static Ticket waiting(Submission submission) {
-        return new Ticket(submission, 0, Waiting.waiting(), List.of());
+        return new Ticket(submission, 0, Waiting.waiting(), List.of(), false);
+    }
+
+    /// The row as read with `tickets.sealed_hash` present (`stated`) or absent: the poll's statement of the record's hash, which is a column of its own, not part of the state. A
+    /// row whose hash is stated has been sealed by its host and waits for the upload; the backstop reads it (it never lapses such a row by a clock).
+    public Ticket statedAs(boolean sealedHashStated) {
+        return new Ticket(submission, lastSeq, state, refusals, sealedHashStated);
     }
 
     public TicketId id() {
@@ -98,7 +108,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
     /// `WAITING -> OFFERED(h, epoch, seq)`, `seq` the next of this ticket.
     public Ticket offeredTo(HostName host, long epoch, UtcInstant at) {
         return state instanceof Waiting
-               ? new Ticket(submission, lastSeq + 1, Offered.offered(host, epoch, lastSeq + 1, at), refusals)
+               ? new Ticket(submission, lastSeq + 1, Offered.offered(host, epoch, lastSeq + 1, at), refusals, stated)
                : this;
     }
 
@@ -120,7 +130,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
     }
 
     /// `refused[]` from the offer's epoch: `OFFERED -> WAITING`, alarm `offer-refused` (AD10). A reason no host or later poll can cure
-    /// (`RefusalReason.permanent`) seals the ticket `REFUSED(<reason>)` instead (#352), which `show` prints and no poll offers again. A version-bound reason
+    /// (`RefusalReason.specLevel`) seals the ticket `REFUSED(<reason>)` instead (#352), which `show` prints and no poll offers again. A version-bound reason
     /// (`RefusalReason.versionBound`) also records (`host`, `version`, reason) in the ticket, so the offer walk skips that host while it runs `version` and
     /// [#sealedWhenRefusedByAll] can seal once every ACTIVE host has refused (C-352b); `version` is the agent version of the poll that carries the refusal.
     public Ticket refusedBy(HostName host, long epoch, String reason, String version, UtcInstant at) {
@@ -174,7 +184,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
     }
 
     private Ticket refusedFor(RefusalReason known, HostName host, String version, UtcInstant at) {
-        return known.permanent()
+        return known.specLevel()
                ? withState(Sealed.sealed(Verdict.Refused.refused(known), at))
                : waitingAfter(known.text(),
                               at,
@@ -184,7 +194,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
     }
 
     private Ticket waitingAfter(String reason, UtcInstant at, List<VersionRefusal> kept) {
-        return new Ticket(submission, lastSeq, Waiting.waitingAfterRefusal(reason, at), kept);
+        return new Ticket(submission, lastSeq, Waiting.waitingAfterRefusal(reason, at), kept, stated);
     }
 
     /// The refusals with `refusal` in place of any earlier one of the same host: a host holds one entry, the version it refused at last.
@@ -241,15 +251,16 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
     }
 
     /// IB4, `PUT records/<id>`: accepted only from the epoch that holds the lease (`201`, the row turns `INGESTED`), or as a
-    /// repeat of the stored hash (`200`). A different hash for a stored record is a conflict and the first hash stays; every
-    /// other upload is not the lease holder's. Both are `409`.
+    /// repeat of the stored hash (`200`). A different hash for a stored record is a conflict and the first hash stays; a ticket
+    /// that is already sealed names that (`TicketAlreadySealed`, #453: it never heals); every other upload is not the lease holder's. All are `409`.
     public Result<Upload> uploaded(HostName host, long epoch, String hash, UtcInstant at) {
         return switch (state) {
             case Running(var holder, var holderEpoch, _, _) when holder.equals(host) && holderEpoch == epoch -> Result.success(stored(hash,
                                                                                                                                       at));
             case Ingested(var stored, _) when stored.equals(hash) -> Result.success(Upload.Repeat.repeat(this));
             case Ingested _ -> RecordConflict.recordConflict(id()).result();
-            case Waiting _, Offered _, Running _, Sealed _ -> NotLeaseHolder.notLeaseHolder(id()).result();
+            case Sealed _ -> TicketAlreadySealed.ticketAlreadySealed(id()).result();
+            case Waiting _, Offered _, Running _ -> NotLeaseHolder.notLeaseHolder(id()).result();
         };
     }
 
@@ -300,15 +311,17 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
                : this;
     }
 
+    /// C-453-2: a row whose `sealed_hash` is stated is never overdue by a clock: it leaves RUNNING by its upload or by `retire` (`LOST(host-retired)`), and a dead host that is not
+    /// retired keeps it RUNNING (upload-overdue, not a clock lapse, is the signal). Only an unstated row, whose host never sealed it, has the bound.
     private boolean sealOverdue(Running running, ReadClock clock) {
-        return running.since()
-                      .flatMap(since -> submission.spec()
-                                                  .runDeadlineSeconds()
-                                                  .map(seconds -> Duration.ofSeconds(seconds)
-                                                                          .plus(SealBound.PREPARE)
-                                                                          .plus(HOST_SEAL_GRACE))
-                                                  .map(bound -> clock.pastBy(since, bound)))
-                      .or(false);
+        return ! stated && running.since()
+                                  .flatMap(since -> submission.spec()
+                                                              .runDeadlineSeconds()
+                                                              .map(seconds -> Duration.ofSeconds(seconds)
+                                                                                      .plus(SealBound.PREPARE)
+                                                                                      .plus(HOST_SEAL_GRACE))
+                                                              .map(bound -> clock.pastBy(since, bound)))
+                                  .or(false);
     }
 
     private Upload stored(String hash, UtcInstant at) {
@@ -322,6 +335,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state, Lis
                           next,
                           next instanceof Waiting || next instanceof Offered
                           ? refusals
-                          : List.of());
+                          : List.of(),
+                          stated);
     }
 }

@@ -34,6 +34,7 @@ class SubmitVerbsTest {
     private final List<String> calls = new ArrayList<>();
     private final List<String> bundled = new ArrayList<>();
     private final List<String> submitted = new ArrayList<>();
+    private final List<String> held = new ArrayList<>();
     private Result<Sources.Bundle> bundle = Result.success(Sources.Bundle.bundle(HEAD, new byte[]{1, 2, 3}));
     private Result<String> uploadAnswer = Result.success(BLOB);
     private Result<String> submitAnswer = Result.success("{\"id\":\"t-9\",\"dedup\":false,\"text\":\"ticket t-9\"}");
@@ -75,6 +76,15 @@ class SubmitVerbsTest {
         assertThat(submittedBody().spec().args()).containsExactly("python3", "model.py");
         assertThat(submittedBody().spec().exclusive()).isTrue();
         assertThat(submittedBody().spec().net()).isEqualTo("host");
+    }
+
+    /// #455 NIT: the check that the submitted sha holds the definitions file (#451) belongs to `mutate` alone; the other kinds name no file, so they never ask the repository.
+    @Test
+    void buildAndExec_neverAskTheRepositoryWhetherTheShaHoldsAFile() {
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").code()).isZero();
+        assertThat(run("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "true").code()).isZero();
+        assertThat(calls).containsExactly("upload 3", "submit", "upload 3", "submit");
+        assertThat(held).isEmpty();
     }
 
     @Test
@@ -202,6 +212,50 @@ class SubmitVerbsTest {
     }
 
     @Test
+    void aBaseNoRemoteTrackingRefHolds_isRefusedWith30NamingTheCommit_andNothingIsUploadedOrSubmitted() throws Exception {
+        var work = Files.createDirectories(directory.resolve("work"));
+
+        git(work, "init", "-q", "-b", "main");
+        Files.writeString(work.resolve("a.txt"), "one\n");
+        git(work, "add", "-A");
+        git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base");
+        Files.writeString(work.resolve("a.txt"), "two\n");
+        git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-am", "local only");
+        Files.writeString(work.resolve("a.txt"), "three\n");
+        git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-am", "third");
+        git(work, "remote", "add", "origin", "https://github.com/o/r.git");
+        git(work, "update-ref", "refs/remotes/origin/main", "HEAD~2");
+        realSources = GitSources.GIT;
+
+        var refused = run("build", "--src", work.toString(), "--base", "HEAD~1", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+
+        assertThat(refused.code()).isEqualTo(30);
+        assertThat(refused.err()).contains("no remote-tracking branch");
+        assertThat(calls).as("nothing is uploaded or submitted").isEmpty();
+    }
+
+    @Test
+    void aCloneWhoseRemoteNamesAnotherRepoThanRepo_isRefusedWith30NamingRepo_andNothingIsUploadedOrSubmitted() throws Exception {
+        var work = Files.createDirectories(directory.resolve("work"));
+
+        git(work, "init", "-q", "-b", "main");
+        Files.writeString(work.resolve("a.txt"), "one\n");
+        git(work, "add", "-A");
+        git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base");
+        Files.writeString(work.resolve("a.txt"), "two\n");
+        git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-am", "second");
+        git(work, "remote", "add", "fork", "https://github.com/someone/r.git");
+        git(work, "update-ref", "refs/remotes/fork/main", "HEAD");
+        realSources = GitSources.GIT;
+
+        var refused = run("build", "--src", work.toString(), "--base", "HEAD~1", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+
+        assertThat(refused.code()).isEqualTo(30);
+        assertThat(refused.err()).contains("--repo o/r").contains("fork=https://github.com/someone/r.git");
+        assertThat(calls).as("nothing is uploaded or submitted").isEmpty();
+    }
+
+    @Test
     void theSubmitBody_carriesNoAgentVersion_theControllerStampsTheFleetsOwn() {
         assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").code()).isZero();
         assertThat(submitted).hasSize(1);
@@ -302,10 +356,25 @@ class SubmitVerbsTest {
                        _ -> Unit.unit(),
                        Option::none,
                        (_, _) -> Result.success(Unit.unit()),
-                       (src, base) -> {
-                           bundled.add(src + "|" + base);
+                       new Sources() {
+                           @Override
+                           public Result<Unit> holds(String directory, String sha, String path) {
+                               held.add(directory + "|" + sha + "|" + path);
 
-                           return realSources == null ? bundle : realSources.bundle(src, base);
+                               return Result.success(Unit.unit());
+                           }
+
+                           @Override
+                           public Result<Sources.Bundle> bundle(String src, String base) {
+                               throw new AssertionError("a submit bundles for its --repo");
+                           }
+
+                           @Override
+                           public Result<Sources.Bundle> bundle(String src, String base, String repo) {
+                               bundled.add(src + "|" + base);
+
+                               return realSources == null ? bundle : realSources.bundle(src, base, repo);
+                           }
                        },
                        ProtocolSubmitCodec.PROTOCOL);
     }

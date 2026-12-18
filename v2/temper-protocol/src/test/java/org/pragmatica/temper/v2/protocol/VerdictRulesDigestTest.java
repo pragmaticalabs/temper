@@ -40,7 +40,9 @@ class VerdictRulesDigestTest {
                                                          5,
                                                          "d81a160641214363adf06c4373b307d6214e4df1fe2c670f445d13314297146c",
                                                          6,
-                                                         "a6a0aaf0ee199920bb3a2b48fa29e9e280b13c2655363324547db0772a9283ff");
+                                                         "9c1196621eb022ea4b96af61242694f3e9afd9533900921d599209ccfe7441a5",
+                                                         7,
+                                                         "PENDING-RECOMPUTE");
 
     @Test
     void theRuleTable_decidesTheCorpusAsItsVersionPinned() {
@@ -99,6 +101,7 @@ class VerdictRulesDigestTest {
             }
         }
         records.addAll(controlRedRecords());
+        records.addAll(ownKillRecords());
         records.addAll(skippedRecords());
         return records;
     }
@@ -119,7 +122,20 @@ class VerdictRulesDigestTest {
                        Rec.rec().spec(Specs.buildVerify()).exited(16).build());
     }
 
-    /// Version 6 (#414): a selection whose testcases all skipped themselves is `EMPTY` (rule 5), one with a testcase that ran stays `PASSED`, and the same
+    /// C-436-1 (version 6): a unit that exited non-zero with an own OOM kill, of a build and of a mutate control, with and without testcases and
+    /// without the kill, and the same kill in a window that is not the run's own, so a change of that decision moves the digest.
+    private static List<TicketRecord> ownKillRecords() {
+        var noRows = MutateBlock.mutateBlock(List.of()).unwrap();
+
+        return List.of(Rec.rec().exited(1).window(WindowKills.OWN).ownOomKill(1).testcases(0, 0).build(),
+                       Rec.rec().exited(1).window(WindowKills.OWN).ownOomKill(1).testcases(40, 3).build(),
+                       Rec.rec().exited(1).window(WindowKills.OWN).ownOomKill(0).testcases(40, 3).build(),
+                       Rec.rec().exited(1).window(WindowKills.HOST_OOM).ownOomKill(1).testcases(40, 3).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(16).window(WindowKills.OWN).ownOomKill(1).testcases(0, 0).mutate(noRows).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(16).window(WindowKills.OWN).ownOomKill(0).testcases(0, 0).mutate(noRows).build());
+    }
+
+    /// Version 7 (#414): a selection whose testcases all skipped themselves is `EMPTY` (rule 5), one with a testcase that ran stays `PASSED`, and the same
     /// all-skipped selection on a non-zero exit is `FAILED(rc)`, an `exited(0)` whose cause leads with `docker-unavailable` is `LOST(docker-unavailable)` and one that exited 1 keeps its verdict, so a change of that decision moves the digest.
     private static List<TicketRecord> skippedRecords() {
         var expected = Set.of("A");

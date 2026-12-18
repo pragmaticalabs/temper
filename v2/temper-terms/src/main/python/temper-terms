@@ -11,7 +11,7 @@ place that writes a number is emit(); it rejects anything that is not a non-nega
                terms-optional-absent, never a default, so a caller reads "not measured yet" by the code alone and keeps the upper bound)
                (provisional_count: how many of m and the terms are provisional; seed-host refuses a move while it is above 0)
   sha256       prints the sha-256 of the terms file (its bytes as they are on disk, not parsed): the ONLY agent-side terms hasher
-  derive q | bmax | h_nominal | headroom_base | agent memory_max|xmx | temperd memory_max|memory_min|xmx
+  derive q | bmax | h_nominal | headroom_base | agent memory_max|xmx|non_heap | temperd memory_max|memory_min|xmx
   live total | free | kreclaimable
   check        prints nothing
   schema       prints the one schema version this program parses
@@ -52,7 +52,7 @@ M_KEYS = ("value", "provisional", "basis")
 GET_TERMS = ("memtotal", "L", "t_L", "S", "S_min", "C", "P", "A", "m_ppm", "arc_cap", "reserve", "watermark", "disk_floor",
              "min_free_kbytes", "watermark_scale_factor", "provisional_count", "overlap")
 DERIVE_SIMPLE = ("q", "bmax", "h_nominal", "headroom_base")
-DERIVE_GROUPS = {"agent": ("memory_max", "xmx"), "temperd": ("memory_max", "memory_min", "xmx")}
+DERIVE_GROUPS = {"agent": ("memory_max", "xmx", "non_heap"), "temperd": ("memory_max", "memory_min", "xmx")}
 LIVE_FIELDS = {"total": "MemTotal", "free": "MemFree", "kreclaimable": "KReclaimable"}
 OPTION_USERS = {"--terms-file": ("get", "derive", "check", "sha256"), "--meminfo-file": ("derive", "check", "live")}
 M_TOKEN = re.compile(r"(?<![A-Za-z0-9_])m=([^\s,;)]+)")
@@ -347,6 +347,51 @@ def get_value(terms, name):
     return term_value(terms, name)
 
 
+# C-439: heap max + non-heap peak + margin <= MemoryMax, enforced where a unit's limits are derived, not as a percentage of MemoryMax.
+# Per owner: a bound on the non-heap memory of the unit's JVM, and a margin on top of it. An owner with no entry is refused
+# (83 non-heap-unmeasured), never defaulted: temperd has none yet (#440), so its derive below does not use this check.
+#
+# AGENT (#439, measured 2026-12-17). The bound is the sum of shares, and they are not all enforced:
+#   ENFORCED by the JVM (hard caps in ops/v2/agent/temper-agent.service): metaspace 96 (-XX:MaxMetaspaceSize), code cache 64
+#     (-XX:ReservedCodeCacheSize), direct buffers 64 (-XX:MaxDirectMemorySize).
+#   ENFORCED ONLY WHILE AN ASSUMPTION HOLDS: thread stacks 64 = -Xss512k x at most 128 threads (the JVM has no thread-count cap).
+#   BUDGETED, NOT ENFORCED (the JVM does not cap them): GC structures 16, compiler arenas 64 (transient), the rest (symbols, internal,
+#     native libs, malloc arenas, with MALLOC_ARENA_MAX=2 limiting the last) 80.
+# AgentUnitCapsTest pins the unit's flags to the enforced shares; AgentNonHeapPeakTest runs the real manifest read under them.
+# Why the budgets suffice is evidence, not construction: the largest non-heap use seen in production is at least 267 MiB (below), and the
+# bound is 448 MiB with a further 128 MiB margin, so the budgeted shares (160 MiB) and the thread assumption have room beyond what was seen.
+# Observed (all below the bound; the production figure is the evidence the budgets suffice): NMT committed outside the heap in the flat-out manifest read 110 MiB summed over per-category peaks,
+# VmHWM 1286 MiB against a 1149 MiB heap (137 MiB above it), and the production kernel record on c15 (anon-rss 1419.5 MiB against a
+# 1152 MiB -Xmx: at least 267 MiB outside the heap in the real agent, which also runs the poll loop, HTTP client and uploads).
+# The margin is for what memcg charges besides anonymous memory and the caps cannot bound: kernel stacks and slab, and page cache of the
+# manifest and report reads (reclaimable, so it only matters while it is being reclaimed).
+AGENT_NON_HEAP_MIB = {"metaspace": 96, "code_cache": 64, "direct": 64, "thread_stacks": 64, "gc": 16, "compiler": 64, "other": 80}
+NON_HEAP_PEAK = {"agent": sum(AGENT_NON_HEAP_MIB.values()) * MIB}
+NON_HEAP_MARGIN = {"agent": 128 * MIB}
+
+
+def non_heap_budget(owner):
+    """The bytes a unit's JVM may use outside its heap: the measured peak plus the margin."""
+    if owner not in NON_HEAP_PEAK:
+        refuse(83, "non-heap-unmeasured", "no measured non-heap peak for %s" % owner)
+    return NON_HEAP_PEAK[owner] + NON_HEAP_MARGIN[owner]
+
+
+def refuse_unfit(owner, memory_max, xmx):
+    """The one check of the invariant: refuses a heap that, with the owner's non-heap budget, does not fit MemoryMax."""
+    if xmx + non_heap_budget(owner) > memory_max:
+        refuse(83, "terms-heap-unfit", "%s heap %d + non-heap budget %d exceeds MemoryMax %d" % (owner, xmx, non_heap_budget(owner), memory_max))
+    return xmx
+
+
+def heap_that_fits(owner, memory_max):
+    """The largest whole-MiB heap the invariant allows under memory_max; refused when none fits."""
+    room = memory_max - non_heap_budget(owner)
+    if room < MIB:
+        refuse(83, "terms-heap-unfit", "%s MemoryMax %d leaves no room for a heap beside a non-heap budget of %d" % (owner, memory_max, non_heap_budget(owner)))
+    return refuse_unfit(owner, memory_max, room // MIB * MIB)
+
+
 def derive_value(terms, words):
     if words == ["q"]:
         return bound(closed_sum(terms))
@@ -357,8 +402,20 @@ def derive_value(terms, words):
     if words == ["headroom_base"]:
         return terms["memtotal"] - term_value(terms, "reserve")
     owner, field = words
-    base = term_value(terms, "A" if owner == "agent" else "C")
+    if owner == "agent":
+        return agent_value(term_value(terms, "A"), field)
+    # temperd still sizes its heap at 75 % of MemoryMax: it is NOT under the C-439 invariant, because its non-heap peak needs Terra and
+    # Postgres to measure, which a v2-direct test cannot start (#440). Refusing here would stop temper-install on every host, so it waits.
+    base = term_value(terms, "C")
     return bound(floor_mib(base) if field == "xmx" else base)
+
+
+def agent_value(memory_max, field):
+    if field == "xmx":
+        return bound(heap_that_fits("agent", memory_max))
+    if field == "non_heap":
+        return bound(non_heap_budget("agent"))
+    return bound(memory_max)
 
 
 def run(argv):

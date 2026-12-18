@@ -57,6 +57,24 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
         }
     }
 
+    /// A record reply of `409` (#453): the message is the problem `detail`, because the frozen router renders only an error's origin as the detail. It is the wire name of a `ConflictReason` when the
+    /// refusal has one (the agent tells "not stated yet", which heals, from "ticket sealed", which never does), the refusal's own text otherwise.
+    record Conflicted(String message) implements HttpError {
+        static Conflicted conflicted(String message) {
+            return new Conflicted(message);
+        }
+
+        @Override
+        public HttpStatus status() {
+            return HttpStatus.CONFLICT;
+        }
+
+        @Override
+        public Option<Cause> source() {
+            return Option.some(Causes.cause(message));
+        }
+    }
+
     /// A poll reply that is not `200` (#238): the status is the answer's and the message is the problem `detail`, because the frozen router
     /// renders only an error's origin as the detail (the status text without one). The message is chosen by the transaction: the intake bound's
     /// text (its measure, what was found and the limit), the generic text for a body that is no poll (its cause can quote the body), or the
@@ -171,9 +189,13 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
     private static Promise<String> stored(RecordReply reply) {
         return reply.status() == RecordReply.STORED
                ? Promise.success(reply.body())
-               : Refused.refused(recordStatus(reply.status()),
-                                 reply.body())
-                        .promise();
+               : refusal(reply).promise();
+    }
+
+    private static HttpError refusal(RecordReply reply) {
+        return reply.status() == RecordReply.CONFLICT
+               ? Conflicted.conflicted(reply.body())
+               : Refused.refused(recordStatus(reply.status()), reply.body());
     }
 
     private static HttpStatus recordStatus(int code) {

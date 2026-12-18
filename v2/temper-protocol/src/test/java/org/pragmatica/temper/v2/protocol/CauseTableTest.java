@@ -116,11 +116,11 @@ class CauseTableTest {
     }
 
     @Test
-    void rowLabels_keepTheirCitedNumbers_andBootstrapIsRow11BeforeProduct() {
-        assertThat(CauseTable.ROWS.stream().map(CauseTable.Row::number).toList()).containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 9, 10);
+    void rowLabels_keepTheirCitedNumbers_andBootstrapDepsUnresolvedAndDockerAreRows11To13BeforeProduct() {
+        assertThat(CauseTable.ROWS.stream().map(CauseTable.Row::number).toList()).containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 9, 10);
     }
 
-    /// #414: the docker rows' place in the table cannot change a verdict: for every lost reason at most one row matches, so the order of rows 5 and 12 does not decide anything.
+    /// #414: the docker rows' place in the table cannot change a verdict: for every lost reason at most one row matches, so the order of rows 5 and 13 does not decide anything.
     @Test
     void everyLostReason_isMatchedByAtMostOneRow() {
         for (var reason : LostReason.values()) {
@@ -147,5 +147,18 @@ class CauseTableTest {
         assertThat(CauseTable.cause(Rec.rec().cause("bootstrap; window unreadable: no copy").build(), red)).isEqualTo(TicketCause.BOOTSTRAP);
         assertThat(CauseTable.cause(Rec.rec().cause("bootstrapped").build(), red)).isEqualTo(TicketCause.PRODUCT);
         assertThat(CauseTable.cause(Rec.rec().cause("rc 8; bootstrap").build(), red)).isEqualTo(TicketCause.PRODUCT);
+    }
+
+    @Test
+    void row12_aRedSealedWithTheLeadingReasonDepsUnresolved_isDepsUnresolved_notProduct() {
+        var sealed = Rec.rec().cause("deps-unresolved; org.example:lib:jar:1.0; artifact unresolved: missing host seed OR the change names an artifact that does not exist").build();
+
+        assertThat(CauseTable.cause(sealed, Verdict.Failed.failed(FailureKind.RC))).as("build rc 6/9").isEqualTo(TicketCause.DEPS_UNRESOLVED);
+        assertThat(CauseTable.cause(sealed, Verdict.Failed.failed(FailureKind.CONTROL_RED))).as("mutate rc 16").isEqualTo(TicketCause.DEPS_UNRESOLVED);
+        assertThat(CauseTable.cause(sealed, Verdict.Passed.passed())).as("a pass has no cause").isEqualTo(TicketCause.NONE);
+        assertThat(CauseTable.cause(Rec.rec().cause("deps-unresolved").disk(LOW).build(), Verdict.Failed.failed(FailureKind.RC))).as("a low disk reads first").isEqualTo(TicketCause.DISK);
+        assertThat(CauseTable.cause(Rec.rec().cause("rc 6; deps-unresolved").build(), Verdict.Failed.failed(FailureKind.RC))).as("leading reason only").isEqualTo(TicketCause.PRODUCT);
+        assertThat(CauseTable.cause(Rec.rec().cause("deps-unresolved-x").build(), Verdict.Failed.failed(FailureKind.RC))).isEqualTo(TicketCause.PRODUCT);
+        assertThat(CauseTable.cause(Rec.rec().cause("Maven exited non-zero; FAILURE modules: a").build(), Verdict.Failed.failed(FailureKind.RC))).as("no resolution line: product").isEqualTo(TicketCause.PRODUCT);
     }
 }

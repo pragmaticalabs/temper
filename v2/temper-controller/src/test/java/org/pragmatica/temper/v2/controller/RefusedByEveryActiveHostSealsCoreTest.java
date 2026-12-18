@@ -175,6 +175,21 @@ class RefusedByEveryActiveHostSealsCoreTest {
         assertThat(first.offeredTo()).as("a transient refusal is offered again at once").isTrue();
     }
 
+    @Test
+    void runDeadlineOverMaxAlone_sealsAfterOneOfferToEachActiveHost() {
+        var over = RefusalReason.RUN_DEADLINE_OVER_MAX.text();
+        var afterH1 = step(fleet, h1, "v1", offeredTo("h1"), over);
+        var afterH2 = step(fleet, h2, "v1", reofferedTo(afterH1.ticket(), "h2"), over);
+        var afterH3 = step(fleet, h3, "v1", reofferedTo(afterH2.ticket(), "h3"), over);
+
+        assertThat(afterH1.ticket().state()).as("one host refused").isInstanceOf(Waiting.class);
+        assertThat(afterH2.ticket().state()).as("two of three refused").isInstanceOf(Waiting.class);
+        assertThat(afterH3.ticket().state()).as("the third refusal").isInstanceOf(Sealed.class);
+        assertThat(((Sealed) afterH3.ticket().state()).verdict()).isEqualTo(Verdict.Refused.refusedWith(RefusalReason.RUN_DEADLINE_OVER_MAX,
+                                                                                                         "run-deadline-over-max@h1/v1; run-deadline-over-max@h2/v1; run-deadline-over-max@h3/v1"));
+        assertThat(afterH3.offeredTo()).as("a sealed ticket is offered to nobody").isFalse();
+    }
+
     private static Ticket reofferedTo(Ticket waiting, String host) {
         return waiting.offeredTo(host(host), 1, at(1));
     }

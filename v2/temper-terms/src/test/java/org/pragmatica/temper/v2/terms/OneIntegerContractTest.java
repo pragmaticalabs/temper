@@ -22,9 +22,9 @@ class OneIntegerContractTest {
     }
 
     @Test
-    void commandSet_isTheR3SetPlusDiskFloor() {
-        assertThat(Commands.all()).hasSize(16 + 9 + 3 + 1 + 1).doesNotHaveDuplicates();
-        assertThat(Commands.deriveCommands()).hasSize(9);
+    void commandSet_isTheR3SetPlusDiskFloorAndTheAgentNonHeapBound() {
+        assertThat(Commands.all()).hasSize(16 + 10 + 3 + 1 + 1).doesNotHaveDuplicates();
+        assertThat(Commands.deriveCommands()).hasSize(10);
     }
 
     @ParameterizedTest(name = "{0}")

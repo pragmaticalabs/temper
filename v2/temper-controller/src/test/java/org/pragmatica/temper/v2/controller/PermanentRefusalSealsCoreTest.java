@@ -12,7 +12,7 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.controller.Fixtures.*;
 
-/// #352: an offer the agent refuses for a reason no host or later poll can cure (`RefusalReason.permanent`: `no-run-deadline`) seals the ticket `REFUSED(<reason>)`, so `show` names the cause and no later
+/// #352: an offer the agent refuses for a reason no host or later poll can cure (`RefusalReason.specLevel`: `no-run-deadline` and the other spec-text reasons) seals the ticket `REFUSED(<reason>)`, so `show` names the cause and no later
 /// poll offers it. A reason that reads the host, the book or the agent's failure still returns the offer to `WAITING`.
 class PermanentRefusalSealsCoreTest {
     private final Host h1 = active("h1", 10, 1, 0);

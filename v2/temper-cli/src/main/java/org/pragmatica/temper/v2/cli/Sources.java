@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.cli;
 
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
 
 
 /// Where the code of a `build` or `exec` comes from (D:1119-1121, TK2): the commit at `HEAD` of a working directory, as a git
@@ -9,10 +10,22 @@ public interface Sources {
     /// The bundle of `<base>..HEAD` of the repository at `directory`, with the full sha of its `HEAD`.
     Result<Bundle> bundle(String directory, String base);
 
+    /// The bundle of `<base>..HEAD` for the repository `repo` (`owner/name`, the `--repo` the host mirrors): a source that looks at the clone's remotes counts only the remote whose URL names `repo`.
+    /// A source that reads no remotes ignores `repo`; the adapter that reads the working directory overrides this.
+    default Result<Bundle> bundle(String directory, String base, String repo) {
+        return bundle(directory, base);
+    }
+
     /// The text of the definitions file `spec` of the working directory `directory` (`temper mutate`): `spec` must be `.temper/mutants.json` of `directory`, the one path the driver reads from the prepared workspace
     /// (C-S6-DEFS). A source that reads no files refuses; the adapter that reads the working directory overrides this.
     default Result<String> definitions(String directory, String spec) {
         return Refusal.usage("mutate: this source reads no definitions file").result();
+    }
+
+    /// That the commit `sha` of the repository at `directory` holds the file `path` (`temper mutate`, #451): the agent reads the definitions from the checkout of the submitted sha, so a sha without the file is refused here, before the ticket exists.
+    /// A source that reads no repository refuses; the adapter that reads the working directory overrides this.
+    default Result<Unit> holds(String directory, String sha, String path) {
+        return Refusal.usage("mutate: this source reads no repository").result();
     }
 
     /// The commit the bundle ends on and the bundle's bytes.

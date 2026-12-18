@@ -2,8 +2,10 @@ package org.pragmatica.temper.v2.agent;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.List;
+import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.Attributes.Name;
 
@@ -65,5 +67,31 @@ class AgentJarBuildTest {
     @Test
     void execStartJar_isReadFromTheUnit_notAssumed() {
         assertThat(execStartJar(List.of("ExecStart=/usr/bin/java -Xmx${X} -jar %h/.temper/agent/a.jar"))).isEqualTo("%h/.temper/agent/a.jar");
+    }
+
+    /// #442: the same tip must give the same jar bytes, or a re-run after a failed verify is refused by agent-install ("bytes differ under the same tip").
+    /// What makes two builds differ is the entry timestamps; `project.build.outputTimestamp` (v2/pom.xml, 2026-01-01T12:00:00Z) fixes them. Shade copies a
+    /// dependency's entries with the time they have in the dependency's own jar (fixed in the repository, w441a-6 saw them from 2024 to 2026-10), so the entries
+    /// THIS build writes are the ones to pin: the manifest, META-INF/maven/org.pragmatica.temper.v2/ and everything under org/pragmatica/temper/ (this module and the reactor modules it shades).
+    /// A build without the property stamps those with the build time. (A second full build cannot run inside this module's own `integration-test`.)
+    @Test
+    void jar_entriesThisBuildWritesCarryTheFixedOutputTimestamp_soTheSameTipGivesTheSameBytes() throws Exception {
+        try (var jar = new JarFile(built().toFile())) {
+            var ours = jar.stream().filter(e -> e.getName().equals("META-INF/MANIFEST.MF") || e.getName().startsWith("org/pragmatica/temper/") || e.getName().startsWith("META-INF/maven/org.pragmatica.temper.v2/")).toList();
+
+            assertThat(ours).as("the entries this build writes are in the jar").hasSizeGreaterThan(100);
+            assertThat(ours.stream().map(JarEntry::getTimeLocal).map(t -> t.toLocalDate()).distinct().toList())
+                    .as("every entry this build writes carries the one fixed timestamp").containsExactly(LocalDate.of(2026, 1, 1));
+        }
+    }
+
+    /// #442 (C-442-1): the other source of byte drift is a resource filled at build time. No entry of the jar may be a git-info or build-info file, by name.
+    @Test
+    void jar_holdsNoBuildTimeOrGitInfoResource() throws Exception {
+        try (var jar = new JarFile(built().toFile())) {
+            var names = jar.stream().map(JarEntry::getName).filter(n -> !n.endsWith("/")).toList();
+
+            assertThat(names).noneMatch(n -> n.matches("(?i).*(git\\.properties|git-?info|build-?info|build-?time|build-?number|buildtimestamp).*"));
+        }
     }
 }

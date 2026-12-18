@@ -12,7 +12,7 @@ import java.util.stream.Stream;
 final class Commands {
     static final List<String> GET_TERMS = List.of("memtotal", "L", "t_L", "S", "S_min", "C", "P", "A", "m_ppm", "arc_cap", "reserve",
                                                   "watermark", "min_free_kbytes", "watermark_scale_factor", "disk_floor", "provisional_count");
-    static final List<String> DERIVE = List.of("q", "bmax", "h_nominal", "headroom_base", "agent memory_max", "agent xmx",
+    static final List<String> DERIVE = List.of("q", "bmax", "h_nominal", "headroom_base", "agent memory_max", "agent xmx", "agent non_heap",
                                                "temperd memory_max", "temperd memory_min", "temperd xmx");
     static final List<String> LIVE = List.of("total", "free", "kreclaimable");
     static final String SHA256 = "sha256";
@@ -21,7 +21,7 @@ final class Commands {
 
     private Commands() {}
 
-    /// Every integer command line of the set, as words: 16 gets, 9 derives, 3 lives, check, schema.
+    /// Every integer command line of the set, as words: 16 gets, 10 derives, 3 lives, check, schema.
     static List<String> all() {
         var all = new ArrayList<String>();
         GET_TERMS.forEach(t -> all.add("get " + t));

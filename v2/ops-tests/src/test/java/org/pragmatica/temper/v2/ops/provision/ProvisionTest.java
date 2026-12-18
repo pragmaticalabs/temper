@@ -97,14 +97,4 @@ class ProvisionTest {
         assertThat(memLines("# reads /proc/meminfo\n")).hasSize(1);
         assertThat(memLines("q = 1\n")).isEmpty();
     }
-
-    @Test
-    void q0IsNoArgumentAnyMore() throws Exception {
-        // #381: Q is derived from the terms alone, so the flag is unknown to the argument parser
-        var f = ProvisionScenarios.fresh(work);
-        var r = f.raw(ProvisionFixture.SCRIPT, "--src", f.src.toString(), "--q0", "8G", "--digest", ProvisionFixture.DIGEST, "--login-key", ProvisionFixture.KEY_ARG,
-                      "--host", ProvisionFixture.HOST, "--tip", f.tip());
-
-        assertThat(r.rc()).as(r.out()).isEqualTo(2);
-    }
 }

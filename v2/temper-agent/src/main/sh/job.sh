@@ -140,6 +140,7 @@ maven_said() {
 }
 # maven_failed_modules LOG: the names of the outer summary's reactor rows that say FAILURE, comma-separated (MARKED GUESS: read from the log's reactor summary, not from the findings' summary.modules, which holds only modules that wrote reports).
 maven_failed_modules() { maven_outer "$1" | sed -n -E 's/^\[[A-Z]+\] (.+) \.+ +FAILURE( .*)?$/\1/p' | awk '!seen[$0]++' | paste -sd, - | sed 's/,/, /g'; }
+# A resolution failure is no concern of this script: the agent reads it from the logs (MavenLog, #460), the one reader, and leads the cause with it.
 i=1 failed=0 said= names=
 while [ "$i" -le "$runs" ]; do
   step run; mkdir -p "$out/runs/$i"

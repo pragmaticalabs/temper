@@ -33,7 +33,7 @@ public sealed interface CauseTable {
         }
     }
 
-    /// Row labels are citations (VR9 row 9 is `product`, row 10 `passed`): a row added later takes the next free label and is placed where its precedence needs it. #379's `bootstrap` is row 11, matched before row 9.
+    /// Row labels are citations (VR9 row 9 is `product`, row 10 `passed`): a row added later takes the next free label and is placed where its precedence needs it. #379's `bootstrap` is row 11 and #438's `deps-unresolved` row 12 and #414's docker causes row 13, all matched before row 9.
     List<Row> ROWS = List.of(Row.row(1, CauseTable::hostSilent),
                              Row.row(2, CauseTable::unstarted),
                              Row.row(3, CauseTable::oom),
@@ -43,7 +43,8 @@ public sealed interface CauseTable {
                              Row.row(7, CauseTable::ownLimit),
                              Row.row(8, CauseTable::disk),
                              Row.row(11, CauseTable::bootstrap),
-                             Row.row(12, CauseTable::dockerUnavailable),
+                             Row.row(12, CauseTable::depsUnresolved),
+                             Row.row(13, CauseTable::dockerUnavailable),
                              Row.row(9, CauseTable::product),
                              Row.row(10, CauseTable::passedRow));
 
@@ -113,7 +114,7 @@ public sealed interface CauseTable {
                         TicketCause.ORPHANED);
     }
 
-    /// #414: a ticket sealed `LOST(docker-unavailable)`: its host could not start a container at the ticket's start (the agent's probe); `LOST(docker-probe-infra)`: the probe could not judge (its image is not on the host), kept apart. Row 12, after row 11: its reasons are no other row's, so its place only needs to keep the cited rows where they were.
+    /// #414: a ticket sealed `LOST(docker-unavailable)`: its host could not start a container at the ticket's start (the agent's probe); `LOST(docker-probe-infra)`: the probe could not judge (its image is not on the host), kept apart. Row 13, after rows 11 and 12: its reasons (lost only) are no other row's, so its place only needs to keep the cited rows where they were.
     private static Option<TicketCause> dockerUnavailable(TicketRecord record, Verdict verdict) {
         return lostFor(verdict, Set.of(LostReason.DOCKER_PROBE_INFRA))
                ? some(TicketCause.DOCKER_PROBE_INFRA)
@@ -150,11 +151,20 @@ public sealed interface CauseTable {
     /// #379: a red run whose seal names the cause `bootstrap` (job.sh exit 8: the `--bootstrap` pre-step failed and the main run never started) is `bootstrap`, never `product`. The name is the one `TicketRecord.cause` carries
     /// (`TicketCause.BOOTSTRAP.text()`); like every cause it is computed when read, so no stored verdict or column changes. Rows are evaluated in list order: after `disk` (row 8), before `product` (row 9).
     private static Option<TicketCause> bootstrap(TicketRecord record, Verdict verdict) {
+        return leadingReasonRow(record, verdict, TicketCause.BOOTSTRAP);
+    }
+
+    /// #438 (C-438-1): a red build or control whose seal leads with `deps-unresolved` (job.sh wrote it for exit 6/9, the agent read it from `mutate.log` for exit 16) is `deps-unresolved`, never `product`. Same shape as `bootstrap`; the verdict and its exit stay as they were.
+    private static Option<TicketCause> depsUnresolved(TicketRecord record, Verdict verdict) {
+        return leadingReasonRow(record, verdict, TicketCause.DEPS_UNRESOLVED);
+    }
+
+    private static Option<TicketCause> leadingReasonRow(TicketRecord record, Verdict verdict, TicketCause named) {
         return matching(isProductRed(verdict) && record.cause()
                                                        .map(CauseTable::leadingReason)
-                                                       .filter(TicketCause.BOOTSTRAP.text()::equals)
+                                                       .filter(named.text()::equals)
                                                        .isPresent(),
-                        TicketCause.BOOTSTRAP);
+                        named);
     }
 
     /// Whether the record's cause names `named` as its leading reason (`docker-unavailable; <probe's words>`).

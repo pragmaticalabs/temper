@@ -25,6 +25,7 @@ final class MutateDriverFixtures {
     boolean failBuilding;
     boolean failRestore;
     boolean failApply;
+    boolean failNote;
 
     static BuildEnd green() {
         return BuildEnd.buildEnd(OwnRun.ownRun(0, Map.of("org.x.ATest", 3), List.of(), false), false, 2_000_000L, 1_000L);
@@ -47,7 +48,19 @@ final class MutateDriverFixtures {
     }
 
     MutateDriver driver() {
-        return MutateDriver.mutateDriver(new FakeEdits(), new FakeBuild(), new FakeRows());
+        return driver(new FakeNotes());
+    }
+
+    MutateDriver driver(Notes notes) {
+        return MutateDriver.mutateDriver(new FakeEdits(), new FakeBuild(), new FakeRows(), notes);
+    }
+
+    static BuildEnd nearMiss() {
+        return BuildEnd.buildEnd(OwnRun.ownRun(1, Map.of("org.x.ATest", 3), List.of("org.x.ATest#t(String)"), false), false, 2_000_000L, 1_000L);
+    }
+
+    static MutantDef spelledMutant(String id) {
+        return MutantDef.mutantDef(id, "src/" + id + ".java", "a", "b", List.of("ATest#t(Path)"));
     }
 
     List<MutantRow> sealed() {
@@ -89,6 +102,17 @@ final class MutateDriverFixtures {
             return failBuilding && !mid.equals("control")
                    ? Causes.cause("cannot start").result()
                    : Result.success(ends.getOrDefault(mid, green()));
+        }
+    }
+
+    private final class FakeNotes implements Notes {
+        @Override
+        public Result<Unit> note(String line) {
+            log.add("note " + line);
+
+            return failNote
+                   ? Causes.cause("log is gone").result()
+                   : Result.success(Unit.unit());
         }
     }
 

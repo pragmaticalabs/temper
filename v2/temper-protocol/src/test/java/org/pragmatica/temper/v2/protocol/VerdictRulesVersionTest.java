@@ -11,7 +11,7 @@ import static org.pragmatica.lang.Option.none;
 class VerdictRulesVersionTest {
     @Test
     void version_isTheLiteralThree() {
-        assertThat(VerdictRules.VERDICT_RULES_VERSION).isEqualTo(6);
+        assertThat(VerdictRules.VERDICT_RULES_VERSION).isEqualTo(7);
     }
 
     @Test
@@ -19,6 +19,6 @@ class VerdictRulesVersionTest {
         var stored = VerdictRules.stored(Rec.rec().exit(Exit.Stopped.stopped("SIGKILL").unwrap()).rc(none()).build()).unwrap();
 
         assertThat(stored.verdict().text()).isEqualTo("LOST(signal)");
-        assertThat(stored.verdictRulesVersion()).isEqualTo(6);
+        assertThat(stored.verdictRulesVersion()).isEqualTo(7);
     }
 }

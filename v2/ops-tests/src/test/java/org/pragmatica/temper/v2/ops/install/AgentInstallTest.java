@@ -90,6 +90,48 @@ class AgentInstallTest {
         assertThat(host.systemctlCalls()).isEmpty();
     }
 
+    /// C-439 (#439): a heap that, with the non-heap budget, does not fit MemoryMax is not rendered; at the 75 % pair the unit had on c14 and c15 (1207959552 of 1610625081) it was.
+    @Test
+    void live_aHeapThatDoesNotFitMemoryMaxBesideTheNonHeapBudget_isRefusedBeforeAnyWrite(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+        var before = host.snapshot();
+        var out = host.live(host.bundle(TIP, "jar", stubTerms("1610625081", "1207959552", "603979776"), List.of()), TIP);
+
+        refused(out, "exceeds MemoryMax");
+        assertThat(host.snapshot()).isEqualTo(before);
+        assertThat(host.systemctlCalls()).isEmpty();
+    }
+
+    @Test
+    void live_aHeapThatJustFitsMemoryMaxBesideTheNonHeapBudget_isWritten(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+        var out = host.live(host.bundle(TIP, "jar", stubTerms("1610625081", "1006632960", "603979776"), List.of()), TIP);
+
+        assertThat(out.rc()).as("out=%s err=%s", out.out(), out.err()).isZero();
+        assertThat(Files.readString(host.home().resolve(".temper/agent-limits.env"))).isEqualTo("TEMPER_AGENT_XMX=1006632960\n");
+    }
+
+    /// C-439 (#439), the boundary: xmx + non-heap == MemoryMax (MiB-aligned 1536 MiB = 960 + 576) is written; one MiB over is refused before any write. Pins `-le` on both sides of equality.
+    @Test
+    void live_aHeapThatFitsMemoryMaxExactly_isWritten(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+        var out = host.live(host.bundle(TIP, "jar", stubTerms("1610612736", "1006632960", "603979776"), List.of()), TIP);
+
+        assertThat(out.rc()).as("out=%s err=%s", out.out(), out.err()).isZero();
+        assertThat(Files.readString(host.home().resolve(".temper/agent-limits.env"))).isEqualTo("TEMPER_AGENT_XMX=1006632960\n");
+    }
+
+    @Test
+    void live_aHeapOneMiBOverMemoryMax_isRefusedBeforeAnyWrite(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+        var before = host.snapshot();
+        var out = host.live(host.bundle(TIP, "jar", stubTerms("1610612736", "1007681536", "603979776"), List.of()), TIP);
+
+        refused(out, "exceeds MemoryMax");
+        assertThat(host.snapshot()).isEqualTo(before);
+        assertThat(host.systemctlCalls()).isEmpty();
+    }
+
     @Test
     void live_aFigureThatIsNotADecimalCount_isRefused(@TempDir Path dir) throws Exception {
         var host = new AgentInstallFixture(dir);
@@ -137,6 +179,70 @@ class AgentInstallTest {
             assertThat(names.map(p -> p.getFileName().toString()).toList()).as("no staging or temporary link left behind")
                                                                          .containsExactlyInAnyOrder("agent", "agent-" + TIP, "agent-" + TIP2, "agent-limits.env");
         }
+    }
+
+    /// #441: `temper-update` verify allows exactly ONE agent start per install after the journal cursor. The fake unit counts every start (enable --now of
+    /// an inactive unit, every restart), so the count is the verify's own measure. The drain gate leaves the agent stopped; a start of it already loads the new jar.
+    @Test
+    void install_startsTheAgentExactlyOnce_whetherItWasGateStoppedOrRunning(@TempDir Path dir) throws Exception {
+        var table = new LinkedHashMap<String, int[]>();
+
+        table.put("gate-stopped, jar changed", new int[]{0, 1, 1});
+        table.put("failed, jar changed", new int[]{2, 1, 1});
+        table.put("running, jar changed", new int[]{1, 1, 1});
+        table.put("running, nothing changed", new int[]{1, 0, 0});
+        for (var row : table.entrySet()) {
+            var host = new AgentInstallFixture(dir.resolve(row.getKey().replace(", ", "-").replace(' ', '_')));
+            var first = host.live(host.bundle(TIP, "jar-one"), TIP);
+
+            assertThat(first.rc()).as("%s: out=%s err=%s", row.getKey(), first.out(), first.err()).isZero();
+            host.agentState(switch (row.getValue()[0]) {case 1 -> "active"; case 2 -> "failed"; default -> null;});
+
+            var before = host.starts();
+            var again = row.getValue()[1] == 1 ? host.live(host.bundle(TIP2, "jar-two"), TIP2) : host.live(host.bundle(TIP, "jar-one"), TIP);
+
+            assertThat(again.rc()).as("%s: out=%s err=%s", row.getKey(), again.out(), again.err()).isZero();
+            assertThat(host.starts() - before).as("%s: starts caused by the install", row.getKey()).isEqualTo(row.getValue()[2]);
+            if (row.getKey().startsWith("failed")) {
+                assertThat(host.systemctlCalls()).as("%s: a failed unit is started by enable --now, not restarted", row.getKey()).noneMatch(c -> c.contains("restart"));
+            }
+        }
+    }
+
+    /// #441: only inactive and failed count as "not running" (enable --now is then a real start of the unit). Every other answer (activating, deactivating,
+    /// reloading, anything unreadable) may be an old jar in memory or in flight, so the restart stays: a stale jar is never left silently, an extra start is
+    /// caught loudly by verify.
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"activating", "deactivating", "reloading", "maintenance", "", "nonsense-word"})
+    void install_restartsAnAgentInAnyStateButInactiveOrFailed(String state, @TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+
+        assertThat(host.live(host.bundle(TIP, "jar-one"), TIP).rc()).isZero();
+        host.agentState(state);
+
+        var before = host.starts();
+        var out = host.live(host.bundle(TIP2, "jar-two"), TIP2);
+
+        assertThat(out.rc()).as("%s: out=%s err=%s", state, out.out(), out.err()).isZero();
+        assertThat(host.starts() - before).as("%s: the restart is the one start", state).isEqualTo(1);
+        assertThat(host.systemctlCalls()).as("%s", state).anyMatch(c -> c.contains("restart"));
+    }
+
+    /// #441: an is-active that fails to answer (empty output, non-zero exit that is not the inactive/failed answer) is unreadable, so the restart stays.
+    @Test
+    void install_restartsTheAgent_whenIsActiveCannotBeRead(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+
+        assertThat(host.live(host.bundle(TIP, "jar-one"), TIP).rc()).isZero();
+        host.agentState("");
+        host.isActiveExits(1);
+
+        var before = host.starts();
+        var out = host.live(host.bundle(TIP2, "jar-two"), TIP2);
+
+        assertThat(out.rc()).as("out=%s err=%s", out.out(), out.err()).isZero();
+        assertThat(host.starts() - before).as("the restart is the one start").isEqualTo(1);
+        assertThat(host.systemctlCalls()).anyMatch(c -> c.contains("restart"));
     }
 
     @Test

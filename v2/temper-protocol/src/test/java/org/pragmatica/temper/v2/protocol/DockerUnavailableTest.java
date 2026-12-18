@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.protocol;
 
 import org.junit.jupiter.api.Test;
+import org.pragmatica.temper.v2.protocol.record.WindowKills;
 import org.pragmatica.temper.v2.protocol.verdict.CauseTable;
 import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
@@ -58,5 +59,19 @@ class DockerUnavailableTest {
     void theRunsOwnResult_isKept_overTheDockerCause() {
         assertThat(VerdictRules.verdict(Rec.rec().testcases(3, 1).cause(CAUSE).build()).unwrap().text()).isEqualTo("FAILED(tests)");
         assertThat(VerdictRules.verdict(Rec.rec().skipped(3, 3).manifest(java.util.Set.of("A"), java.util.Set.of("A")).cause(CAUSE).build()).unwrap().text()).isEqualTo("EMPTY");
+    }
+
+    /// Merge with #436 and #438: rule 4 reads a non-zero exit with an own OOM kill, so it never reaches rule 11 and stays `FAILED(oom)`; an `exited(0)` carries
+    /// no rule 4 evidence, so with the docker cause rule 11 fires first (rule 4 does not match it). A `deps-unresolved` cause names a red verdict only: on an `exited(0)` it changes nothing.
+    @Test
+    void anOwnOomKillUnderANonZeroExit_staysFailedOom_andAnExitedZeroWithTheCauseIsLost() {
+        var oom = Rec.rec().exited(1).window(WindowKills.OWN).ownOomKill(1).cause(CAUSE).build();
+        var zero = Rec.rec().window(WindowKills.OWN).ownOomKill(1).cause(CAUSE).build();
+
+        assertThat(VerdictRules.firstMatch(oom).unwrap().rule()).isEqualTo(4);
+        assertThat(VerdictRules.verdict(oom).unwrap().text()).isEqualTo("FAILED(oom)");
+        assertThat(VerdictRules.firstMatch(zero).unwrap().rule()).isEqualTo(11);
+        assertThat(VerdictRules.verdict(zero).unwrap().text()).isEqualTo("LOST(docker-unavailable)");
+        assertThat(VerdictRules.verdict(Rec.rec().cause("deps-unresolved; x").build()).unwrap().text()).isEqualTo("PASSED");
     }
 }

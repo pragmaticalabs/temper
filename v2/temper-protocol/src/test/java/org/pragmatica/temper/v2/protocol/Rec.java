@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.protocol;
 
+import java.util.List;
 import java.util.Set;
 
 import org.pragmatica.lang.Option;
@@ -29,6 +30,7 @@ final class Rec {
     Option<Integer> rc = some(0);
     boolean cancel = false;
     WindowKills window = WindowKills.NONE;
+    WindowDeltas deltas = WindowDeltas.quiet();
     Counts counts = Counts.counts(Counts.PluginCount.pluginCount(1, 0), Counts.PluginCount.pluginCount(0, 0));
     ManifestResult manifest = ManifestResult.unspecified();
     Option<Long> disk = none();
@@ -66,6 +68,18 @@ final class Rec {
 
     Rec window(WindowKills value) {
         window = value;
+        return this;
+    }
+
+    /// The run's own subtree recorded this many OOM kills (and one limit event when any).
+    Rec ownOomKill(long kills) {
+        deltas = WindowDeltas.windowDeltas(kills, List.of(), 0, kills > 0 ? 1 : 0, kills, 0, 0, false, false);
+        return this;
+    }
+
+    /// Only the host-wide counter moved (an agent or neighbour kill): the run's own subtree recorded none.
+    Rec vmstatOomKill(long kills) {
+        deltas = WindowDeltas.windowDeltas(kills, List.of(), 0, 0, 0, 0, 0, false, false);
         return this;
     }
 
@@ -148,7 +162,7 @@ final class Rec {
                                          rc,
                                          cancel,
                                          window,
-                                         WindowDeltas.quiet(),
+                                         deltas,
                                          counts,
                                          manifest,
                                          summary,
