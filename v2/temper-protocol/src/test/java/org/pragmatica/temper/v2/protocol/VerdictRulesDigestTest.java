@@ -42,7 +42,7 @@ class VerdictRulesDigestTest {
                                                          6,
                                                          "9c1196621eb022ea4b96af61242694f3e9afd9533900921d599209ccfe7441a5",
                                                          7,
-                                                         "PENDING");
+                                                         "effe46dabac0e19cdcf641b275047feb8cb16ee6f0c4256f43b52ca32388cfcf");
 
     @Test
     void theRuleTable_decidesTheCorpusAsItsVersionPinned() {
