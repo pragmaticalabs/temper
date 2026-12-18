@@ -19,7 +19,7 @@ class JobLargeMavenLogTest {
     /// MARKED GUESS: the fixed read takes well under a second on a 40 MB log (a grep and a tail over the file); the job's other steps here are a
     /// stub mvn and a git clone of one file. 60 s is the bound the measured time on the host (in the report) stays 10x under.
     private static final Duration LIMIT = Duration.ofSeconds(60);
-    private static final int LINES = 280_000;
+    private static final int LINES = 310_000;
     private static final String LINE = "[INFO] Running org.example.module.SomeVeryLongTestClassNameForPadding.methodNumber%06d, Tests run: 1, Failures: 0, Errors: 0, Skipped: 0\n";
     private static final String NESTED = """
         [INFO] Reactor Summary for nested 1.0:
