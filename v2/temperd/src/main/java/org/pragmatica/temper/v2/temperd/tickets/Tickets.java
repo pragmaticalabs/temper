@@ -96,9 +96,13 @@ public interface Tickets {
         /// F14 guard, `b <= H_nominal`, bounds `b` by `Q`, which is below `MemTotal`, so the bound is the guard's and this is
         /// one pebibyte, a value no host reaches).
         private static final long UNKNOWN_MEM_TOTAL = 1L<< 50;
-        /// MARKED GUESS: `b` of a spec with no `--mem` (the design names no default), in the unit the agent reports `free` in
-        /// (bytes, like `--mem` times 2^30).
-        private static final long DEFAULT_BUDGET = 1L<< 30;
+        /// `b` of a spec with no `--mem`, in the unit the agent reports `free` in (bytes, like `--mem` times 2^30): 8 GiB for every
+        /// kind, build, mutate and exec alike (#475). It was 1 GiB, which starved every mutate run submitted without `--mem` (maven-compiler
+        /// out of heap, control-red rc 16). CTO ruling: refuse a submit without `--mem` is preferred, but that would break the
+        /// CLI's build/mutate paths, `ops/v2/soak/soak-gen` and about 70 test invocations that never pass it, so the default is by
+        /// kind. The code shows no reason for exec to differ: its argv is arbitrary, so it books the same 8 GiB. MARKED GUESS:
+        /// 8 GiB is the CTO's figure for build and mutate; exec's equal share is mine.
+        static final long DEFAULT_BUDGET = 8L<< 30;
         /// MARKED GUESS: the queue deadline (AD8) is a day after the submit; S0 measures the real number (design 4.3).
         private static final Duration QUEUE_DEADLINE = Duration.ofDays(1);
 
