@@ -317,11 +317,15 @@ public record Ticket(Submission submission,
         return ! stated && running.since()
                                   .flatMap(since -> submission.spec()
                                                               .runDeadlineSeconds()
-                                                              .map(seconds -> Duration.ofSeconds(seconds)
-                                                                                      .plus(SealBound.PREPARE)
-                                                                                      .plus(HOST_SEAL_GRACE))
+                                                              .map(seconds -> runBound(seconds).plus(HOST_SEAL_GRACE))
                                                               .map(bound -> clock.pastBy(since, bound)))
                                   .or(false);
+    }
+
+    /// From the accept to the end of a run: `SealBound.PREPARE` plus the run deadline (`RuntimeMaxSec` counts from the unit's start). The one function the backstop
+    /// and `Admission`'s end times share.
+    public static Duration runBound(long runDeadlineSeconds) {
+        return Duration.ofSeconds(runDeadlineSeconds).plus(SealBound.PREPARE);
     }
 
     private Upload stored(String hash, UtcInstant at) {

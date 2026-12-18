@@ -68,6 +68,12 @@ public sealed interface HostText {
                    .flatMap(found -> parsed(file, found));
     }
 
+    /// Like `find`, for the copy a unit left of a host file (#470: its own `memory.peak` and `memory.stat`), at the host path `copy`, read against the grammar of the entry it was copied from; a copy that is not there is `none`.
+    public static Result<Option<HostTable>> findCaptured(HostFiles files, HostPath copiedFrom, String copy) {
+        return files.find(copy)
+                    .flatMap(found -> parsed(copiedFrom, found));
+    }
+
     private static Result<Option<HostTable>> parsed(HostPath file, Option<String> found) {
         return found.fold(() -> success(Option.<HostTable> none()), text -> someTable(file, text));
     }

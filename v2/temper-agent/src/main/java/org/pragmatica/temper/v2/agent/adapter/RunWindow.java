@@ -10,6 +10,7 @@ import org.pragmatica.temper.v2.agent.book.TicketFiles;
 import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.window.EventCounts;
+import org.pragmatica.temper.v2.agent.window.JobMemory;
 import org.pragmatica.temper.v2.agent.window.OwnSnapshot;
 import org.pragmatica.temper.v2.agent.window.SealWindow;
 import org.pragmatica.temper.v2.agent.window.Window;
@@ -52,6 +53,12 @@ public record RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agen
         return granted(id).flatMap(grant -> reader.close(grant.baseline(), own(id, isolated), exit));
     }
 
+    /// The job cgroup's end readings (#470): `memory.peak` and `memory.stat` as the unit's `ExecStopPost` copied them (`<out>/<id>/own-memory.peak`, `own-memory.stat`); a copy that is not there or not readable is an absent figure.
+    @Override
+    public JobMemory memoryAtSeal(TicketId id) {
+        return JobMemory.read(reader.files(), copy(id, UnitArgv.OWN_PEAK), copy(id, UnitArgv.OWN_STAT));
+    }
+
     /// The counters of the run's own cgroups: the job unit's snapshot (the copy it left), and the iso slice's (isolated runs) live.
     private Result<EventCounts> own(TicketId id, boolean isolated) {
         return snapshot.read(copy(id), iso(id, isolated));
@@ -59,7 +66,11 @@ public record RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agen
 
     /// The host path of the copy the unit left (`<out>/<id>/own-memory.events`).
     private String copy(TicketId id) {
-        return out + "/" + id.value() + "/" + UnitArgv.OWN_EVENTS;
+        return copy(id, UnitArgv.OWN_EVENTS);
+    }
+
+    private String copy(TicketId id, String name) {
+        return out + "/" + id.value() + "/" + name;
     }
 
     private List<String> iso(TicketId id, boolean isolated) {

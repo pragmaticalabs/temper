@@ -29,7 +29,12 @@ import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.memory.CgroupMount;
 import org.pragmatica.temper.v2.agent.mutate.adapter.MutateProcess;
 import org.pragmatica.temper.v2.agent.unit.IdentityStop;
+import org.pragmatica.temper.v2.agent.book.ProbeStore;
+import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.unit.DockerProbe;
 import org.pragmatica.temper.v2.agent.unit.JobStart;
+import org.pragmatica.temper.v2.agent.unit.TicketProbe;
+import org.pragmatica.temper.v2.agent.unit.PinnedImage;
 import org.pragmatica.temper.v2.agent.unit.SealSweep;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import org.pragmatica.temper.v2.agent.unit.Sealer;
@@ -53,6 +58,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// `Revocation` and `Retirement`.
 public sealed interface AgentMain {
     /// The deadline of one `systemctl`, `systemd-run` or window read: a hung command fails the poll, never holds it.
+    int PROBE_WORKERS = 4;
     Duration COMMAND_LIMIT = Duration.ofSeconds(30);
     /// The host's root: the production agent reads the machine it runs on.
     Path HOST = Path.of("/");
@@ -176,11 +182,18 @@ public sealed interface AgentMain {
                                          WindowAdapters.reader(host, runner, HostClock.system()),
                                          agent,
                                          dir.resolve("out").toString());
+        var probes = ProbeFile.probeFile(onDisk);
         var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop, agent);
         var unknowns = Unknowns.unknowns();
         var failures = Failures.failures();
         var restarts = Restarts.restarts(dir, HostClock.system());
         Consumer<TicketAlarm> alarms = ((Consumer<TicketAlarm>) failures::record).andThen(seams.alarms());
+        var images = seams.dockerChecked()
+                     ? keptImages(runner,
+                                  argv.manager().uid(),
+                                  alarms,
+                                  failures)
+                     : Unit.unit();
         var sealer = Sealer.sealer(runner,
                                    argv.manager(),
                                    window,
@@ -189,12 +202,13 @@ public sealed interface AgentMain {
                                    DiskRecordWriter.diskRecordWriter(onDisk),
                                    stop,
                                    UnitSettle.unitSettle(stop, seams.clock()),
-                                   seams.findings()
-                                        .or(() -> ReportFindings.reportFindings(onHost(host,
-                                                                                       dir.resolve("ws")),
-                                                                                onHost(host,
-                                                                                       dir.resolve("out")),
-                                                                                System.err::println)),
+                                   ProbedFindings.probedFindings(seams.findings()
+                                                                      .or(() -> ReportFindings.reportFindings(onHost(host,
+                                                                                                                     dir.resolve("ws")),
+                                                                                                              onHost(host,
+                                                                                                                     dir.resolve("out")),
+                                                                                                              System.err::println)),
+                                                                 probes),
                                    GuardedArchiveStore.guarded(DiskArchiveStore.diskArchiveStore(onDisk,
                                                                                                  onHost(host,
                                                                                                         dir.resolve("ws")),
@@ -236,7 +250,19 @@ public sealed interface AgentMain {
         var writer = JobBookWriter.jobBookWriter(tickets,
                                                  creation,
                                                  window,
-                                                 JobStart.jobStart(tickets, identities, starter, sources),
+                                                 JobStart.jobStart(tickets,
+                                                                   identities,
+                                                                   starter,
+                                                                   sources,
+                                                                   ticketProbe(seams.dockerChecked(),
+                                                                               probes,
+                                                                               DockerProbe.dockerProbe(runner,
+                                                                                                       argv.manager()
+                                                                                                           .uid(),
+                                                                                                       PinnedImage.REQUIRED,
+                                                                                                       PinnedImage.POSTGRES,
+                                                                                                       probes,
+                                                                                                       alarms))),
                                                  EpochDiscard.epochDiscard(tickets, ticketFiles, revocation),
                                                  revocation,
                                                  Retirement.retirement(tickets, revocation),
@@ -290,6 +316,30 @@ public sealed interface AgentMain {
                                                        alarms),
                                  FileEpochStore.fileEpochStore(dir),
                                  hooks);
+    }
+
+    /// #414: the pinned images are kept in the background, one thread, never on a ticket's path; the host-level alarm is `failures`' entry and clears when the images are there.
+    private static Unit keptImages(CommandRunner runner, String uid, Consumer<TicketAlarm> alarms, Failures failures) {
+        return ImagePuller.imagePuller(runner, uid, PinnedImage.REQUIRED, alarms, failures::clear).start(Executors.newSingleThreadScheduledExecutor(task -> Thread.ofPlatform()
+                                                                                                                                                                  .daemon()
+                                                                                                                                                                  .name("temper-agent-images")
+                                                                                                                                                                  .unstarted(task)));
+    }
+
+    /// #414: the probe of a ticket's start. Production runs the docker probe on its own thread (never on the poll); a seam that is not about docker records `passed` at once.
+    public static TicketProbe ticketProbe(boolean checked, ProbeStore probes, DockerProbe probe) {
+        return checked
+               ? BackgroundProbe.backgroundProbe(probe, probes, probeWorkers())
+               : TicketProbe.recording(probes);
+    }
+
+    /// A few threads for the probes (a hung probe holds one until the runner's deadline kills its command, so the other tickets' probes go on): daemon, created on first use.
+    private static ExecutorService probeWorkers() {
+        return Executors.newFixedThreadPool(PROBE_WORKERS,
+                                            task -> Thread.ofPlatform()
+                                                          .daemon()
+                                                          .name("temper-agent-docker-probe")
+                                                          .unstarted(task));
     }
 
     /// A background worker: ONE thread (daemon), so what it runs is serialised and a hung task shows as one stuck worker. There is one per kind of work (uploads, prepares: C-V241-R1 ruling), so a hung upload never delays a prepare.

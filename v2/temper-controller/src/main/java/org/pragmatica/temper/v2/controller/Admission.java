@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.controller;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
@@ -11,6 +13,7 @@ import org.pragmatica.temper.v2.controller.ControllerError.BudgetExceedsFleet;
 import org.pragmatica.temper.v2.controller.ControllerError.BudgetExceedsHost;
 import org.pragmatica.temper.v2.controller.ControllerError.PinnedHostUnknown;
 import org.pragmatica.temper.v2.controller.TicketState.Offered;
+import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
@@ -24,15 +27,51 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// - a ticket that fits the polling host's `free` (less what this poll and the host's open offers already hold) is offered
 ///   there; `--exclusive` fits only a host whose job book is empty and that holds no open offer;
 /// - the first ticket that fits no offerable host's `free` reserves the offerable host with the most `free` among those whose
-///   `H_nominal >= b`; no other ticket is offered on the reserved host until the reservation is gone;
+///   `H_nominal >= b`; on the reserved host the walk then offers only a backfill (C-AD4-1, EASY backfill with a shadow bound), below;
 /// - a ticket with no such host reserves nothing (F14): it waits, raises `budget-exceeds-fleet` when no ACTIVE host has
 ///   `H_nominal >= b` (`Alarms`), and expires at its deadline.
+///
+/// Backfill (C-AD4-1, amendment 2): a ticket `t` behind the head, on the polling host the head reserves, is offered when `t` fits (the exclusive
+/// rule as for any offer) and the head still does not fit the host (true by construction: the head reserved it because it did not),
+/// and either `t`'s end <= shadow, or `t` may outlive the shadow because
+/// `free + (bookings ended by shadow) - t.b >= head.b` (not for an exclusive `t` or head: that needs an empty book).
+/// Every end, of `t` and of the rows alike, is `endOf(accept, run_deadline)` = accept + `SealBound.PREPARE` + run deadline + MARGIN (the agent books from the
+/// accept and `RuntimeMaxSec` counts from the unit's start, up to PREPARE later; `Ticket#runBound` is shared with the controller's backstop). The accept of `t` is
+/// now + `OFFER_LIFETIME`; of a `RUNNING` row its `since` (empty counts as now); of an open offer its `at` + `OFFER_LIFETIME`. Every such bound is an overestimate,
+/// which only moves the shadow later and is sound under the guarantee below.
+/// `shadow` is the earliest end over the host's `RUNNING` rows and open offers by which the head fits: the host's `free` plus the budgets of the rows ended by then reach `head.b`
+/// (an exclusive head: every row ended).
+///
+/// The guarantee is the one EASY earns: the head starts no later than the shadow computed from the rows' bounds at each backfill. It is not a
+/// promise relative to a world without backfill: that comparison holds only when every row runs to its bound, since a row that ends early
+/// starts the head early without backfill, while a backfilled `t` still holds its budget until its own end.
+/// MARGIN is 60 s, for clock skew between controller and agent.
 ///
 /// Offerable hosts are ACTIVE, with a live epoch, not `STALE` and with no unreadable OOM window (IB5's reservation row, `HostSilence.offerable`).
 /// MARKED GUESSES: "the head of the highest class that fits no host" is read as the first such ticket in the order, and a
 /// head with no reservable host passes the reservation on to the next one; the polling host is "the first host where it fits"
-/// for the tickets it fits (offers are made only to the caller of a poll); `free` and `b` are one unit (the agent's).
+/// for the tickets it fits (offers are made only to the caller of a poll); `free` and `b` are one unit (the agent's); a row with no
+/// run deadline (the agent refuses such a spec, so only a candidate or a stale row) has no known end: it never releases its budget,
+/// and a candidate without one is never backfilled; no known end that fits the head leaves the shadow unknown and nothing is backfilled.
+/// Why the no-run-deadline guess is safe (CTO): the shadow is computed assuming that row never releases its budget. Its real release can only
+/// add free memory, so at the computed shadow the real free memory is at least what was assumed and the head still fits; the guarantee (the head
+/// starts no later than the shadow from the bounds) holds. Such a row can widen backfill (a later shadow admits more); it cannot break the bound.
+/// The bookings include this poll's own earlier offers, which leaves the shadow where it was. Corrects the C-AD4-1 text (lead accepted): the shadow is
+/// the earliest end by which the head fits, not the latest end of all rows (with a long-running small job the latest end is after the head
+/// could start), and the room check uses the reported `free` instead of `H_nominal` less the bookings (the same when the agent's book is
+/// the host's only use, stricter when it is not).
 public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reservation> reservation) {
+    /// C-AD4-1: clock skew between controller and agent.
+    static final Duration MARGIN = Duration.ofSeconds(60);
+
+    /// The one end-time function (C-AD4-1 amendment 3), for running rows and candidates alike: the controller's backstop bound from the accept
+    /// (`Ticket#runBound`: `SealBound.PREPARE` + run deadline) plus the skew `MARGIN`. Every bound it gives is an overestimate (the unit starts at most
+    /// `PREPARE` after the accept and an early finish ends sooner), which only moves the shadow later and is sound under the EASY guarantee.
+    static Instant endOf(Instant accept, long runDeadlineSeconds) {
+        return accept.plus(Ticket.runBound(runDeadlineSeconds))
+                     .plus(MARGIN);
+    }
+
     private static final Comparator<Ticket> ORDER = Comparator.comparing((Ticket ticket) -> ticket.submission()
                                                                                                   .priority(),
                                                                          Comparator.reverseOrder())
@@ -53,7 +92,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         }
     }
 
-    /// `queue` is every `WAITING` and `OFFERED` row; `polling` the host whose poll this is, already `reported` in `fleet`.
+    /// `queue` is every `WAITING` and `OFFERED` row and the `RUNNING` rows of `polling` (the backfill's shadow); `polling` the host whose poll this is, already `reported` in `fleet`.
     /// `changed` are the rows this poll writes: the lapsed ones and the new offers.
     public static Admission offers(List<Ticket> queue, Fleet fleet, HostName polling, ReadClock clock) {
         var lapsed = queue.stream().map(ticket -> ticket.lapsed(clock)).toList();
@@ -115,7 +154,11 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
 
     /// What one poll's walk reads and does not change: the polling host when it is offerable, the offerable hosts, and the
     /// open offers (the agent's `free` does not count an offer until it is accepted).
-    record Field(Option<Host> polling, List<Host> offerable, List<Ticket> openOffers, ReadClock clock) {
+    record Field(Option<Host> polling,
+                 List<Host> offerable,
+                 List<Ticket> openOffers,
+                 List<Ticket> rows,
+                 ReadClock clock) {
         static Field field(Fleet fleet, HostName polling, List<Ticket> lapsed, ReadClock clock) {
             var offerable = fleet.hosts()
                                  .stream()
@@ -128,6 +171,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                                                                                .equals(polling)).findFirst()),
                              offerable,
                              lapsed.stream().filter(ticket -> ticket.state() instanceof Offered).toList(),
+                             lapsed,
                              clock);
         }
 
@@ -165,6 +209,38 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                                         .max(Comparator.comparingLong(this::free)));
         }
 
+        Option<Ticket> row(TicketId id) {
+            return Option.from(rows.stream().filter(ticket -> ticket.id()
+                                                                    .equals(id)).findFirst());
+        }
+
+        /// The rows holding `host`'s budget: its `RUNNING` rows and open offers.
+        List<Ticket> bookingsOn(Host host) {
+            return Stream.concat(rows.stream()
+                                     .filter(ticket -> ticket.state() instanceof Running running && running.host()
+                                                                                                           .equals(host.name())),
+                                 openOffersOn(host))
+                         .toList();
+        }
+
+        /// When `row` ends on its bound (C-AD4-1 amendment 3): [Admission#endOf] from its accept; none without a run deadline. The accept of a
+        /// `RUNNING` row is its `since` (empty is now); of an offer, its `at` plus `OFFER_LIFETIME`; of a candidate, now plus `OFFER_LIFETIME`.
+        Option<Instant> end(Ticket row) {
+            return row.submission()
+                      .spec()
+                      .runDeadlineSeconds()
+                      .map(seconds -> endOf(accept(row),
+                                            seconds));
+        }
+
+        private Instant accept(Ticket row) {
+            return switch (row.state()) {
+                case Running running -> running.since().map(since -> since.value()).or(clock.now().value());
+                case Offered offered -> offered.at().value().plus(Ticket.OFFER_LIFETIME);
+                default -> clock.now().value().plus(Ticket.OFFER_LIFETIME);
+            };
+        }
+
         private Stream<Ticket> openOffersOn(Host host) {
             return openOffers.stream()
                              .filter(ticket -> ticket.state() instanceof Offered offered && offered.host()
@@ -185,7 +261,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
 
         Walk step(Ticket ticket) {
             return reservedHere()
-                   ? this
+                   ? backfilled(ticket)
                    : placed(ticket);
         }
 
@@ -198,6 +274,83 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         Ticket offeredRow(Ticket ticket) {
             return Option.from(offered.stream().filter(row -> row.id()
                                                                  .equals(ticket.id())).findFirst()).or(ticket);
+        }
+
+        private Walk backfilled(Ticket ticket) {
+            return field.polling()
+                        .filter(host -> fitsHere(ticket, host))
+                        .filter(_ -> backfillSafe(ticket))
+                        .flatMap(host -> offeredOn(ticket, host))
+                        .or(this);
+        }
+
+        private boolean backfillSafe(Ticket ticket) {
+            return reservation.map(Reservation::head)
+                              .flatMap(field::row)
+                              .flatMap(head -> field.polling()
+                                                    .map(host -> backfillSafe(ticket, head, host)))
+                              .or(false);
+        }
+
+        private boolean backfillSafe(Ticket ticket, Ticket head, Host host) {
+            var bookings = Stream.concat(field.bookingsOn(host).stream(),
+                                         offered.stream()).toList();
+
+            return shadow(head, bookings).flatMap(latest -> finish(ticket).map(end -> endsBefore(end, latest) || leavesRoom(ticket,
+                                                                                                                            head,
+                                                                                                                            bookings,
+                                                                                                                            latest)))
+                         .or(false);
+        }
+
+        private Option<Instant> finish(Ticket ticket) {
+            return field.end(ticket);
+        }
+
+        private static boolean endsBefore(Instant finish, Instant shadow) {
+            return ! finish.isAfter(shadow);
+        }
+
+        /// The shadow: the earliest end of a booking by which the head fits the host (its `free` plus what the bookings ended by then
+        /// release; an exclusive head needs every booking ended). None when no known end gets it there.
+        private Option<Instant> shadow(Ticket head, List<Ticket> bookings) {
+            return Option.from(bookings.stream()
+                                       .flatMap(row -> field.end(row)
+                                                            .stream())
+                                       .filter(end -> headFitsAfter(head, bookings, end))
+                                       .min(Comparator.naturalOrder()));
+        }
+
+        private boolean headFitsAfter(Ticket head, List<Ticket> bookings, Instant at) {
+            return head.submission()
+                       .exclusive()
+                   ? bookings.stream()
+                             .allMatch(row -> field.end(row)
+                                                   .filter(end -> !end.isAfter(at))
+                                                   .isPresent())
+                   : free + releasedBy(bookings, at) >= head.submission()
+                                                            .budget();
+        }
+
+        private long releasedBy(List<Ticket> bookings, Instant at) {
+            return bookings.stream()
+                           .filter(row -> field.end(row)
+                                               .filter(end -> !end.isAfter(at))
+                                               .isPresent())
+                           .mapToLong(row -> row.submission()
+                                                .budget())
+                           .sum();
+        }
+
+        /// A `t` that outlives the shadow leaves the head its room: at the shadow the host's `free` less `t` still fits the head.
+        private boolean leavesRoom(Ticket ticket, Ticket head, List<Ticket> bookings, Instant shadow) {
+            return ! ticket.submission()
+                           .exclusive()
+                   && !head.submission()
+                           .exclusive()
+                   && free + releasedBy(bookings, shadow) - ticket.submission()
+                                                                  .budget() >= head.submission()
+                                                                                   .budget();
         }
 
         private Walk placed(Ticket ticket) {

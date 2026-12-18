@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.CountedPoll.Poll;
 import org.pragmatica.temper.v2.agent.entry.Backoff;
@@ -67,7 +68,10 @@ class TicketScanPollCostMeasureTest {
 
     /// C-V2-TICKET-SCAN-2 (iii), the CUTOVER GATE (CTO): a quiet poll at 6k settled tickets takes at most 10% of the interval (`Backoff.PERIOD_MILLIS` 5000, so 500 ms) on c11.
     /// The steady poll is the median of polls 2-5 (the first warms the JIT and the page cache). The 500 ms is a figure for c11 and no other host: this test is run there, to open the cutover.
+    /// Opt-in (#485): a wall-clock bound is a property of the host and its load, not of the code, so the suite does not run it (seen 510 ms on a loaded host at 31cd3e9f3, then green on rerun). What the suite
+    /// gates is the deterministic tripwire above (the counts of the timed poll). Run it on the measured host with `-Dtemper.measure.pollCost=true`.
     @Test
+    @EnabledIfSystemProperty(named = "temper.measure.pollCost", matches = "true")
     void aSteadyQuietPollAtSixThousandSettledTickets_takesAtMostTenPercentOfTheInterval(@TempDir Path root, @TempDir Path templateState, @TempDir Path measuredState) throws Exception {
         var steady = run(root, templateState, measuredState).wallMs().stream().skip(1).sorted().toList();
         var median = steady.get(steady.size() / 2);
