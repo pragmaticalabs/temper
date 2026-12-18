@@ -149,13 +149,17 @@ class ValueTypesCheckedTest {
         assertThat(read("{\"failures\":[],\"first_error\":\"" + long4k + "\"}", Summary.class)).as("10000 bytes").isEqualTo("READ-FAILED");
     }
 
-    /// Counts: `0 <= failed <= testcases` per plugin, on every way in (p12).
+    /// Counts: `0 <= failed + skipped <= testcases` per plugin, on every way in (p12).
     @Test
     void pluginCount_isBounded_onEveryWayIn() {
         var sample = Counts.PluginCount.pluginCount(2, 1);
         assertThat(built(Probe.factory(Counts.PluginCount.class, "pluginCount", -5, 0))).as("negative testcases").isFalse();
         assertThat(built(Probe.factory(Counts.PluginCount.class, "pluginCount", 1, 2))).as("failed above testcases").isFalse();
         assertThat(built(Probe.factory(Counts.PluginCount.class, "pluginCount", 1, -1))).as("negative failed").isFalse();
+        assertThat(built(Probe.factory(Counts.PluginCount.class, "pluginCount", 2, 1, 2))).as("failed and skipped above testcases").isFalse();
+        assertThat(built(Probe.factory(Counts.PluginCount.class, "pluginCount", 2, 0, -1))).as("negative skipped").isFalse();
+        assertThat(built(rebuilt(sample, "skipped", 2))).as("canonical skipped above").isFalse();
+        assertThat(read("{\"testcases\":1,\"failed\":0,\"skipped\":2}", Counts.PluginCount.class)).as("read skipped above").isEqualTo("READ-FAILED");
         assertThat(built(rebuilt(sample, "testcases", -5))).as("canonical negative").isFalse();
         assertThat(built(rebuilt(sample, "failed", 3))).as("canonical failed above").isFalse();
         assertThat(read(json(sample), Counts.PluginCount.class)).as("control").isEqualTo(sample);

@@ -11,4 +11,9 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// (MARKED GUESS G1: the seal knows it). The seal is ordered after the unit's snapshot of its own counters (I-W1, `OwnSnapshot`) by the unit's end state (`UnitSettle`), not by time: the caller settles the unit first.
 public interface SealWindow {
     Result<Window> atSeal(TicketId id, boolean isolated, Exit exit);
+
+    /// What the job unit's cgroup held at its end (#470), from the copies the unit left; a figure not read is absent, never 0. A window that has no such copies reads nothing.
+    default JobMemory memoryAtSeal(TicketId id) {
+        return JobMemory.absent();
+    }
 }

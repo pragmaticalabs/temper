@@ -20,6 +20,7 @@ import org.pragmatica.temper.v2.agent.unit.RecordBuilder;
 import org.pragmatica.temper.v2.agent.unit.RecordFindings;
 import org.pragmatica.temper.v2.agent.unit.SealFacts;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
+import org.pragmatica.temper.v2.agent.window.JobMemory;
 import org.pragmatica.temper.v2.agent.window.Window;
 import org.pragmatica.temper.v2.cli.SubmitRequest;
 import org.pragmatica.temper.v2.cli.adapter.Main;
@@ -153,7 +154,7 @@ class CliMutateEndToEndTest {
         var at = UtcInstant.fromWire("2026-12-07T08:00:00Z");
 
         return RecordBuilder.recordBuilder(ran.id(), "e2e-host", 1, "agent", at, Option.some(stored.spec()), false)
-                            .record(SealFacts.sealFacts(exit, Option.some(at), Option.some(at), window), found, Option.none(), Option.none())
+                            .record(SealFacts.sealFacts(exit, Option.some(at), Option.some(at), window, JobMemory.absent()), found, Option.none(), Option.none())
                             .unwrap();
     }
 

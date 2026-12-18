@@ -61,6 +61,7 @@ class HostPathTableTest {
         assertThat(HostPath.values()).filteredOn(HostPathFlags::perCgroup)
                   .containsExactly(HostPath.CGROUP_MEMORY_CURRENT,
                                    HostPath.CGROUP_MEMORY_STAT,
+                                   HostPath.CGROUP_MEMORY_PEAK,
                                    HostPath.CGROUP_MEMORY_MAX,
                                    HostPath.CGROUP_MEMORY_EVENTS,
                                    HostPath.CGROUP_MEMORY_EVENTS_LOCAL,

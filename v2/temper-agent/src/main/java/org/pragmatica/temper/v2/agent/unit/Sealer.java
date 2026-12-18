@@ -19,6 +19,7 @@ import org.pragmatica.temper.v2.agent.unit.UnitStatus.Loaded;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.NotLoaded;
 import org.pragmatica.temper.v2.agent.window.OwnSnapshot;
 import org.pragmatica.temper.v2.agent.window.Window;
+import org.pragmatica.temper.v2.agent.window.JobMemory;
 import org.pragmatica.temper.v2.agent.window.SealWindow;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Sealed;
@@ -246,7 +247,8 @@ public record Sealer(CommandRunner runner,
                                                                           facts.startedAt(),
                                                                           facts.endedAt(),
                                                                           Window.window(WindowKills.NONE,
-                                                                                        WindowDeltas.quiet())),
+                                                                                        WindowDeltas.quiet()),
+                                                                          facts.memory()),
                                                       archive));
     }
 
@@ -398,7 +400,16 @@ public record Sealer(CommandRunner runner,
         return window(job, status, exit).map(window -> SealFacts.sealFacts(exit,
                                                                            startedAt(status),
                                                                            endedAt(status),
-                                                                           window));
+                                                                           window,
+                                                                           memory(job, exit)));
+    }
+
+    /// #470: the job cgroup's end readings come from the copies the unit's own stop step left, so the unit has settled by here (`read` settled it, or the window never needed it); a unit that never ran left none and none is claimed.
+    /// A figure that cannot be read is absent in the record (`JobMemory`: FER, never a zero).
+    private JobMemory memory(SealJob job, Exit exit) {
+        return neverRan(exit)
+               ? JobMemory.absent()
+               : window.memoryAtSeal(job.builder().id());
     }
 
     private Result<Window> window(SealJob job, UnitStatus status, Exit exit) {

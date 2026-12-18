@@ -134,6 +134,14 @@ final class WindowFixture {
         return this;
     }
 
+    /// The copies the job unit left of its own `memory.peak` and `memory.stat` at its end (#470), as the seal reads them.
+    WindowFixture unitMemory(String out, String id, String peak, String stat) {
+        host.file(out + "/" + id + "/own-memory.peak", peak);
+        host.file(out + "/" + id + "/own-memory.stat", stat);
+
+        return this;
+    }
+
     /// The cgroup of a unit that never ran: its events file is not on the host.
     WindowFixture ownGone(String cgroup) {
         try {

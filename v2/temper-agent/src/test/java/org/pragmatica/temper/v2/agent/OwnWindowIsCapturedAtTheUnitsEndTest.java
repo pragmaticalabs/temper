@@ -7,9 +7,11 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.adapter.RunWindow;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
+import org.pragmatica.temper.v2.agent.window.JobMemory;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
@@ -65,8 +67,18 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
     void aFailedCopyIsInvisibleToTheUnitsResultBecauseTheCommandIsPrefixedWithADash() {
         var stop = properties(started(capturing(), UnitFixture.shapes().getFirst())).stream().filter(property -> property.startsWith("ExecStopPost=")).toList();
 
-        assertThat(stop).hasSize(1);
-        assertThat(stop.getFirst()).startsWith("ExecStopPost=-/bin/cp ");
+        assertThat(stop).hasSize(3);
+        assertThat(stop).allSatisfy(property -> assertThat(property).startsWith("ExecStopPost=-/bin/cp "));
+    }
+
+    /// #470: the unit also copies its `memory.peak` and `memory.stat`, each by a step of its own so that a failed copy of one leaves the others.
+    @Test
+    void everyUnitAlsoCopiesItsMemoryPeakAndMemoryStatAtItsEnd() {
+        for (var shape : UnitFixture.shapes()) {
+            assertThat(properties(started(capturing(), shape))).as(shape.toString())
+                .contains("ExecStopPost=-/bin/cp /sys/fs/cgroup/" + HOLDER + "/temper-job-t00000000001.service/memory.peak /s/out/t00000000001/" + UnitArgv.OWN_PEAK,
+                          "ExecStopPost=-/bin/cp /sys/fs/cgroup/" + HOLDER + "/temper-job-t00000000001.service/memory.stat /s/out/t00000000001/" + UnitArgv.OWN_STAT);
+        }
     }
 
     @Test
@@ -115,6 +127,26 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
 
         assertThat(run.window().atSeal(ID, false, Exit.Exited.exited(1)).isSuccess()).isTrue();
         assertThat(run.seal(Exit.Exited.exited(0))).isEqualTo(WindowKills.NONE);
+    }
+
+    /// #470: the seal's read of the unit's end figures is from the copies in `<out>/<id>`, with the unit's cgroup already gone.
+    @Test
+    void thePeakAndAnonAreReadAtSealFromTheUnitsCopiesWhenItsCgroupIsGone(@TempDir Path root) throws IOException {
+        var run = Run.granted(root).unitEnded(COPY_NONE);
+
+        run.host().unitMemory(run.out(), ID_TEXT, "3000000000\n", "anon 1200000000\nfile 1800000000\nactive_file 1\ninactive_file 1\nfile_dirty 0\nfile_writeback 0\nslab_reclaimable 1\n");
+
+        var memory = run.window().memoryAtSeal(ID);
+
+        assertThat(memory.peakBytes()).isEqualTo(Option.some(3_000_000_000L));
+        assertThat(memory.anonEndBytes()).isEqualTo(Option.some(1_200_000_000L));
+    }
+
+    @Test
+    void noCopiesLeftByTheUnit_areNoFiguresAtSeal(@TempDir Path root) throws IOException {
+        var run = Run.granted(root).unitEnded(COPY_NONE);
+
+        assertThat(run.window().memoryAtSeal(ID)).isEqualTo(JobMemory.absent());
     }
 
     @Test
