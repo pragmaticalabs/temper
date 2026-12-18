@@ -111,8 +111,8 @@ class ProtocolWireRoundTripTest {
                                              Summary.summary(List.of("p.BTest#breaks"), "expected 4 but was 5", List.of(ModuleCount.moduleCount("m-b", "surefire", 2, 1, 0)), List.of(FailureDetail.failureDetail("p.BTest", "breaks", "expected 4 but was 5")))));
         samples.put(ModuleCount.class, List.of(ModuleCount.moduleCount(".", "failsafe", 3, 1, 1)));
         samples.put(FailureDetail.class, List.of(FailureDetail.failureDetail("p.BTest", "", "no method name")));
-        samples.put(Counts.class, List.of(Counts.counts(Counts.PluginCount.pluginCount(5, 2), Counts.PluginCount.pluginCount(3, 0))));
-        samples.put(Counts.PluginCount.class, List.of(Counts.PluginCount.pluginCount(5, 2)));
+        samples.put(Counts.class, List.of(Counts.counts(Counts.PluginCount.pluginCount(5, 2, 1), Counts.PluginCount.pluginCount(3, 0, 3))));
+        samples.put(Counts.PluginCount.class, List.of(Counts.PluginCount.pluginCount(5, 2, 1)));
         samples.put(ManifestResult.class, List.of(ManifestResult.unspecified(), ManifestResult.manifestResult(Set.of("A", "B"), Set.of("A"))));
         samples.put(WindowDeltas.class, List.of(WindowDeltas.quiet(), windowDeltas()));
         samples.put(WindowDeltas.RootChild.class, List.of(WindowDeltas.RootChild.rootChild("docker.service", 1, 2)));
@@ -155,7 +155,7 @@ class ProtocolWireRoundTripTest {
         var record = Rec.rec().build();
         return TicketRecord.ticketRecord(record.id(), some(spec()), "host-1", 4, "agent-1", Rec.T, some(Rec.T), some(Rec.T), some(Rec.T), some(1L << 30),
                                          Exit.Exited.exited(1), some(1), true, WindowKills.OWN, windowDeltas(),
-                                         Counts.counts(Counts.PluginCount.pluginCount(5, 2), Counts.PluginCount.pluginCount(3, 0)),
+                                         Counts.counts(Counts.PluginCount.pluginCount(5, 2, 1), Counts.PluginCount.pluginCount(3, 0, 3)),
                                          ManifestResult.manifestResult(Set.of("A"), Set.of("A")), Summary.summary(List.of("A#b"), "boom"),
                                          some(MutateBlock.mutateBlock(List.of(MutateBlock.MutantRow.mutantRow("m1", MutantOutcome.RED))).unwrap()),
                                          some(ArchiveRef.archiveRef("ab".repeat(32), 2048).unwrap()), Option.none(), Option.none(), some(2L << 30), some(1L << 30))

@@ -1,8 +1,10 @@
 package org.pragmatica.temper.v2.protocol.json;
 
 import java.util.List;
+import java.util.Map;
 
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
@@ -31,6 +33,15 @@ sealed interface WireMixins {
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
         static UtcInstant fromWire(String raw) {
             return UtcInstant.fromWire(raw);
+        }
+    }
+
+    /// #414: a plugin count an older agent sealed has no `skipped`; it reads as zero. The three figures are read from the object by name, so the one that is missing
+    /// is the only one with a default (`PluginCount.fromWire`). A mixin annotates the target's own method of the same name and parameters, so the target must declare it, as `UtcInstant` and `TicketId` do.
+    abstract class PluginCountMixin {
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        static Counts.PluginCount fromWire(Map<String, Integer> figures) {
+            return Counts.PluginCount.fromWire(figures);
         }
     }
 

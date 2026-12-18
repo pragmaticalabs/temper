@@ -9,7 +9,7 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 
 /// One row of the record's per-module report counts (C-PARITY): the `<testcase>` elements of one module's `surefire-reports` or `failsafe-reports`, as the
 /// testcases, how many failed or errored, and how many were skipped. `module` is the module's path in the workspace (`.` for the root project), `plugin` is `surefire` or `failsafe`.
-/// The rows add up to `Counts` (testcases and failed per plugin); `skipped` is carried only here. `0 <= failed + skipped <= testcases` on every way in.
+/// The rows add up to `Counts` (testcases, failed and skipped per plugin). `0 <= failed + skipped <= testcases` on every way in.
 public record ModuleCount(String module, String plugin, int testcases, int failed, int skipped) {
     private static final Cause OUT_OF_BOUNDS = Causes.cause("A module count names a module and a plugin, and needs 0 <= failed + skipped <= testcases");
 

@@ -97,6 +97,7 @@ public record Tally(Counts counts,
 
     private static PluginCount sum(PluginCount left, PluginCount right) {
         return PluginCount.pluginCount(left.testcases() + right.testcases(),
-                                       left.failed() + right.failed());
+                                       left.failed() + right.failed(),
+                                       left.skipped() + right.skipped());
     }
 }

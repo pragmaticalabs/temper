@@ -40,7 +40,9 @@ class VerdictRulesDigestTest {
                                                          5,
                                                          "d81a160641214363adf06c4373b307d6214e4df1fe2c670f445d13314297146c",
                                                          6,
-                                                         "9c1196621eb022ea4b96af61242694f3e9afd9533900921d599209ccfe7441a5");
+                                                         "9c1196621eb022ea4b96af61242694f3e9afd9533900921d599209ccfe7441a5",
+                                                         7,
+                                                         "326dd056935d14f6f5226591bc1f727be1c9b67b739b61f74aad2077e0764d37");
 
     @Test
     void theRuleTable_decidesTheCorpusAsItsVersionPinned() {
@@ -100,6 +102,7 @@ class VerdictRulesDigestTest {
         }
         records.addAll(controlRedRecords());
         records.addAll(ownKillRecords());
+        records.addAll(skippedRecords());
         return records;
     }
 
@@ -130,6 +133,22 @@ class VerdictRulesDigestTest {
                        Rec.rec().exited(1).window(WindowKills.HOST_OOM).ownOomKill(1).testcases(40, 3).build(),
                        Rec.rec().spec(Specs.mutate()).exited(16).window(WindowKills.OWN).ownOomKill(1).testcases(0, 0).mutate(noRows).build(),
                        Rec.rec().spec(Specs.mutate()).exited(16).window(WindowKills.OWN).ownOomKill(0).testcases(0, 0).mutate(noRows).build());
+    }
+
+    /// Version 7 (#414): a selection whose testcases all skipped themselves is `EMPTY` (rule 5), one with a testcase that ran stays `PASSED`, and the same
+    /// all-skipped selection on a non-zero exit is `FAILED(rc)`, an `exited(0)` whose cause leads with `docker-unavailable` is `LOST(docker-unavailable)` and one that exited 1 keeps its verdict, so a change of that decision moves the digest.
+    private static List<TicketRecord> skippedRecords() {
+        var expected = Set.of("A");
+
+        return List.of(Rec.rec().skipped(3, 3).manifest(expected, expected).build(),
+                       Rec.rec().skipped(3, 2).manifest(expected, expected).build(),
+                       Rec.rec().skipped(3, 3).manifest(expected, expected).exited(1).build(),
+                       Rec.rec().skipped(3, 3).build(),
+                       Rec.rec().cause("docker-unavailable; unable to start unit").build(),
+                       Rec.rec().cause("docker-unavailable").exited(1).build(),
+                       Rec.rec().cause("bootstrap; docker-unavailable").build(),
+                       Rec.rec().cause("docker-probe-infra; Unable to find image").build(),
+                       Rec.rec().cause("docker-probe-infra").exited(1).build());
     }
 
     private enum Shape {

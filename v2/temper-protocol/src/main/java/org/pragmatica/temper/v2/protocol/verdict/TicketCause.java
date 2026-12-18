@@ -23,6 +23,8 @@ public enum TicketCause implements WireName {
     OOM_OWN("oom-own"),
     DISK("disk"),
     BOOTSTRAP("bootstrap"),
+    DOCKER_UNAVAILABLE("docker-unavailable"),
+    DOCKER_PROBE_INFRA("docker-probe-infra"),
     DEPS_UNRESOLVED("deps-unresolved"),
     PRODUCT("product"),
     NONE("none");

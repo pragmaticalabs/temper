@@ -5,6 +5,7 @@ import java.util.Set;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.MutateBlock;
@@ -86,6 +87,14 @@ final class Rec {
 
     Rec testcases(int total, int failed) {
         counts = Counts.counts(Counts.PluginCount.pluginCount(total, failed), Counts.PluginCount.pluginCount(0, 0));
+        return this;
+    }
+
+    /// `total` testcases of which `skipped` skipped themselves, read through the wire (#414): the record's counts as an agent sealed them.
+    Rec skipped(int total, int skipped) {
+        var wire = "{\"surefire\":{\"testcases\":0,\"failed\":0,\"skipped\":0},\"failsafe\":{\"testcases\":" + total + ",\"failed\":0,\"skipped\":" + skipped + "}}";
+
+        counts = ProtocolJson.mapper().readString(wire, Counts.class).unwrap();
         return this;
     }
 
