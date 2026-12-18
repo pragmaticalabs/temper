@@ -79,6 +79,27 @@ class ProductionSealsPassedWhereDockerCannotRunContainersTest {
         assertThat(VerdictRules.verdict(record).unwrap().text()).as("exit 0 over green counts; the docker probe is not asked").isEqualTo("PASSED");
     }
 
+    /// The second input of #489, seen live: a ticket the agent did not start itself (one the pre-#434 agent started, adopted here) has no probe outcome file at all. No outcome, missing included, is a verdict input (C-T434-2): exit 0 over green counts seals `PASSED`, not `LOST(docker-probe-infra)`.
+    @Test
+    void anAdoptedExitZeroTicket_withNoProbeOutcomeRecorded_sealsPassed(@TempDir Path root, @TempDir Path state) throws Exception {
+        var host = SealFixture.of(root, ENDED);
+        var id = SealFixture.TICKET;
+        var holder = new ProductionWiringFixture[1];
+        CommandRunner docker = argv -> hostAnswer(host, holder, id, argv);
+
+        holder[0] = new ProductionWiringFixture(state, docker, host.root(), Option.some((FindingsSource) (ticket, spec) -> Result.success(GREEN)), ProductionSealsPassedWhereDockerCannotRunContainersTest::productionDocker);
+        var wiring = holder[0];
+
+        wiring.started(id, grantedNow(host.windows().baseline().unwrap()));
+        var loop = wiring.loopReplying(ProductionWiringFixture.running(List.of(id)));
+
+        assertThat(StartPathFixture.pollsUntil(loop, () -> wiring.has(id, BookPaths.DURABLE), SECONDS)).as("the adopted ticket seals").isTrue();
+        assertThat(wiring.has(id, BookPaths.DOCKER_PROBE)).as("no probe outcome was ever recorded for it").isFalse();
+        var record = BookStores.MAPPER.readString(Files.readString(wiring.ticket(id).resolve(BookPaths.SEALED)), TicketRecord.class).unwrap();
+
+        assertThat(VerdictRules.verdict(record).unwrap().text()).as("exit 0 over green counts; no probe outcome recorded is not a verdict input").isEqualTo("PASSED");
+    }
+
     private static Result<CommandOutput> hostAnswer(SealFixture host, ProductionWiringFixture[] wiring, TicketId id, List<String> argv) {
         var line = String.join(" ", argv);
 
