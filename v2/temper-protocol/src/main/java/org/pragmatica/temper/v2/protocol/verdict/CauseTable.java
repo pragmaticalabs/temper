@@ -33,7 +33,7 @@ public sealed interface CauseTable {
         }
     }
 
-    /// Row labels are citations (VR9 row 9 is `product`, row 10 `passed`): a row added later takes the next free label and is placed where its precedence needs it. #379's `bootstrap` is row 11 and #438's `deps-unresolved` row 12, both matched before row 9.
+    /// Row labels are citations (VR9 row 9 is `product`, row 10 `passed`): a row added later takes the next free label and is placed where its precedence needs it. #379's `bootstrap` is row 11 and #438's `deps-unresolved` row 12 and #414's docker causes row 13, all matched before row 9.
     List<Row> ROWS = List.of(Row.row(1, CauseTable::hostSilent),
                              Row.row(2, CauseTable::unstarted),
                              Row.row(3, CauseTable::oom),
@@ -44,6 +44,7 @@ public sealed interface CauseTable {
                              Row.row(8, CauseTable::disk),
                              Row.row(11, CauseTable::bootstrap),
                              Row.row(12, CauseTable::depsUnresolved),
+                             Row.row(13, CauseTable::dockerUnavailable),
                              Row.row(9, CauseTable::product),
                              Row.row(10, CauseTable::passedRow));
 
@@ -113,6 +114,13 @@ public sealed interface CauseTable {
                         TicketCause.ORPHANED);
     }
 
+    /// #414: a ticket sealed `LOST(docker-unavailable)`: its host could not start a container at the ticket's start (the agent's probe); `LOST(docker-probe-infra)`: the probe could not judge (its image is not on the host), kept apart. Row 13, after rows 11 and 12: its reasons (lost only) are no other row's, so its place only needs to keep the cited rows where they were.
+    private static Option<TicketCause> dockerUnavailable(TicketRecord record, Verdict verdict) {
+        return lostFor(verdict, Set.of(LostReason.DOCKER_PROBE_INFRA))
+               ? some(TicketCause.DOCKER_PROBE_INFRA)
+               : matching(lostFor(verdict, Set.of(LostReason.DOCKER_UNAVAILABLE)), TicketCause.DOCKER_UNAVAILABLE);
+    }
+
     private static Option<TicketCause> killed(TicketRecord record, Verdict verdict) {
         return matching(lostFor(verdict, Set.of(LostReason.SIGNAL)), TicketCause.KILLED);
     }
@@ -159,6 +167,14 @@ public sealed interface CauseTable {
                                                        .filter(named.text()::equals)
                                                        .isPresent(),
                         named);
+    }
+
+    /// Whether the record's cause names `named` as its leading reason (`docker-unavailable; <probe's words>`).
+    static boolean namesCause(TicketRecord record, TicketCause named) {
+        return record.cause()
+                     .map(CauseTable::leadingReason)
+                     .filter(named.text()::equals)
+                     .isPresent();
     }
 
     /// The cause names its leading reason first; later reasons follow after `; ` (`bootstrap; window unreadable: ...`, #364). Readers match the leading segment, never the whole text.

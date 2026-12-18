@@ -5,6 +5,7 @@ import java.util.Set;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.MutateBlock;
@@ -37,6 +38,8 @@ final class Rec {
     Summary summary = Summary.empty();
     Option<FindingsAbsent> findingsAbsent = none();
     Option<String> cause = none();
+    Option<Long> memPeak = none();
+    Option<Long> memAnonEnd = none();
     Option<Spec> spec = none();
     Option<MutateBlock> mutate = none();
 
@@ -87,6 +90,14 @@ final class Rec {
         return this;
     }
 
+    /// `total` testcases of which `skipped` skipped themselves, read through the wire (#414): the record's counts as an agent sealed them.
+    Rec skipped(int total, int skipped) {
+        var wire = "{\"surefire\":{\"testcases\":0,\"failed\":0,\"skipped\":0},\"failsafe\":{\"testcases\":" + total + ",\"failed\":0,\"skipped\":" + skipped + "}}";
+
+        counts = ProtocolJson.mapper().readString(wire, Counts.class).unwrap();
+        return this;
+    }
+
     Rec manifest(Set<String> expected, Set<String> reported) {
         manifest = ManifestResult.manifestResult(expected, reported);
         return this;
@@ -128,6 +139,13 @@ final class Rec {
         return this;
     }
 
+    /// The job cgroup's end readings: `memory.peak` and the `anon` of `memory.stat`, in bytes.
+    Rec memory(long peak, long anonEnd) {
+        memPeak = some(peak);
+        memAnonEnd = some(anonEnd);
+        return this;
+    }
+
     Rec disk(long free) {
         disk = some(free);
         return this;
@@ -160,6 +178,8 @@ final class Rec {
                                          mutate,
                                          none(),
                                          findingsAbsent,
-                                         cause);
+                                         cause,
+                                         memPeak,
+                                         memAnonEnd);
     }
 }

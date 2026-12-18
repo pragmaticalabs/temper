@@ -42,7 +42,9 @@ class VerdictRulesDigestTest {
                                                          6,
                                                          "9c1196621eb022ea4b96af61242694f3e9afd9533900921d599209ccfe7441a5",
                                                          7,
-                                                         "effe46dabac0e19cdcf641b275047feb8cb16ee6f0c4256f43b52ca32388cfcf");
+                                                         "326dd056935d14f6f5226591bc1f727be1c9b67b739b61f74aad2077e0764d37",
+                                                         8,
+                                                         "PENDING-DIGEST-V8");
 
     @Test
     void theRuleTable_decidesTheCorpusAsItsVersionPinned() {
@@ -102,6 +104,7 @@ class VerdictRulesDigestTest {
         }
         records.addAll(controlRedRecords());
         records.addAll(ownKillRecords());
+        records.addAll(skippedRecords());
         records.addAll(jvmOomRecords());
         return records;
     }
@@ -135,7 +138,23 @@ class VerdictRulesDigestTest {
                        Rec.rec().spec(Specs.mutate()).exited(16).window(WindowKills.OWN).ownOomKill(0).testcases(0, 0).mutate(noRows).build());
     }
 
-    /// #484 (version 7): a unit whose cause leads with `oom-jvm`, of a build (exit 6, exit 9 and exit 1, with and without failed testcases) and of a mutate control (exit 16), under a zero exit, with an own kill, in a window that is not the run's own, and with a
+    /// Version 7 (#414): a selection whose testcases all skipped themselves is `EMPTY` (rule 5), one with a testcase that ran stays `PASSED`, and the same
+    /// all-skipped selection on a non-zero exit is `FAILED(rc)`, an `exited(0)` whose cause leads with `docker-unavailable` is `LOST(docker-unavailable)` and one that exited 1 keeps its verdict, so a change of that decision moves the digest.
+    private static List<TicketRecord> skippedRecords() {
+        var expected = Set.of("A");
+
+        return List.of(Rec.rec().skipped(3, 3).manifest(expected, expected).build(),
+                       Rec.rec().skipped(3, 2).manifest(expected, expected).build(),
+                       Rec.rec().skipped(3, 3).manifest(expected, expected).exited(1).build(),
+                       Rec.rec().skipped(3, 3).build(),
+                       Rec.rec().cause("docker-unavailable; unable to start unit").build(),
+                       Rec.rec().cause("docker-unavailable").exited(1).build(),
+                       Rec.rec().cause("bootstrap; docker-unavailable").build(),
+                       Rec.rec().cause("docker-probe-infra; Unable to find image").build(),
+                       Rec.rec().cause("docker-probe-infra").exited(1).build());
+    }
+
+    /// #484 (version 8): a unit whose cause leads with `oom-jvm`, of a build (exit 6, exit 9 and exit 1, with and without failed testcases) and of a mutate control (exit 16), under a zero exit, with an own kill, in a window that is not the run's own, and with a
     /// cause that only mentions the word, so a change of that decision moves the digest.
     private static List<TicketRecord> jvmOomRecords() {
         var noRows = MutateBlock.mutateBlock(List.of()).unwrap();

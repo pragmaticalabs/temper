@@ -13,6 +13,7 @@ import org.pragmatica.temper.v2.agent.adapter.ReportFindings;
 import org.pragmatica.temper.v2.agent.unit.RecordBuilder;
 import org.pragmatica.temper.v2.agent.unit.RecordFindings;
 import org.pragmatica.temper.v2.agent.unit.SealFacts;
+import org.pragmatica.temper.v2.agent.window.JobMemory;
 import org.pragmatica.temper.v2.agent.window.Window;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.FindingsAbsent;
@@ -61,7 +62,7 @@ class MutateRowsBecomeTheMutateBlockTest {
         var window = Window.window(WindowKills.NONE, new WindowDeltas(0, List.of(), 0, 0, 0, 0, 0, false, false));
 
         return RecordBuilder.recordBuilder(ID, "host", 1, "agent", at, Option.some(mutate()), false)
-                            .record(SealFacts.sealFacts(exit, Option.some(at), Option.some(at), window), found, Option.none(), Option.none())
+                            .record(SealFacts.sealFacts(exit, Option.some(at), Option.some(at), window, JobMemory.absent()), found, Option.none(), Option.none())
                             .unwrap();
     }
 

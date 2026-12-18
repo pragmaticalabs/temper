@@ -17,6 +17,8 @@ public sealed interface BookPaths {
     String UNIT = "unit.json";
     /// C-398c: the exit facts of the unit, written once before the seal's stop of it (`ExitFacts`), beside `unit.json` in the agent-owned ticket directory. The facts sit outside the job's out dir, so a job's own output handling cannot clobber them; tamper-proofing is not claimed (the job and the agent share one uid, #399).
     String EXIT_FACTS = "exit-facts.json";
+    /// #414: the docker probe's outcome at the ticket's start (`ProbeOutcome`, one line of text), written once in the agent-owned ticket directory; the seal reads it into the record's `cause`.
+    String DOCKER_PROBE = "docker-probe";
     /// The agent's own record of a cancel it received for the ticket, written before the revoke stops the unit (`Cancellation`); the seal reads it
     /// into the record's `cancelRequested`.
     String CANCEL = "cancel.json";

@@ -19,20 +19,30 @@ import static org.pragmatica.lang.Unit.unit;
 /// the budget `b` and the spec of the ticket's `accept.json` (`UnitStarter`, which records the identity and proves the placement), in that workspace; one that failed is the seal sweep's
 /// (`SealSweep` seals the ticket from the failure, in the poll that finds it). A ticket whose `accept.json` is absent or states no spec has nothing to prepare or
 /// start with: its preparation is recorded as failed naming it, which the seal sweep seals terminal in the same poll (deterministic, no retry).
-public record JobStart(TicketStore tickets, UnitIdentities identities, UnitStarter starter, Preparations preparations) {
-    public JobStart(TicketStore tickets, UnitIdentities identities, UnitStarter starter, Preparations preparations) {
+public record JobStart(TicketStore tickets,
+                       UnitIdentities identities,
+                       UnitStarter starter,
+                       Preparations preparations,
+                       TicketProbe probe) {
+    public JobStart(TicketStore tickets,
+                    UnitIdentities identities,
+                    UnitStarter starter,
+                    Preparations preparations,
+                    TicketProbe probe) {
         this.tickets = tickets;
         this.identities = identities;
         this.starter = starter;
         this.preparations = preparations;
+        this.probe = probe;
         Components.nonNull(this);
     }
 
     public static JobStart jobStart(TicketStore tickets,
                                     UnitIdentities identities,
                                     UnitStarter starter,
-                                    Preparations preparations) {
-        return new JobStart(tickets, identities, starter, preparations);
+                                    Preparations preparations,
+                                    TicketProbe probe) {
+        return new JobStart(tickets, identities, starter, preparations, probe);
     }
 
     public Result<Unit> start(TicketId id) {
@@ -52,16 +62,43 @@ public record JobStart(TicketStore tickets, UnitIdentities identities, UnitStart
     private Result<Unit> prepared(TicketId id) {
         return switch (preparations.state(id)) {
             case PrepareState.NotBegun _ -> begun(id);
-            case PrepareState.Ready _ -> launched(id).map(done -> preparations.forget(id));
+            case PrepareState.Ready _ -> probed(id);
             case PrepareState.Pending _, PrepareState.Failed _ -> success(unit());
         };
     }
 
-    private Result<Unit> begun(TicketId id) {
+    /// The workspace is ready: a ticket with no accept is `launched`'s failure (`NoSpec`, as it was before the probe); otherwise the poll asks the ticket's docker probe to begin (a no-op once it has run or is running) and starts the unit once the outcome is there; the probe runs off the poll (`TicketProbe`), so until then the poll goes on.
+    private Result<Unit> probed(TicketId id) {
         return tickets.accept(id)
-                      .flatMap(accept -> accept.map(record -> sourced(id, record))
+                      .flatMap(found -> found.isPresent()
+                                        ? probedAndLaunched(id)
+                                        : launched(id));
+    }
+
+    private Result<Unit> probedAndLaunched(TicketId id) {
+        return probe.begin(id)
+                    .flatMap(probing -> probe.done(id))
+                    .flatMap(done -> done
+                                     ? launched(id).map(started -> preparations.forget(id))
+                                     : success(unit()));
+    }
+
+    /// The ticket's start: its accept is read; a ticket with one has its docker probe begun (#414: off the poll, recorded once with the ticket) and its preparation begun, one with none starts nothing.
+    private Result<Unit> begun(TicketId id) {
+        return accepted(id);
+    }
+
+    private Result<Unit> accepted(TicketId id) {
+        return tickets.accept(id)
+                      .flatMap(accept -> accept.map(record -> probing(id, record))
                                                .or(() -> rejected(id,
                                                                   UnitError.NoSpec.noSpec(id.value()))));
+    }
+
+    /// A ticket with an accept starts its probe (off the poll) and begins its preparation; one with none starts nothing.
+    private Result<Unit> probing(TicketId id, AcceptRecord accept) {
+        return probe.begin(id)
+                    .flatMap(started -> sourced(id, accept));
     }
 
     /// An accept with no spec is the same on every try: the preparation is recorded as failed with that cause, and the seal sweep seals the ticket terminal in this poll (`PrepareExits`).

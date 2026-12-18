@@ -89,7 +89,7 @@ public final class ReportScan {
 
     /// The file's tally, as the plugin whose directory it was found in and the module (the workspace path of the module's directory) it belongs to.
     public Tally tally(boolean surefire, String module) {
-        var count = PluginCount.pluginCount(testcases, failures.size());
+        var count = PluginCount.pluginCount(testcases, failures.size(), skipped);
         var none = PluginCount.pluginCount(0, 0);
 
         return Tally.tally(surefire
