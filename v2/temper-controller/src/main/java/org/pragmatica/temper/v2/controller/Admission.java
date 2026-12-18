@@ -16,7 +16,6 @@ import org.pragmatica.temper.v2.controller.TicketState.Offered;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
-import org.pragmatica.temper.v2.protocol.verdict.SealBound;
 
 
 /// AD3-AD4 and AD8: `offers(queue, hosts, poll) -> offers`, called by the Agents slice in the poll's transaction, and the
@@ -36,10 +35,11 @@ import org.pragmatica.temper.v2.protocol.verdict.SealBound;
 /// rule as for any offer) and the head still does not fit the host (true by construction: the head reserved it because it did not),
 /// and either `t`'s end <= shadow, or `t` may outlive the shadow because
 /// `free + (bookings ended by shadow) - t.b >= head.b` (not for an exclusive `t` or head: that needs an empty book).
-/// `t`'s end is `now + OFFER_LIFETIME + PREPARE + t.run_deadline + MARGIN`: the agent books from the accept (at most `OFFER_LIFETIME` after the offer),
-/// and `RuntimeMaxSec` counts from the unit's start (at most `SealBound.PREPARE` after the accept).
-/// `shadow` is the earliest `since + run_deadline` over the host's `RUNNING` rows and open offers (`since` empty counts as now; an offer
-/// counts from its `at`) by which the head fits: the host's `free` plus the budgets of the rows ended by then reach `head.b`
+/// Every end, of `t` and of the rows alike, is `endOf(accept, run_deadline)` = accept + `SealBound.PREPARE` + run deadline + MARGIN (the agent books from the
+/// accept and `RuntimeMaxSec` counts from the unit's start, up to PREPARE later; `Ticket#runBound` is shared with the controller's backstop). The accept of `t` is
+/// now + `OFFER_LIFETIME`; of a `RUNNING` row its `since` (empty counts as now); of an open offer its `at` + `OFFER_LIFETIME`. Every such bound is an overestimate,
+/// which only moves the shadow later and is sound under the guarantee below.
+/// `shadow` is the earliest end over the host's `RUNNING` rows and open offers by which the head fits: the host's `free` plus the budgets of the rows ended by then reach `head.b`
 /// (an exclusive head: every row ended).
 ///
 /// The guarantee is the one EASY earns: the head starts no later than the shadow computed from the rows' bounds at each backfill. It is not a
@@ -63,9 +63,14 @@ import org.pragmatica.temper.v2.protocol.verdict.SealBound;
 public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reservation> reservation) {
     /// C-AD4-1: clock skew between controller and agent.
     static final Duration MARGIN = Duration.ofSeconds(60);
-    /// C-AD4-1 amendment 2: the agent books from the accept, and `RuntimeMaxSec` counts from the unit's start. The accept comes at most
-    /// `Ticket.OFFER_LIFETIME` after the offer and the start at most `SealBound.PREPARE` after the accept.
-    static final Duration ACCEPT_AND_PREPARE = Ticket.OFFER_LIFETIME.plus(SealBound.PREPARE);
+
+    /// The one end-time function (C-AD4-1 amendment 3), for running rows and candidates alike: the controller's backstop bound from the accept
+    /// (`Ticket#runBound`: `SealBound.PREPARE` + run deadline) plus the skew `MARGIN`. Every bound it gives is an overestimate (the unit starts at most
+    /// `PREPARE` after the accept and an early finish ends sooner), which only moves the shadow later and is sound under the EASY guarantee.
+    static Instant endOf(Instant accept, long runDeadlineSeconds) {
+        return accept.plus(Ticket.runBound(runDeadlineSeconds))
+                     .plus(MARGIN);
+    }
 
     private static final Comparator<Ticket> ORDER = Comparator.comparing((Ticket ticket) -> ticket.submission()
                                                                                                   .priority(),
@@ -218,19 +223,21 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                          .toList();
         }
 
-        /// When `row` ends on its own bound: `since + run_deadline` (`since` empty is now), an offer from its `at`; none without a run deadline.
+        /// When `row` ends on its bound (C-AD4-1 amendment 3): [Admission#endOf] from its accept; none without a run deadline. The accept of a
+        /// `RUNNING` row is its `since` (empty is now); of an offer, its `at` plus `OFFER_LIFETIME`; of a candidate, now plus `OFFER_LIFETIME`.
         Option<Instant> end(Ticket row) {
             return row.submission()
                       .spec()
                       .runDeadlineSeconds()
-                      .map(seconds -> start(row).plusSeconds(seconds));
+                      .map(seconds -> endOf(accept(row),
+                                            seconds));
         }
 
-        private Instant start(Ticket row) {
+        private Instant accept(Ticket row) {
             return switch (row.state()) {
                 case Running running -> running.since().map(since -> since.value()).or(clock.now().value());
-                case Offered offered -> offered.at().value();
-                default -> clock.now().value();
+                case Offered offered -> offered.at().value().plus(Ticket.OFFER_LIFETIME);
+                default -> clock.now().value().plus(Ticket.OFFER_LIFETIME);
             };
         }
 
@@ -297,15 +304,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         }
 
         private Option<Instant> finish(Ticket ticket) {
-            return ticket.submission()
-                         .spec()
-                         .runDeadlineSeconds()
-                         .map(seconds -> field.clock()
-                                              .now()
-                                              .value()
-                                              .plus(ACCEPT_AND_PREPARE)
-                                              .plusSeconds(seconds)
-                                              .plus(MARGIN));
+            return field.end(ticket);
         }
 
         private static boolean endsBefore(Instant finish, Instant shadow) {

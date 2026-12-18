@@ -81,18 +81,18 @@ class BackfillNeverDelaysTheHeadCoreTest {
             default -> at(0);
         };
 
-        return secondsOf(since.value()) + row.submission().spec().runDeadlineSeconds().or(0);
+        return secondsOf(Admission.endOf(since.value(), row.submission().spec().runDeadlineSeconds().or(0)));
     }
 
-    /// The simulation: `early` ends every row at a random time up to its bound; otherwise a row runs to its bound plus, for a row accepted by
-    /// this simulation, its preparation (the unit's start comes up to PREPARE after the accept, `RuntimeMaxSec` counts from there).
+    /// The simulation: `early` ends every row at a random time up to its bound; otherwise a row ends at accept + run deadline plus, for a row accepted by
+    /// this simulation, its preparation (the bound the controller computes adds PREPARE and MARGIN, so it overestimates) (the unit's start comes up to PREPARE after the accept, `RuntimeMaxSec` counts from there).
     private record Sim(Case generated, long seed, boolean early) {
         long end(Ticket row) {
             var bound = bound(row);
 
             return early
                    ? random(row, 1).nextLong(Math.max(1, bound)) + 1
-                   : bound + prepared(row);
+                   : bound - SealBound.PREPARE.toSeconds() - Admission.MARGIN.toSeconds() + prepared(row);
         }
 
         private long prepared(Ticket row) {
