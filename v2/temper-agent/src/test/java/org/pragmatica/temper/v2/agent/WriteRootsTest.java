@@ -1,7 +1,5 @@
 package org.pragmatica.temper.v2.agent;
 
-import java.nio.file.Path;
-
 import org.junit.jupiter.api.Test;
 import org.pragmatica.temper.v2.agent.adapter.WriteRoots;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
@@ -21,6 +19,6 @@ class WriteRootsTest {
         var state = "/home/temper/.temper";
         var layout = UnitArgv.Layout.layout(state + "/ws", state + "/mirror", state + "/out");
 
-        assertThat(Path.of(layout.jobs())).startsWith(Path.of(WriteRoots.roots(state).getFirst()));
+        assertThat(layout.jobs()).startsWith(WriteRoots.roots(state).getFirst() + "/");
     }
 }
