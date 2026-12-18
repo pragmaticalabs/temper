@@ -15,10 +15,10 @@ measured_in = "none"
 basis = "read 2026-12-08 by the temper lead: no ZFS on this host"
 
 [terms.L]
-value = 3221225472
+value = 1610612736
 provisional = true
 measured_in = "none"
-basis = "user.slice holds the admin's and aether's login sessions only (19 MiB now) plus room for one interactive build, lead guess; m=0.25"
+basis = "lowered 3 -> 1.5 GiB (owner first-hand 2026-12-18): user.slice memory.peak 1.44 GiB read 2026-12-18 19:2xZ, nearly all page cache (anon <= 13 MiB); no interactive builds run on cloud hosts; m=0.25"
 
 [terms.t_L]
 value = 1073741824
@@ -27,22 +27,22 @@ measured_in = "none"
 basis = "temper's own login sessions only (the manager sits in temper.slice); lead guess"
 
 [terms.S]
-value = 2147483648
+value = 1073741824
 provisional = true
 measured_in = "none"
-basis = "system.slice pinned ~0.3 GiB now (sshd, journald, the system docker idle), x(1+m) and room; m=0.25"
+basis = "lowered 2 -> 1 GiB (owner first-hand 2026-12-18): system.slice anon 0.09 GiB read 2026-12-18, peak above that is page cache; x(1+m) and room; m=0.25"
 
 [terms.S_min]
-value = 2147483648
+value = 1073741824
 provisional = true
 measured_in = "none"
-basis = "D724 guess"
+basis = "lowered with S to 1 GiB (2026-12-18): S_min above S protects more than S books; lead guess"
 
 [terms.reserve]
-value = 2147483648
+value = 1073741824
 provisional = true
 measured_in = "none"
-basis = "pinned uncharged now ~0.13 GiB (SUnreclaim), sized as the 64 GiB S0 host's 2.06 GiB for container kernel memory; m=0.25"
+basis = "lowered 2 -> 1 GiB (owner first-hand 2026-12-18): SUnreclaim 0.41 GiB read 2026-12-18, x(1+m) = 0.51 GiB, rounded up to 1 GiB"
 
 [terms.watermark]
 value = 134950912
