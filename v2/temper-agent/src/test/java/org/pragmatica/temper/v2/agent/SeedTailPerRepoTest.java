@@ -22,7 +22,7 @@ class SeedTailPerRepoTest {
     private static final String OLD_SHARED_LINK = "/srv/temper/m2-seed";
 
     private static List<String> argvOf(String repo) {
-        var layout = UnitArgv.Layout.layout("/state/ws", "/state/mirror", "/state/out");
+        var layout = UnitArgv.Layout.layout("/state/ws", "/state/mirror", "/state/out", "/state/jobs");
         var offer = UnitFixture.offerOf(repo);
 
         return UnitArgv.unitArgv(UID, SCRIPT)

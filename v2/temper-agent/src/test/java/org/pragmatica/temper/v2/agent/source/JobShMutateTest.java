@@ -62,7 +62,7 @@ class JobShMutateTest {
 
     /// What the unit runs after the job script: the tail of the `systemd-run` vector the agent builds for this spec.
     private List<String> unitTail(Spec spec) {
-        var layout = UnitArgv.Layout.layout(root.resolve("w").toString(), root.resolve("m").toString(), root.resolve("o").toString());
+        var layout = UnitArgv.Layout.layout(root.resolve("w").toString(), root.resolve("m").toString(), root.resolve("o").toString(), root.resolve("j").toString());
         var vector = UnitArgv.unitArgv("1001", JobFixture.JOB.toString()).unwrap().withLayout(layout).start(ID, BUDGET, spec, Option.none()).unwrap();
 
         return vector.subList(vector.indexOf(JobFixture.JOB.toString()) + 1, vector.size());

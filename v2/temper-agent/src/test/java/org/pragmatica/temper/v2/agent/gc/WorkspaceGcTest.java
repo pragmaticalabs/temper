@@ -46,9 +46,9 @@ class WorkspaceGcTest {
     }
 
     @Test
-    void theTargetsOfATicketAreOrderedOutThenWorkspaceThenTicketDirectory() {
+    void theTargetsOfATicketAreOrderedOutThenJobDirectoryThenWorkspaceThenTicketDirectory() {
         assertThat(GcPlan.plan(ACK.plus(GcPlan.TICKET_LIFE), KEEP, List.of(GcFixture.acked("t1"))))
-            .containsExactly(new GcTarget.Output("t1"), new GcTarget.Workspace("t1"), new GcTarget.TicketDir("t1"));
+            .containsExactly(new GcTarget.Output("t1"), new GcTarget.JobDir("t1"), new GcTarget.Workspace("t1"), new GcTarget.TicketDir("t1"));
     }
 
     @Test
@@ -76,5 +76,38 @@ class WorkspaceGcTest {
         collect(ACK.minusSeconds(10), GcFixture.acked("t1"));
 
         assertThat(Files.exists(workspace)).isTrue();
+    }
+
+    // ---- #471: the job's own directory `jobs/<id>` (its temp dir `tmp`) goes with the ticket's workspace
+
+    @Test
+    void aCollectedJobsDirectoryIsGoneWithItsTempDir() throws IOException {
+        var temp = Files.createDirectories(GcFixture.made(root, "jobs", "t1").resolve("tmp"));
+        Files.writeString(temp.resolve("DocExample0.class"), "x");
+        var other = GcFixture.made(root, "jobs", "t2");
+
+        collect(ACK.plus(KEEP), GcFixture.acked("t1"));
+
+        assertThat(Files.exists(root.resolve("jobs/t1"))).isFalse();
+        assertThat(Files.exists(other)).as("the job of another ticket").isTrue();
+    }
+
+    @Test
+    void aRunningJobsDirectoryIsKept() throws IOException {
+        var temp = Files.createDirectories(GcFixture.made(root, "jobs", "t1").resolve("tmp"));
+        Files.writeString(temp.resolve("scratch"), "x");
+
+        collect(ACK.plus(KEEP), GcFixture.unsettled("t1", org.pragmatica.lang.Option.none()));
+
+        assertThat(Files.exists(temp.resolve("scratch"))).isTrue();
+    }
+
+    @Test
+    void aJobsDirectoryIsKeptUntilKeepHasPassed() throws IOException {
+        var job = GcFixture.made(root, "jobs", "t1");
+
+        collect(ACK.plus(KEEP).minusSeconds(1), GcFixture.acked("t1"));
+
+        assertThat(Files.exists(job)).isTrue();
     }
 }
