@@ -17,7 +17,7 @@ class WriteRootsTest {
     @Test
     void theJobTempDirLiesUnderTheStateDirRootTheGuardMeasures() {
         var state = "/home/temper/.temper";
-        var layout = UnitArgv.Layout.layout(state + "/ws", state + "/mirror", state + "/out");
+        var layout = UnitArgv.Layout.layout(state + "/ws", state + "/mirror", state + "/out", state + "/jobs");
 
         assertThat(layout.jobs()).startsWith(WriteRoots.roots(state).getFirst() + "/");
     }

@@ -50,7 +50,7 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
 
     private static UnitArgv capturing() {
         return UnitArgv.unitArgv(UID, SCRIPT).unwrap()
-                       .withLayout(UnitArgv.Layout.layout("/s/ws", "/s/mirror", "/s/out").capturingWindowIn(HOLDER));
+                       .withLayout(UnitArgv.Layout.layout("/s/ws", "/s/mirror", "/s/out", "/s/jobs").capturingWindowIn(HOLDER));
     }
 
     @Test
@@ -71,14 +71,14 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
 
     @Test
     void aLayoutThatDoesNotCaptureAsksForNoCopy() {
-        var plain = UnitArgv.unitArgv(UID, SCRIPT).unwrap().withLayout(UnitArgv.Layout.layout("/s/ws", "/s/mirror", "/s/out"));
+        var plain = UnitArgv.unitArgv(UID, SCRIPT).unwrap().withLayout(UnitArgv.Layout.layout("/s/ws", "/s/mirror", "/s/out", "/s/jobs"));
 
         assertThat(properties(started(plain, UnitFixture.shapes().getFirst())).stream().filter(property -> property.startsWith("ExecStopPost"))).isEmpty();
     }
 
     @Test
     void aPathSystemdWouldParseInsteadOfPassingIsNotCaptured() {
-        var spaced = UnitArgv.unitArgv(UID, SCRIPT).unwrap().withLayout(UnitArgv.Layout.layout("/s/ws", "/s/mirror", "/s/my out").capturingWindowIn(HOLDER));
+        var spaced = UnitArgv.unitArgv(UID, SCRIPT).unwrap().withLayout(UnitArgv.Layout.layout("/s/ws", "/s/mirror", "/s/my out", "/s/jobs").capturingWindowIn(HOLDER));
 
         assertThat(properties(started(spaced, UnitFixture.shapes().getFirst())).stream().filter(property -> property.startsWith("ExecStopPost"))).isEmpty();
     }

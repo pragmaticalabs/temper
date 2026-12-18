@@ -199,7 +199,7 @@ class CliMutateEndToEndTest {
         }
         Files.writeString(directory.resolve("proc-cgroup"), "0::/user.slice/temper-job-" + id.value() + ".service\n");
 
-        var layout = UnitArgv.Layout.layout(directory.resolve("ws").toString(), directory.resolve("mirrors").toString(), directory.resolve("out").toString());
+        var layout = UnitArgv.Layout.layout(directory.resolve("ws").toString(), directory.resolve("mirrors").toString(), directory.resolve("out").toString(), directory.resolve("jobs").toString());
         var vector = UnitArgv.unitArgv("1001", script.toString()).unwrap().withLayout(layout).start(id, stored.budget(), stored.spec(), Option.some(stored.source())).unwrap();
         var command = new ArrayList<>(List.of("bash", script.toString()));
 

@@ -140,7 +140,7 @@ class UnitArgvTest {
     private static final String JOB_TEMP = "/home/temper/.temper/jobs/t00000000001/tmp";
 
     private static List<String> startedInWorkspace(UnitFixture.Shape shape) {
-        var layout = UnitArgv.Layout.layout("/home/temper/.temper/ws", "/home/temper/.temper/mirror", "/home/temper/.temper/out");
+        var layout = UnitArgv.Layout.layout("/home/temper/.temper/ws", "/home/temper/.temper/mirror", "/home/temper/.temper/out", "/home/temper/.temper/jobs");
 
         return UnitFixture.vector(argv().withLayout(layout), UnitFixture.offer(shape, 2 * GIB)).unwrap();
     }
@@ -168,8 +168,8 @@ class UnitArgvTest {
     }
 
     @Test
-    void theJobTempDirLiesBesideTheWorkspacesNotInThem() {
-        var layout = UnitArgv.Layout.layout("/s/ws", "/s/mirror", "/s/out");
+    void theJobsDirIsTheOneTheLayoutNames() {
+        var layout = UnitArgv.Layout.layout("/s/ws", "/s/mirror", "/s/out", "/s/jobs");
 
         assertThat(layout.jobs()).isEqualTo("/s/jobs");
     }
@@ -242,7 +242,7 @@ class UnitArgvTest {
     void aVectorWithWorkspacesStartsTheUnitInTheWorkspaceOfItsTicket() {
         var offer = UnitFixture.offer("build", 2 * GIB);
 
-        assertThat(UnitFixture.vector(argv().withLayout(UnitArgv.Layout.layout("/home/temper/.temper/ws", "/home/temper/.temper/mirror", "/home/temper/.temper/out")), offer).unwrap()).contains("WorkingDirectory=/home/temper/.temper/ws/t00000000001");
+        assertThat(UnitFixture.vector(argv().withLayout(UnitArgv.Layout.layout("/home/temper/.temper/ws", "/home/temper/.temper/mirror", "/home/temper/.temper/out", "/home/temper/.temper/jobs")), offer).unwrap()).contains("WorkingDirectory=/home/temper/.temper/ws/t00000000001");
         assertThat(UnitFixture.vector(argv(), offer).unwrap()).noneMatch(part -> part.startsWith("WorkingDirectory="));
     }
 

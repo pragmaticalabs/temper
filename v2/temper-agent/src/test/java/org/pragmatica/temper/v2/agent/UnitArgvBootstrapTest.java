@@ -23,7 +23,7 @@ class UnitArgvBootstrapTest {
     private static List<String> vector(Option<List<String>> bootstrap) {
         var spec = Spec.spec("pragmaticalabs/pragmatica", SHA, JobKind.BUILD, List.of("-pl", "core", "-am", "jbct:check"), List.of(), List.of(), Option.none(), 1, false, List.of(), false, NetMode.HOST, Option.some(600), bootstrap)
                        .unwrap();
-        var argv = UnitArgv.unitArgv(UID, SCRIPT).unwrap().withLayout(UnitArgv.Layout.layout("/home/temper/.temper/ws", "/home/temper/.temper/mirror", "/home/temper/.temper/out"));
+        var argv = UnitArgv.unitArgv(UID, SCRIPT).unwrap().withLayout(UnitArgv.Layout.layout("/home/temper/.temper/ws", "/home/temper/.temper/mirror", "/home/temper/.temper/out", "/home/temper/.temper/jobs"));
 
         return argv.start(TicketId.fromWire("t00000000001"), 2 * GIB, spec, Option.some("source-sha256")).unwrap();
     }

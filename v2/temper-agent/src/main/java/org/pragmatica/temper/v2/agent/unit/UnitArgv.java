@@ -71,27 +71,24 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
     /// Where the unit of a ticket works on the host: `<workspaces>/<id>` is its workspace (`WorkingDirectory=`), the one the workspace maker made before the unit starts
     /// (`JobSources`), so a job never runs in a directory nothing prepared; `<mirrors>/<repo>.git` is its repository's mirror; `<out>/<id>` is where `job.sh` writes its facts,
     /// outside the workspace (a file in the tree would be a change of it).
-    public record Layout(String workspaces, String mirrors, String out, Option<String> jobCgroups) {
-        public Layout(String workspaces, String mirrors, String out, Option<String> jobCgroups) {
+    public record Layout(String workspaces, String mirrors, String out, String jobs, Option<String> jobCgroups) {
+        public Layout(String workspaces, String mirrors, String out, String jobs, Option<String> jobCgroups) {
             this.workspaces = workspaces;
             this.mirrors = mirrors;
             this.out = out;
+            this.jobs = jobs;
             this.jobCgroups = jobCgroups;
             Components.nonNull(this);
         }
 
-        /// The directory of the jobs' own directories: `jobs` beside the workspaces directory (`<state>/ws` and `<state>/jobs`), the one the agent creates them in.
-        public String jobs() {
-            return workspaces.substring(0, workspaces.lastIndexOf('/') + 1) + JOBS;
-        }
-
-        public static Layout layout(String workspaces, String mirrors, String out) {
-            return new Layout(workspaces, mirrors, out, Option.none());
+        /// `jobs` is the directory of the jobs' own directories, `<jobs>/<id>/tmp` being a job's temp dir (#471): the agent creates it (`JobSources`) and collects it (`GcWorker`).
+        public static Layout layout(String workspaces, String mirrors, String out, String jobs) {
+            return new Layout(workspaces, mirrors, out, jobs, Option.none());
         }
 
         /// The same layout whose units capture their own `memory.events` at the end of their run (#354): `holder` is the cgroup name that holds the job units (`AgentCgroup.parent`).
         public Layout capturingWindowIn(String holder) {
-            return new Layout(workspaces, mirrors, out, Option.some(holder));
+            return new Layout(workspaces, mirrors, out, jobs, Option.some(holder));
         }
     }
 
