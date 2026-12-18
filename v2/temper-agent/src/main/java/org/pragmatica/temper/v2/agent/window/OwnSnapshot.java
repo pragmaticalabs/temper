@@ -69,11 +69,11 @@ public record OwnSnapshot(WindowReader reader) {
     /// The `oom_kill` of the job unit's own `memory.events` copy at the host path `copy`, `none` when the copy is not there or fits no grammar (never 0 for a figure that was not read). The one reader of that copy for the record's
     /// sizing figures (I-W1: no other class names the file).
     public static Option<Long> oomKills(HostFiles files, String copy) {
-        return files.find(copy)
-                    .flatMap(found -> found.fold(() -> Result.success(Option.<Long> none()),
-                                                 text -> counted(text).map(counts -> Option.some(counts.oomKill()))))
-                    .fold(_ -> Option.<Long> none(),
-                          read -> read);
+        return HostText.findCaptured(files, HostPath.CGROUP_MEMORY_EVENTS, copy)
+                       .flatMap(found -> found.fold(() -> Result.success(Option.<Long> none()),
+                                                    table -> EventCounts.eventCounts(table).map(counts -> Option.some(counts.oomKill()))))
+                       .fold(_ -> Option.<Long> none(),
+                             read -> read);
     }
 
     private static Result<EventCounts> counted(String text) {
