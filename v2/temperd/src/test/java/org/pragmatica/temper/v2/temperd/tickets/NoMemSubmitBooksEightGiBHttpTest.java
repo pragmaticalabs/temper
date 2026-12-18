@@ -11,7 +11,7 @@ import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.SUBMIT_KEY
 import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.json;
 
 /// #475 through HTTP, against a real PostgreSQL. Breaking input: a submit of each kind with no `--mem` (a mutate run with none
-/// booked 1 GiB and died out of heap). The ticket's budget `b` is 8 GiB for build, mutate and exec, never 1 GiB, and an explicit
+/// booked 1 GiB and died out of heap). The ticket's budget `b` is 8 GiB for build and mutate, never 1 GiB, exec keeps 1 GiB, and an explicit
 /// `--mem` is booked as given.
 class NoMemSubmitBooksEightGiBHttpTest extends SubmitTestBase {
     @Test
@@ -28,8 +28,8 @@ class NoMemSubmitBooksEightGiBHttpTest extends SubmitTestBase {
     }
 
     @Test
-    void budget_ofAnExecWithNoMem_isEightGiB() throws Exception {
-        assertThat(budgetOf(ofKind("exec", List.of("true"), List.of()))).isEqualTo(8 * GIB);
+    void budget_ofAnExecWithNoMem_staysOneGiB() throws Exception {
+        assertThat(budgetOf(ofKind("exec", List.of("true"), List.of()))).isEqualTo(GIB);
     }
 
     @Test
