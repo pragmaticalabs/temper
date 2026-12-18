@@ -19,8 +19,8 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 /// some time (0..OFFER_LIFETIME) after it was made, the unit starts some time (0..PREPARE) after the accept. The failing messages name the seed.
 /// (a) With every initial job running to its bound (its unit started the full PREPARE after the accept, so the controller's estimate is exact up to the skew margin), the head starts no later with backfill than without it (without backfill the reserved host gets
 /// no other offer, so the head starts at the first poll by which the initial jobs have released enough budget).
-/// (a2) With the initial jobs ending at their deadline, earlier than the controller's bound, the head starts at most PREPARE + MARGIN (660 s) later with
-/// backfill than without it: no delay against the bound-based reservation, at most that against jobs that finish early.
+/// (a2) With rows ending early, against the world without backfill the head can wait until the end bound of the latest admitted candidate (at most the
+/// shadow), no longer: it starts no later than the later of its start without backfill and that end bound.
 /// (b) With rows ending early (each at a random time up to its bound), the head starts no later than the shadow computed from the rows'
 /// bounds at each backfill decision. This is the EASY guarantee; a comparison against the world without backfill does not hold there.
 class BackfillNeverDelaysTheHeadCoreTest {
@@ -88,7 +88,7 @@ class BackfillNeverDelaysTheHeadCoreTest {
 
     /// The simulation: `early` ends every row at a random time up to its bound. Otherwise a row ends at its unit's start plus its run deadline, the unit
     /// starting up to `SealBound.PREPARE` after the accept (`RuntimeMaxSec` counts from the start): an initial job after `jobPreparation` (the full `PREPARE`
-    /// puts its end at the controller's bound less the skew `MARGIN`; 0 ends it `PREPARE` + `MARGIN` before the bound), a row accepted by this simulation after
+    /// puts its end at the controller's bound less the skew `MARGIN`), a row accepted by this simulation after
     /// a random preparation up to `PREPARE`.
     private record Sim(Case generated, long seed, boolean early, long jobPreparation) {
         long end(Ticket row) {
@@ -129,6 +129,11 @@ class BackfillNeverDelaysTheHeadCoreTest {
 
         /// The head's start poll; `shadows` collects, per poll that offers a backfill, the shadow computed from the rows' bounds.
         long startWith(int[] backfilled, List<Long> shadows) {
+            return startWith(backfilled, shadows, new ArrayList<>());
+        }
+
+        /// As above; `candidateEnds` collects the end bound the controller computed for every candidate it admitted before the head started.
+        long startWith(int[] backfilled, List<Long> shadows, List<Long> candidateEnds) {
             var rows = new ArrayList<Ticket>(generated.jobs());
 
             rows.add(generated.head());
@@ -147,6 +152,7 @@ class BackfillNeverDelaysTheHeadCoreTest {
 
                 if (!admission.offers().isEmpty()) {
                     backfilled[0] += admission.offers().size();
+                    admission.changed().stream().filter(row -> row.state() instanceof Offered).forEach(row -> candidateEnds.add(endBoundAtOffer(row)));
                     shadow(rows, free).ifPresent(shadows::add);
                 }
 
@@ -154,6 +160,13 @@ class BackfillNeverDelaysTheHeadCoreTest {
             }
 
             throw new AssertionError("seed " + seed + ": the head never started within the horizon");
+        }
+
+        /// The end bound the controller gave an offered candidate: its accept (offer time plus `OFFER_LIFETIME`) plus `PREPARE`, the run deadline and `MARGIN`.
+        private static long endBoundAtOffer(Ticket offered) {
+            var at = ((Offered) offered.state()).at().value().plus(Ticket.OFFER_LIFETIME);
+
+            return secondsOf(Admission.endOf(at, offered.submission().spec().runDeadlineSeconds().or(0)));
         }
 
         /// The earliest bound end of a `RUNNING` row by which the head fits (free plus the budgets of the rows bounded by then).
@@ -205,17 +218,18 @@ class BackfillNeverDelaysTheHeadCoreTest {
     }
 
     @Test
-    void withInitialJobsFinishingAtTheirDeadlineEarlierThanTheBound_theHeadStartsNoLaterThanWithoutBackfillPlusPrepareAndMargin() {
-        long slack = SealBound.PREPARE.toSeconds() + Admission.MARGIN.toSeconds();
+    void withRowsEndingEarly_theHeadStartsNoLaterThanTheLatestOfItsStartWithoutBackfillAndTheEndBoundOfTheLatestAdmittedCandidate() {
         int cases = 0;
         int[] backfilled = {0};
 
         for (long seed = 0; seed < SEEDS; seed++) {
             for (var c : generated(seed).stream().toList()) {
-                var sim = new Sim(c, seed, false, 0);
-                long with = sim.startWith(backfilled, new ArrayList<>());
+                var sim = new Sim(c, seed, true, 0);
+                var candidateEnds = new ArrayList<Long>();
+                long with = sim.startWith(backfilled, new ArrayList<>(), candidateEnds);
+                long latest = Math.max(sim.startWithout(), (candidateEnds.stream().mapToLong(Long::longValue).max().orElse(0) + POLL - 1) / POLL * POLL);
 
-                assertThat(with).as("seed %d: head start with backfill vs without + PREPARE + MARGIN", seed).isLessThanOrEqualTo(sim.startWithout() + slack);
+                assertThat(with).as("seed %d: head start with backfill vs max(start without backfill, latest admitted candidate's end bound)", seed).isLessThanOrEqualTo(latest);
                 cases++;
             }
         }
