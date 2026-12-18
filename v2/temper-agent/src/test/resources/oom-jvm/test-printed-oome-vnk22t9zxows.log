@@ -1,0 +1,22 @@
+[INFO] Running org.pragmatica.lang.PromiseContinueOnTest
+14:23:49.991 [main] ERROR o.p.l.Promise.escaped() - Throwable escaped onResult continuation at org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:53): java.lang.OutOfMemoryError: continueOn test: fatal
+java.lang.OutOfMemoryError: continueOn test: fatal
+	at org.pragmatica.lang.PromiseContinueOnTest.exhaust(PromiseContinueOnTest.java:209) ~[test-classes/:?]
+	at org.pragmatica.lang.PromiseImpl.resolveOn(Promise.java:3734) ~[classes/:?]
+	at org.pragmatica.lang.PromiseImpl.lambda$continueOn$0(Promise.java:3718) [classes/:?]
+	at org.pragmatica.lang.PromiseImpl.onResult(Promise.java:3336) [classes/:?]
+... (trimmed)
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.15.0:compile (default-compile) on project postgres-async: Compilation failure: Compilation failure: 
+[ERROR] /home/temper/.temper/ws/vnk22t9zxows/integrations/db/postgres-async/src/main/java/org/pragmatica/postgres/LogicalConnection.java:[321,66] non-static method async(java.util.function.Supplier<org.pragmatica.lang.Result<T>>) cannot be referenced from a static context
+[ERROR] /home/temper/.temper/ws/vnk22t9zxows/integrations/db/postgres-async/src/main/java/org/pragmatica/postgres/LogicalConnection.java:[414,26] incompatible types: inference variable T has incompatible equality constraints org.pragmatica.postgres.net.Transaction,org.pragmatica.postgres.LogicalConnection.LogicalTransaction
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException
+[ERROR] 
+[ERROR] After correcting the problems, you can resume the build with the command
+[ERROR]   mvn <args> -rf :postgres-async

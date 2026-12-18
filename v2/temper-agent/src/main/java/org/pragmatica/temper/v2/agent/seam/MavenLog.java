@@ -19,6 +19,9 @@ import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 /// a resolution failure is any `[ERROR]` line naming one. Before the tail only Maven's own failed-goal line counts (`[ERROR] Failed to execute goal ... Could not resolve ...`): a bare line there is a test's or a nested build's
 /// text, and a test that prints the phrase must never read as an unresolved artifact (v456a rows 1 and 4). A log with no `BUILD` line (a killed build) is all tail.
 ///
+/// A second, separate question of the same log (#484): did a JVM run out of memory (`jvmOome`)? It is asked of the WHOLE log, line by line (`HostAdapters.anyLineNoFollow`), never of the tail `read` takes: javac's in-process
+/// `OutOfMemoryError` is printed far before the last `Reactor Summary`, and after the summary Maven says only `Compilation failure` (tickets xtp6i7fkwwh7, 4ipdkfks3ng6, ofhuzua7qu0x, 541lcsmw17lz, grg3iappstym). Unlike `read`'s labels, its answer is read by the verdict: the cause's leading reason `oom-jvm` makes the ticket `FAILED(oom)` (`VerdictRules` rule 4).
+///
 /// This file is a parser of host text: it is one of the homes `HostReadGateTest` allows (MARKED GUESS, CTO to settle: a new home beside `HostText`, `Grammar` and `UnitProperties`, because the log is free text no `Grammar` form describes).
 public sealed interface MavenLog {
     /// The text served after the coordinate; the same sentence for a build and a mutate control.
@@ -35,6 +38,19 @@ public sealed interface MavenLog {
     Pattern ERROR_LINE = Pattern.compile("^\\[ERROR\\] (.*)$");
     Pattern HIT = Pattern.compile("could not be resolved|Could not find artifact");
     Pattern ARTIFACT = Pattern.compile("Could not find artifact (\\S+)");
+
+    /// #484 (CTO ruling): the JVM's own message at the END of a line (`\z`, after the scanner stripped one trailing `\r`), never the bare class name: a test that throws `new OutOfMemoryError("continueOn test: fatal")` and a logger that
+    /// prints it must not seal a build `oom` (tickets h5justctgcx9, vnk22t9zxows), and neither must a message that merely starts with a JVM one (`Java heap space (test)`). `unable to create native thread` is not a heap or metaspace limit and is left out.
+    Pattern JVM_OOME = Pattern.compile("java\\.lang\\.OutOfMemoryError: (Java heap space|GC overhead limit exceeded|Metaspace|Compressed class space|Requested array size exceeds VM limit)\\z");
+
+    /// Maven's own report of an OutOfMemoryError in Maven's JVM (`[ERROR] Java heap space -> [Help 1]`): the whole line.
+    Pattern MAVEN_OOME = Pattern.compile("^\\[ERROR\\] Java heap space -> \\[Help 1\\]\\z");
+    /// The longest line `jvmOome` is asked of: a JVM message line is far shorter, and a longer line is skipped whole (`HostAdapters.anyLineNoFollow`), so the scan holds at most this much of a log at a time.
+    int OOME_LINE_LIMIT = 8192;
+
+    /// The leading reason a build or control that ended on a JVM `OutOfMemoryError` carries (`TicketCause.OOM_JVM`), and what follows it.
+    String OOM_JVM_SERVED = "a JVM ran out of memory: OutOfMemoryError in the build log (a heap or metaspace limit of the JVM, not a test result)";
+
     Pattern PLUGIN = Pattern.compile("Plugin (\\S+) or one of its dependencies could not be resolved");
 
     /// What a log says. `failure` is the failed goal's report line with the goal and the module it names; `compiler` is the first compiler error line; `coordinate` is the first unresolved coordinate.
@@ -65,6 +81,11 @@ public sealed interface MavenLog {
         public static Failure failure(String text, String goal, String module) {
             return new Failure(text, goal, module);
         }
+    }
+
+    /// One line of a log: is it a JVM's own `OutOfMemoryError` message (`JVM_OOME`) or Maven's report of one (`MAVEN_OOME`)?
+    static boolean jvmOome(String line) {
+        return JVM_OOME.matcher(line).find() || MAVEN_OOME.matcher(line).find();
     }
 
     static Reading read(String log) {

@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 import java.util.stream.IntStream;
 
@@ -324,6 +325,56 @@ public sealed interface HostAdapters {
 
             return Scanned.scanned(from, size, found);
         };
+    }
+
+    /// Whether any line of a file satisfies the test, by an open that does not follow a link in its last name (#484): the file streams through in chunks of `CHUNK` bytes and is never held, only the line being read
+    /// (at most `limit` bytes). A line longer than `limit` is skipped whole (never matched on a part of it); a trailing `\r` is not part of the line; the last line needs no line end. The bytes are read as ISO-8859-1, so no
+    /// byte sequence is malformed and a test over ASCII text sees ASCII exactly.
+    static Result<Boolean> anyLineNoFollow(Path file,
+                                           int limit,
+                                           Predicate<String> test,
+                                           Fn1<Cause, Throwable> failure) {
+        return openedNoFollow(file, failure).flatMap(input -> closedAfter(input,
+                                                                          Result.lift(failure,
+                                                                                      (ThrowingFn0<Boolean>)() -> lineScanning(limit,
+                                                                                                                               test).apply(input)),
+                                                                          failure));
+    }
+
+    /// The line scan as a throwing function of the stream, so the I/O it does stays inside the lift that calls it. `length` is the bytes of the current line held, `-1` while the line in hand is over the limit.
+    private static ThrowingFn1<Boolean, InputStream> lineScanning(int limit, Predicate<String> test) {
+        return input -> {
+            var chunk = new byte[CHUNK];
+            var line = new byte[limit];
+            var length = 0;
+            var found = false;
+            var read = input.read(chunk);
+
+            while (read >= 0 && !found) {
+                for (var at = 0; at < read && !found; at++) {
+                    if (chunk[at] == '\n') {
+                        found = lineMatches(line, length, test);
+                        length = 0;
+                    } else if (length == limit) {
+                        length = -1;
+                    } else if (length >= 0) {
+                        line[length++] = chunk[at];
+                    }
+                }
+
+                read = input.read(chunk);
+            }
+
+            return found || lineMatches(line, length, test);
+        };
+    }
+
+    private static boolean lineMatches(byte[] line, int length, Predicate<String> test) {
+        var end = length > 0 && line[length - 1] == '\r'
+                  ? length - 1
+                  : length;
+
+        return end > 0 && test.test(new String(line, 0, end, StandardCharsets.ISO_8859_1));
     }
 
     private static boolean containsAny(byte[] bytes, int length, List<byte[]> needles) {
