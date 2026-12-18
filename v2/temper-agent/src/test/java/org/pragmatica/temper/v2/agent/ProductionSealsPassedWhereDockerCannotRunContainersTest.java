@@ -40,7 +40,7 @@ class ProductionSealsPassedWhereDockerCannotRunContainersTest {
                                                                               Summary.empty());
     private static final int SECONDS = 20;
 
-    /// The production wiring's docker settings over the seams the fixture filled: the one place the fixture's `agentSeams` (docker unchecked) is made production-shaped.
+    /// The production wiring's docker settings over the seams the fixture filled: the one place the fixture's `agentSeams` (docker neither kept nor probed) is made production-shaped.
     private static AgentSeams productionDocker(AgentSeams seams) {
         var production = AgentSeams.production();
 
@@ -52,7 +52,8 @@ class ProductionSealsPassedWhereDockerCannotRunContainersTest {
                               seams.prepareDeadline(),
                               seams.preparations(),
                               seams.clock(),
-                              production.dockerChecked());
+                              production.dockerChecked(),
+                              production.dockerProbed());
     }
 
     private static WindowSample grantedNow(WindowSample baseline) {

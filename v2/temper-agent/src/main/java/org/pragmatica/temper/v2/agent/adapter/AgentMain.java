@@ -257,7 +257,7 @@ public sealed interface AgentMain {
                                                                    identities,
                                                                    starter,
                                                                    sources,
-                                                                   ticketProbe(seams.dockerChecked(),
+                                                                   ticketProbe(seams.dockerProbed(),
                                                                                probes,
                                                                                DockerProbe.dockerProbe(runner,
                                                                                                        argv.manager()
@@ -329,9 +329,9 @@ public sealed interface AgentMain {
                                                                                                                                                                   .unstarted(task)));
     }
 
-    /// #414: the probe of a ticket's start. Production runs the docker probe on its own thread (never on the poll); a seam that is not about docker records `passed` at once.
-    public static TicketProbe ticketProbe(boolean checked, ProbeStore probes, DockerProbe probe) {
-        return checked
+    /// #414: the probe of a ticket's start. A seam about docker (`AgentSeams.dockerProbed`) runs the docker probe on its own thread (never on the poll); every other, production included while #413 is open (C-T434-2, #489), records `passed` at once.
+    public static TicketProbe ticketProbe(boolean probed, ProbeStore probes, DockerProbe probe) {
+        return probed
                ? BackgroundProbe.backgroundProbe(probe, probes, probeWorkers())
                : TicketProbe.recording(probes);
     }
