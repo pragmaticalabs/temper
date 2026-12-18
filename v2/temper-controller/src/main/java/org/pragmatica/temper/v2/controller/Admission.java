@@ -53,10 +53,9 @@ import org.pragmatica.temper.v2.protocol.verdict.SealBound;
 /// for the tickets it fits (offers are made only to the caller of a poll); `free` and `b` are one unit (the agent's); a row with no
 /// run deadline (the agent refuses such a spec, so only a candidate or a stale row) has no known end: it never releases its budget,
 /// and a candidate without one is never backfilled; no known end that fits the head leaves the shadow unknown and nothing is backfilled.
-/// Why the no-run-deadline guess is safe: the row is treated as holding its budget for ever, which is the worst case for the head's fit, so the
-/// shadow stays an upper bound on the head's start whenever the row releases (an early release only helps the head). It does not only shrink
-/// backfill: it can move the shadow later and so admit more, or leave it unknown and admit none; the guarantee holds either way, because it is
-/// stated against the bounds, and this row has none.
+/// Why the no-run-deadline guess is safe (CTO): the shadow is computed assuming that row never releases its budget. Its real release can only
+/// add free memory, so at the computed shadow the real free memory is at least what was assumed and the head still fits; the guarantee (the head
+/// starts no later than the shadow from the bounds) holds. Such a row can widen backfill (a later shadow admits more); it cannot break the bound.
 /// The bookings include this poll's own earlier offers, which leaves the shadow where it was. Corrects the C-AD4-1 text (lead accepted): the shadow is
 /// the earliest end by which the head fits, not the latest end of all rows (with a long-running small job the latest end is after the head
 /// could start), and the room check uses the reported `free` instead of `H_nominal` less the bookings (the same when the agent's book is
