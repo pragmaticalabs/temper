@@ -14,12 +14,21 @@ public sealed interface EventsCopy {
     String PLAIN_PATH = "[A-Za-z0-9/._@:+-]+";
 
     /// `-/bin/cp <the cgroup's memory.events> <target>`; the `-` makes a failed copy invisible to the unit's result. `none` for a cgroup name that is no cgroup name, or a path systemd would parse instead of pass.
-    static Option<String> command(String cgroup, String target) {
+    static Option<String> events(String cgroup, String target) {
         return command(HostPath.CGROUP_MEMORY_EVENTS, cgroup, target);
     }
 
-    /// The same line for the named per-cgroup entry (`memory.peak`, `memory.stat`): `-/bin/cp <the cgroup's file> <target>`.
-    static Option<String> command(HostPath file, String cgroup, String target) {
+    /// The same line for the cgroup's `memory.peak` (#470).
+    static Option<String> peak(String cgroup, String target) {
+        return command(HostPath.CGROUP_MEMORY_PEAK, cgroup, target);
+    }
+
+    /// The same line for the cgroup's `memory.stat` (#470).
+    static Option<String> stat(String cgroup, String target) {
+        return command(HostPath.CGROUP_MEMORY_STAT, cgroup, target);
+    }
+
+    private static Option<String> command(HostPath file, String cgroup, String target) {
         return file.in(cgroup)
                    .fold(_ -> Option.<String> none(),
                          source -> plain(source, target));

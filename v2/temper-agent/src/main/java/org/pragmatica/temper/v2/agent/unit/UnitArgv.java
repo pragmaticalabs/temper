@@ -3,12 +3,12 @@ package org.pragmatica.temper.v2.agent.unit;
 import java.util.List;
 import java.util.stream.Stream;
 
+import org.pragmatica.lang.Functions.Fn2;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.temper.v2.agent.manifest.ManifestPlanner;
 import org.pragmatica.temper.v2.agent.seam.EventsCopy;
-import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.source.MavenArgs;
 import org.pragmatica.temper.v2.agent.source.SeedTails;
 import org.pragmatica.temper.v2.protocol.check.Components;
@@ -219,21 +219,18 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
     /// is gone and while the cgroup still exists, also after an OOM kill, so the copy holds the final counters. The `-` prefix makes a failed copy invisible to the unit's result (a job that exited 0 stays exit 0);
     /// a copy that did not happen leaves no file, which the seal reads as before (the window is `unreadable`, never zero). A path systemd would parse (`EventsCopy.PLAIN_PATH`) is not captured: systemd would parse it, not pass it.
     private Stream<String> windowCapture(TicketId id) {
-        return Stream.of(captured(id, HostPath.CGROUP_MEMORY_EVENTS, OWN_EVENTS),
-                         captured(id, HostPath.CGROUP_MEMORY_PEAK, OWN_PEAK),
-                         captured(id, HostPath.CGROUP_MEMORY_STAT, OWN_STAT)).flatMap(Option::stream);
+        return Stream.of(captured(id, EventsCopy::events, OWN_EVENTS),
+                         captured(id, EventsCopy::peak, OWN_PEAK),
+                         captured(id, EventsCopy::stat, OWN_STAT)).flatMap(Option::stream);
     }
 
-    /// One `ExecStopPost` line copying the cgroup's `file` to `<out>/<id>/<name>`, or none for a layout that captures nothing or a path systemd would parse. Each line is its own step: a failed copy of one leaves the others.
-    private Option<String> captured(TicketId id, HostPath file, String name) {
+    /// One `ExecStopPost` line, made by `copy`, copying one of the cgroup's files to `<out>/<id>/<name>`, or none for a layout that captures nothing or a path systemd would parse. Each line is its own step: a failed copy of one leaves the others.
+    private Option<String> captured(TicketId id, Fn2<Option<String>, String, String> copy, String name) {
         return layout.flatMap(where -> where.jobCgroups()
-                                            .flatMap(holder -> EventsCopy.command(file,
-                                                                                  holder
-                                                                                 + "/" + UnitStatus.unitName(id.text())
-                                                                                 + ".service",
-                                                                                  where.out()
-                                                                                 + "/" + id.text()
-                                                                                 + "/" + name)))
+                                            .flatMap(holder -> copy.apply(holder
+                                                                         + "/" + UnitStatus.unitName(id.text())
+                                                                         + ".service",
+                                                                          where.out() + "/" + id.text() + "/" + name)))
                      .map(command -> "ExecStopPost=" + command);
     }
 

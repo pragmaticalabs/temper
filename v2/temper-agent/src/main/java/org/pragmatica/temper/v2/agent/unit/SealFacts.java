@@ -36,12 +36,4 @@ public record SealFacts(Exit exit,
                                       JobMemory memory) {
         return new SealFacts(exit, startedAt, endedAt, window, memory);
     }
-
-    /// Facts of a unit whose cgroup readings were not taken (none read, so none claimed).
-    public static SealFacts sealFacts(Exit exit,
-                                      Option<UtcInstant> startedAt,
-                                      Option<UtcInstant> endedAt,
-                                      Window window) {
-        return sealFacts(exit, startedAt, endedAt, window, JobMemory.absent());
-    }
 }
