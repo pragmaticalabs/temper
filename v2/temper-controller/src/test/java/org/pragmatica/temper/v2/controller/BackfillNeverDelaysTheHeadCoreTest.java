@@ -17,7 +17,7 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 
 /// C-AD4-1 (amendment 2) properties over seeded random queues and one-host fleets. Time is simulated: polls every 30 s; an offer is accepted
 /// some time (0..OFFER_LIFETIME) after it was made, the unit starts some time (0..PREPARE) after the accept. The failing messages name the seed.
-/// (a) With every row running to its bound, the head starts no later with backfill than without it (without backfill the reserved host gets
+/// (a) With every initial job running to its bound (its unit started the full PREPARE after the accept, so the controller's estimate is exact up to the skew margin), the head starts no later with backfill than without it (without backfill the reserved host gets
 /// no other offer, so the head starts at the first poll by which the initial jobs have released enough budget).
 /// (b) With rows ending early (each at a random time up to its bound), the head starts no later than the shadow computed from the rows'
 /// bounds at each backfill decision. This is the EASY guarantee; a comparison against the world without backfill does not hold there.
@@ -84,8 +84,9 @@ class BackfillNeverDelaysTheHeadCoreTest {
         return secondsOf(Admission.endOf(since.value(), row.submission().spec().runDeadlineSeconds().or(0)));
     }
 
-    /// The simulation: `early` ends every row at a random time up to its bound; otherwise a row ends at accept + run deadline plus, for a row accepted by
-    /// this simulation, its preparation (the bound the controller computes adds PREPARE and MARGIN, so it overestimates) (the unit's start comes up to PREPARE after the accept, `RuntimeMaxSec` counts from there).
+    /// The simulation: `early` ends every row at a random time up to its bound. Otherwise a row ends at its unit's start plus its run deadline, the unit starting
+    /// up to `SealBound.PREPARE` after the accept (`RuntimeMaxSec` counts from the start): an initial job started the full `PREPARE` late (its end is the
+    /// controller's bound less the skew `MARGIN`), a row accepted by this simulation after a random preparation up to `PREPARE`.
     private record Sim(Case generated, long seed, boolean early) {
         long end(Ticket row) {
             var bound = bound(row);
@@ -98,7 +99,7 @@ class BackfillNeverDelaysTheHeadCoreTest {
         private long prepared(Ticket row) {
             return row.id().text().startsWith("tkt")
                    ? random(row, 2).nextInt((int) SealBound.PREPARE.toSeconds() + 1)
-                   : 0;
+                   : SealBound.PREPARE.toSeconds();
         }
 
         long gap(Ticket row) {
