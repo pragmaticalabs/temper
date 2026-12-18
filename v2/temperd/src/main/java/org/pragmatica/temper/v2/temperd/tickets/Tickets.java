@@ -29,6 +29,7 @@ import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
@@ -96,9 +97,15 @@ public interface Tickets {
         /// F14 guard, `b <= H_nominal`, bounds `b` by `Q`, which is below `MemTotal`, so the bound is the guard's and this is
         /// one pebibyte, a value no host reaches).
         private static final long UNKNOWN_MEM_TOTAL = 1L<< 50;
-        /// MARKED GUESS: `b` of a spec with no `--mem` (the design names no default), in the unit the agent reports `free` in
-        /// (bytes, like `--mem` times 2^30).
-        private static final long DEFAULT_BUDGET = 1L<< 30;
+        /// `b` of a spec with no `--mem`, in the unit the agent reports `free` in (bytes, like `--mem` times 2^30), by kind (#475): 4 GiB
+        /// for build and mutate, 1 GiB for exec. The one default was 1 GiB, which starved every mutate run submitted without `--mem`
+        /// (maven-compiler out of heap, control-red rc 16). CTO ruling: refusing a submit without `--mem` is preferred, but that would
+        /// break the CLI's build/mutate paths, `ops/v2/soak/soak-gen` and about 70 test invocations that never pass it, so the default
+        /// is by kind. Owner ruling 2026-12-18: 4 GiB, not 8, so builders run several jobs at once (133 of 149 jobs on 12-18 peaked
+        /// under 4 GiB anon); a shape that needs more (anything pulling aether/node) passes `--mem` per the build card and an undersized run
+        /// seals as an oom, never a pass. Lead ruling: exec tickets are small commands, so exec keeps 1 GiB and booking more would only cut concurrency.
+        private static final long BUILD_BUDGET = 4L<< 30;
+        private static final long EXEC_BUDGET = 1L<< 30;
         /// MARKED GUESS: the queue deadline (AD8) is a day after the submit; S0 measures the real number (design 4.3).
         private static final Duration QUEUE_DEADLINE = Duration.ofDays(1);
 
@@ -127,7 +134,7 @@ public interface Tickets {
                                                                                   deadline,
                                                                                   parsed.memGiB()
                                                                                         .map(SubmitCommand::bytes)
-                                                                                        .or(DEFAULT_BUDGET),
+                                                                                        .or(defaultBudget(parsed.kind())),
                                                                                   pinned,
                                                                                   source,
                                                                                   parsed.dedupKey(FLEET_AGENT_VERSION)));
@@ -135,6 +142,12 @@ public interface Tickets {
 
         private Result<HostName> pinName(String raw) {
             return HostName.hostName(raw).mapError(cause -> BadRequest.badRequest("pin", cause.message()));
+        }
+
+        static long defaultBudget(JobKind kind) {
+            return kind == JobKind.EXEC
+                   ? EXEC_BUDGET
+                   : BUILD_BUDGET;
         }
 
         private static long bytes(int gib) {
