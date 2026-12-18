@@ -7,6 +7,7 @@ import org.pragmatica.temper.v2.controller.PollRound.Answered;
 import org.pragmatica.temper.v2.controller.TicketState.Offered;
 import org.pragmatica.temper.v2.controller.TicketState.Sealed;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
+import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -52,7 +53,7 @@ class OfferExpiresAtAnyPollCoreTest {
         var expiring = Ticket.waiting(Fixtures.submission("t00000000002", 0, 1, 0, 100));
 
         assertThat(expiring.lapsed(clock(0, 100)).state()).isEqualTo(Waiting.waiting());
-        assertThat(expiring.lapsed(clock(0, 101)).state()).isEqualTo(Sealed.sealed(Verdict.Expired.expired(), at(101)));
+        assertThat(expiring.lapsed(clock(0, 101)).state()).isEqualTo(sealedWith(Verdict.Expired.expired(), at(101), TicketCause.EXPIRED));
     }
 
     @Test

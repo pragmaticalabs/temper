@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.controller;
 import org.junit.jupiter.api.Test;
 import org.pragmatica.temper.v2.controller.TicketState.Sealed;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -16,13 +17,13 @@ class CancelledRowReportedUnknownSealsCancelledCoreTest {
     void aRunningRowWithACancelRequested_reportedUnknown_sealsCancelled() {
         var cancelled = running("t00000000001", "h1", 1).cancelledByRole(at(3)).unwrap();
 
-        assertThat(cancelled.unknownTo(host("h1"), 1, at(4)).state()).isEqualTo(Sealed.sealed(Verdict.Cancelled.cancelled(), at(4)));
+        assertThat(cancelled.unknownTo(host("h1"), 1, at(4)).state()).isEqualTo(sealedWith(Verdict.Cancelled.cancelled(), at(4), TicketCause.CANCELLED));
     }
 
     @Test
     void aRunningRowNobodyCancelled_reportedUnknown_staysLostAgentUnknown() {
         assertThat(running("t00000000001", "h1", 1).unknownTo(host("h1"), 1, at(4)).state())
-            .isEqualTo(Sealed.sealed(Verdict.Lost.lost(LostReason.AGENT_UNKNOWN), at(4)));
+            .isEqualTo(sealedWith(Verdict.Lost.lost(LostReason.AGENT_UNKNOWN), at(4), TicketCause.ORPHANED));
     }
 
     @Test

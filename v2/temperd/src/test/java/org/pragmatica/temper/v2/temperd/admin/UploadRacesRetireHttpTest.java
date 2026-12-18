@@ -71,9 +71,10 @@ class UploadRacesRetireHttpTest extends AdminTestBase {
         return ids;
     }
 
-    /// The row's state and verdict, then the number of records stored for the ticket.
+    /// The row's state and, for a `SEALED` row, its verdict, then the number of records stored for the ticket. An `INGESTED` row carries the verdict stored at its seal too (C-445-1);
+    /// this check is of which way the race went, so it names a verdict only where the retire wrote one.
     private String outcome(String id) throws SQLException {
-        return query("SELECT state || '/' || coalesce(state_detail->>'verdict', '') || '/'"
+        return query("SELECT state || '/' || CASE WHEN state = 'SEALED' THEN coalesce(state_detail->>'verdict', '') ELSE '' END || '/'"
                     + " || (SELECT count(*) FROM records WHERE records.id = tickets.id) FROM tickets WHERE id = '" + id
                     + "'");
     }

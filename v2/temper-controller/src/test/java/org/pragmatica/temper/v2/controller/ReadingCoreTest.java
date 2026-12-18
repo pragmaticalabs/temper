@@ -140,7 +140,7 @@ class ReadingCoreTest {
 
     @Test
     void refusedSubmit_isServedRefusedWithItsReasonAndTheRefusedCause() {
-        var served = Reading.refused(id("t00000000001"), RefusalReason.WHITESPACE_ARGUMENT, at(5)).unwrap();
+        var served = Reading.refused(RefusalReason.WHITESPACE_ARGUMENT).unwrap();
 
         assertThat(served.verdict()).isEqualTo(Option.some(Verdict.Refused.refused(RefusalReason.WHITESPACE_ARGUMENT)));
         assertThat(served.cause()).isEqualTo(Option.some(TicketCause.REFUSED));

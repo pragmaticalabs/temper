@@ -17,6 +17,7 @@ import org.pragmatica.temper.v2.controller.Dedup;
 import org.pragmatica.temper.v2.controller.Dedup.Candidate;
 import org.pragmatica.temper.v2.controller.Dedup.DedupOf;
 import org.pragmatica.temper.v2.controller.Fleet;
+import org.pragmatica.temper.v2.controller.Rederivation.Rederived;
 import org.pragmatica.temper.v2.controller.HostName;
 import org.pragmatica.temper.v2.controller.HostSilence;
 import org.pragmatica.temper.v2.controller.ReadClock;
@@ -227,7 +228,8 @@ public interface Tickets {
                         Option<Spec> spec,
                         Option<TicketRecord> record,
                         Option<Verdict> verdict,
-                        Option<TicketCause> cause) {
+                        Option<TicketCause> cause,
+                        Option<Rederived> rederived) {
         private static final UtcInstant EPOCH = UtcInstant.fromWire("1970-01-01T00:00:00Z");
 
         public static TicketServed ticketServed(String id,
@@ -243,7 +245,8 @@ public interface Tickets {
                                                 Option<Spec> spec,
                                                 Option<TicketRecord> record,
                                                 Option<Verdict> verdict,
-                                                Option<TicketCause> cause) {
+                                                Option<TicketCause> cause,
+                                                Option<Rederived> rederived) {
             return new TicketServed(id,
                                     state,
                                     lane,
@@ -257,30 +260,29 @@ public interface Tickets {
                                     spec,
                                     record,
                                     verdict,
-                                    cause);
+                                    cause,
+                                    rederived);
         }
 
         /// A refusal as a sealed ticket: `SEALED`, the verdict and cause the core computes for a refused record, no spec. MARKED GUESS:
         /// the columns a refusal has no value for read as zero (`lastSeq`, `priority`, `budget`) and the deadline as the submit time
         /// (it is born sealed, nothing waits).
         static Result<TicketServed> refused(Refusals.RefusedRow row) {
-            return Reading.refused(row.id(),
-                                   row.reason(),
-                                   row.at())
-                          .map(beside -> ticketServed(row.id().text(),
-                                                      "SEALED",
-                                                      row.lane(),
-                                                      0,
-                                                      0,
-                                                      row.at(),
-                                                      row.at(),
-                                                      0,
-                                                      Option.none(),
-                                                      row.source(),
-                                                      Option.none(),
-                                                      Option.none(),
-                                                      beside.verdict(),
-                                                      beside.cause()));
+            return Reading.refused(row.reason()).map(beside -> ticketServed(row.id().text(),
+                                                                            "SEALED",
+                                                                            row.lane(),
+                                                                            0,
+                                                                            0,
+                                                                            row.at(),
+                                                                            row.at(),
+                                                                            0,
+                                                                            Option.none(),
+                                                                            row.source(),
+                                                                            Option.none(),
+                                                                            Option.none(),
+                                                                            beside.verdict(),
+                                                                            beside.cause(),
+                                                                            beside.rederived()));
         }
 
         static Result<TicketServed> served(Stored stored, Fleet fleet, ReadClock clock) {
@@ -330,7 +332,8 @@ public interface Tickets {
                                 Option.some(submission.spec()),
                                 stored.record(),
                                 beside.verdict(),
-                                beside.cause());
+                                beside.cause(),
+                                beside.rederived());
         }
     }
 

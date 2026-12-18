@@ -25,6 +25,7 @@ import org.pragmatica.temper.v2.protocol.record.ConflictReason;
 import org.pragmatica.temper.v2.protocol.record.RecordBound;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.verdict.StoredSeal;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.temperd.agents.Agents.RecordReply;
 import org.pragmatica.temper.v2.temperd.agents.Agents.RecordRequest;
@@ -231,7 +232,8 @@ sealed interface RecordTransaction {
     /// The ticket row turns `INGESTED`, the `records` row (raw bytes, hash) and the `archives` row are written, in the one
     /// transaction of the upload: a failure of any of them rolls all back.
     private static Promise<RecordReply> store(SqlConnector tx, Parsed parsed, Stored stored, Candidate archive) {
-        return TicketRows.updates(List.of(stored.ticket()))
+        return TicketRows.updates(List.of(sealed(stored.ticket(),
+                                                 parsed.content())))
                          .async()
                          .flatMap(rows -> tx.batch(TicketRows.UPDATE, rows))
                          .flatMap(_ -> tx.update(INSERT,
@@ -242,6 +244,15 @@ sealed interface RecordTransaction {
                                                        parsed.id().value(),
                                                        archive.bytes()))
                          .map(_ -> RecordReply.stored(parsed.hash()));
+    }
+
+    /// C-445-1: the one derivation of this record's verdict and cause, stored on the row as it turns `INGESTED`; every read serves it. MARKED GUESS: a record no rule matches (`NoRuleMatches`) stores no seal and is
+    /// still ingested, the agent's upload is not refused for the controller's table; its reads then fail as they did (the row has nothing to serve and the record derives nothing).
+    private static Ticket sealed(Ticket ticket, TicketRecord record) {
+        return StoredSeal.sealingRecord(record)
+                         .option()
+                         .map(ticket::sealedAs)
+                         .or(ticket);
     }
 
     record unused() implements RecordTransaction {}

@@ -18,6 +18,9 @@ import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.StoredSeal;
+import org.pragmatica.temper.v2.protocol.verdict.StoredVerdict;
+import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import static org.pragmatica.lang.Option.none;
@@ -74,7 +77,9 @@ public sealed interface StateCodec {
                   Option<Boolean> cancelRequested,
                   Option<String> verdict,
                   Option<String> hash,
-                  Option<List<Held>> refusals) {
+                  Option<List<Held>> refusals,
+                  Option<Integer> rulesVersion,
+                  Option<String> cause) {
         public static Detail detail(Option<String> refusal,
                                     Option<String> host,
                                     Option<Long> epoch,
@@ -83,8 +88,20 @@ public sealed interface StateCodec {
                                     Option<Boolean> cancelRequested,
                                     Option<String> verdict,
                                     Option<String> hash,
-                                    Option<List<Held>> refusals) {
-            return new Detail(refusal, host, epoch, seq, at, cancelRequested, verdict, hash, refusals);
+                                    Option<List<Held>> refusals,
+                                    Option<Integer> rulesVersion,
+                                    Option<String> cause) {
+            return new Detail(refusal,
+                              host,
+                              epoch,
+                              seq,
+                              at,
+                              cancelRequested,
+                              verdict,
+                              hash,
+                              refusals,
+                              rulesVersion,
+                              cause);
         }
 
         static Detail ofWaiting(Waiting waiting, List<VersionRefusal> refusals) {
@@ -96,7 +113,9 @@ public sealed interface StateCodec {
                           none(),
                           none(),
                           none(),
-                          held(refusals));
+                          held(refusals),
+                          none(),
+                          none());
         }
 
         static Detail ofOffered(Offered offered, List<VersionRefusal> refusals) {
@@ -108,7 +127,9 @@ public sealed interface StateCodec {
                           none(),
                           none(),
                           none(),
-                          held(refusals));
+                          held(refusals),
+                          none(),
+                          none());
         }
 
         static Detail ofRunning(Running running) {
@@ -118,6 +139,8 @@ public sealed interface StateCodec {
                           none(),
                           running.since().map(UtcInstant::text),
                           some(running.cancelRequested()),
+                          none(),
+                          none(),
                           none(),
                           none(),
                           none());
@@ -132,9 +155,14 @@ public sealed interface StateCodec {
                           none(),
                           some(sealed.verdict().text()),
                           none(),
-                          none());
+                          none(),
+                          sealed.seal().map(seal -> seal.verdict()
+                                                        .verdictRulesVersion()),
+                          sealed.seal().map(seal -> seal.cause()
+                                                        .text()));
         }
 
+        /// The verdict, its rules version and its cause are written once, with the row turning `INGESTED` (C-445-1); a row without them is a row older releases wrote.
         static Detail ofIngested(Ingested ingested) {
             return detail(none(),
                           none(),
@@ -142,9 +170,15 @@ public sealed interface StateCodec {
                           none(),
                           some(ingested.at().text()),
                           none(),
-                          none(),
+                          ingested.seal().map(seal -> seal.verdict()
+                                                          .verdict()
+                                                          .text()),
                           some(ingested.hash()),
-                          none());
+                          none(),
+                          ingested.seal().map(seal -> seal.verdict()
+                                                          .verdictRulesVersion()),
+                          ingested.seal().map(seal -> seal.cause()
+                                                          .text()));
         }
 
         /// The refusals as stored: absent when there are none, so a row without any is the row older releases wrote.
@@ -261,15 +295,34 @@ public sealed interface StateCodec {
     private static Result<TicketState> sealed(Detail fields) {
         return Result.all(required(fields.verdict(),
                                    "verdict").flatMap(Verdict::verdict),
-                          instant(fields))
+                          instant(fields),
+                          stored(fields))
                      .map(Sealed::sealed);
     }
 
     private static Result<TicketState> ingested(Detail fields) {
         return Result.all(required(fields.hash(),
                                    "hash"),
-                          instant(fields))
+                          instant(fields),
+                          stored(fields))
                      .map(Ingested::ingested);
+    }
+
+    /// The verdict, rules version and cause stored at seal (C-445-1): none for a row older releases wrote, which carries neither the version nor the cause; one of the two without the other is a broken row.
+    private static Result<Option<StoredSeal>> stored(Detail fields) {
+        return fields.rulesVersion()
+                     .isEmpty() && fields.cause()
+                                         .isEmpty()
+               ? success(Option.none())
+               : Result.all(required(fields.verdict(),
+                                     "verdict").flatMap(Verdict::verdict),
+                            required(fields.rulesVersion(),
+                                     "rules_version"),
+                            required(fields.cause(),
+                                     "cause").flatMap(TicketCause::ticketCause))
+                       .map((verdict, version, cause) -> Option.some(StoredSeal.storedSeal(StoredVerdict.storedVerdict(verdict,
+                                                                                                                       version),
+                                                                                           cause)));
     }
 
     private static Result<HostName> host(Detail fields) {

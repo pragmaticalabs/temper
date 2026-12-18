@@ -10,6 +10,7 @@ import org.pragmatica.temper.v2.controller.PollRound.Answered;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.controller.TicketState.Sealed;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -39,7 +40,7 @@ class HostUnsealedBackstopCoreTest {
 
         assertThat(row.lapsed(clock(0, BOUND)).state()).isInstanceOf(Running.class);
         assertThat(row.lapsed(clock(0, BOUND + 1)).state())
-            .isEqualTo(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_UNSEALED), at(BOUND + 1)));
+            .isEqualTo(sealedWith(Verdict.Lost.lost(LostReason.HOST_UNSEALED), at(BOUND + 1), TicketCause.ORPHANED));
     }
 
     @Test
@@ -72,6 +73,6 @@ class HostUnsealedBackstopCoreTest {
 
         assertThat(round.changed()).hasSize(1);
         assertThat(round.changed().getFirst().state())
-            .isEqualTo(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_UNSEALED), at(BOUND + 1)));
+            .isEqualTo(sealedWith(Verdict.Lost.lost(LostReason.HOST_UNSEALED), at(BOUND + 1), TicketCause.ORPHANED));
     }
 }

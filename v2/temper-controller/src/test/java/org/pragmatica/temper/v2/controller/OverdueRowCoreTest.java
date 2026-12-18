@@ -7,6 +7,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.controller.TicketState.Sealed;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -55,7 +56,7 @@ class OverdueRowCoreTest {
     void theWritePath_sealsTheOverdueRowLostHostUnsealed() {
         var clock = clock(0, BOUND + 1);
 
-        assertThat(running().lapsed(clock).state()).isEqualTo(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_UNSEALED), at(BOUND + 1)));
+        assertThat(running().lapsed(clock).state()).isEqualTo(sealedWith(Verdict.Lost.lost(LostReason.HOST_UNSEALED), at(BOUND + 1), TicketCause.ORPHANED));
     }
 
     @Test
@@ -64,7 +65,7 @@ class OverdueRowCoreTest {
         var result = running().lapsedThenCancelledByRole(clock);
 
         assertThat(result.isSuccess()).as("the cancel finds the row lapsed and returns the lapse to be written").isTrue();
-        assertThat(result.unwrap().state()).isEqualTo(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_UNSEALED), at(BOUND + 1)));
+        assertThat(result.unwrap().state()).isEqualTo(sealedWith(Verdict.Lost.lost(LostReason.HOST_UNSEALED), at(BOUND + 1), TicketCause.ORPHANED));
     }
 
     @Test

@@ -7,6 +7,7 @@ import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.controller.TicketState.Offered;
+import org.pragmatica.temper.v2.controller.TicketState.Sealed;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Accepted;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Partitions;
@@ -15,6 +16,11 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.StoredSeal;
+import org.pragmatica.temper.v2.protocol.verdict.StoredVerdict;
+import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
+import org.pragmatica.temper.v2.protocol.verdict.Verdict;
+import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 
 /// Test fixtures of the controller core: one instant `T0`, hosts that polled, submissions of one plain build, polls with the
 /// fields the core reads. Budgets, `free` and `H_nominal` are plain numbers in one unit (the agent's).
@@ -33,6 +39,13 @@ final class Fixtures {
 
     static ReadClock clock(long startedAfterT0, long nowAfterT0) {
         return ReadClock.readClock(at(startedAfterT0), at(nowAfterT0));
+    }
+
+    /// A controller seal as the rows store it (C-445-1): the verdict with the current rules version and the cause the test names. The cause is spelled by each test, not derived, so a change of the cause table fails the test.
+    static Sealed sealedWith(Verdict verdict, UtcInstant at, TicketCause cause) {
+        return Sealed.sealed(verdict,
+                             at,
+                             Option.some(StoredSeal.storedSeal(StoredVerdict.storedVerdict(verdict, VerdictRules.VERDICT_RULES_VERSION), cause)));
     }
 
     static TicketId id(String text) {
