@@ -3,8 +3,10 @@ package org.pragmatica.temper.v2.agent.window;
 import java.util.List;
 
 import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.HostError;
+import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.protocol.check.Components;
@@ -62,6 +64,16 @@ public record OwnSnapshot(WindowReader reader) {
 
     private static Result<EventCounts> missing(String copy) {
         return HostError.Unreadable.unreadable(copy, COPY_MISSING).<EventCounts> result();
+    }
+
+    /// The `oom_kill` of the job unit's own `memory.events` copy at the host path `copy`, `none` when the copy is not there or fits no grammar (never 0 for a figure that was not read). The one reader of that copy for the record's
+    /// sizing figures (I-W1: no other class names the file).
+    public static Option<Long> oomKills(HostFiles files, String copy) {
+        return files.find(copy)
+                    .flatMap(found -> found.fold(() -> Result.success(Option.<Long> none()),
+                                                 text -> counted(text).map(counts -> Option.some(counts.oomKill()))))
+                    .fold(_ -> Option.<Long> none(),
+                          read -> read);
     }
 
     private static Result<EventCounts> counted(String text) {

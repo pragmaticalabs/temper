@@ -65,14 +65,16 @@ public record JobMemory(Option<Long> peakBytes,
                          figure(HostText.findWritten(files, Grammar.OWN_PINNED_MAX, pinnedCopy), JobMemory::pinnedMax),
                          figure(HostText.findWritten(files, Grammar.OWN_PINNED_MAX, pinnedCopy),
                                 JobMemory::sampledSeconds),
-                         figure(HostText.findCaptured(files, HostPath.CGROUP_MEMORY_EVENTS, eventsCopy),
-                                JobMemory::oomKill));
+                         OwnSnapshot.oomKills(files, eventsCopy));
     }
 
-    /// The two figures from the copies at the host paths `peakCopy` and `statCopy`.
-    public static JobMemory read(HostFiles files, String peakCopy, String statCopy) {
-        return jobMemory(figure(HostText.findCaptured(files, HostPath.CGROUP_MEMORY_PEAK, peakCopy), HostTable::number),
-                         figure(HostText.findCaptured(files, HostPath.CGROUP_MEMORY_STAT, statCopy), JobMemory::anon));
+    /// The same figures with the live sampler's in place of the file's where the sampler has them: its seconds are exact, the file's lag by up to `PinnedSampler.WRITE_EVERY` when the max is flat.
+    public JobMemory sampled(Option<Long> liveMax, Option<Long> liveSeconds) {
+        return jobMemory(peakBytes,
+                         anonEndBytes,
+                         liveMax.orElse(() -> pinnedMaxBytes),
+                         liveSeconds.orElse(() -> sampledSeconds),
+                         ownOomKills);
     }
 
     private static Result<Long> anon(HostTable table) {
@@ -85,10 +87,6 @@ public record JobMemory(Option<Long> peakBytes,
 
     private static Result<Long> sampledSeconds(HostTable table) {
         return table.plain("sampled_seconds");
-    }
-
-    private static Result<Long> oomKill(HostTable table) {
-        return table.plain("oom_kill");
     }
 
     private static Option<Long> figure(Result<Option<HostTable>> found, Fn1<Result<Long>, HostTable> pick) {

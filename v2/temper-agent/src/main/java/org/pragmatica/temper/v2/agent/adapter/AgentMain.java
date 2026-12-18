@@ -31,8 +31,6 @@ import org.pragmatica.temper.v2.agent.mutate.adapter.MutateProcess;
 import org.pragmatica.temper.v2.agent.unit.IdentityStop;
 import org.pragmatica.temper.v2.agent.book.ProbeStore;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
-import org.pragmatica.temper.v2.agent.seam.HostDirectory;
-import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.unit.DockerProbe;
 import org.pragmatica.temper.v2.agent.unit.JobStart;
 import org.pragmatica.temper.v2.agent.unit.TicketProbe;
@@ -180,10 +178,15 @@ public sealed interface AgentMain {
         var refusals = Refusals.refusals();
         var identities = UnitIdentityFile.unitIdentityFile(onDisk);
         var stop = seams.stopping().apply(IdentityStop.identityStop(runner, argv.manager(), identities));
+        var pinned = PinnedSampler.pinnedSampler(files,
+                                                 onHost(host, dir.resolve("out")),
+                                                 agent,
+                                                 PinnedSampler.running(HostDirectories.rootedDirectories(host), agent));
         var window = RunWindow.runWindow(ticketFiles,
                                          WindowAdapters.reader(host, runner, HostClock.system()),
                                          agent,
-                                         dir.resolve("out").toString());
+                                         dir.resolve("out").toString(),
+                                         pinned);
         var probes = ProbeFile.probeFile(onDisk);
         var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop, agent);
         var unknowns = Unknowns.unknowns();
@@ -196,10 +199,7 @@ public sealed interface AgentMain {
                                   alarms,
                                   failures)
                      : Unit.unit();
-        var sampled = pinnedSampler(files,
-                                    HostDirectories.rootedDirectories(host),
-                                    onHost(host, dir.resolve("out")),
-                                    agent);
+        var sampled = sampling(pinned);
         var sealer = Sealer.sealer(runner,
                                    argv.manager(),
                                    window,
@@ -326,15 +326,11 @@ public sealed interface AgentMain {
 
     /// Auto-sizing S1: the pinned-memory sampler runs on its own thread and its own fixed-rate schedule, never in the poll loop (whose wait is 5-60 s). Its running set is the job units that exist in the agent's cgroup parent
     /// (`PinnedSampler.running`), so it covers a job adopted after an agent restart from its first tick and never scans the tickets directory (`TicketListingGrowsWithTheTicketsDirectoryTest`).
-    private static Unit pinnedSampler(HostFiles files, HostDirectory directories, Path out, AgentCgroup agent) {
-        return PinnedSampler.pinnedSampler(files,
-                                           out,
-                                           agent,
-                                           PinnedSampler.running(directories, agent))
-                            .start(Executors.newSingleThreadScheduledExecutor(task -> Thread.ofPlatform()
-                                                                                            .daemon()
-                                                                                            .name("temper-agent-pinned-sampler")
-                                                                                            .unstarted(task)));
+    private static Unit sampling(PinnedSampler sampler) {
+        return sampler.start(Executors.newSingleThreadScheduledExecutor(task -> Thread.ofPlatform()
+                                                                                      .daemon()
+                                                                                      .name("temper-agent-pinned-sampler")
+                                                                                      .unstarted(task)));
     }
 
     /// #414: the pinned images are kept in the background, one thread, never on a ticket's path; the host-level alarm is `failures`' entry and clears when the images are there.
