@@ -35,6 +35,9 @@ public record AgentSeams(CommandRunner runner,
     /// The deadline of the preparation of a workspace in production (MARKED GUESS: a bundle of 64 MiB fetched over the controller's link and the git calls that
     /// follow, each bounded by `SourceWorkspace.GIT_DEADLINE`, finish well inside it; it is above the unit's start and below any run deadline a submit gives).
     public static final Duration PREPARE_DEADLINE = SealBound.PREPARE;
+    /// Production probes docker at a ticket's start: OFF while #413 is open (C-T434-2, #489). On hosts whose job uid cannot start a container the probe sealed every exit-0 ticket
+    /// `LOST(docker-unavailable)`, tickets that never used docker included; the images stay kept. Turning it on is this constant and `ProductionWiresTheDockerProbeTest`.
+    public static final boolean DOCKER_PROBED_AT_TICKET_START = false;
 
     public AgentSeams(CommandRunner runner,
                       CommandRunner git,
@@ -80,8 +83,8 @@ public record AgentSeams(CommandRunner runner,
                               false);
     }
 
-    /// The same seams with the images kept (`dockerChecked`): `ImagePuller` starts. The probe stays as it was.
-    public AgentSeams withDockerChecked() {
+    /// The same seams with the images kept (`dockerChecked`: `ImagePuller` starts) and the docker probe at every ticket's start (`dockerProbed`: `BackgroundProbe`) as given.
+    public AgentSeams withDocker(boolean checked, boolean probed) {
         return new AgentSeams(runner,
                               git,
                               stopping,
@@ -90,25 +93,11 @@ public record AgentSeams(CommandRunner runner,
                               prepareDeadline,
                               preparations,
                               clock,
-                              true,
-                              dockerProbed);
+                              checked,
+                              probed);
     }
 
-    /// The same seams with the docker probe at every ticket's start (`dockerProbed`: `BackgroundProbe`). Production does not call it while #413 is open (C-T434-2, #489); a test about the probe does.
-    public AgentSeams withDockerProbed() {
-        return new AgentSeams(runner,
-                              git,
-                              stopping,
-                              alarms,
-                              findings,
-                              prepareDeadline,
-                              preparations,
-                              clock,
-                              dockerChecked,
-                              true);
-    }
-
-    /// The production seams (images kept, docker NOT probed at a ticket's start until #413's host fix: C-T434-2, #489; re-enabling is `.withDockerProbed()` here): the bounded host runner, the bounded git runner (`SourceWorkspace.GIT_DEADLINE`: a fetch of a bundle outlasts a `systemctl`), the stop undecorated, the alarm on stderr (the unit's journal), the findings from the reports (`AgentMain`).
+    /// The production seams (images kept, docker NOT probed at a ticket's start until #413's host fix: C-T434-2, #489; the one place that decides it is `DOCKER_PROBED_AT_TICKET_START`): the bounded host runner, the bounded git runner (`SourceWorkspace.GIT_DEADLINE`: a fetch of a bundle outlasts a `systemctl`), the stop undecorated, the alarm on stderr (the unit's journal), the findings from the reports (`AgentMain`).
     public static AgentSeams production() {
         return agentSeams(HostAdapters.boundedRunner(AgentMain.COMMAND_LIMIT),
                           HostAdapters.boundedRunner(SourceWorkspace.GIT_DEADLINE),
@@ -117,6 +106,6 @@ public record AgentSeams(CommandRunner runner,
                           Option.none(),
                           PREPARE_DEADLINE,
                           Option.none(),
-                          HostClock.system()).withDockerChecked();
+                          HostClock.system()).withDocker(true, DOCKER_PROBED_AT_TICKET_START);
     }
 }

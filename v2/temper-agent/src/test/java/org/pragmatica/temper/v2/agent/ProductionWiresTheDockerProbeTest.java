@@ -38,7 +38,7 @@ class ProductionWiresTheDockerProbeTest {
         assertThat(AgentSeams.production().dockerProbed()).as("production does not probe docker at a ticket's start while #413 is open (C-T434-2)").isFalse();
         assertThat(test.dockerChecked()).as("a test's seams keep no images").isFalse();
         assertThat(test.dockerProbed()).as("a test's seams do not probe").isFalse();
-        assertThat(test.withDockerProbed().dockerProbed()).as("the probe is one call away").isTrue();
+        assertThat(test.withDocker(false, true).dockerProbed()).as("the probe is one call away, for a test about it").isTrue();
     }
 
     @Test
