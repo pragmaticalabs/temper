@@ -5,6 +5,7 @@ import java.util.Set;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.controller.TicketState.Offered;
+import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Accepted;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Refused;
@@ -72,7 +73,8 @@ public sealed interface PollRound {
                                     Fleet fleet,
                                     ReadClock clock) {
         var admission = Admission.offers(reported.stream()
-                                                 .filter(row -> row.isWaiting() || row.state() instanceof Offered)
+                                                 .filter(row -> row.isWaiting() || row.state() instanceof Offered || runningOn(row,
+                                                                                                                               host))
                                                  .toList(),
                                          fleet.with(host),
                                          host.name(),
@@ -84,6 +86,12 @@ public sealed interface PollRound {
                                  changedRows(read, after),
                                  statement,
                                  admission);
+    }
+
+    /// The polling host's `RUNNING` rows go to the walk with the queue: the backfill's shadow (C-AD4-1) reads them, in the same transaction.
+    private static boolean runningOn(Ticket row, Host host) {
+        return row.state() instanceof Running running && running.host()
+                                                                .equals(host.name());
     }
 
     /// A poll of `host` in which a reservation holds it: the report keeps the time; the first poll after that finds it lifted and keeps its own time instead,
