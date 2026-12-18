@@ -38,11 +38,13 @@ public sealed interface GcPlan {
     private static Stream<GcTarget> own(Instant now, Duration keep, GcTicket ticket) {
         return switch (ticket) {
             case GcTicket.Acknowledged(var id, var at) -> Stream.of(due(now, at.plus(keep), new GcTarget.Output(id)),
+                                                                    due(now, at.plus(keep), new GcTarget.JobDir(id)),
                                                                     due(now, at.plus(keep), new GcTarget.Workspace(id)),
                                                                     due(now,
                                                                         at.plus(TICKET_LIFE),
                                                                         new GcTarget.TicketDir(id))).flatMap(due -> due);
             case GcTicket.Unsettled(var id, var born, _) -> Stream.of(new GcTarget.Output(id),
+                                                                      new GcTarget.JobDir(id),
                                                                       new GcTarget.Workspace(id),
                                                                       new GcTarget.TicketDir(id)).flatMap(target -> due(now,
                                                                                                                         born.plus(TICKET_LIFE),

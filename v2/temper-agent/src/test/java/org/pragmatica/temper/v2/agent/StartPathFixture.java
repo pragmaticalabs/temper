@@ -179,7 +179,7 @@ final class StartPathFixture implements AutoCloseable {
         var host = this.host.root();
         var key = AgentKey.agentKey(EntryFixtures.KEY_VALUE).unwrap();
         var fetch = HttpSourceFetch.httpSourceFetch(HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build(), URI.create(controllerUrl()), key);
-        var jobSources = JobSources.jobSources(fetch, this::run, host.resolve("state/mirror"), host.resolve("state/ws"), AgentSeams.PREPARE_DEADLINE, HostClock.system(),
+        var jobSources = JobSources.jobSources(fetch, this::run, host.resolve("state/mirror"), host.resolve("state/ws"), host.resolve("state/jobs"), AgentSeams.PREPARE_DEADLINE, HostClock.system(),
                                                Executors.newSingleThreadExecutor());
 
         observed = new EndedPreparations(jobSources, Duration.ofSeconds(PREPARE_BOUND));
@@ -192,7 +192,7 @@ final class StartPathFixture implements AutoCloseable {
         var host = this.host.root();
         var key = AgentKey.agentKey(EntryFixtures.KEY_VALUE).unwrap();
         var fetch = HttpSourceFetch.httpSourceFetch(HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build(), URI.create(controllerUrl()), key);
-        var jobSources = JobSources.jobSources(fetch, this::run, host.resolve("state/mirror"), host.resolve("state/ws"), deadline, HostClock.system(), prepares);
+        var jobSources = JobSources.jobSources(fetch, this::run, host.resolve("state/mirror"), host.resolve("state/ws"), host.resolve("state/jobs"), deadline, HostClock.system(), prepares);
 
         return mirrored(new ProductionWiringFixture(state, this::run, host, controllerUrl(), jobSources));
     }

@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -21,6 +22,7 @@ import org.pragmatica.temper.v2.agent.source.SourceError;
 import org.pragmatica.temper.v2.agent.source.SourceFetch;
 import org.pragmatica.temper.v2.agent.unit.PrepareState;
 import org.pragmatica.temper.v2.agent.unit.Preparations;
+import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.unit.UnitError;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
@@ -48,6 +50,7 @@ public final class JobSources implements Preparations {
     private final CommandRunner git;
     private final Path mirrors;
     private final Path workspaces;
+    private final Path jobs;
     private final Duration deadline;
     private final Clock clock;
     private final ExecutorService executor;
@@ -57,6 +60,7 @@ public final class JobSources implements Preparations {
                        CommandRunner git,
                        Path mirrors,
                        Path workspaces,
+                       Path jobs,
                        Duration deadline,
                        Clock clock,
                        ExecutorService executor) {
@@ -64,6 +68,7 @@ public final class JobSources implements Preparations {
         this.git = git;
         this.mirrors = mirrors;
         this.workspaces = workspaces;
+        this.jobs = jobs;
         this.deadline = deadline;
         this.clock = clock;
         this.executor = executor;
@@ -73,10 +78,11 @@ public final class JobSources implements Preparations {
                                         CommandRunner git,
                                         Path mirrors,
                                         Path workspaces,
+                                        Path jobs,
                                         Duration deadline,
                                         Clock clock,
                                         ExecutorService executor) {
-        return new JobSources(fetch, git, mirrors, workspaces, deadline, clock, executor);
+        return new JobSources(fetch, git, mirrors, workspaces, jobs, deadline, clock, executor);
     }
 
     @Override
@@ -168,7 +174,16 @@ public final class JobSources implements Preparations {
         return mirrorOf(spec).flatMap(mirror -> made(SourceWorkspace.sourceWorkspace(fetch, git, mirror),
                                                      bundleSha256,
                                                      spec.sha(),
-                                                     workspaces.resolve(id.value())));
+                                                     workspaces.resolve(id.value())))
+                       .flatMap(_ -> tempMade(id));
+    }
+
+    /// The job's own temp dir `<jobs>/<id>/tmp` (#471), made with the workspace and before the unit starts, so the first JVM finds it; the collector removes `<jobs>/<id>` with the workspace.
+    private Result<Unit> tempMade(TicketId id) {
+        return Result.lift(JobSources::failed,
+                           (ThrowingFn0<Path>)() -> Files.createDirectories(jobs.resolve(id.value())
+                                                                                .resolve(UnitArgv.JOB_TEMP)))
+                     .map(_ -> unit());
     }
 
     /// A bundle source is made from the bundle; a source with none is the sha fetched into the mirror (`SourceWorkspace.fromSha`).

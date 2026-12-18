@@ -209,7 +209,7 @@ class GcTicketsTest {
         var known = listing(List.of(stored), java.util.Set.of(stored), THEN, THEN);
         var read = GcTickets.read(tickets, known).unwrap();
 
-        assertThat(GcPlan.plan(now, GcFixture.KEEP, read)).containsExactly(new GcTarget.Output(stored.value()), new GcTarget.Workspace(stored.value()), new GcTarget.TicketDir(stored.value()));
+        assertThat(GcPlan.plan(now, GcFixture.KEEP, read)).containsExactly(new GcTarget.Output(stored.value()), new GcTarget.JobDir(stored.value()), new GcTarget.Workspace(stored.value()), new GcTarget.TicketDir(stored.value()));
         assertThat(GcPlan.plan(THEN.plus(GcPlan.TICKET_LIFE).minusSeconds(1), GcFixture.KEEP, read)).isEmpty();
     }
 }

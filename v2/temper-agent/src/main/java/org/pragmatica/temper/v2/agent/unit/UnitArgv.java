@@ -26,8 +26,9 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// - `MemoryMax=<b>` and `MemorySwapMax=0`: the kernel caps the job at its budget, with no swap to hide behind;
 /// - `Delegate=yes` for a `mutate` job only (MU1): no other unit is handed a subtree to manage;
 /// - `DOCKER_HOST` at uid `temper`'s rootless socket in every unit: no job reaches the system daemon (IP);
-/// - `TMPDIR` at `JOB_TEMP` in every unit: the temp dir the job writes to is the one the disk guard measures (`WriteRoots`), never whatever
-///   the user manager's environment holds (C-V229-R1);
+/// - `TMPDIR` and `JAVA_TOOL_OPTIONS` (the JVM's temp-dir property) at the job's own temp dir `<state>/jobs/<id>/tmp` in every unit that has a layout (#471, C-471-1): concurrent jobs on one host never share a temp dir, it lies outside the workspace
+///   (no walker over the tree meets it) and the disk guard measures it (`WriteRoots`). A JVM on Linux does not take its temp-dir property from the environment, so the property travels in `JAVA_TOOL_OPTIONS`, the one variable every JVM reads, surefire and
+///   failsafe forks and test-started JVMs included. `HOME` and `user.home` are not touched;
 /// - `JAVA_HOME` and `PATH` from the one toolchain definition (`Toolchain`, #330) in every unit: the Maven and the JDK the provisioner installed, never whatever the user manager's PATH holds;
 /// - no `--slice` and no `Slice=`: the unit lands where the user manager is, `temper.slice` (placement is `seed-host`'s).
 ///
@@ -37,9 +38,9 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List<String> toolchain) {
     /// The stop bound every job unit is started with (`TimeoutStopSec=`); the seal's hang guard is three times it (`UnitSettle`), and is also the bound it assumes for a unit that reports none.
     public static final int STOP_TIMEOUT_SECONDS = 30;
-    /// The job's temp dir, the unit's `TMPDIR`. `WriteRoots.JOB_TEMP` is this value: one constant, two readers (the unit's argv and the
-    /// disk guard's roots). It is defined here because the unit layer sits below the adapters, which are the only importers of it.
-    public static final String JOB_TEMP = "/tmp";
+    /// The directory under the agent's state dir that holds one job's own directories, `<state>/jobs/<id>` (#471); its `tmp` is the job's temp dir. `JobSources` creates it before the unit starts and the collector removes it with the ticket's workspace.
+    public static final String JOBS = "jobs";
+    public static final String JOB_TEMP = "tmp";
     /// The memory the mutate driver itself needs inside the unit (`D` of the cgroup tree, MU1): the driver's JVM and its stdin-held builds' launch. MARKED GUESS: 512 MiB; a measurement on a host settles it.
     public static final long MUTATE_DRIVER_NEED = 512L<< 20;
     private static final long GIB = 1L<< 30;
@@ -74,22 +75,24 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
     /// Where the unit of a ticket works on the host: `<workspaces>/<id>` is its workspace (`WorkingDirectory=`), the one the workspace maker made before the unit starts
     /// (`JobSources`), so a job never runs in a directory nothing prepared; `<mirrors>/<repo>.git` is its repository's mirror; `<out>/<id>` is where `job.sh` writes its facts,
     /// outside the workspace (a file in the tree would be a change of it).
-    public record Layout(String workspaces, String mirrors, String out, Option<String> jobCgroups) {
-        public Layout(String workspaces, String mirrors, String out, Option<String> jobCgroups) {
+    public record Layout(String workspaces, String mirrors, String out, String jobs, Option<String> jobCgroups) {
+        public Layout(String workspaces, String mirrors, String out, String jobs, Option<String> jobCgroups) {
             this.workspaces = workspaces;
             this.mirrors = mirrors;
             this.out = out;
+            this.jobs = jobs;
             this.jobCgroups = jobCgroups;
             Components.nonNull(this);
         }
 
-        public static Layout layout(String workspaces, String mirrors, String out) {
-            return new Layout(workspaces, mirrors, out, Option.none());
+        /// `jobs` is the directory of the jobs' own directories, `<jobs>/<id>/tmp` being a job's temp dir (#471): the agent creates it (`JobSources`) and collects it (`GcWorker`).
+        public static Layout layout(String workspaces, String mirrors, String out, String jobs) {
+            return new Layout(workspaces, mirrors, out, jobs, Option.none());
         }
 
         /// The same layout whose units capture their own `memory.events` at the end of their run (#354): `holder` is the cgroup name that holds the job units (`AgentCgroup.parent`).
         public Layout capturingWindowIn(String holder) {
-            return new Layout(workspaces, mirrors, out, Option.some(holder));
+            return new Layout(workspaces, mirrors, out, jobs, Option.some(holder));
         }
     }
 
@@ -246,11 +249,20 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
     }
 
     private Stream<String> environment(TicketId id, Spec spec) {
-        return Stream.concat(Stream.of("MAVEN_ARGS=" + String.join(" ", spec.mavenArguments()),
-                                       "TEMPER_TICKET=" + id.text(),
-                                       "DOCKER_HOST=unix:///run/user/" + uid + "/docker.sock",
-                                       "TMPDIR=" + JOB_TEMP),
-                             toolchain.stream());
+        return Stream.of(Stream.of("MAVEN_ARGS=" + String.join(" ",
+                                                               spec.mavenArguments()),
+                                   "TEMPER_TICKET=" + id.text(),
+                                   "DOCKER_HOST=unix:///run/user/" + uid + "/docker.sock"),
+                         layout.stream()
+                               .flatMap(where -> jobEnvironment(where.jobs() + "/" + id.text() + "/" + JOB_TEMP).stream()),
+                         toolchain.stream())
+                     .flatMap(part -> part);
+    }
+
+    /// The per-job temp dir's environment (#471) for the temp dir `temp`: `TMPDIR` for the processes and `JAVA_TOOL_OPTIONS` carrying the JVM's temp-dir property for every JVM, nothing else.
+    /// MARKED GUESS: `JAVA_TOOL_OPTIONS` over `MAVEN_OPTS`, because `MAVEN_OPTS` does not reach surefire forks; its cost is a "Picked up JAVA_TOOL_OPTIONS" stderr line per JVM, which no log reader here matches (all anchor on `[LEVEL]`).
+    public static List<String> jobEnvironment(String temp) {
+        return List.of("TMPDIR=" + temp, "JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=" + temp);
     }
 
     private static Stream<String> property(String property) {
