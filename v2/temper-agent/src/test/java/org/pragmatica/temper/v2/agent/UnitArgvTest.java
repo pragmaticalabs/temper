@@ -5,7 +5,6 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
-import org.pragmatica.temper.v2.agent.adapter.WriteRoots;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.unit.UnitError;
 
@@ -136,12 +135,50 @@ class UnitArgvTest {
         }
     }
 
-    // ---- C-V229-R1 item 3: one temp dir for the job and the disk guard
+    // ---- #471: each job has its own temp dir and home under its workspace
+
+    private static final String WORKSPACE = "/home/temper/.temper/ws/t00000000001";
+
+    private static List<String> startedInWorkspace(UnitFixture.Shape shape) {
+        var layout = UnitArgv.Layout.layout("/home/temper/.temper/ws", "/home/temper/.temper/mirror", "/home/temper/.temper/out");
+
+        return UnitFixture.vector(argv().withLayout(layout), UnitFixture.offer(shape, 2 * GIB)).unwrap();
+    }
 
     @Test
-    void everyUnitCarriesOneTmpdirAtTheRootTheDiskGuardMeasures() {
+    void everyUnitWithAWorkspaceCarriesItsOwnTmpdirAndHomeUnderTheWorkspace() {
         for (var shape : UnitFixture.shapes()) {
-            assertThat(tokensNaming(started(shape, 2 * GIB), "TMPDIR")).as(shape.toString()).containsExactly("--setenv=TMPDIR=" + WriteRoots.JOB_TEMP);
+            var vector = startedInWorkspace(shape);
+
+            assertThat(tokensNaming(vector, "TMPDIR")).as(shape.toString()).containsExactly("--setenv=TMPDIR=" + WORKSPACE + "/.tmp");
+            assertThat(vector.stream().filter(token -> token.startsWith("--setenv=HOME=")).toList()).as(shape.toString()).containsExactly("--setenv=HOME=" + WORKSPACE + "/.home");
+        }
+    }
+
+    @Test
+    void everyUnitWithAWorkspaceHandsEveryJvmTheTmpdirAndHomeAsProperties() {
+        for (var shape : UnitFixture.shapes()) {
+            assertThat(tokensNaming(startedInWorkspace(shape), "JAVA_TOOL_OPTIONS")).as(shape.toString())
+                .containsExactly("--setenv=JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=" + WORKSPACE + "/.tmp -Duser.home=" + WORKSPACE + "/.home");
+        }
+    }
+
+    @Test
+    void theJobEnvironmentIsTheWorkspaceOnly_soTwoWorkspacesShareNoValue() {
+        var first = UnitArgv.jobEnvironment("/ws/a");
+        var second = UnitArgv.jobEnvironment("/ws/b");
+
+        assertThat(first).hasSize(3).doesNotContainAnyElementsOf(second);
+    }
+
+    @Test
+    void aVectorWithoutAWorkspaceStatesNoTmpdirHomeOrJvmOptions() {
+        for (var shape : UnitFixture.shapes()) {
+            var vector = started(shape, 2 * GIB);
+
+            assertThat(tokensNaming(vector, "TMPDIR")).as(shape.toString()).isEmpty();
+            assertThat(tokensNaming(vector, "JAVA_TOOL_OPTIONS")).as(shape.toString()).isEmpty();
+            assertThat(vector).as(shape.toString()).noneMatch(token -> token.startsWith("--setenv=HOME="));
         }
     }
 

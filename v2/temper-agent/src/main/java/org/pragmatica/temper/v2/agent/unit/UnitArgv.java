@@ -25,8 +25,9 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// - `MemoryMax=<b>` and `MemorySwapMax=0`: the kernel caps the job at its budget, with no swap to hide behind;
 /// - `Delegate=yes` for a `mutate` job only (MU1): no other unit is handed a subtree to manage;
 /// - `DOCKER_HOST` at uid `temper`'s rootless socket in every unit: no job reaches the system daemon (IP);
-/// - `TMPDIR` at `JOB_TEMP` in every unit: the temp dir the job writes to is the one the disk guard measures (`WriteRoots`), never whatever
-///   the user manager's environment holds (C-V229-R1);
+/// - `TMPDIR`, `HOME` and `JAVA_TOOL_OPTIONS` (`-Djava.io.tmpdir`, `-Duser.home`) at the job's own `<ws>/.tmp` and `<ws>/.home` in every unit that has a workspace (#471):
+///   concurrent jobs on one host never share a temp dir or a home, and the dirs lie under the workspace root the disk guard already measures (`WriteRoots`). A JVM on Linux takes
+///   neither from the environment, so the properties travel in `JAVA_TOOL_OPTIONS`, the one variable every JVM reads, surefire/failsafe forks and test-started JVMs included;
 /// - `JAVA_HOME` and `PATH` from the one toolchain definition (`Toolchain`, #330) in every unit: the Maven and the JDK the provisioner installed, never whatever the user manager's PATH holds;
 /// - no `--slice` and no `Slice=`: the unit lands where the user manager is, `temper.slice` (placement is `seed-host`'s).
 ///
@@ -36,9 +37,10 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List<String> toolchain) {
     /// The stop bound every job unit is started with (`TimeoutStopSec=`); the seal's hang guard is three times it (`UnitSettle`), and is also the bound it assumes for a unit that reports none.
     public static final int STOP_TIMEOUT_SECONDS = 30;
-    /// The job's temp dir, the unit's `TMPDIR`. `WriteRoots.JOB_TEMP` is this value: one constant, two readers (the unit's argv and the
-    /// disk guard's roots). It is defined here because the unit layer sits below the adapters, which are the only importers of it.
-    public static final String JOB_TEMP = "/tmp";
+    /// The job's temp dir inside its workspace, the unit's `TMPDIR` and `java.io.tmpdir` (#471). `job.sh` creates it before the first JVM starts, and the report walk skips it.
+    public static final String JOB_TEMP = ".tmp";
+    /// The job's home inside its workspace, the unit's `HOME` and `user.home` (#471); `ManifestPlanner` already writes the effective POM under it.
+    public static final String JOB_HOME = ".home";
     /// The memory the mutate driver itself needs inside the unit (`D` of the cgroup tree, MU1): the driver's JVM and its stdin-held builds' launch. MARKED GUESS: 512 MiB; a measurement on a host settles it.
     public static final long MUTATE_DRIVER_NEED = 512L<< 20;
     private static final long GIB = 1L<< 30;
@@ -238,11 +240,24 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
     }
 
     private Stream<String> environment(TicketId id, Spec spec) {
-        return Stream.concat(Stream.of("MAVEN_ARGS=" + String.join(" ", spec.mavenArguments()),
-                                       "TEMPER_TICKET=" + id.text(),
-                                       "DOCKER_HOST=unix:///run/user/" + uid + "/docker.sock",
-                                       "TMPDIR=" + JOB_TEMP),
-                             toolchain.stream());
+        return Stream.of(Stream.of("MAVEN_ARGS=" + String.join(" ",
+                                                               spec.mavenArguments()),
+                                   "TEMPER_TICKET=" + id.text(),
+                                   "DOCKER_HOST=unix:///run/user/" + uid + "/docker.sock"),
+                         layout.stream().flatMap(where -> jobEnvironment(where.workspaces() + "/" + id.text()).stream()),
+                         toolchain.stream())
+                     .flatMap(part -> part);
+    }
+
+    /// The per-job directories' environment (#471) for the workspace `workspace`: `TMPDIR` and `HOME` for the processes, and `JAVA_TOOL_OPTIONS` carrying `java.io.tmpdir` and `user.home` for every JVM.
+    /// MARKED GUESS: `JAVA_TOOL_OPTIONS` over `MAVEN_OPTS`, because `MAVEN_OPTS` does not reach surefire forks; its cost is a "Picked up JAVA_TOOL_OPTIONS" stderr line per JVM, which no log reader matches (all anchor on `[LEVEL]`).
+    public static List<String> jobEnvironment(String workspace) {
+        var temp = workspace + "/" + JOB_TEMP;
+        var home = workspace + "/" + JOB_HOME;
+
+        return List.of("TMPDIR=" + temp,
+                       "HOME=" + home,
+                       "JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=" + temp + " -Duser.home=" + home);
     }
 
     private static Stream<String> property(String property) {

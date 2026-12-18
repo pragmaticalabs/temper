@@ -22,6 +22,7 @@ import org.pragmatica.temper.v2.agent.report.LaunchMarker;
 import org.pragmatica.temper.v2.agent.report.ReportScan;
 import org.pragmatica.temper.v2.agent.report.ReportUnreadable;
 import org.pragmatica.temper.v2.agent.report.Tally;
+import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.seam.HostError.Malformed;
 import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 
@@ -53,12 +54,14 @@ public sealed interface ReportCounter {
     /// The report files of the run under the root, sorted by path. A directory that cannot be listed fails the walk.
     static Result<List<Path>> reports(Path root, LaunchMarker marker) {
         return Result.lift(thrown -> unreadable(root, thrown),
-                           () -> drained(Files.find(root, Integer.MAX_VALUE, writtenAfter(marker))));
+                           () -> drained(Files.find(root, Integer.MAX_VALUE, writtenAfter(root, marker))));
     }
 
     /// A file the run wrote: named like a report, and neither a link nor a special file (their attributes are those of the entry itself: a walk does not follow a link), modified after the marker.
-    private static BiPredicate<Path, BasicFileAttributes> writtenAfter(LaunchMarker marker) {
+    /// Nothing under the job's own `.tmp` or `.home` (#471) is a report of the run: a test that writes a `TEST-*.xml` there is writing a scratch file.
+    private static BiPredicate<Path, BasicFileAttributes> writtenAfter(Path root, LaunchMarker marker) {
         return (path, attributes) -> isReportName(path)
+                                     && !inJobScratch(root, path)
                                      && !attributes.isSymbolicLink()
                                      && !attributes.isOther()
                                      && marker.precedes(attributes.lastModifiedTime().to(TimeUnit.NANOSECONDS));
@@ -79,6 +82,12 @@ public sealed interface ReportCounter {
             return walk.sorted()
                        .toList();
         }
+    }
+
+    private static boolean inJobScratch(Path root, Path path) {
+        var first = root.relativize(path).getName(0).toString();
+
+        return UnitArgv.JOB_TEMP.equals(first) || UnitArgv.JOB_HOME.equals(first);
     }
 
     private static boolean isReportName(Path path) {
