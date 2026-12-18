@@ -46,6 +46,8 @@ class UnitStartsInTheRunPhaseTest {
             var line = started(path, wiring, quiet);
 
             assertThat(line).as("the phase").contains("--phase run");
+            assertThat(path.root().resolve("state/jobs/" + ID + "/tmp")).as("the job's own temp dir, made before the unit starts (#471)").isDirectory();
+            assertThat(line).as("the temp dir the unit is told").contains("--setenv=TMPDIR=/state/jobs/" + ID + "/tmp");
             assertThat(line).as("the workspace").contains("--ws /state/ws/" + ID);
             assertThat(line).as("the out directory, outside the workspace").contains("--out /state/out/" + ID);
             assertThat(line).as("the head").contains("--sha " + SHA);

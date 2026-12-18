@@ -164,7 +164,8 @@ public sealed interface AgentMain {
         var runner = seams.runner();
         var argv = plain.withLayout(UnitArgv.Layout.layout(dir.resolve("ws").toString(),
                                                            dir.resolve("mirror").toString(),
-                                                           dir.resolve("out").toString())
+                                                           dir.resolve("out").toString(),
+                                                           dir.resolve("jobs").toString())
                                                    .capturingWindowIn(agent.parent()));
         var hooks = config.fault().map(point -> FaultHook.selected(point, ProcessHalt.halter())).or(FaultHook.none());
         var files = HostAdapters.rootedFiles(host);
@@ -229,6 +230,8 @@ public sealed interface AgentMain {
                                                                   dir.resolve("mirror")),
                                                            onHost(host,
                                                                   dir.resolve("ws")),
+                                                           onHost(host,
+                                                                  dir.resolve("jobs")),
                                                            seams.prepareDeadline(),
                                                            HostClock.system(),
                                                            prepares));

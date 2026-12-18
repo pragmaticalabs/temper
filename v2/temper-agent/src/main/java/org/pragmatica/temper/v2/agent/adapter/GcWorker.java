@@ -148,9 +148,17 @@ public final class GcWorker {
     private Result<List<GcTicket>> withOutputs(List<GcTicket> known) {
         return GcTickets.orphans(root.resolve("out"),
                                  known)
-                        .map(outputs -> Stream.concat(known.stream(),
-                                                      outputs.stream())
-                                              .toList());
+                        .flatMap(outputs -> withJobs(Stream.concat(known.stream(),
+                                                                   outputs.stream()).toList()));
+    }
+
+    /// The job directories no ticket owns (#471): a crash after `jobs/<id>` was made and before its workspace was leaves one, dated by itself like an orphan workspace.
+    private Result<List<GcTicket>> withJobs(List<GcTicket> known) {
+        return GcTickets.orphans(root.resolve("jobs"),
+                                 known)
+                        .map(dirs -> Stream.concat(known.stream(),
+                                                   dirs.stream())
+                                           .toList());
     }
 
     private Unit settled(Future<Result<List<TicketAlarm>>> outcome) {
