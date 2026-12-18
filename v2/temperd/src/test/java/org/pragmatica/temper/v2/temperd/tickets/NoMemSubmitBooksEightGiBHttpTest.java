@@ -30,7 +30,7 @@ class NoMemSubmitBooksEightGiBHttpTest extends SubmitTestBase {
 
     @Test
     void budget_ofAnExecWithNoMem_staysOneGiB() throws Exception {
-        assertThat(budgetOf(ofKind("exec", List.of("true"), List.of()))).isEqualTo(GIB);
+        assertThat(budgetOf(ofKind("exec", List.of("compile"), List.of()))).isEqualTo(GIB);
     }
 
     @Test
