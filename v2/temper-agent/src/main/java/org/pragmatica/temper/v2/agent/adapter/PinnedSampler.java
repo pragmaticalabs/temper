@@ -1,4 +1,4 @@
-package org.pragmatica.temper.v2.agent.memory;
+package org.pragmatica.temper.v2.agent.adapter;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -12,7 +12,8 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.Verify;
-import org.pragmatica.temper.v2.agent.adapter.OwnPinnedFile;
+import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
+import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostTable;
 import org.pragmatica.temper.v2.protocol.check.Components;

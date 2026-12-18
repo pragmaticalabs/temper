@@ -17,7 +17,7 @@ import org.pragmatica.temper.v2.agent.EntryFixtures.Calls;
 import org.pragmatica.temper.v2.agent.adapter.LoopRunner;
 import org.pragmatica.temper.v2.agent.entry.AgentError;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
-import org.pragmatica.temper.v2.agent.memory.PinnedSampler;
+import org.pragmatica.temper.v2.agent.adapter.PinnedSampler;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.lang.Result.success;

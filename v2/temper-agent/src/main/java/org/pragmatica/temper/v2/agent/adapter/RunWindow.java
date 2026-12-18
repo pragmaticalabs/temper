@@ -8,7 +8,6 @@ import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.book.GrantRecord;
 import org.pragmatica.temper.v2.agent.book.TicketFiles;
 import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
-import org.pragmatica.temper.v2.agent.memory.PinnedSampler;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.window.EventCounts;
 import org.pragmatica.temper.v2.agent.window.JobMemory;
