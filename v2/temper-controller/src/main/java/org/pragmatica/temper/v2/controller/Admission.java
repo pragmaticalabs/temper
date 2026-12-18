@@ -47,7 +47,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// for the tickets it fits (offers are made only to the caller of a poll); `free` and `b` are one unit (the agent's); a row with no
 /// run deadline (the agent refuses such a spec, so only a candidate or a stale row) has no known end: it never releases its budget,
 /// and a candidate without one is never backfilled; no known end that fits the head leaves the shadow unknown and nothing is backfilled.
-/// The bookings include this poll's own earlier offers, which leaves the shadow where it was. DEVIATION from the C-AD4-1 text, so
+/// The bookings include this poll's own earlier offers, which leaves the shadow where it was. Corrects the C-AD4-1 text (lead accepted, property-proven), so
 /// that "the head's start is never later" holds: the shadow is the earliest end by which the head fits, not the latest end of all rows
 /// (with a long-running small job the latest end is after the head could start), and the room check uses the reported `free`
 /// instead of `H_nominal` less the bookings (the same when the agent's book is the host's only use, stricter when it is not).
