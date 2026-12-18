@@ -16,6 +16,7 @@ import org.pragmatica.temper.v2.controller.TicketState.Offered;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.verdict.SealBound;
 
 
 /// AD3-AD4 and AD8: `offers(queue, hosts, poll) -> offers`, called by the Agents slice in the poll's transaction, and the
@@ -31,14 +32,19 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// - a ticket with no such host reserves nothing (F14): it waits, raises `budget-exceeds-fleet` when no ACTIVE host has
 ///   `H_nominal >= b` (`Alarms`), and expires at its deadline.
 ///
-/// Backfill (C-AD4-1): a ticket `t` behind the head, on the polling host the head reserves, is offered when `t` fits (the exclusive
+/// Backfill (C-AD4-1, amendment 2): a ticket `t` behind the head, on the polling host the head reserves, is offered when `t` fits (the exclusive
 /// rule as for any offer) and the head still does not fit the host (true by construction: the head reserved it because it did not),
-/// and either `now + t.run_deadline + MARGIN <= shadow`, or `t` may outlive the shadow because
+/// and either `t`'s end <= shadow, or `t` may outlive the shadow because
 /// `free + (bookings ended by shadow) - t.b >= head.b` (not for an exclusive `t` or head: that needs an empty book).
+/// `t`'s end is `now + OFFER_LIFETIME + PREPARE + t.run_deadline + MARGIN`: the agent books from the accept (at most `OFFER_LIFETIME` after the offer),
+/// and `RuntimeMaxSec` counts from the unit's start (at most `SealBound.PREPARE` after the accept).
 /// `shadow` is the earliest `since + run_deadline` over the host's `RUNNING` rows and open offers (`since` empty counts as now; an offer
 /// counts from its `at`) by which the head fits: the host's `free` plus the budgets of the rows ended by then reach `head.b`
-/// (an exclusive head: every row ended); the agent enforces the run deadline as `RuntimeMaxSec`, so a backfilled `t` has ended before the head
-/// could start on the rows' own bound, or leaves it room: the head's start is never later than without backfill.
+/// (an exclusive head: every row ended).
+///
+/// The guarantee is the one EASY earns: the head starts no later than the shadow computed from the rows' bounds at each backfill. It is not a
+/// promise relative to a world without backfill: that comparison holds only when every row runs to its bound, since a row that ends early
+/// starts the head early without backfill, while a backfilled `t` still holds its budget until its own end.
 /// MARGIN is 60 s, for clock skew between controller and agent.
 ///
 /// Offerable hosts are ACTIVE, with a live epoch, not `STALE` and with no unreadable OOM window (IB5's reservation row, `HostSilence.offerable`).
@@ -47,13 +53,20 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// for the tickets it fits (offers are made only to the caller of a poll); `free` and `b` are one unit (the agent's); a row with no
 /// run deadline (the agent refuses such a spec, so only a candidate or a stale row) has no known end: it never releases its budget,
 /// and a candidate without one is never backfilled; no known end that fits the head leaves the shadow unknown and nothing is backfilled.
-/// The bookings include this poll's own earlier offers, which leaves the shadow where it was. Corrects the C-AD4-1 text (lead accepted, property-proven), so
-/// that "the head's start is never later" holds: the shadow is the earliest end by which the head fits, not the latest end of all rows
-/// (with a long-running small job the latest end is after the head could start), and the room check uses the reported `free`
-/// instead of `H_nominal` less the bookings (the same when the agent's book is the host's only use, stricter when it is not).
+/// Why the no-run-deadline guess is safe: the row is treated as holding its budget for ever, which is the worst case for the head's fit, so the
+/// shadow stays an upper bound on the head's start whenever the row releases (an early release only helps the head). It does not only shrink
+/// backfill: it can move the shadow later and so admit more, or leave it unknown and admit none; the guarantee holds either way, because it is
+/// stated against the bounds, and this row has none.
+/// The bookings include this poll's own earlier offers, which leaves the shadow where it was. Corrects the C-AD4-1 text (lead accepted): the shadow is
+/// the earliest end by which the head fits, not the latest end of all rows (with a long-running small job the latest end is after the head
+/// could start), and the room check uses the reported `free` instead of `H_nominal` less the bookings (the same when the agent's book is
+/// the host's only use, stricter when it is not).
 public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reservation> reservation) {
     /// C-AD4-1: clock skew between controller and agent.
     static final Duration MARGIN = Duration.ofSeconds(60);
+    /// C-AD4-1 amendment 2: the agent books from the accept, and `RuntimeMaxSec` counts from the unit's start. The accept comes at most
+    /// `Ticket.OFFER_LIFETIME` after the offer and the start at most `SealBound.PREPARE` after the accept.
+    static final Duration ACCEPT_AND_PREPARE = Ticket.OFFER_LIFETIME.plus(SealBound.PREPARE);
 
     private static final Comparator<Ticket> ORDER = Comparator.comparing((Ticket ticket) -> ticket.submission()
                                                                                                   .priority(),
@@ -291,6 +304,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                          .map(seconds -> field.clock()
                                               .now()
                                               .value()
+                                              .plus(ACCEPT_AND_PREPARE)
                                               .plusSeconds(seconds)
                                               .plus(MARGIN));
         }

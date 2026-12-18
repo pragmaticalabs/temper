@@ -6,18 +6,21 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
+import org.pragmatica.temper.v2.protocol.verdict.SealBound;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.controller.Fixtures.*;
 
 /// C-AD4-1 (temper#473), EASY backfill on the reserved host. Breaking input: the 07:55Z cloudbb-15 state, a head of 16G reserved there,
 /// 13.9 GiB free, an 8G job running since 06:24:32Z with run deadline 10800 s (so the shadow is 09:24:32Z). Units are tenths of a GiB.
-/// A ticket behind the head is offered when it ends (with the 60 s margin) by the shadow, or leaves the head its room; never past either.
+/// A ticket behind the head is offered when it ends (accept + preparation + run deadline + the 60 s margin) by the shadow, or leaves the head its room; never past either.
 class BackfillOnReservedHostCoreTest {
     private static final long NOW = 10;
     private static final long SINCE = NOW - 5428;
     private static final long SHADOW = SINCE + 10800;
-    private static final long LATEST_THAT_ENDS_BY_SHADOW = SHADOW - NOW - 60;
+    /// The accept comes at most OFFER_LIFETIME after the offer and the unit starts at most PREPARE after the accept (C-AD4-1 amendment 2).
+    private static final long ACCEPT_AND_PREPARE = Ticket.OFFER_LIFETIME.plus(SealBound.PREPARE).toSeconds();
+    private static final long LATEST_THAT_ENDS_BY_SHADOW = SHADOW - NOW - 60 - ACCEPT_AND_PREPARE;
 
     private final Host c15 = active("c15", 220, 1, 0, 220, 139);
     private final Fleet fleet = Fleet.fleet(List.of(c15, active("c14", 220, 1, 0, 220, 20)));
@@ -60,6 +63,16 @@ class BackfillOnReservedHostCoreTest {
     }
 
     @Test
+    void aTicketWhosePreparationTakesMoreThanFortyFiveSeconds_isNotOfferedOnTheEndsBeforePath() {
+        var withoutPreparation = (int) (SHADOW - NOW - 60);
+        var slack = (int) ACCEPT_AND_PREPARE - 1;
+
+        assertThat(offers(tail("slow00000000", 80, withoutPreparation - slack)).offers()).hasSize(1);
+        assertThat(offers(tail("slow00000001", 80, withoutPreparation - slack + 1)).offers()).isEmpty();
+        assertThat(offers(tail("slow00000002", 80, withoutPreparation - 45)).offers()).isEmpty();
+    }
+
+    @Test
     void theMarginBoundary_exactlyShadowLessSixtySecondsIsOffered_oneSecondPastIsNot() {
         assertThat(offers(tail("edge00000000", 80, (int) LATEST_THAT_ENDS_BY_SHADOW)).offers()).hasSize(1);
         assertThat(offers(tail("past00000000", 80, (int) LATEST_THAT_ENDS_BY_SHADOW + 1)).offers()).isEmpty();
@@ -67,7 +80,7 @@ class BackfillOnReservedHostCoreTest {
 
     @Test
     void aRowWithNoSince_countsAsStartedNow() {
-        var shadowAtNow = 10800 - 60;
+        var shadowAtNow = 10800 - 60 - (int) ACCEPT_AND_PREPARE;
 
         assertThat(offers(head(false), tail("edge00000000", 80, shadowAtNow), Option.none()).offers()).hasSize(1);
         assertThat(offers(head(false), tail("past00000000", 80, shadowAtNow + 1), Option.none()).offers()).isEmpty();
