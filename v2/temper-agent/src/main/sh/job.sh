@@ -129,17 +129,19 @@ if [ "${#pom[@]}" -gt 0 ]; then
   echo $? > "$out/pom-exit"
 fi
 
-# maven_outer LOG: the outer build's tail, CRs dropped (#404 F2/F3): from the LAST "Reactor Summary" line (a nested Maven's summary printed by a test comes earlier), the whole log when there is none (single module).
-maven_outer() { tr -d '\r' < "$1" | awk '/^\[[A-Z]+\] Reactor Summary/ { buf = "" } { buf = buf $0 "\n" } END { printf "%s", buf }'; }
-# maven_said LOG: what Maven's own log says failed under an exit 0 (#404: -fn/-fae exit 0 over BUILD FAILURE with every module SKIPPED): the LAST build line, else a reactor row of the outer summary; empty when it reports neither. -B keeps both lines plain; Maven pads rows with 1+ dots.
-maven_said() {
-  local outer last; outer=$(maven_outer "$1")
-  last=$(grep -E '^\[(INFO|ERROR)\] BUILD (SUCCESS|FAILURE)$' <<< "$outer" | tail -n 1)
-  if [ "${last#* }" = 'BUILD FAILURE' ]; then echo "BUILD FAILURE"
-  elif grep -Eq '^\[[A-Z]+\] .+ \.+ +(FAILURE|SKIPPED)( |$)' <<< "$outer"; then echo "a FAILURE or SKIPPED module"; fi
+# maven_outer LOG OUTER: writes the outer build's tail to OUTER, CRs dropped (#404 F2/F3): from the LAST "Reactor Summary" line (a nested Maven's summary printed by a test comes earlier), the whole log when there is none (single module). Linear in the log (#477: the line is found by one grep and cut by one tail; the awk that appended every line to a buffer reset only at a summary line copied the buffer per line, quadratic on a 44 MB log). LC_ALL=C and grep -a: a log with a NUL or a byte that is no character still counts its lines.
+maven_outer() {
+  local from; from=$(LC_ALL=C grep -a -n -E '^\[[A-Z]+\] Reactor Summary' "$1" | tail -n 1 | cut -d: -f1)
+  tail -n "+${from:-1}" "$1" | LC_ALL=C tr -d '\r' > "$2"
 }
-# maven_failed_modules LOG: the names of the outer summary's reactor rows that say FAILURE, comma-separated (MARKED GUESS: read from the log's reactor summary, not from the findings' summary.modules, which holds only modules that wrote reports).
-maven_failed_modules() { maven_outer "$1" | sed -n -E 's/^\[[A-Z]+\] (.+) \.+ +FAILURE( .*)?$/\1/p' | awk '!seen[$0]++' | paste -sd, - | sed 's/,/, /g'; }
+# maven_said OUTER: what Maven's own log says failed under an exit 0 (#404: -fn/-fae exit 0 over BUILD FAILURE with every module SKIPPED): the LAST build line, else a reactor row of the outer summary; empty when it reports neither. -B keeps both lines plain; Maven pads rows with 1+ dots.
+maven_said() {
+  local last; last=$(grep -E '^\[(INFO|ERROR)\] BUILD (SUCCESS|FAILURE)$' "$1" | tail -n 1)
+  if [ "${last#* }" = 'BUILD FAILURE' ]; then echo "BUILD FAILURE"
+  elif grep -Eq '^\[[A-Z]+\] .+ \.+ +(FAILURE|SKIPPED)( |$)' "$1"; then echo "a FAILURE or SKIPPED module"; fi
+}
+# maven_failed_modules OUTER: the names of the outer summary's reactor rows that say FAILURE, comma-separated (MARKED GUESS: read from the log's reactor summary, not from the findings' summary.modules, which holds only modules that wrote reports).
+maven_failed_modules() { sed -n -E 's/^\[[A-Z]+\] (.+) \.+ +FAILURE( .*)?$/\1/p' "$1" | awk '!seen[$0]++' | paste -sd, - | sed 's/,/, /g'; }
 # A resolution failure is no concern of this script: the agent reads it from the logs (MavenLog, #460), the one reader, and leads the cause with it.
 i=1 failed=0 said= names=
 while [ "$i" -le "$runs" ]; do
@@ -148,8 +150,11 @@ while [ "$i" -le "$runs" ]; do
   rc=$?
   echo $rc > "$out/runs/$i/exit"
   [ "$rc" = 0 ] || failed=1
-  [ -n "$names" ] || names=$(maven_failed_modules "$out/runs/$i/mvn.log")
-  if [ "$rc" = 0 ] && [ -z "$said" ]; then said=$(maven_said "$out/runs/$i/mvn.log"); fi
+  # The outer tail is cut once per run for both readers, and only when one of them still has a question.
+  if [ -z "$names" ] || { [ "$rc" = 0 ] && [ -z "$said" ]; }; then maven_outer "$out/runs/$i/mvn.log" "$out/runs/$i/mvn-outer.log"; fi
+  [ -n "$names" ] || names=$(maven_failed_modules "$out/runs/$i/mvn-outer.log")
+  if [ "$rc" = 0 ] && [ -z "$said" ]; then said=$(maven_said "$out/runs/$i/mvn-outer.log"); fi
+  rm -f "$out/runs/$i/mvn-outer.log"
   [ "$i" -lt "$runs" ] && keep_reports "$i"
   i=$((i + 1))
 done
