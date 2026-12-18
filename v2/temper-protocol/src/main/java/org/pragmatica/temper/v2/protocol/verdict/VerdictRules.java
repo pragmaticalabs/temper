@@ -32,7 +32,8 @@ public sealed interface VerdictRules {
     /// (a job refused before the control) as `REFUSED(preflight-undecided)`, not `FAILED(rc)`; the corpus below holds records of both (`controlRedRecords`), so the digest moved and is pinned under 4. A change
     /// of what any rule decides changes the digest `VerdictRulesDigestTest` pins, and fails it until this number is bumped and the new digest pinned.
     /// Version 5 (#329): the window `unreadable` is a value of the corpus, and `oom` under it is `LOST(host-oom)` like `none` and `other` (no proof of the run's own limit); the digest moved and is pinned under 5.
-    int VERDICT_RULES_VERSION = 6;
+    /// Version 7 (#484): rule 4 reads a second clause, a non-zero exit whose cause leads with `oom-jvm` (a JVM's own `OutOfMemoryError` in the build log, read by the agent) is `FAILED(oom)`, after the own-kill clause, which keeps `oom-own`; the digest moved and is pinned under 7.
+    int VERDICT_RULES_VERSION = 7;
 
     /// One rule: its number in VR1 and its match, `none` when it does not apply.
     record Rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
@@ -183,7 +184,8 @@ public sealed interface VerdictRules {
         return switch (record.exit()) {
             case Exit.Timeout _ -> some(Verdict.Failed.failed(FailureKind.TIMEOUT));
             case Exit.Oom _ -> matching(record.window() == WindowKills.OWN, Verdict.Failed.failed(FailureKind.OOM));
-            case Exit.Exited _ -> matching(ownKillBeneathNonZeroExit(record), Verdict.Failed.failed(FailureKind.OOM));
+            case Exit.Exited _ -> matching(ownKillBeneathNonZeroExit(record) || jvmOomeBeneathNonZeroExit(record),
+                                           Verdict.Failed.failed(FailureKind.OOM));
             case Exit.Stopped _, Exit.Refused _, Exit.Lost _ -> none();
         };
     }
@@ -196,6 +198,22 @@ public sealed interface VerdictRules {
                && record.window() == WindowKills.OWN
                && record.deltas()
                         .ownOomKill() > 0;
+    }
+
+    /// #484: a unit that exited non-zero and whose cause leads with `oom-jvm` (the agent's whole-log scan found a JVM's own `OutOfMemoryError` message) lost to the JVM's heap or metaspace limit, not to a product result: `FAILED(oom)` instead of
+    /// `FAILED(rc)`, `FAILED(tests)` or `FAILED(control-red)`. A zero exit never reads the cause (a passing run that asserts on the text keeps its verdict), and the own-kill clause above it comes first, so the kernel's evidence wins the cause.
+    static boolean jvmOomeBeneathNonZeroExit(TicketRecord record) {
+        return record.rcIsNonZero() && record.cause()
+                                             .map(CauseTable::leadingReason)
+                                             .filter(TicketCause.OOM_JVM.text()::equals)
+                                             .isPresent();
+    }
+
+    /// The cause of a `FAILED(oom)` is `oom-jvm` only when the JVM signal is all there is: no kernel kill beneath the exit, and the exit is the unit's own (`Exit.Exited`), so `Exit.Oom` and the own-kill evidence stay `oom-own`.
+    static boolean jvmOomeOnly(TicketRecord record) {
+        return record.exit() instanceof Exit.Exited
+               && !ownKillBeneathNonZeroExit(record)
+               && jvmOomeBeneathNonZeroExit(record);
     }
 
     private static Option<Verdict> empty(TicketRecord record) {

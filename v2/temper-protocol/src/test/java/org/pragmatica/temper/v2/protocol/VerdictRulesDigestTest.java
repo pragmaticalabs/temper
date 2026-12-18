@@ -40,7 +40,9 @@ class VerdictRulesDigestTest {
                                                          5,
                                                          "d81a160641214363adf06c4373b307d6214e4df1fe2c670f445d13314297146c",
                                                          6,
-                                                         "9c1196621eb022ea4b96af61242694f3e9afd9533900921d599209ccfe7441a5");
+                                                         "9c1196621eb022ea4b96af61242694f3e9afd9533900921d599209ccfe7441a5",
+                                                         7,
+                                                         "PENDING");
 
     @Test
     void theRuleTable_decidesTheCorpusAsItsVersionPinned() {
@@ -100,6 +102,7 @@ class VerdictRulesDigestTest {
         }
         records.addAll(controlRedRecords());
         records.addAll(ownKillRecords());
+        records.addAll(jvmOomRecords());
         return records;
     }
 
@@ -130,6 +133,24 @@ class VerdictRulesDigestTest {
                        Rec.rec().exited(1).window(WindowKills.HOST_OOM).ownOomKill(1).testcases(40, 3).build(),
                        Rec.rec().spec(Specs.mutate()).exited(16).window(WindowKills.OWN).ownOomKill(1).testcases(0, 0).mutate(noRows).build(),
                        Rec.rec().spec(Specs.mutate()).exited(16).window(WindowKills.OWN).ownOomKill(0).testcases(0, 0).mutate(noRows).build());
+    }
+
+    /// #484 (version 7): a unit whose cause leads with `oom-jvm`, of a build (exit 6, exit 9 and exit 1, with and without failed testcases) and of a mutate control (exit 16), under a zero exit, with an own kill, in a window that is not the run's own, and with a
+    /// cause that only mentions the word, so a change of that decision moves the digest.
+    private static List<TicketRecord> jvmOomRecords() {
+        var noRows = MutateBlock.mutateBlock(List.of()).unwrap();
+        var signal = "oom-jvm; a JVM ran out of memory";
+
+        return List.of(Rec.rec().exited(6).testcases(0, 0).cause(signal).build(),
+                       Rec.rec().exited(6).testcases(40, 3).cause(signal).build(),
+                       Rec.rec().exited(9).testcases(40, 0).cause(signal).build(),
+                       Rec.rec().exited(1).testcases(40, 3).cause("oom-jvm").build(),
+                       Rec.rec().exited(0).cause(signal).build(),
+                       Rec.rec().exited(6).window(WindowKills.OWN).ownOomKill(1).cause(signal).build(),
+                       Rec.rec().exited(6).window(WindowKills.OTHER).cause(signal).build(),
+                       Rec.rec().exited(6).cause("deps-unresolved; oom-jvm").build(),
+                       Rec.rec().spec(Specs.mutate()).exited(16).testcases(0, 0).mutate(noRows).cause(signal).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(16).testcases(0, 0).mutate(noRows).cause("none").build());
     }
 
     private enum Shape {

@@ -145,12 +145,39 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
             case TOOLCHAIN_MISSING_RC -> Option.some(toolchainCause(ticketOut));
             case REFUSED_RC, MutateBlock.PREFLIGHT_REFUSED_RC -> refusedCause(ticketOut);
             case BOOTSTRAP_RC -> Option.some(BOOTSTRAP_CAUSE);
-            case MAVEN_REPORTED_FAILURE_RC -> led(depsCause(buildReadings(ticketOut)),
-                                                  Option.some(mavenCause(ticketOut)));
-            case MAVEN_EXITED_RC -> led(depsCause(buildReadings(ticketOut)), namedModules(ticketOut));
-            case MutateBlock.CONTROL_RED_RC -> depsCause(mutateReadings(ticketOut));
+            case MAVEN_REPORTED_FAILURE_RC -> oomLed(buildLogs(ticketOut),
+                                                     led(depsCause(buildReadings(ticketOut)),
+                                                         Option.some(mavenCause(ticketOut))));
+            case MAVEN_EXITED_RC -> oomLed(buildLogs(ticketOut),
+                                           led(depsCause(buildReadings(ticketOut)), namedModules(ticketOut)));
+            case MutateBlock.CONTROL_RED_RC -> oomLed(List.of(ticketOut.resolve(MUTATE_LOG)),
+                                                      depsCause(mutateReadings(ticketOut)));
             default -> Option.none();
         };
+    }
+
+    /// #484 (CTO ruling): a build or control that exited non-zero (these three exits are the only ones that read a Maven log) and whose WHOLE log holds a JVM's own `OutOfMemoryError` message leads the cause with `oom-jvm`; what the other readers said follows.
+    /// The verdict reads the leading reason (`VerdictRules` rule 4, `CauseTable`): `FAILED(oom)`, never `oom-own` unless the kernel's kill is recorded too. A log that cannot be read says nothing: FER (degrade forward), the guarantee being that the
+    /// verdict, the cause class and the exit are what they were without this scan, the mechanism that `jvmOome` is a read that only adds a leading reason (`JvmOomCauseTest.anUnreadableLogLeavesTheCauseAsItWas` pins it).
+    private static Option<String> oomLed(List<Path> logs, Option<String> rest) {
+        return jvmOome(logs)
+               ? Option.some(TicketCause.OOM_JVM.text()
+                            + "; " + MavenLog.OOM_JVM_SERVED + rest.map(said -> "; " + said)
+                                                                   .or(""))
+               : rest;
+    }
+
+    private static boolean jvmOome(List<Path> logs) {
+        return logs.stream()
+                   .anyMatch(ReportFindings::holdsJvmOome);
+    }
+
+    private static boolean holdsJvmOome(Path log) {
+        return HostAdapters.anyLineNoFollow(log, MavenLog.OOME_LINE_LIMIT, MavenLog::jvmOome, Causes::fromThrowable).or(false);
+    }
+
+    private static List<Path> buildLogs(Path ticketOut) {
+        return ArchiveParts.runLogs(ticketOut).or(List.of());
     }
 
     /// #438 (C-438-1): a resolution failure in the log leads the cause (the row `deps-unresolved` matches the leading reason), what the script wrote follows.

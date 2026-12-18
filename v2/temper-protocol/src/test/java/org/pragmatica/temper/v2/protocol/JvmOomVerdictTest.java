@@ -90,4 +90,29 @@ class JvmOomVerdictTest {
         assertThat(VerdictRules.verdict(build(WindowKills.NONE, 0, 6, "Maven exited non-zero; FAILURE modules: app")).unwrap().text()).isEqualTo("FAILED(rc)");
         assertThat(VerdictRules.verdict(control("none")).unwrap().text()).isEqualTo("FAILED(control-red)");
     }
+
+    /// SEAL: a build with failed testcases and the signal is `FAILED(oom)`, not `FAILED(tests)`: rule 4 comes before rule 6.
+    @Test
+    void aBuildWithFailedTestcasesAndTheJvmOomeSignal_isFailedOom() {
+        var record = Rec.rec().exited(6).testcases(40, 3).cause(SIGNAL).build();
+
+        assertThat(VerdictRules.verdict(record).unwrap().text()).isEqualTo("FAILED(oom)");
+    }
+
+    /// MUST-NOT: only the LEADING reason is the signal: a cause that mentions `oom-jvm` after another reason reads as before.
+    @Test
+    void aCauseThatOnlyMentionsOomJvmAfterAnotherReason_isNotTheSignal() {
+        var record = build(WindowKills.NONE, 0, 6, "deps-unresolved; oom-jvm");
+
+        assertThat(VerdictRules.verdict(record).unwrap().text()).isEqualTo("FAILED(rc)");
+    }
+
+    /// The reason after the leading `oom-jvm` is free text: the leading reason alone is read.
+    @Test
+    void theLeadingReasonIsRead_whateverFollowsIt() {
+        var record = build(WindowKills.NONE, 0, 9, "oom-jvm");
+
+        assertThat(VerdictRules.verdict(record).unwrap().text()).isEqualTo("FAILED(oom)");
+        assertThat(CauseTable.cause(record, VerdictRules.verdict(record).unwrap())).isEqualTo(TicketCause.OOM_JVM);
+    }
 }
