@@ -22,6 +22,7 @@ public enum HostPath {
     ARCSTATS("/proc/spl/kstat/zfs/arcstats", true, Grammar.ARCSTATS),
     CGROUP_MEMORY_CURRENT("/sys/fs/cgroup/%s/memory.current", false, Grammar.MEMORY_CURRENT),
     CGROUP_MEMORY_STAT("/sys/fs/cgroup/%s/memory.stat", false, Grammar.CGROUP_MEMORY_STAT),
+    CGROUP_MEMORY_PEAK("/sys/fs/cgroup/%s/memory.peak", false, Grammar.MEMORY_PEAK),
     CGROUP_MEMORY_MAX("/sys/fs/cgroup/%s/memory.max", false, Grammar.MEMORY_MAX),
     VMSTAT("/proc/vmstat", false, Grammar.VMSTAT),
     CGROUP_MEMORY_EVENTS("/sys/fs/cgroup/%s/memory.events", false, Grammar.MEMORY_EVENTS),

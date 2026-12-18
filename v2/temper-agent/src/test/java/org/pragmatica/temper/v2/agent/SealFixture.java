@@ -29,9 +29,12 @@ import org.pragmatica.temper.v2.agent.unit.RecordBuilder;
 import org.pragmatica.temper.v2.agent.unit.SealJob;
 import org.pragmatica.temper.v2.agent.unit.Sealer;
 import org.pragmatica.temper.v2.agent.unit.UnitManager;
+import org.pragmatica.temper.v2.agent.window.JobMemory;
 import org.pragmatica.temper.v2.agent.window.SealWindow;
+import org.pragmatica.temper.v2.agent.window.Window;
 import org.pragmatica.temper.v2.agent.window.WindowReader;
 import org.pragmatica.temper.v2.agent.window.WindowSample;
+import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
@@ -84,6 +87,7 @@ final class SealFixture {
     final FakeExitFacts exitFacts = new FakeExitFacts(events);
     private Clock settleClock = Clock.fixed(WindowFixture.START, ZoneOffset.UTC);
     private WindowSample baseline;
+    private JobMemory memory = JobMemory.absent();
     private FindingsSource findings = (id, spec) -> Result.success(FINDINGS);
 
     private SealFixture(Path root, WindowFixture host, String show) {
@@ -245,7 +249,23 @@ final class SealFixture {
 
     /// The end read of the window over the baseline `job` took before the unit ended.
     private SealWindow window() {
-        return (id, isolated, exit) -> windows().close(baseline, host.ownOf(List.of(JOB)), exit);
+        return new SealWindow() {
+            @Override
+            public Result<Window> atSeal(TicketId id, boolean isolated, Exit exit) {
+                return windows().close(baseline, host.ownOf(List.of(JOB)), exit);
+            }
+
+            @Override
+            public JobMemory memoryAtSeal(TicketId id) {
+                return memory;
+            }
+        };
+    }
+
+    /// The job cgroup's end readings the unit's copies give (#470); the default reads nothing.
+    SealFixture memory(JobMemory value) {
+        memory = value;
+        return this;
     }
 
     /// The command seam of the host: the unit's `show`, the window's reads.

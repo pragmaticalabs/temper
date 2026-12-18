@@ -273,7 +273,8 @@ public record Grammar(String what,
                                                            List.of(Shape.COUNT),
                                                            List.of("anon", "file", "kernel", "sock", "slab_reclaimable"));
 
-    /// A job or slice cgroup's `memory.stat`: the five figures of the pinned formula are required.
+    /// A job or slice cgroup's `memory.stat`: the five figures of the pinned formula are required. `anon` (#470, the job's end reading of its anonymous memory) is named so its figure is held, and is not required: a text without it
+    /// is a table whose `anon` read fails (never a zero), and the formula's reads do not need it.
     public static final Grammar CGROUP_MEMORY_STAT = grammar("memory.stat",
                                                              "",
                                                              List.of(),
@@ -281,7 +282,8 @@ public record Grammar(String what,
                                                                     "inactive_file",
                                                                     "file_dirty",
                                                                     "file_writeback",
-                                                                    "slab_reclaimable"),
+                                                                    "slab_reclaimable",
+                                                                    "anon"),
                                                              List.of(Shape.COUNT),
                                                              List.of("active_file",
                                                                      "inactive_file",
@@ -291,6 +293,7 @@ public record Grammar(String what,
 
     public static final Grammar MEMORY_CURRENT = grammar("memory.current");
     public static final Grammar MEMORY_MAX = grammar("memory.max");
+    public static final Grammar MEMORY_PEAK = grammar("memory.peak");
     public static final Grammar ARC_MAX = grammar("zfs_arc_max");
 
     /// OpenZFS `arcstats`: a kstat header of seven columns, the line `name type data`, then `name type figure` rows, of which

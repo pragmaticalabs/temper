@@ -185,11 +185,17 @@ final class TemperdHarness implements AutoCloseable {
 
     /// A record of a build that ran on host `h1` and ended with `exit` (`rc` agrees with it), and `diskFreeEnd` bytes free.
     static TicketRecord record(String id, Exit exit, Option<Integer> rc, Option<Long> diskFreeEnd) {
+        return record(id, exit, rc, diskFreeEnd, Option.none(), Option.none());
+    }
+
+    /// The same record, with the job cgroup's end readings (#470): `memory.peak` and the `anon` of `memory.stat`, in bytes.
+    static TicketRecord record(String id, Exit exit, Option<Integer> rc, Option<Long> diskFreeEnd, Option<Long> memPeakBytes, Option<Long> memAnonEndBytes) {
         var at = UtcInstant.fromWire("2026-12-03T10:00:00Z");
 
         return TicketRecord.ticketRecord(TicketId.fromWire(id), Option.none(), "h1", 1, "v1", at, Option.some(at), Option.some(at),
                                          Option.some(at), diskFreeEnd, exit, rc, false, WindowKills.NONE, WindowDeltas.quiet(),
-                                         Counts.none(), ManifestResult.unspecified(), Summary.empty(), Option.none(), Option.none(), Option.none(), Option.none())
+                                         Counts.none(), ManifestResult.unspecified(), Summary.empty(), Option.none(), Option.none(), Option.none(), Option.none(),
+                                         memPeakBytes, memAnonEndBytes)
                            .unwrap();
     }
 
