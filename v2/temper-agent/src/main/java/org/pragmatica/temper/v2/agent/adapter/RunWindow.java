@@ -54,12 +54,8 @@ public record RunWindow(TicketFiles files,
     }
 
     /// The same window whose seal also reads the live sampler's figures (`PinnedSampler.max`, `sampledSeconds`) over the file's: the sampler's seconds are exact, the file's lag when the max is flat.
-    public static RunWindow runWindow(TicketFiles files,
-                                      WindowReader reader,
-                                      AgentCgroup agent,
-                                      String out,
-                                      PinnedSampler sampler) {
-        return new RunWindow(files, reader, agent, out, OwnSnapshot.ownSnapshot(reader), Option.some(sampler));
+    public RunWindow withSampler(PinnedSampler live) {
+        return new RunWindow(files, reader, agent, out, snapshot, Option.some(live));
     }
 
     /// The text of `grant.json` for a grant: the baseline is read now, and a baseline that cannot be read fails the grant.

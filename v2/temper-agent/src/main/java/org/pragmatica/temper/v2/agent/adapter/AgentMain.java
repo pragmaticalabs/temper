@@ -183,10 +183,12 @@ public sealed interface AgentMain {
                                                  agent,
                                                  PinnedSampler.running(HostDirectories.rootedDirectories(host), agent));
         var window = RunWindow.runWindow(ticketFiles,
-                                         WindowAdapters.reader(host, runner, HostClock.system()),
+                                         WindowAdapters.reader(host,
+                                                               runner,
+                                                               HostClock.system()),
                                          agent,
-                                         dir.resolve("out").toString(),
-                                         pinned);
+                                         dir.resolve("out").toString())
+                              .withSampler(pinned);
         var probes = ProbeFile.probeFile(onDisk);
         var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop, agent);
         var unknowns = Unknowns.unknowns();
