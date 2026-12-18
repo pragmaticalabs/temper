@@ -86,7 +86,9 @@ public record RecordBuilder(TicketId id,
                                          findings.absence(),
                                          joined(jobCause,
                                                 facts.exit(),
-                                                facts.window().unreadable()));
+                                                facts.window().unreadable()),
+                                         facts.memory().peakBytes(),
+                                         facts.memory().anonEndBytes());
     }
 
     private static Option<String> joined(Option<String> jobCause, Exit exit, Option<String> windowRead) {

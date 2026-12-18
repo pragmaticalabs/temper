@@ -37,6 +37,8 @@ final class Rec {
     Summary summary = Summary.empty();
     Option<FindingsAbsent> findingsAbsent = none();
     Option<String> cause = none();
+    Option<Long> memPeak = none();
+    Option<Long> memAnonEnd = none();
     Option<Spec> spec = none();
     Option<MutateBlock> mutate = none();
 
@@ -128,6 +130,13 @@ final class Rec {
         return this;
     }
 
+    /// The job cgroup's end readings: `memory.peak` and the `anon` of `memory.stat`, in bytes.
+    Rec memory(long peak, long anonEnd) {
+        memPeak = some(peak);
+        memAnonEnd = some(anonEnd);
+        return this;
+    }
+
     Rec disk(long free) {
         disk = some(free);
         return this;
@@ -160,6 +169,8 @@ final class Rec {
                                          mutate,
                                          none(),
                                          findingsAbsent,
-                                         cause);
+                                         cause,
+                                         memPeak,
+                                         memAnonEnd);
     }
 }

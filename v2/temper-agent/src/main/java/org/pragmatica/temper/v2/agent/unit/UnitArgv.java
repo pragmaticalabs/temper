@@ -8,6 +8,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.temper.v2.agent.manifest.ManifestPlanner;
 import org.pragmatica.temper.v2.agent.seam.EventsCopy;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.source.MavenArgs;
 import org.pragmatica.temper.v2.agent.source.SeedTails;
 import org.pragmatica.temper.v2.protocol.check.Components;
@@ -45,6 +46,9 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
     private static final String PROGRAM = "systemd-run";
     /// The file under `<out>/<id>` that holds the job unit's own `memory.events`, copied by the unit's `ExecStopPost` (#354).
     public static final String OWN_EVENTS = "own-memory.events";
+    /// The files beside it that hold the job unit's own `memory.peak` and `memory.stat` at its end (#470), copied by the same stop step.
+    public static final String OWN_PEAK = "own-memory.peak";
+    public static final String OWN_STAT = "own-memory.stat";
 
     /// Every way in is checked by the type itself, as `TicketId`'s is: the canonical constructor refuses what `unitArgv` refuses,
     /// so no vector exists with an empty uid (`DOCKER_HOST=unix:///run/user//docker.sock`) or a script that is not a normalised
@@ -215,15 +219,22 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
     /// is gone and while the cgroup still exists, also after an OOM kill, so the copy holds the final counters. The `-` prefix makes a failed copy invisible to the unit's result (a job that exited 0 stays exit 0);
     /// a copy that did not happen leaves no file, which the seal reads as before (the window is `unreadable`, never zero). A path systemd would parse (`EventsCopy.PLAIN_PATH`) is not captured: systemd would parse it, not pass it.
     private Stream<String> windowCapture(TicketId id) {
+        return Stream.of(captured(id, HostPath.CGROUP_MEMORY_EVENTS, OWN_EVENTS),
+                         captured(id, HostPath.CGROUP_MEMORY_PEAK, OWN_PEAK),
+                         captured(id, HostPath.CGROUP_MEMORY_STAT, OWN_STAT)).flatMap(Option::stream);
+    }
+
+    /// One `ExecStopPost` line copying the cgroup's `file` to `<out>/<id>/<name>`, or none for a layout that captures nothing or a path systemd would parse. Each line is its own step: a failed copy of one leaves the others.
+    private Option<String> captured(TicketId id, HostPath file, String name) {
         return layout.flatMap(where -> where.jobCgroups()
-                                            .flatMap(holder -> EventsCopy.command(holder
+                                            .flatMap(holder -> EventsCopy.command(file,
+                                                                                  holder
                                                                                  + "/" + UnitStatus.unitName(id.text())
                                                                                  + ".service",
                                                                                   where.out()
                                                                                  + "/" + id.text()
-                                                                                 + "/" + OWN_EVENTS)))
-                     .map(command -> "ExecStopPost=" + command)
-                     .stream();
+                                                                                 + "/" + name)))
+                     .map(command -> "ExecStopPost=" + command);
     }
 
     private Stream<String> workingDirectory(TicketId id) {

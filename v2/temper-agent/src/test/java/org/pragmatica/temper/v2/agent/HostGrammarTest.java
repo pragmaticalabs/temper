@@ -78,6 +78,11 @@ class HostGrammarTest {
                               List.of(0),
                               List.of(),
                               Host::pinned),
+        CGROUP_MEMORY_PEAK(HostPath.CGROUP_MEMORY_PEAK.in(Cgroups.QUEUE).unwrap(),
+                           List.of("1000000"),
+                           List.of(0),
+                           List.of(),
+                           Host::peak),
         CGROUP_MEMORY_MAX(HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE).unwrap(),
                           List.of("13958643712"),
                           List.of(0),
@@ -213,6 +218,9 @@ class HostGrammarTest {
         }
         private static Result<?> events(HostFiles files, HostPath file) {
             return EventCounts.eventCounts(files, file, Cgroups.QUEUE);
+        }
+        private static Result<?> peak(HostFiles files) {
+            return HostText.read(files, HostPath.CGROUP_MEMORY_PEAK, Cgroups.QUEUE).flatMap(HostTable::number);
         }
         private static Result<?> memoryMax(HostFiles files) {
             return Cgroups.cgroups(files).memoryMax(Cgroups.QUEUE);

@@ -31,7 +31,17 @@ class ControllerClientTest {
         return TicketRecord.ticketRecord(TicketId.fromWire("t10000000000"), Option.none(), "h1", 1, "v1", ENDED, Option.some(ENDED),
                                          Option.some(ENDED), Option.some(ENDED), Option.some(1L << 30), Exit.Exited.exited(0),
                                          Option.some(0), false, WindowKills.NONE, WindowDeltas.quiet(), Counts.none(),
-                                         ManifestResult.unspecified(), Summary.empty(), Option.none(), Option.none(), Option.none(), Option.none())
+                                         ManifestResult.unspecified(), Summary.empty(), Option.none(), Option.none(), Option.none(), Option.none(), Option.none(), Option.none())
+                           .unwrap();
+    }
+
+    private static TicketRecord withMemory() {
+        var base = record();
+
+        return TicketRecord.ticketRecord(base.id(), base.spec(), base.host(), base.epoch(), base.agentVersion(), base.submittedAt(), base.startedAt(),
+                                         base.endedAt(), base.ingestedAt(), base.diskFreeEnd(), base.exit(), base.rc(), base.cancelRequested(), base.window(),
+                                         base.deltas(), base.counts(), base.manifest(), base.summary(), base.mutate(), base.archive(), base.findingsAbsent(),
+                                         base.cause(), Option.some(3_000_000_000L), Option.some(1_200_000_000L))
                            .unwrap();
     }
 
@@ -64,6 +74,32 @@ class ControllerClientTest {
             assertThat(reading.verdict()).isEqualTo(Option.some(Verdict.Passed.passed()));
             assertThat(reading.endedAt()).isEqualTo(Option.some(ENDED));
             assertThat(reading.recordHash()).isEqualTo(Option.some(sha256(recordJson())));
+        }
+    }
+
+    /// #470: a record stored before `mem_peak_bytes` and `mem_anon_end_bytes` has neither key and is still read; one that has them is read with them.
+    @Test
+    void ticket_aRecordStoredBeforeTheMemoryFigures_isStillRead() throws Exception {
+        var stored = recordJson().replace(",\"mem_peak_bytes\":null,\"mem_anon_end_bytes\":null", "");
+
+        assertThat(stored).doesNotContain("mem_peak_bytes");
+        try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok(served(",\"verdict\":\"PASSED\"", ",\"record\":" + stored)))) {
+            var reading = client(controller, "k").ticket("t10000000000").unwrap();
+
+            assertThat(reading.verdict()).isEqualTo(Option.some(Verdict.Passed.passed()));
+            assertThat(reading.endedAt()).isEqualTo(Option.some(ENDED));
+        }
+    }
+
+    @Test
+    void ticket_aRecordWithTheMemoryFigures_isReadAndItsHashIsOfItsOwnJson() throws Exception {
+        var measured = ProtocolJson.mapper().writeAsString(withMemory()).unwrap();
+
+        assertThat(measured).contains("\"mem_peak_bytes\":3000000000,\"mem_anon_end_bytes\":1200000000");
+        try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok(served(",\"verdict\":\"PASSED\"", ",\"record\":" + measured)))) {
+            var reading = client(controller, "k").ticket("t10000000000").unwrap();
+
+            assertThat(reading.recordHash()).isEqualTo(Option.some(sha256(measured)));
         }
     }
 

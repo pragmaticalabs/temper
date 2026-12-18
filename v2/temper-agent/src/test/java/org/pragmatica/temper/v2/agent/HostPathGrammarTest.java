@@ -17,6 +17,7 @@ class HostPathGrammarTest {
                                                                          Map.entry(HostPath.ARCSTATS, Grammar.ARCSTATS),
                                                                          Map.entry(HostPath.CGROUP_MEMORY_CURRENT, Grammar.MEMORY_CURRENT),
                                                                          Map.entry(HostPath.CGROUP_MEMORY_STAT, Grammar.CGROUP_MEMORY_STAT),
+                                                                         Map.entry(HostPath.CGROUP_MEMORY_PEAK, Grammar.MEMORY_PEAK),
                                                                          Map.entry(HostPath.CGROUP_MEMORY_MAX, Grammar.MEMORY_MAX),
                                                                          Map.entry(HostPath.VMSTAT, Grammar.VMSTAT),
                                                                          Map.entry(HostPath.CGROUP_MEMORY_EVENTS, Grammar.MEMORY_EVENTS),
