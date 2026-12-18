@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.agent.BookFixture.GIB;
 import static org.pragmatica.temper.v2.agent.GuardFixture.DOCKER;
 import static org.pragmatica.temper.v2.agent.GuardFixture.STATE;
+import static org.pragmatica.temper.v2.agent.GuardFixture.TMP;
 import static org.pragmatica.temper.v2.agent.WiredFixture.DISK_FLOOR;
 import static org.pragmatica.temper.v2.agent.WiredFixture.WORKSPACE;
 
@@ -68,6 +69,21 @@ class HostBookRefusesOnEveryWriteRootTest {
     @Test
     void theDockerDataRootFull_refusesDiskLow(@TempDir Path root) {
         var run = offerOnce(root, threeFilesystems(PLENTY, PLENTY, DISK_FLOOR - 1));
+
+        assertThat(run.refused()).containsExactly(DISK_LOW);
+    }
+
+    @Test
+    void theJobTempDirFilesystemFull_whileHomeHasRoom_refusesDiskLow(@TempDir Path root) {
+        var run = offerOnce(root, threeFilesystems(PLENTY, PLENTY, PLENTY).filesystem(TMP, 4, DISK_FLOOR - 1));
+
+        assertThat(run.refused()).containsExactly(DISK_LOW);
+        assertThat(run.accepted()).isZero();
+    }
+
+    @Test
+    void statvfsFailingOnTheJobTempDir_refusesDiskLow_failClosed(@TempDir Path root) {
+        var run = offerOnce(root, threeFilesystems(PLENTY, PLENTY, PLENTY).filesystem(TMP, 4, PLENTY).freeFails(TMP));
 
         assertThat(run.refused()).containsExactly(DISK_LOW);
     }
