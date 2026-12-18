@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.agent.unit;
 
-import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -26,8 +25,8 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// - `MemoryMax=<b>` and `MemorySwapMax=0`: the kernel caps the job at its budget, with no swap to hide behind;
 /// - `Delegate=yes` for a `mutate` job only (MU1): no other unit is handed a subtree to manage;
 /// - `DOCKER_HOST` at uid `temper`'s rootless socket in every unit: no job reaches the system daemon (IP);
-/// - `TMPDIR` and `JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=...` at the job's own temp dir `<state>/jobs/<id>/tmp` in every unit that has a layout (#471, C-471-1): concurrent jobs on one host never share a temp dir, it lies outside the workspace
-///   (no walker over the tree meets it) and the disk guard measures it (`WriteRoots`). A JVM on Linux does not take `java.io.tmpdir` from the environment, so the property travels in `JAVA_TOOL_OPTIONS`, the one variable every JVM reads, surefire and
+/// - `TMPDIR` and `JAVA_TOOL_OPTIONS` (the JVM's temp-dir property) at the job's own temp dir `<state>/jobs/<id>/tmp` in every unit that has a layout (#471, C-471-1): concurrent jobs on one host never share a temp dir, it lies outside the workspace
+///   (no walker over the tree meets it) and the disk guard measures it (`WriteRoots`). A JVM on Linux does not take its temp-dir property from the environment, so the property travels in `JAVA_TOOL_OPTIONS`, the one variable every JVM reads, surefire and
 ///   failsafe forks and test-started JVMs included. `HOME` and `user.home` are not touched;
 /// - `JAVA_HOME` and `PATH` from the one toolchain definition (`Toolchain`, #330) in every unit: the Maven and the JDK the provisioner installed, never whatever the user manager's PATH holds;
 /// - no `--slice` and no `Slice=`: the unit lands where the user manager is, `temper.slice` (placement is `seed-host`'s).
@@ -83,9 +82,7 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
 
         /// The directory of the jobs' own directories: `jobs` beside the workspaces directory (`<state>/ws` and `<state>/jobs`), the one the agent creates them in.
         public String jobs() {
-            return Path.of(workspaces)
-                       .resolveSibling(JOBS)
-                       .toString();
+            return workspaces.substring(0, workspaces.lastIndexOf('/') + 1) + JOBS;
         }
 
         public static Layout layout(String workspaces, String mirrors, String out) {
@@ -257,7 +254,7 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
                      .flatMap(part -> part);
     }
 
-    /// The per-job temp dir's environment (#471) for the temp dir `temp`: `TMPDIR` for the processes and `JAVA_TOOL_OPTIONS` carrying `java.io.tmpdir` for every JVM, nothing else.
+    /// The per-job temp dir's environment (#471) for the temp dir `temp`: `TMPDIR` for the processes and `JAVA_TOOL_OPTIONS` carrying the JVM's temp-dir property for every JVM, nothing else.
     /// MARKED GUESS: `JAVA_TOOL_OPTIONS` over `MAVEN_OPTS`, because `MAVEN_OPTS` does not reach surefire forks; its cost is a "Picked up JAVA_TOOL_OPTIONS" stderr line per JVM, which no log reader here matches (all anchor on `[LEVEL]`).
     public static List<String> jobEnvironment(String temp) {
         return List.of("TMPDIR=" + temp, "JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=" + temp);
