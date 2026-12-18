@@ -17,6 +17,7 @@ import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.seam.HostDirectory;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.seam.HostTable;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
@@ -106,9 +107,7 @@ public record PinnedSampler(HostFiles files,
 
     private static List<TicketId> jobs(List<String> names) {
         return names.stream()
-                    .filter(name -> name.startsWith(AgentCgroup.JOB_UNIT_PREFIX) && name.endsWith(UNIT_SUFFIX))
-                    .map(name -> name.substring(AgentCgroup.JOB_UNIT_PREFIX.length(),
-                                                name.length() - UNIT_SUFFIX.length()))
+                    .flatMap(name -> HostText.between(name, AgentCgroup.JOB_UNIT_PREFIX, UNIT_SUFFIX).stream())
                     .flatMap(raw -> TicketId.ticketId(raw)
                                             .option()
                                             .stream())

@@ -89,6 +89,14 @@ public sealed interface HostText {
                                                  text -> table(grammar, text).map(table -> some(table))));
     }
 
+    /// The part of a unit's name between `prefix` and `suffix` (`temper-job-<id>.service` gives `<id>`); `none` for a name that does not start and end so, or that has nothing between them.
+    public static Option<String> between(String name, String prefix, String suffix) {
+        return name.startsWith(prefix) && name.endsWith(suffix) && name.length() > prefix.length() + suffix.length()
+               ? some(name.substring(prefix.length(),
+                                     name.length() - suffix.length()))
+               : Option.none();
+    }
+
     /// The text of a file a unit copied from a host file (#354: its own `memory.events`, copied before systemd removed the cgroup), read against the grammar of the entry it was copied from: the same parser, the same refusals.
     public static Result<HostTable> captured(HostPath copiedFrom, String text) {
         return table(copiedFrom.grammar(), text);
