@@ -17,7 +17,7 @@ import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
 
 
-/// The docker probe off the poll thread (#414): `begin` submits the probe of a ticket to its own single worker and returns at once, once per ticket at a time (a ticket whose probe is running
+/// The docker probe off the poll thread (#414): `begin` submits the probe of a ticket to the worker pool (`AgentMain` wires a fixed pool of `PROBE_WORKERS`, so a hung probe holds one thread and the other tickets' probes go on) and returns at once, once per ticket at a time (a ticket whose probe is running
 /// is not submitted again). A probe that fails to record leaves no outcome, so the next poll's `begin` runs it again; the unit of a ticket is not started before its outcome is there.
 public record BackgroundProbe(DockerProbe probe, ProbeStore store, ExecutorService worker, Set<String> running) implements TicketProbe {
     public BackgroundProbe(DockerProbe probe, ProbeStore store, ExecutorService worker, Set<String> running) {
