@@ -45,12 +45,11 @@ public record JobMemory(Option<Long> peakBytes, Option<Long> anonEndBytes) {
                                        String copy,
                                        HostPath entry,
                                        Fn1<Result<Long>, HostTable> pick) {
-        return files.find(copy)
-                    .flatMap(found -> found.fold(() -> Result.success(Option.<Long> none()),
-                                                 text -> HostText.captured(entry, text)
-                                                                 .flatMap(pick)
+        return HostText.findCaptured(files, entry, copy)
+                       .flatMap(found -> found.fold(() -> Result.success(Option.<Long> none()),
+                                                    table -> pick.apply(table)
                                                                  .map(Option::some)))
-                    .fold(_ -> Option.<Long> none(),
-                          read -> read);
+                       .fold(_ -> Option.<Long> none(),
+                             read -> read);
     }
 }
