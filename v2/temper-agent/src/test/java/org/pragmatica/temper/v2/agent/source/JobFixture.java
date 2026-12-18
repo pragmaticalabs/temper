@@ -3,14 +3,18 @@ package org.pragmatica.temper.v2.agent.source;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 
 /// A real git repository, a bare mirror, a bundle of the commit and a stub `mvn` that records what it was called with; job.sh runs
 /// from the module's source tree under `bash` (G6).
 final class JobFixture {
+    /// The exit [#phaseWithin] reports for a job it had to kill.
+    static final int TIMED_OUT = -1;
     static final Path JOB = Path.of("src/main/sh/job.sh").toAbsolutePath();
 
     final Path root;
@@ -56,6 +60,7 @@ final class JobFixture {
             echo "MAVEN_ARGS=$MAVEN_ARGS ARGS=$* CWD=$(pwd)" >> "$STUB_CALLS"
             for a in "$@"; do case $a in -Doutput=*) o=${a#-Doutput=}; [ "${STUB_POM_FAIL:-0}" = 1 ] && exit 3; mkdir -p "$(dirname "$o")"; echo "<projects/>" > "$o";; esac; done
             [ -n "${STUB_LOG:-}" ] && printf '%s\\n' "$STUB_LOG"
+            [ -n "${STUB_LOG_FILE:-}" ] && cat "$STUB_LOG_FILE"
             [ -n "${STUB_FAIL_ON:-}" ] && case " $* " in *" $STUB_FAIL_ON "*) echo "stub mvn: failing on $STUB_FAIL_ON"; exit 1;; esac
             if [ -n "${STUB_REPORT_ON:-}" ]; then case " $* " in *" $STUB_REPORT_ON "*) mkdir -p target/surefire-reports; echo '<testsuite name="b.B" tests="1"><testcase name="a" classname="b.B"/></testsuite>' > target/surefire-reports/TEST-b.B.xml; sleep 0.1;; esac; fi
             [ "${STUB_TOUCH_TRACKED:-0}" = 1 ] && echo x >> a.txt
@@ -110,6 +115,29 @@ final class JobFixture {
     }
 
     Done phase(String phase, String shaArg, Map<String, String> env, String... extra) throws IOException, InterruptedException {
+        var process = phaseBuilder(phase, shaArg, env, extra).start();
+        var output = new String(process.getInputStream().readAllBytes());
+
+        return new Done(process.waitFor(), output, null);
+    }
+
+    /// [#phase] under a wall-clock limit (#477): past it the job and everything it spawned are killed, so a run that never ends cannot hold its host
+    /// slot, and the exit is [#TIMED_OUT]. The output goes to a file, so the reading cannot outlive the limit.
+    Done phaseWithin(Duration limit, String phase, String shaArg, Map<String, String> env, String... extra) throws IOException, InterruptedException {
+        var log = root.resolve("phase-" + phase + ".out");
+        var process = phaseBuilder(phase, shaArg, env, extra).redirectOutput(log.toFile()).start();
+        var finished = process.waitFor(limit.toMillis(), TimeUnit.MILLISECONDS);
+
+        if (!finished) {
+            process.descendants().forEach(ProcessHandle::destroyForcibly);
+            process.destroyForcibly();
+            process.waitFor();
+        }
+
+        return new Done(finished ? process.exitValue() : TIMED_OUT, Files.readString(log), null);
+    }
+
+    private ProcessBuilder phaseBuilder(String phase, String shaArg, Map<String, String> env, String... extra) {
         var command = new ArrayList<>(List.of("bash",
                                               JOB.toString(),
                                               "--phase",
@@ -132,10 +160,8 @@ final class JobFixture {
         builder.environment().put("STUB_CALLS", calls.toString());
         builder.environment().put("REAL_GIT", "/usr/bin/git");
         builder.environment().putAll(env);
-        var process = builder.start();
-        var output = new String(process.getInputStream().readAllBytes());
 
-        return new Done(process.waitFor(), output, null);
+        return builder;
     }
 
     /// Every file job.sh left under `out`, as one text.
