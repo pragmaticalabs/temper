@@ -52,7 +52,7 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
 
     private static UnitArgv capturing() {
         return UnitArgv.unitArgv(UID, SCRIPT).unwrap()
-                       .withLayout(UnitArgv.Layout.layout("/s/ws", "/s/mirror", "/s/out").capturingWindowIn(HOLDER));
+                       .withLayout(UnitArgv.Layout.layout("/s/ws", "/s/mirror", "/s/out", "/s/jobs").capturingWindowIn(HOLDER));
     }
 
     @Test
@@ -83,14 +83,14 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
 
     @Test
     void aLayoutThatDoesNotCaptureAsksForNoCopy() {
-        var plain = UnitArgv.unitArgv(UID, SCRIPT).unwrap().withLayout(UnitArgv.Layout.layout("/s/ws", "/s/mirror", "/s/out"));
+        var plain = UnitArgv.unitArgv(UID, SCRIPT).unwrap().withLayout(UnitArgv.Layout.layout("/s/ws", "/s/mirror", "/s/out", "/s/jobs"));
 
         assertThat(properties(started(plain, UnitFixture.shapes().getFirst())).stream().filter(property -> property.startsWith("ExecStopPost"))).isEmpty();
     }
 
     @Test
     void aPathSystemdWouldParseInsteadOfPassingIsNotCaptured() {
-        var spaced = UnitArgv.unitArgv(UID, SCRIPT).unwrap().withLayout(UnitArgv.Layout.layout("/s/ws", "/s/mirror", "/s/my out").capturingWindowIn(HOLDER));
+        var spaced = UnitArgv.unitArgv(UID, SCRIPT).unwrap().withLayout(UnitArgv.Layout.layout("/s/ws", "/s/mirror", "/s/my out", "/s/jobs").capturingWindowIn(HOLDER));
 
         assertThat(properties(started(spaced, UnitFixture.shapes().getFirst())).stream().filter(property -> property.startsWith("ExecStopPost"))).isEmpty();
     }
@@ -146,7 +146,9 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
     void noCopiesLeftByTheUnit_areNoFiguresAtSeal(@TempDir Path root) throws IOException {
         var run = Run.granted(root).unitEnded(COPY_NONE);
 
-        assertThat(run.window().memoryAtSeal(ID)).isEqualTo(JobMemory.absent());
+        var memory = run.window().memoryAtSeal(ID);
+
+        assertThat(memory).isEqualTo(JobMemory.jobMemory(Option.none(), Option.none(), Option.none(), Option.none(), Option.some(0L)));
     }
 
     @Test

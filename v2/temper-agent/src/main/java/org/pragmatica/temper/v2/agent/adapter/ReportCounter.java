@@ -40,6 +40,9 @@ public sealed interface ReportCounter {
     String SUREFIRE = "surefire-reports";
     String FAILSAFE = "failsafe-reports";
     String TARGET = "target";
+    /// The JDK parser's property that splits a CDATA section into events (the JDK 25 parser refuses its older name `http://www.oracle.com/xml/jaxp/properties/cdataChunkSize`, run w492-2), and the size of one in characters (marked guess: 64 Ki, a few buffers of the scanner).
+    String CDATA_CHUNK = "jdk.xml.cdataChunkSize";
+    Integer CDATA_CHUNK_CHARS = 65_536;
 
     static Result<Tally> tally(Path root, LaunchMarker marker) {
         return reports(root, marker).flatMap(reports -> tallied(root, reports));
@@ -147,11 +150,16 @@ public sealed interface ReportCounter {
     }
 
     /// No DTD and no external entity: the parser has nothing to resolve, and `drained` refuses the DOCTYPE event itself.
+    /// Memory bounded independently of the size of any text node (C-T492 invariant 1, #492): the JDK's own parser (`newDefaultFactory`, never one found on the class path) reports
+    /// character data in chunks of its buffer, but a CDATA section whole at `next()` unless [#CDATA_CHUNK] is set (JDK 9+), and surefire writes a suite's `<system-out>` as one CDATA
+    /// section: a 317 MB one ran the agent's 1 GiB heap out (cloudbb-14, 2026-12-19). With the property set every CDATA section arrives as events of at most [#CDATA_CHUNK_CHARS]
+    /// characters, which `ReportScan.characters` cuts to its own bound. Pinned by `ReportCountWithinHeapTest` (a 200 MiB section under a 128 MiB heap).
     static XMLInputFactory factory() {
-        var factory = XMLInputFactory.newFactory();
+        var factory = XMLInputFactory.newDefaultFactory();
 
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
         factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+        factory.setProperty(CDATA_CHUNK, CDATA_CHUNK_CHARS);
 
         return factory;
     }

@@ -5,7 +5,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
-import org.pragmatica.temper.v2.agent.adapter.WriteRoots;
+import org.pragmatica.temper.v2.agent.adapter.ToolchainFile;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.unit.UnitError;
 
@@ -136,12 +136,68 @@ class UnitArgvTest {
         }
     }
 
-    // ---- C-V229-R1 item 3: one temp dir for the job and the disk guard
+    // ---- #471: each job has its own temp dir under the agent's state dir, outside the workspace
+
+    private static final String JOB_TEMP = "/home/temper/.temper/jobs/t00000000001/tmp";
+
+    private static List<String> startedInWorkspace(UnitFixture.Shape shape) {
+        var layout = UnitArgv.Layout.layout("/home/temper/.temper/ws", "/home/temper/.temper/mirror", "/home/temper/.temper/out", "/home/temper/.temper/jobs");
+
+        return UnitFixture.vector(argv().withLayout(layout), UnitFixture.offer(shape, 2 * GIB)).unwrap();
+    }
 
     @Test
-    void everyUnitCarriesOneTmpdirAtTheRootTheDiskGuardMeasures() {
+    void everyUnitWithALayoutCarriesItsOwnTmpdirOutsideTheWorkspace() {
         for (var shape : UnitFixture.shapes()) {
-            assertThat(tokensNaming(started(shape, 2 * GIB), "TMPDIR")).as(shape.toString()).containsExactly("--setenv=TMPDIR=" + WriteRoots.JOB_TEMP);
+            assertThat(tokensNaming(startedInWorkspace(shape), "TMPDIR")).as(shape.toString()).containsExactly("--setenv=TMPDIR=" + JOB_TEMP);
+        }
+    }
+
+    private static final List<String> JVM_OPTION_VARIABLES = List.of("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS");
+
+    private static List<String> startedWithToolchain(UnitFixture.Shape shape) {
+        var layout = UnitArgv.Layout.layout("/home/temper/.temper/ws", "/home/temper/.temper/mirror", "/home/temper/.temper/out", "/home/temper/.temper/jobs");
+
+        return UnitFixture.vector(argv().withLayout(layout).withToolchain(ToolchainFile.ENVIRONMENT), UnitFixture.offer(shape, 2 * GIB)).unwrap();
+    }
+
+    /// C-T496: a JVM prints "Picked up <variable>: ..." on stderr when one of these is set, which breaks every product test that reads a forked JVM's merged output.
+    @Test
+    void noUnitCarriesAJvmOptionVariable_withOrWithoutALayoutAndWithAToolchain() {
+        for (var shape : UnitFixture.shapes()) {
+            for (var vector : List.of(started(shape, 2 * GIB), startedInWorkspace(shape), startedWithToolchain(shape))) {
+                for (var variable : JVM_OPTION_VARIABLES) {
+                    assertThat(vector).as(shape + " " + variable).noneMatch(token -> token.startsWith("--setenv=" + variable + "="));
+                }
+            }
+        }
+    }
+
+    @Test
+    void homeIsLeftAlone() {
+        for (var shape : UnitFixture.shapes()) {
+            assertThat(startedInWorkspace(shape)).as(shape.toString()).noneMatch(token -> token.startsWith("--setenv=HOME=") || token.contains("user.home"));
+        }
+    }
+
+    @Test
+    void theJobsDirIsTheOneTheLayoutNames() {
+        var layout = UnitArgv.Layout.layout("/s/ws", "/s/mirror", "/s/out", "/s/jobs");
+
+        assertThat(layout.jobs()).isEqualTo("/s/jobs");
+    }
+
+    @Test
+    void theJobEnvironmentIsTheTempDirOnly_soTwoJobsShareNoValue() {
+        assertThat(UnitArgv.jobEnvironment("/j/a/tmp")).hasSize(1).doesNotContainAnyElementsOf(UnitArgv.jobEnvironment("/j/b/tmp"));
+    }
+
+    @Test
+    void aVectorWithoutALayoutStatesNoTmpdir() {
+        for (var shape : UnitFixture.shapes()) {
+            var vector = started(shape, 2 * GIB);
+
+            assertThat(tokensNaming(vector, "TMPDIR")).as(shape.toString()).isEmpty();
         }
     }
 
@@ -198,7 +254,7 @@ class UnitArgvTest {
     void aVectorWithWorkspacesStartsTheUnitInTheWorkspaceOfItsTicket() {
         var offer = UnitFixture.offer("build", 2 * GIB);
 
-        assertThat(UnitFixture.vector(argv().withLayout(UnitArgv.Layout.layout("/home/temper/.temper/ws", "/home/temper/.temper/mirror", "/home/temper/.temper/out")), offer).unwrap()).contains("WorkingDirectory=/home/temper/.temper/ws/t00000000001");
+        assertThat(UnitFixture.vector(argv().withLayout(UnitArgv.Layout.layout("/home/temper/.temper/ws", "/home/temper/.temper/mirror", "/home/temper/.temper/out", "/home/temper/.temper/jobs")), offer).unwrap()).contains("WorkingDirectory=/home/temper/.temper/ws/t00000000001");
         assertThat(UnitFixture.vector(argv(), offer).unwrap()).noneMatch(part -> part.startsWith("WorkingDirectory="));
     }
 

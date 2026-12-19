@@ -6,6 +6,7 @@ import java.util.List;
 import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.mutate.Edits.Original;
 import org.pragmatica.temper.v2.agent.mutate.MutantBuild.BuildEnd;
 import org.pragmatica.temper.v2.agent.mutate.MutateEnd.ControlRed;
@@ -44,11 +45,18 @@ public record MutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes 
         var verdict = Control.of(control.run(), job.expectAll());
 
         return switch (verdict) {
-            case CONTROL_RED -> Result.success(ControlRed.controlRed());
+            case CONTROL_RED -> sealed(control.run());
             case GREEN -> Bound.bound(control.cpuUsec(), control.wallMillis()).flatMap(bound -> mutants(job,
                                                                                                         verdict,
                                                                                                         bound));
         };
+    }
+
+    /// #497: the red control's evidence is sealed before the exit-16 end. FER (degrade forward): a seal that fails leaves the record without counts and failing tests, today's record; the verdict, the exit code and the empty rows are the same, so the failure is not worth a `LOST` (`ControlRedSealsItsEvidenceTest` pins an unreadable file; the failed write is the same record).
+    private Result<MutateEnd> sealed(OwnRun control) {
+        return rows.control(control)
+                   .recover(_ -> Unit.unit())
+                   .map(_ -> ControlRed.controlRed());
     }
 
     private Result<MutateEnd> mutants(MutateJob job, Control control, Bound bound) {

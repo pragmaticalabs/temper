@@ -21,13 +21,13 @@ class DedupKeyIsInjectiveTest {
     }
 
     private static DedupKey key(List<String> ids) {
-        return DedupKey.dedupKey(mutate(ids), "v1");
+        return DedupKey.dedupKey(mutate(ids), "v1", Option.none());
     }
 
     private static DedupKey build(List<String> tests, List<String> its) {
         return DedupKey.dedupKey(Spec.spec("pragmaticalabs/temper", SHA, JobKind.BUILD, List.of("verify"), tests, its, Option.none(), 1, false, List.of(), false, NetMode.HOST, Option.none())
                                      .unwrap(),
-                                 "v1");
+                                 "v1", Option.none());
     }
 
     @Test
@@ -80,6 +80,6 @@ class DedupKeyIsInjectiveTest {
     void anEmptyArgument_isRefusedOrHasItsOwnKey() {
         var withEmpty = exec(List.of(""));
 
-        assertThat(withEmpty.isFailure() || !DedupKey.dedupKey(withEmpty.unwrap(), "v1").equals(DedupKey.dedupKey(exec(List.of()).unwrap(), "v1"))).isTrue();
+        assertThat(withEmpty.isFailure() || !DedupKey.dedupKey(withEmpty.unwrap(), "v1", Option.none()).equals(DedupKey.dedupKey(exec(List.of()).unwrap(), "v1", Option.none()))).isTrue();
     }
 }

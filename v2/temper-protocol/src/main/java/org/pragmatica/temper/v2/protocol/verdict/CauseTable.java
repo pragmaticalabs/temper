@@ -129,7 +129,9 @@ public sealed interface CauseTable {
         return verdict instanceof Verdict.Failed failed
                ? switch (failed.kind()) {
             case TIMEOUT -> some(TicketCause.TIMEOUT);
-            case OOM -> some(TicketCause.OOM_OWN);
+            case OOM -> some(VerdictRules.jvmOomeOnly(record)
+                             ? TicketCause.OOM_JVM
+                             : TicketCause.OOM_OWN);
             case TESTS, RC, MISSING_CLASSES, CONTROL_RED -> none();
         }
                : none();
@@ -176,7 +178,7 @@ public sealed interface CauseTable {
     }
 
     /// The cause names its leading reason first; later reasons follow after `; ` (`bootstrap; window unreadable: ...`, #364). Readers match the leading segment, never the whole text.
-    private static String leadingReason(String cause) {
+    static String leadingReason(String cause) {
         var end = cause.indexOf(REASON_SEPARATOR);
 
         return end < 0

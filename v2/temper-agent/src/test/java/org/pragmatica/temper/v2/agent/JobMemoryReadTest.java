@@ -17,7 +17,7 @@ class JobMemoryReadTest {
     private static final String STAT_TEXT = "anon 1200000000\nfile 1800000000\nactive_file 10\ninactive_file 20\nfile_dirty 1\nfile_writeback 1\nslab_reclaimable 2\n";
 
     private static JobMemory read(FakeHost host) {
-        return JobMemory.read(host.files(), PEAK, STAT);
+        return JobMemory.read(host.files(), PEAK, STAT, "/no/pinned/copy", "/no/events/copy");
     }
 
     @Test
@@ -59,5 +59,14 @@ class JobMemoryReadTest {
 
         assertThat(memory.peakBytes()).isEqualTo(Option.some(5L));
         assertThat(memory.anonEndBytes()).isEqualTo(Option.none());
+    }
+
+    /// Auto-sizing S1: at seal the live sampler's figures replace the file's where it has them (its seconds are exact, the file's lag), and a sampler that holds none leaves the file's figures as read.
+    @Test
+    void theLiveSamplersFigures_replaceTheFilesWhereThereAreSome() {
+        var fromFile = JobMemory.jobMemory(Option.some(1L), Option.some(2L), Option.some(10L), Option.some(60L), Option.some(0L));
+
+        assertThat(fromFile.sampled(Option.some(12L), Option.some(63L))).isEqualTo(JobMemory.jobMemory(Option.some(1L), Option.some(2L), Option.some(12L), Option.some(63L), Option.some(0L)));
+        assertThat(fromFile.sampled(Option.none(), Option.none())).isEqualTo(fromFile);
     }
 }

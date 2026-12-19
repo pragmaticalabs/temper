@@ -1,0 +1,38 @@
+[INFO] Tests run: 71, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.353 s -- in org.pragmatica.lang.PromiseTest
+[INFO] Running org.pragmatica.lang.PromiseContinueOnTest
+16:27:58.924 [main] ERROR o.p.l.Promise.escaped() - Throwable escaped onResult continuation at org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:53): java.lang.OutOfMemoryError: continueOn test: fatal
+java.lang.OutOfMemoryError: continueOn test: fatal
+	at org.pragmatica.lang.PromiseContinueOnTest.exhaust(PromiseContinueOnTest.java:209) ~[test-classes/:?]
+	at org.pragmatica.lang.PromiseImpl.resolveOn(Promise.java:3735) ~[classes/:?]
+	at org.pragmatica.lang.PromiseImpl.lambda$continueOn$0(Promise.java:3719) [classes/:?]
+	at org.pragmatica.lang.PromiseImpl.onResult(Promise.java:3337) [classes/:?]
+	at org.pragmatica.lang.PromiseImpl.continueOn(Promise.java:3719) [classes/:?]
+... (trimmed)
+[INFO] Pragmatica Lite AWS Cloud Client ................... SUCCESS [  2.996 s]
+[INFO] Pragmatica Lite Storage ............................ FAILURE [  0.924 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  06:33 min (Wall Clock)
+[INFO] Finished at: 2026-12-18T16:34:07Z
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.15.0:compile (default-compile) on project storage: Compilation failure: Compilation failure: 
+[ERROR] /home/temper/.temper/ws/h5justctgcx9/integrations/storage/src/main/java/org/pragmatica/storage/AppendLog.java:[1070,28] cannot find symbol
+[ERROR]   symbol:   method some(java.util.function.Consumer<org.pragmatica.lang.Cause>)
+[ERROR]   location: class org.pragmatica.storage.AppendLog
+[ERROR] /home/temper/.temper/ws/h5justctgcx9/integrations/storage/src/main/java/org/pragmatica/storage/AppendLog.java:[1080,36] cannot find symbol
+[ERROR]   symbol:   method some(java.lang.Runnable)
+[ERROR]   location: class org.pragmatica.storage.AppendLog
+[ERROR] /home/temper/.temper/ws/h5justctgcx9/integrations/storage/src/main/java/org/pragmatica/storage/AppendLog.java:[1327,23] cannot find symbol
+[ERROR]   symbol:   method some(org.pragmatica.storage.AppendLog.WalError.FailStopped)
+[ERROR]   location: class org.pragmatica.storage.AppendLog
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException
+[ERROR] 
+[ERROR] After correcting the problems, you can resume the build with the command
+[ERROR]   mvn <args> -rf :storage

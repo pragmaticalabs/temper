@@ -14,11 +14,13 @@ import java.util.stream.Stream;
 import org.pragmatica.json.JsonMapper;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
+import org.pragmatica.temper.v2.agent.mutate.OwnRun;
 import org.pragmatica.temper.v2.agent.mutate.RowSink;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
@@ -31,6 +33,7 @@ import org.pragmatica.temper.v2.protocol.record.MutateBlock.MutantRow;
 /// row or none. Marked guess (G4): the row is `{id, outcome}`, the outcome in its wire text; the directory is not fsynced.
 public record DiskRowSink(Path rows) implements RowSink {
     private static final JsonMapper MAPPER = ProtocolJson.mapper();
+    private static final String CONTROL_FILE = "control.json";
 
     private static final Fn1<Cause, String> NOT_PLAIN = Causes.forOneValue("A row's id must be a plain file name: %s");
 
@@ -51,6 +54,21 @@ public record DiskRowSink(Path rows) implements RowSink {
                      .flatMap(target -> MAPPER.writeAsString(RowFile.rowFile(row.id(),
                                                                              row.outcome().text())).flatMap(text -> durable(target,
                                                                                                                             text)));
+    }
+
+    /// #497: the red control's evidence is `control.json` beside the `rows` directory (`<out>/<id>/control.json`), written the way a row is (temp file, fsync, rename), before the driver ends with exit 16.
+    @Override
+    public Result<Unit> control(OwnRun control) {
+        var target = rows.resolveSibling(CONTROL_FILE);
+
+        return MAPPER.writeAsString(ControlFile.controlFile(control)).flatMap(text -> durable(target, text));
+    }
+
+    /// The control evidence sealed beside `rows`: none when the control file is not there (every run whose control was green), a failure when it is there and cannot be read. The three-way read of the one host-read seam (`HostAdapters.findIn`): only a missing file is `none`.
+    public static Result<Option<ControlFile>> readControl(Path run) {
+        return HostAdapters.findIn(run, "/" + CONTROL_FILE).flatMap(found -> found.map(text -> MAPPER.readString(text,
+                                                                                                                 ControlFile.class).map(Option::some))
+                                                                                  .or(Result.success(Option.<ControlFile> none())));
     }
 
     /// The block of the rows sealed in `rows` (C-MUTATE-WIRE-2): every whole `<mid>.json` (a `.tmp` of a sealing that did not finish is not a row), in file-name order. No directory is no row: an empty block (the control-red end seals none). A row that cannot be read, or one
@@ -151,6 +169,20 @@ public record DiskRowSink(Path rows) implements RowSink {
     private static Result<Unit> closed(FileChannel channel, Result<Unit> outcome) {
         return Result.lift(Causes::fromThrowable, channel::close).fold(closeFailure -> outcome.flatMap(_ -> closeFailure.<Unit> result()),
                                                                        _ -> outcome);
+    }
+
+    /// The red control's file shape (#497): the testcases its build ran, over every class, and its failing `<classname>#<name>`. Marked guess: no per-plugin split, `OwnRun` has none.
+    public record ControlFile(int testcases, List<String> failures) {
+        public ControlFile(int testcases, List<String> failures) {
+            this.testcases = testcases;
+            this.failures = List.copyOf(failures);
+            Components.nonNull(this);
+        }
+
+        public static ControlFile controlFile(OwnRun control) {
+            return new ControlFile(control.testcasesByClass().values().stream().mapToInt(Integer::intValue).sum(),
+                                   control.failures());
+        }
     }
 
     /// The row's file shape.

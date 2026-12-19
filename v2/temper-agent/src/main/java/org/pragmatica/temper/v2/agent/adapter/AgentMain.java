@@ -32,6 +32,7 @@ import org.pragmatica.temper.v2.agent.unit.IdentityStop;
 import org.pragmatica.temper.v2.agent.book.ProbeStore;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.unit.DockerProbe;
+import org.pragmatica.temper.v2.agent.unit.FindingsSource;
 import org.pragmatica.temper.v2.agent.unit.JobStart;
 import org.pragmatica.temper.v2.agent.unit.TicketProbe;
 import org.pragmatica.temper.v2.agent.unit.PinnedImage;
@@ -164,7 +165,8 @@ public sealed interface AgentMain {
         var runner = seams.runner();
         var argv = plain.withLayout(UnitArgv.Layout.layout(dir.resolve("ws").toString(),
                                                            dir.resolve("mirror").toString(),
-                                                           dir.resolve("out").toString())
+                                                           dir.resolve("out").toString(),
+                                                           dir.resolve("jobs").toString())
                                                    .capturingWindowIn(agent.parent()));
         var hooks = config.fault().map(point -> FaultHook.selected(point, ProcessHalt.halter())).or(FaultHook.none());
         var files = HostAdapters.rootedFiles(host);
@@ -178,10 +180,17 @@ public sealed interface AgentMain {
         var refusals = Refusals.refusals();
         var identities = UnitIdentityFile.unitIdentityFile(onDisk);
         var stop = seams.stopping().apply(IdentityStop.identityStop(runner, argv.manager(), identities));
+        var pinned = PinnedSampler.pinnedSampler(files,
+                                                 onHost(host, dir.resolve("out")),
+                                                 agent,
+                                                 PinnedSampler.running(HostDirectories.rootedDirectories(host), agent));
         var window = RunWindow.runWindow(ticketFiles,
-                                         WindowAdapters.reader(host, runner, HostClock.system()),
+                                         WindowAdapters.reader(host,
+                                                               runner,
+                                                               HostClock.system()),
                                          agent,
-                                         dir.resolve("out").toString());
+                                         dir.resolve("out").toString())
+                              .withSampler(pinned);
         var probes = ProbeFile.probeFile(onDisk);
         var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop, agent);
         var unknowns = Unknowns.unknowns();
@@ -194,6 +203,7 @@ public sealed interface AgentMain {
                                   alarms,
                                   failures)
                      : Unit.unit();
+        var sampled = sampling(pinned);
         var sealer = Sealer.sealer(runner,
                                    argv.manager(),
                                    window,
@@ -202,13 +212,15 @@ public sealed interface AgentMain {
                                    DiskRecordWriter.diskRecordWriter(onDisk),
                                    stop,
                                    UnitSettle.unitSettle(stop, seams.clock()),
-                                   ProbedFindings.probedFindings(seams.findings()
-                                                                      .or(() -> ReportFindings.reportFindings(onHost(host,
-                                                                                                                     dir.resolve("ws")),
-                                                                                                              onHost(host,
-                                                                                                                     dir.resolve("out")),
-                                                                                                              System.err::println)),
-                                                                 probes),
+                                   GuardedFindingsSource.guarded(sealedFindings(seams.dockerProbed(),
+                                                                                seams.findings()
+                                                                                     .or(() -> ReportFindings.reportFindings(onHost(host,
+                                                                                                                                    dir.resolve("ws")),
+                                                                                                                             onHost(host,
+                                                                                                                                    dir.resolve("out")),
+                                                                                                                             System.err::println)),
+                                                                                probes),
+                                                                 onDisk),
                                    GuardedArchiveStore.guarded(DiskArchiveStore.diskArchiveStore(onDisk,
                                                                                                  onHost(host,
                                                                                                         dir.resolve("ws")),
@@ -229,6 +241,8 @@ public sealed interface AgentMain {
                                                                   dir.resolve("mirror")),
                                                            onHost(host,
                                                                   dir.resolve("ws")),
+                                                           onHost(host,
+                                                                  dir.resolve("jobs")),
                                                            seams.prepareDeadline(),
                                                            HostClock.system(),
                                                            prepares));
@@ -254,7 +268,7 @@ public sealed interface AgentMain {
                                                                    identities,
                                                                    starter,
                                                                    sources,
-                                                                   ticketProbe(seams.dockerChecked(),
+                                                                   ticketProbe(seams.dockerProbed(),
                                                                                probes,
                                                                                DockerProbe.dockerProbe(runner,
                                                                                                        argv.manager()
@@ -318,6 +332,15 @@ public sealed interface AgentMain {
                                  hooks);
     }
 
+    /// Auto-sizing S1: the pinned-memory sampler runs on its own thread and its own fixed-rate schedule, never in the poll loop (whose wait is 5-60 s). Its running set is the job units that exist in the agent's cgroup parent
+    /// (`PinnedSampler.running`), so it covers a job adopted after an agent restart from its first tick and never scans the tickets directory (`TicketListingGrowsWithTheTicketsDirectoryTest`).
+    private static Unit sampling(PinnedSampler sampler) {
+        return sampler.start(Executors.newSingleThreadScheduledExecutor(task -> Thread.ofPlatform()
+                                                                                      .daemon()
+                                                                                      .name("temper-agent-pinned-sampler")
+                                                                                      .unstarted(task)));
+    }
+
     /// #414: the pinned images are kept in the background, one thread, never on a ticket's path; the host-level alarm is `failures`' entry and clears when the images are there.
     private static Unit keptImages(CommandRunner runner, String uid, Consumer<TicketAlarm> alarms, Failures failures) {
         return ImagePuller.imagePuller(runner, uid, PinnedImage.REQUIRED, alarms, failures::clear).start(Executors.newSingleThreadScheduledExecutor(task -> Thread.ofPlatform()
@@ -326,9 +349,16 @@ public sealed interface AgentMain {
                                                                                                                                                                   .unstarted(task)));
     }
 
-    /// #414: the probe of a ticket's start. Production runs the docker probe on its own thread (never on the poll); a seam that is not about docker records `passed` at once.
-    public static TicketProbe ticketProbe(boolean checked, ProbeStore probes, DockerProbe probe) {
-        return checked
+    /// #414, #489: the findings the sealer reads. Only a probed seam (`AgentSeams.dockerProbed`) gates `PASSED` on the docker probe's outcome (`ProbedFindings`); every other, production included while #413 is open (C-T434-2), reads the findings bare, so neither a recorded outcome nor a missing one (a ticket the agent adopted without having started it) reaches the cause.
+    public static FindingsSource sealedFindings(boolean probed, FindingsSource findings, ProbeStore probes) {
+        return probed
+               ? ProbedFindings.probedFindings(findings, probes)
+               : findings;
+    }
+
+    /// #414: the probe of a ticket's start. A seam about docker (`AgentSeams.dockerProbed`) runs the docker probe on its own thread (never on the poll); every other, production included while #413 is open (C-T434-2, #489), records `passed` at once; `sealedFindings` gives the same split to the findings the sealer reads.
+    public static TicketProbe ticketProbe(boolean probed, ProbeStore probes, DockerProbe probe) {
+        return probed
                ? BackgroundProbe.backgroundProbe(probe, probes, probeWorkers())
                : TicketProbe.recording(probes);
     }

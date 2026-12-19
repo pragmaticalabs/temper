@@ -82,6 +82,21 @@ public sealed interface HostText {
         return table(file.grammar(), text).map(table -> some(table));
     }
 
+    /// Like `find`, for a file the agent wrote itself (auto-sizing S1: the sampler's `own-pinned.max`), at the host path `path`, read against the grammar `grammar`; a file that is not there is `none`.
+    public static Result<Option<HostTable>> findWritten(HostFiles files, Grammar grammar, String path) {
+        return files.find(path)
+                    .flatMap(found -> found.fold(() -> success(Option.<HostTable> none()),
+                                                 text -> table(grammar, text).map(table -> some(table))));
+    }
+
+    /// The part of a unit's name between `prefix` and `suffix` (`temper-job-<id>.service` gives `<id>`); `none` for a name that does not start and end so, or that has nothing between them.
+    public static Option<String> between(String name, String prefix, String suffix) {
+        return name.startsWith(prefix) && name.endsWith(suffix) && name.length() > prefix.length() + suffix.length()
+               ? some(name.substring(prefix.length(),
+                                     name.length() - suffix.length()))
+               : Option.none();
+    }
+
     /// The text of a file a unit copied from a host file (#354: its own `memory.events`, copied before systemd removed the cgroup), read against the grammar of the entry it was copied from: the same parser, the same refusals.
     public static Result<HostTable> captured(HostPath copiedFrom, String text) {
         return table(copiedFrom.grammar(), text);
@@ -99,7 +114,32 @@ public sealed interface HostText {
             case Form.Words _ -> oneWords(grammar, text);
             case Form.Mounts _ -> mounts(grammar, text);
             case Form.Definition _ -> definition(grammar, text);
+            case Form.Figures form -> figures(grammar, form, text);
         };
+    }
+
+    /// Bare figures, one to a line: exactly as many lines as the form has names, each a non-negative number held under its name.
+    private static Result<HostTable> figures(Grammar grammar, Form.Figures form, String text) {
+        return complete(grammar.what(),
+                        text).map(whole -> whole.lines()
+                                                .toList())
+                       .flatMap(lines -> figuresOf(grammar, form, lines));
+    }
+
+    private static Result<HostTable> figuresOf(Grammar grammar, Form.Figures form, List<String> lines) {
+        return lines.size() == form.names()
+                                   .size()
+               ? inOrder(IntStream.range(0,
+                                         lines.size())
+                                  .mapToObj(index -> numberCell(grammar.what(),
+                                                                form.names().get(index),
+                                                                lines.get(index)))
+                                  .toList()).map(HostText::kept)
+                        .map(figures -> HostTable.hostTable(grammar.what(),
+                                                            figures))
+               : HostError.Malformed.malformed(grammar.what(),
+                                               "not " + form.names().size() + " lines: " + lines.size() + " lines")
+                                    .result();
     }
 
     /// A definition: every line that is not blank, not a `#` comment and has a word after its key, read as the key and its words; the first line of a key holds it.

@@ -1,0 +1,56 @@
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ http-server ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 58 source files with javac [debug deprecation target 25] to target/test-classes
+An exception has occurred in the compiler (25.0.5.1). Please file a bug against the Java compiler via the Java bug reporting page (https://bugreport.java.com) after checking the Bug Database (https://
+java.lang.OutOfMemoryError: Java heap space
+	at jdk.compiler/com.sun.tools.javac.tree.TreeMaker.Select(TreeMaker.java:737)
+	at jdk.compiler/com.sun.tools.javac.tree.TreeMaker.QualIdent(TreeMaker.java:746)
+	at jdk.compiler/com.sun.tools.javac.tree.TreeMaker.QualIdent(TreeMaker.java:746)
+	at jdk.compiler/com.sun.tools.javac.tree.TreeMaker.Type(TreeMaker.java:873)
+	at jdk.compiler/com.sun.tools.javac.tree.TreeMaker.VarDef(TreeMaker.java:910)
+	at jdk.compiler/com.sun.tools.javac.tree.TreeMaker.Params(TreeMaker.java:1090)
+	at jdk.compiler/com.sun.tools.javac.tree.TreeMaker.MethodDef(TreeMaker.java:1054)
+	at jdk.compiler/com.sun.tools.javac.tree.TreeMaker.MethodDef(TreeMaker.java:1040)
+	at jdk.compiler/com.sun.tools.javac.comp.TypeEnter.defaultConstructor(TypeEnter.java:1562)
+	at jdk.compiler/com.sun.tools.javac.comp.TypeEnter$MembersPhase.runPhase(TypeEnter.java:1131)
+	at jdk.compiler/com.sun.tools.javac.comp.TypeEnter$Phase.doCompleteEnvs(TypeEnter.java:280)
+	at jdk.compiler/com.sun.tools.javac.comp.TypeEnter$AbstractMembersPhase.doCompleteEnvs(TypeEnter.java:1012)
+	at jdk.compiler/com.sun.tools.javac.comp.TypeEnter$Phase.completeEnvs(TypeEnter.java:249)
+	at jdk.compiler/com.sun.tools.javac.comp.TypeEnter$Phase.completeEnvs(TypeEnter.java:264)
+	at jdk.compiler/com.sun.tools.javac.comp.TypeEnter$Phase.completeEnvs(TypeEnter.java:264)
+	at jdk.compiler/com.sun.tools.javac.comp.TypeEnter$Phase.completeEnvs(TypeEnter.java:264)
+	at jdk.compiler/com.sun.tools.javac.comp.TypeEnter$Phase.completeEnvs(TypeEnter.java:264)
+	at jdk.compiler/com.sun.tools.javac.comp.TypeEnter.complete(TypeEnter.java:195)
+	at jdk.compiler/com.sun.tools.javac.code.Symbol.complete(Symbol.java:703)
+	at jdk.compiler/com.sun.tools.javac.code.Symbol$ClassSymbol.complete(Symbol.java:1472)
+	... (stack trimmed)
+[INFO] Executed tasks
+[INFO] 
+[INFO] --- surefire:3.5.4:test (default-test) @ http-server ---
+[INFO] 
+[INFO] --- antrun:3.1.0:run (unit-test-plan-completed) @ http-server ---
+[INFO] Executing tasks
+[INFO] Executed tasks
+[INFO] Reactor Summary for Pragmatica 1.0.0-rc5:
+[INFO] 
+[INFO] Pragmatica ......................................... SUCCESS [  0.003 s]
+[INFO] Test Plan Witness .................................. SUCCESS [  2.874 s]
+[INFO] Port Bind Gate ..................................... SUCCESS [  2.872 s]
+[INFO] Pragmatica Lite Test Logging ....................... SUCCESS [  1.938 s]
+[INFO] Aether HTTP Handler API ............................ SKIPPED
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  02:05 min (Wall Clock)
+[INFO] Finished at: 2026-12-18T03:17:09Z
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.15.0:compile (default-compile) on project consensus: Compilation failure -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException
+[ERROR] 
+[ERROR] After correcting the problems, you can resume the build with the command
+[ERROR]   mvn <args> -rf :consensus

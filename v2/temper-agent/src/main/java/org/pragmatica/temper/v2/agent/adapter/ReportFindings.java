@@ -22,9 +22,12 @@ import org.pragmatica.temper.v2.agent.seam.MavenLog;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.unit.FindingsSource;
 import org.pragmatica.temper.v2.agent.unit.RecordFindings;
+import org.pragmatica.temper.v2.protocol.record.Counts;
+import org.pragmatica.temper.v2.protocol.record.Counts.PluginCount;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
 import org.pragmatica.temper.v2.protocol.record.MutateBlock;
+import org.pragmatica.temper.v2.protocol.record.Summary;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
@@ -84,12 +87,37 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
                                         LaunchMarker marker) {
         return isMutate(spec)
                ? ReportCounter.tally(roots, marker).flatMap(tally -> DiskRowSink.read(out.resolve(id.value())
-                                                                                         .resolve(ROWS)).map(block -> found(tally,
-                                                                                                                            ManifestResult.unspecified()).withMutate(named(block,
-                                                                                                                                                                           spec))))
+                                                                                         .resolve(ROWS)).map(block -> controlled(found(tally,
+                                                                                                                                       ManifestResult.unspecified()).withMutate(named(block,
+                                                                                                                                                                                      spec)),
+                                                                                                                                 id)))
                : ReportCounter.tally(roots, marker).flatMap(tally -> manifest(id, spec, workspace, roots, marker).map(manifest -> found(quoted(tally,
                                                                                                                                                out.resolve(id.value())),
                                                                                                                                         manifest)));
+    }
+
+    /// #497 (CTO ruling): a red control's own testcases and failing tests, which its reports no longer show (the reports are deleted once read, MU3), come from the file the driver sealed before exit 16; they are the record's counts and failures. Only a
+    /// red control writes the file, so its presence is the rc-16 read. The failed testcases stay out of `failed`: rule 6 reads `failed > 0` before rule 7 and would turn `FAILED(control-red)` into `FAILED(tests)`; the failing tests are named in the summary.
+    /// FER (degrade forward): a file that is missing or cannot be read leaves the findings as they were (no counts), logged, never another verdict.
+    private RecordFindings controlled(RecordFindings findings, TicketId id) {
+        return DiskRowSink.readControl(out.resolve(id.value()))
+                          .onFailure(cause -> log.accept("mutate control: no evidence, the control file cannot be read: " + cause.message()))
+                          .fold(_ -> findings,
+                                found -> found.map(control -> withControl(findings, control))
+                                              .or(findings));
+    }
+
+    private static RecordFindings withControl(RecordFindings findings, DiskRowSink.ControlFile control) {
+        return findings.mutate()
+                       .map(block -> RecordFindings.recordFindings(Counts.counts(PluginCount.pluginCount(control.testcases(),
+                                                                                                         0,
+                                                                                                         0),
+                                                                                 PluginCount.pluginCount(0, 0, 0)),
+                                                                   findings.manifest(),
+                                                                   Summary.summary(control.failures(),
+                                                                                   ""))
+                                                   .withMutate(block))
+                       .or(findings);
     }
 
     /// A row for an id the spec does not name is no verdict of this ticket (C-V278-R1 item 4): it is dropped, and the log says which id and why. The spec's ids are the ticket's mutants.
@@ -145,12 +173,39 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
             case TOOLCHAIN_MISSING_RC -> Option.some(toolchainCause(ticketOut));
             case REFUSED_RC, MutateBlock.PREFLIGHT_REFUSED_RC -> refusedCause(ticketOut);
             case BOOTSTRAP_RC -> Option.some(BOOTSTRAP_CAUSE);
-            case MAVEN_REPORTED_FAILURE_RC -> led(depsCause(buildReadings(ticketOut)),
-                                                  Option.some(mavenCause(ticketOut)));
-            case MAVEN_EXITED_RC -> led(depsCause(buildReadings(ticketOut)), namedModules(ticketOut));
-            case MutateBlock.CONTROL_RED_RC -> depsCause(mutateReadings(ticketOut));
+            case MAVEN_REPORTED_FAILURE_RC -> oomLed(buildLogs(ticketOut),
+                                                     led(depsCause(buildReadings(ticketOut)),
+                                                         Option.some(mavenCause(ticketOut))));
+            case MAVEN_EXITED_RC -> oomLed(buildLogs(ticketOut),
+                                           led(depsCause(buildReadings(ticketOut)), namedModules(ticketOut)));
+            case MutateBlock.CONTROL_RED_RC -> oomLed(List.of(ticketOut.resolve(MUTATE_LOG)),
+                                                      depsCause(mutateReadings(ticketOut)));
             default -> Option.none();
         };
+    }
+
+    /// #484 (CTO ruling): a build or control that exited non-zero (these three exits are the only ones that read a Maven log) and whose WHOLE log holds a JVM's own `OutOfMemoryError` message leads the cause with `oom-jvm`; what the other readers said follows.
+    /// The verdict reads the leading reason (`VerdictRules` rule 4, `CauseTable`): `FAILED(oom)`, never `oom-own` unless the kernel's kill is recorded too. A log that cannot be read says nothing: FER (degrade forward), the guarantee being that the
+    /// verdict, the cause class and the exit are what they were without this scan, the mechanism that `jvmOome` is a read that only adds a leading reason (`JvmOomCauseTest.anUnreadableLogLeavesTheCauseAsItWas` pins it).
+    private static Option<String> oomLed(List<Path> logs, Option<String> rest) {
+        return jvmOome(logs)
+               ? Option.some(TicketCause.OOM_JVM.text()
+                            + "; " + MavenLog.OOM_JVM_SERVED + rest.map(said -> "; " + said)
+                                                                   .or(""))
+               : rest;
+    }
+
+    private static boolean jvmOome(List<Path> logs) {
+        return logs.stream()
+                   .anyMatch(ReportFindings::holdsJvmOome);
+    }
+
+    private static boolean holdsJvmOome(Path log) {
+        return HostAdapters.anyLineNoFollow(log, MavenLog.OOME_LINE_LIMIT, MavenLog::jvmOome, Causes::fromThrowable).or(false);
+    }
+
+    private static List<Path> buildLogs(Path ticketOut) {
+        return ArchiveParts.runLogs(ticketOut).or(List.of());
     }
 
     /// #438 (C-438-1): a resolution failure in the log leads the cause (the row `deps-unresolved` matches the leading reason), what the script wrote follows.
