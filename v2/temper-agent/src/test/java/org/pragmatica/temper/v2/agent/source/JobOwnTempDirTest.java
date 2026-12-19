@@ -90,7 +90,7 @@ class JobOwnTempDirTest {
     /// #496 (C-T496.am1): `-DargLine` does not reach a fork whose pom sets an explicit argLine, so the job hands surefire a `java` wrapper (`-Djvm=`) that starts every fork with the job's `java.io.tmpdir`.
     @Test
     void mavenArgsCarryAJvmWrapperThatStartsEveryForkWithTheJobsTempDir(@TempDir Path root, @TempDir Path home) throws Exception {
-        var fx = fixture(root);
+        var fx = new JobFixture(root, Map.of()).bundled();
         var temp = tempOf(fx);
         var env = forkEnvironment(fx, home);
         var bundle = List.of("--bundle", fx.bundle.toString(), "--", "test");
@@ -107,7 +107,7 @@ class JobOwnTempDirTest {
 
     @Test
     void withoutATempDirThereIsNoJvmWrapper(@TempDir Path root, @TempDir Path home) throws Exception {
-        var fx = fixture(root);
+        var fx = new JobFixture(root, Map.of()).bundled();
         var env = new HashMap<>(forkEnvironment(fx, home));
         var bundle = List.of("--bundle", fx.bundle.toString(), "--", "test");
 
