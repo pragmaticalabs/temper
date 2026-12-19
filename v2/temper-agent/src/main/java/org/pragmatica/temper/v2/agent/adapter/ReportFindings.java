@@ -22,9 +22,12 @@ import org.pragmatica.temper.v2.agent.seam.MavenLog;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.unit.FindingsSource;
 import org.pragmatica.temper.v2.agent.unit.RecordFindings;
+import org.pragmatica.temper.v2.protocol.record.Counts;
+import org.pragmatica.temper.v2.protocol.record.Counts.PluginCount;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
 import org.pragmatica.temper.v2.protocol.record.MutateBlock;
+import org.pragmatica.temper.v2.protocol.record.Summary;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
@@ -84,12 +87,37 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
                                         LaunchMarker marker) {
         return isMutate(spec)
                ? ReportCounter.tally(roots, marker).flatMap(tally -> DiskRowSink.read(out.resolve(id.value())
-                                                                                         .resolve(ROWS)).map(block -> found(tally,
-                                                                                                                            ManifestResult.unspecified()).withMutate(named(block,
-                                                                                                                                                                           spec))))
+                                                                                         .resolve(ROWS)).map(block -> controlled(found(tally,
+                                                                                                                                       ManifestResult.unspecified()).withMutate(named(block,
+                                                                                                                                                                                      spec)),
+                                                                                                                                 id)))
                : ReportCounter.tally(roots, marker).flatMap(tally -> manifest(id, spec, workspace, roots, marker).map(manifest -> found(quoted(tally,
                                                                                                                                                out.resolve(id.value())),
                                                                                                                                         manifest)));
+    }
+
+    /// #497 (CTO ruling): a red control's own testcases and failing tests, which its reports no longer show (the reports are deleted once read, MU3), come from the file the driver sealed before exit 16; they are the record's counts and failures. Only a
+    /// red control writes the file, so its presence is the rc-16 read. The failed testcases stay out of `failed`: rule 6 reads `failed > 0` before rule 7 and would turn `FAILED(control-red)` into `FAILED(tests)`; the failing tests are named in the summary.
+    /// FER (degrade forward): a file that is missing or cannot be read leaves the findings as they were (no counts), logged, never another verdict.
+    private RecordFindings controlled(RecordFindings findings, TicketId id) {
+        return DiskRowSink.readControl(out.resolve(id.value()))
+                          .onFailure(cause -> log.accept("mutate control: no evidence, the control file cannot be read: " + cause.message()))
+                          .fold(_ -> findings,
+                                found -> found.map(control -> withControl(findings, control))
+                                              .or(findings));
+    }
+
+    private static RecordFindings withControl(RecordFindings findings, DiskRowSink.ControlFile control) {
+        return findings.mutate()
+                       .map(block -> RecordFindings.recordFindings(Counts.counts(PluginCount.pluginCount(control.testcases(),
+                                                                                                         0,
+                                                                                                         0),
+                                                                                 PluginCount.pluginCount(0, 0, 0)),
+                                                                   findings.manifest(),
+                                                                   Summary.summary(control.failures(),
+                                                                                   ""))
+                                                   .withMutate(block))
+                       .or(findings);
     }
 
     /// A row for an id the spec does not name is no verdict of this ticket (C-V278-R1 item 4): it is dropped, and the log says which id and why. The spec's ids are the ticket's mutants.
