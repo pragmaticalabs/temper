@@ -64,24 +64,11 @@ public record DiskRowSink(Path rows) implements RowSink {
         return MAPPER.writeAsString(ControlFile.controlFile(control)).flatMap(text -> durable(target, text));
     }
 
-    /// The control evidence sealed beside `rows`: none when the control file is not there (every run whose control was green), a failure when it is there and cannot be read. Design-out as `listed`: the one failure turned into the answer is the JDK's `NoSuchFileException`.
+    /// The control evidence sealed beside `rows`: none when the control file is not there (every run whose control was green), a failure when it is there and cannot be read. The three-way read of the one host-read seam (`HostAdapters.findIn`): only a missing file is `none`.
     public static Result<Option<ControlFile>> readControl(Path run) {
-        return Result.lift(DiskRowSink::controlReadFailure,
-                           () -> Files.readString(run.resolve(CONTROL_FILE)))
-                     .fold(DiskRowSink::noControlIsAnAnswer,
-                           text -> MAPPER.readString(text, ControlFile.class).map(Option::some));
-    }
-
-    private static Result<Option<ControlFile>> noControlIsAnAnswer(Cause cause) {
-        return cause == RowsCause.NO_CONTROL
-               ? Result.success(Option.<ControlFile> none())
-               : cause.<Option<ControlFile>> result();
-    }
-
-    private static Cause controlReadFailure(Throwable thrown) {
-        return thrown instanceof NoSuchFileException
-               ? RowsCause.NO_CONTROL
-               : Causes.fromThrowable(thrown);
+        return HostAdapters.findIn(run, "/" + CONTROL_FILE).flatMap(found -> found.map(text -> MAPPER.readString(text,
+                                                                                                                 ControlFile.class).map(Option::some))
+                                                                                  .or(Result.success(Option.<ControlFile> none())));
     }
 
     /// The block of the rows sealed in `rows` (C-MUTATE-WIRE-2): every whole `<mid>.json` (a `.tmp` of a sealing that did not finish is not a row), in file-name order. No directory is no row: an empty block (the control-red end seals none). A row that cannot be read, or one
@@ -124,8 +111,7 @@ public record DiskRowSink(Path rows) implements RowSink {
 
     /// The rows directory is not there: the control-red end seals no row.
     private enum RowsCause implements Cause {
-        NO_ROWS("no rows directory"),
-        NO_CONTROL("no control file");
+        NO_ROWS("no rows directory");
         private final String message;
         RowsCause(String message) {
             this.message = message;
