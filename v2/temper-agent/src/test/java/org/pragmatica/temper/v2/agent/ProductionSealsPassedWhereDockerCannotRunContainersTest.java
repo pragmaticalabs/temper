@@ -4,6 +4,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -65,7 +66,8 @@ class ProductionSealsPassedWhereDockerCannotRunContainersTest {
         var host = SealFixture.of(root, ENDED);
         var id = SealFixture.TICKET;
         var holder = new ProductionWiringFixture[1];
-        CommandRunner docker = argv -> hostAnswer(host, holder, id, argv);
+        var containerRuns = new AtomicInteger();
+        CommandRunner docker = argv -> hostAnswer(host, holder, id, containerRuns, argv);
 
         holder[0] = new ProductionWiringFixture(state, docker, host.root(), Option.some((FindingsSource) (ticket, spec) -> Result.success(GREEN)), ProductionSealsPassedWhereDockerCannotRunContainersTest::productionDocker);
         var wiring = holder[0];
@@ -77,6 +79,7 @@ class ProductionSealsPassedWhereDockerCannotRunContainersTest {
         var record = BookStores.MAPPER.readString(Files.readString(wiring.ticket(id).resolve(BookPaths.SEALED)), TicketRecord.class).unwrap();
 
         assertThat(VerdictRules.verdict(record).unwrap().text()).as("exit 0 over green counts; the docker probe is not asked").isEqualTo("PASSED");
+        assertThat(containerRuns.get()).as("production never runs a container at a ticket's start while #413 is open (C-T434-2)").isZero();
     }
 
     /// The second input of #489, seen live: a ticket the agent did not start itself (one the pre-#434 agent started, adopted here) has no probe outcome file at all. No outcome, missing included, is a verdict input (C-T434-2): exit 0 over green counts seals `PASSED`, not `LOST(docker-probe-infra)`.
@@ -85,7 +88,8 @@ class ProductionSealsPassedWhereDockerCannotRunContainersTest {
         var host = SealFixture.of(root, ENDED);
         var id = SealFixture.TICKET;
         var holder = new ProductionWiringFixture[1];
-        CommandRunner docker = argv -> hostAnswer(host, holder, id, argv);
+        var containerRuns = new AtomicInteger();
+        CommandRunner docker = argv -> hostAnswer(host, holder, id, containerRuns, argv);
 
         holder[0] = new ProductionWiringFixture(state, docker, host.root(), Option.some((FindingsSource) (ticket, spec) -> Result.success(GREEN)), ProductionSealsPassedWhereDockerCannotRunContainersTest::productionDocker);
         var wiring = holder[0];
@@ -98,11 +102,15 @@ class ProductionSealsPassedWhereDockerCannotRunContainersTest {
         var record = BookStores.MAPPER.readString(Files.readString(wiring.ticket(id).resolve(BookPaths.SEALED)), TicketRecord.class).unwrap();
 
         assertThat(VerdictRules.verdict(record).unwrap().text()).as("exit 0 over green counts; no probe outcome recorded is not a verdict input").isEqualTo("PASSED");
+        assertThat(containerRuns.get()).as("production never runs a container at a ticket's start while #413 is open (C-T434-2)").isZero();
     }
 
-    private static Result<CommandOutput> hostAnswer(SealFixture host, ProductionWiringFixture[] wiring, TicketId id, List<String> argv) {
+    private static Result<CommandOutput> hostAnswer(SealFixture host, ProductionWiringFixture[] wiring, TicketId id, AtomicInteger containerRuns, List<String> argv) {
         var line = String.join(" ", argv);
 
+        if (argv.getFirst().equals("docker") && argv.get(3).equals("run")) {
+            containerRuns.incrementAndGet();
+        }
         if (argv.getFirst().equals("docker")) {
             return Result.success(argv.get(3).equals("run")
                                   ? CommandOutput.commandOutput(125, SCOPE_FAILURE)
