@@ -19,7 +19,7 @@ class GcUnsettledPlanTest {
     @Test
     void anUnsettledTicketIsCollectedWholeAtItsLifeAndNotASecondBefore() {
         assertThat(GcPlan.plan(ACK.plus(GcPlan.TICKET_LIFE).minusSeconds(1), KEEP, ALL)).isEmpty();
-        assertThat(GcPlan.plan(ACK.plus(GcPlan.TICKET_LIFE), KEEP, ALL)).containsExactly(new GcTarget.Output("t1"), new GcTarget.Workspace("t1"), new GcTarget.TicketDir("t1"));
+        assertThat(GcPlan.plan(ACK.plus(GcPlan.TICKET_LIFE), KEEP, ALL)).containsExactly(new GcTarget.Output("t1"), new GcTarget.JobDir("t1"), new GcTarget.Workspace("t1"), new GcTarget.TicketDir("t1"));
     }
 
     @Test
@@ -45,7 +45,7 @@ class GcUnsettledPlanTest {
         assertThat(GcPlan.alarms(lost.minusSeconds(1), ALL)).extracting(GcAlarm::kind).containsExactly(GcAlarm.Kind.UPLOAD_OVERDUE);
         assertThat(GcPlan.plan(lost.minusSeconds(1), KEEP, ALL)).as("collected before L_gc").isEmpty();
         assertThat(GcPlan.alarms(lost, ALL)).extracting(GcAlarm::kind).containsExactly(GcAlarm.Kind.UPLOAD_OVERDUE, GcAlarm.Kind.RESULT_LOST);
-        assertThat(GcPlan.plan(lost, KEEP, ALL)).as("collected at L_gc").hasSize(3);
+        assertThat(GcPlan.plan(lost, KEEP, ALL)).as("collected at L_gc: out, job dir, workspace, ticket dir").hasSize(4);
     }
 
     @Test

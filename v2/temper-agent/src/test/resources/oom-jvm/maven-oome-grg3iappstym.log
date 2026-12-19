@@ -1,0 +1,22 @@
+[INFO]      [java] [port-bind-gate] messaging: scanned 12 test class file(s), 0 bind call site(s), 0 not allowed, 0 stale allow-list entr(ies)
+[INFO] Executed tasks
+[INFO] 
+[INFO] --- surefire:3.5.4:test (default-test) @ messaging ---
+An exception has occurred in the compiler (25.0.5.1). Please file a bug against the Java compiler via the Java bug reporting page (https://bugreport.java.com) after checking the Bug Database (https://bugs.java.com) for duplicates. Include your program, the following diagnostic, and the parameters passed to the Java compiler in your report. Thank you.
+java.lang.OutOfMemoryError: Java heap space
+	at jdk.compiler/com.sun.tools.javac.code.Scope$ScopeImpl.enter(Scope.java:443)
+	at jdk.compiler/com.sun.tools.javac.code.ClassFinder.includeClassFile(ClassFinder.java:492)
+... (trimmed)
+[INFO] Aether Control ..................................... SKIPPED
+[INFO] Aether Node ........................................ SKIPPED
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  02:18 min (Wall Clock)
+[INFO] Finished at: 2026-12-18T05:24:18Z
+[INFO] ------------------------------------------------------------------------
+[ERROR] Java heap space -> [Help 1]
+[ERROR] java.lang.OutOfMemoryError: Java heap space
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.15.0:testCompile (default-testCompile) on project micrometer: Compilation failure -> [Help 2]
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.15.0:testCompile (default-testCompile) on project statemachine: Compilation failure -> [Help 2]
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.15.0:compile (default-compile) on project serialization-json: Compilation failure -> [Help 2]

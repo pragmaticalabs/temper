@@ -8,7 +8,7 @@ import org.pragmatica.temper.v2.protocol.wire.WireName;
 
 
 /// VR9's `cause`: why a ticket is red or not finished. The infrastructure classes are `oom`, `docker-restart`, `orphaned`,
-/// `killed` and `disk`; `archive-failed` (C-378) names a ticket whose report archive failed twice, so it was sealed without one: the agent's own failure, never taken for an orphan; `bootstrap` is a failed `--bootstrap` pre-step (#379), a red run of the job's own setup and not of the product under test; `deps-unresolved` (#438) is a build or mutate control that ended on an unresolved dependency or plugin: the log cannot tell a missing host seed from a change naming an artifact that does not exist, so it is never called infra; `product` is the default of a red verdict nothing else explains.
+/// `killed` and `disk`; `archive-failed` (C-378) names a ticket whose report archive failed twice, so it was sealed without one: the agent's own failure, never taken for an orphan; `bootstrap` is a failed `--bootstrap` pre-step (#379), a red run of the job's own setup and not of the product under test; `deps-unresolved` (#438) is a build or mutate control that ended on an unresolved dependency or plugin: the log cannot tell a missing host seed from a change naming an artifact that does not exist, so it is never called infra; `oom-jvm` (#484) is a run that exited non-zero with a JVM's own `OutOfMemoryError` in its build log and no kernel kill of its own: the JVM's heap or metaspace limit, not the run's memory limit (`oom-own`); `product` is the default of a red verdict nothing else explains.
 public enum TicketCause implements WireName {
     HOST_SILENT("host-silent"),
     REFUSED("refused"),
@@ -21,6 +21,7 @@ public enum TicketCause implements WireName {
     KILLED("killed"),
     TIMEOUT("timeout"),
     OOM_OWN("oom-own"),
+    OOM_JVM("oom-jvm"),
     DISK("disk"),
     BOOTSTRAP("bootstrap"),
     DOCKER_UNAVAILABLE("docker-unavailable"),
