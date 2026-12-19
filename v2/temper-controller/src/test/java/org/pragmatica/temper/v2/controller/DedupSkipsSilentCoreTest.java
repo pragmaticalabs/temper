@@ -22,14 +22,14 @@ class DedupSkipsSilentCoreTest {
     void aRunningTicketOfASilentHost_isNoTarget() {
         var silentOne = Candidate.candidate(running("t00000000001", "h1", 1), Option.none());
 
-        assertThat(Dedup.target(spec(1, false).dedupKey("v1"), List.of(silentOne), fleet, clock(0, 61))).isEqualTo(Option.none());
+        assertThat(Dedup.target(spec(1, false).dedupKey("v1", Option.none()), List.of(silentOne), fleet, clock(0, 61))).isEqualTo(Option.none());
     }
 
     @Test
     void theSameTicket_beforeTheHostIsSilent_isTheTarget() {
         var live = Candidate.candidate(running("t00000000001", "h1", 1), Option.none());
 
-        assertThat(Dedup.target(spec(1, false).dedupKey("v1"), List.of(live), fleet, clock(0, 60)))
+        assertThat(Dedup.target(spec(1, false).dedupKey("v1", Option.none()), List.of(live), fleet, clock(0, 60)))
             .isEqualTo(Option.some(DedupOf.dedupOf(id("t00000000001"))));
     }
 
@@ -39,7 +39,7 @@ class DedupSkipsSilentCoreTest {
         var silentOne = Candidate.candidate(running("t00000000001", "h1", 1), Option.none());
         var liveOne = Candidate.candidate(running("t00000000002", "h2", 1), Option.none());
 
-        assertThat(Dedup.target(spec(1, false).dedupKey("v1"), List.of(silentOne, liveOne), otherFleet, clock(0, 120)))
+        assertThat(Dedup.target(spec(1, false).dedupKey("v1", Option.none()), List.of(silentOne, liveOne), otherFleet, clock(0, 120)))
             .isEqualTo(Option.some(DedupOf.dedupOf(id("t00000000002"))));
     }
 
@@ -47,7 +47,7 @@ class DedupSkipsSilentCoreTest {
     void anIngestedPassedRecord_ofASilentHost_isStillATarget() {
         var record = Candidate.candidate(DedupIsLoudCoreTest.ingested("t00000000001"), Option.some(Verdict.Passed.passed()));
 
-        assertThat(Dedup.target(spec(1, false).dedupKey("v1"), List.of(record), fleet, clock(0, 600)))
+        assertThat(Dedup.target(spec(1, false).dedupKey("v1", Option.none()), List.of(record), fleet, clock(0, 600)))
             .isEqualTo(Option.some(DedupOf.dedupOf(id("t00000000001"))));
     }
 }

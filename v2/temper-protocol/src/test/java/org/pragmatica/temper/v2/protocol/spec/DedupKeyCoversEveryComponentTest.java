@@ -53,7 +53,7 @@ class DedupKeyCoversEveryComponentTest {
                 var variant = withComponent(base, name, ALTERNATIVES.get(name));
                 if (variant.isPresent()) {
                     covered.add(name);
-                    if (DedupKey.dedupKey(base, "v1").equals(DedupKey.dedupKey(variant.get(), "v1"))) {
+                    if (DedupKey.dedupKey(base, "v1", Option.none()).equals(DedupKey.dedupKey(variant.get(), "v1", Option.none()))) {
                         failures.add(base.kind() + " base, component " + name + " changed and the key did not");
                     }
                 }
@@ -65,7 +65,7 @@ class DedupKeyCoversEveryComponentTest {
 
     @Test
     void twoMutateSpecsDifferingOnlyInMutantIds_haveDifferentKeys() {
-        assertThat(DedupKey.dedupKey(baseline(JobKind.MUTATE, List.of("m1")), "v1")).isNotEqualTo(DedupKey.dedupKey(baseline(JobKind.MUTATE, List.of("m2")), "v1"));
+        assertThat(DedupKey.dedupKey(baseline(JobKind.MUTATE, List.of("m1")), "v1", Option.none())).isNotEqualTo(DedupKey.dedupKey(baseline(JobKind.MUTATE, List.of("m2")), "v1", Option.none()));
     }
 
     @Test
@@ -73,13 +73,13 @@ class DedupKeyCoversEveryComponentTest {
         var once = baseline(JobKind.BUILD, List.of());
         var twice = withComponent(once, "repeat", 2).orElseThrow();
 
-        assertThat(DedupKey.dedupKey(once, "v1")).isNotEqualTo(DedupKey.dedupKey(twice, "v1"));
+        assertThat(DedupKey.dedupKey(once, "v1", Option.none())).isNotEqualTo(DedupKey.dedupKey(twice, "v1", Option.none()));
     }
 
     /// The same selection in another order is the same spec: the lists that are sets are keyed as sets.
     @Test
     void theOrderOfAMutantIdSet_isNotMeaning() {
-        assertThat(DedupKey.dedupKey(baseline(JobKind.MUTATE, List.of("m1", "m2")), "v1")).isEqualTo(DedupKey.dedupKey(baseline(JobKind.MUTATE, List.of("m2", "m1")), "v1"));
+        assertThat(DedupKey.dedupKey(baseline(JobKind.MUTATE, List.of("m1", "m2")), "v1", Option.none())).isEqualTo(DedupKey.dedupKey(baseline(JobKind.MUTATE, List.of("m2", "m1")), "v1", Option.none()));
     }
 
     /// The spec with `name` replaced, or empty when the constructor refuses it (the combination is no spec).

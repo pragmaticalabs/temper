@@ -47,10 +47,10 @@ class PerPluginSelectionTest {
 
     @Test
     void selectionOrder_isNotMeaning_forTheDedupKey() {
-        var one = parse(List.of("A", "B"), List.of()).dedupKey("v1").unwrap();
-        var two = parse(List.of("B", "A", "A"), List.of()).dedupKey("v1").unwrap();
+        var one = parse(List.of("A", "B"), List.of()).dedupKey("v1", Option.none()).unwrap();
+        var two = parse(List.of("B", "A", "A"), List.of()).dedupKey("v1", Option.none()).unwrap();
 
         assertThat(one).isEqualTo(two);
-        assertThat(parse(List.of("A"), List.of()).dedupKey("v2").unwrap()).isNotEqualTo(parse(List.of("A"), List.of()).dedupKey("v1").unwrap());
+        assertThat(parse(List.of("A"), List.of()).dedupKey("v2", Option.none()).unwrap()).isNotEqualTo(parse(List.of("A"), List.of()).dedupKey("v1", Option.none()).unwrap());
     }
 }

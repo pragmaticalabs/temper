@@ -212,11 +212,12 @@ public record Spec(String repo,
     }
 
     /// VR8's key: `none` for `--fresh`, `--repeat`, `mutate` and `exec`, which never dedup. The normal form of the spec sorts
-    /// and de-duplicates each selection list (their order is not meaning) and keeps `args` in the caller's order.
-    public Option<DedupKey> dedupKey(String agentVersion) {
+    /// and de-duplicates each selection list (their order is not meaning) and keeps `args` in the caller's order. `pin` is the
+    /// host the submit is pinned to, if any: it is part of the key (#493), so the one derivation cannot be called without it.
+    public Option<DedupKey> dedupKey(String agentVersion, Option<String> pin) {
         return Option.option(this)
                      .filter(Spec::dedupable)
-                     .map(spec -> DedupKey.dedupKey(spec, agentVersion));
+                     .map(spec -> DedupKey.dedupKey(spec, agentVersion, pin));
     }
 
     private boolean dedupable() {

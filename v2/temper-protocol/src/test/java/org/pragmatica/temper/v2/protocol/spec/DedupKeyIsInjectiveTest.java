@@ -21,7 +21,7 @@ class DedupKeyIsInjectiveTest {
     }
 
     private static DedupKey key(List<String> ids) {
-        return DedupKey.dedupKey(mutate(ids), "v1");
+        return DedupKey.dedupKey(mutate(ids), "v1", Option.none());
     }
 
     private static DedupKey build(List<String> tests, List<String> its) {
@@ -80,6 +80,6 @@ class DedupKeyIsInjectiveTest {
     void anEmptyArgument_isRefusedOrHasItsOwnKey() {
         var withEmpty = exec(List.of(""));
 
-        assertThat(withEmpty.isFailure() || !DedupKey.dedupKey(withEmpty.unwrap(), "v1").equals(DedupKey.dedupKey(exec(List.of()).unwrap(), "v1"))).isTrue();
+        assertThat(withEmpty.isFailure() || !DedupKey.dedupKey(withEmpty.unwrap(), "v1", Option.none()).equals(DedupKey.dedupKey(exec(List.of()).unwrap(), "v1", Option.none()))).isTrue();
     }
 }
