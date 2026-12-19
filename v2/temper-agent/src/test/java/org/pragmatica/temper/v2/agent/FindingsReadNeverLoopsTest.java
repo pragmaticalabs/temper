@@ -1,9 +1,11 @@
 package org.pragmatica.temper.v2.agent;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -35,16 +37,20 @@ class FindingsReadNeverLoopsTest {
     private enum Read {
         HEAP_GONE,
         CUT_REPORT,
-        COUNTED
+        COUNTED,
+        /// Counted, and the ticket's directory made read-only within the read, so the count cannot be cleared after it.
+        COUNTED_UNCLEARABLE
     }
 
     /// The inner source: reads the way the test says, every call counted.
     private static final class Inner implements FindingsSource {
         private final Read read;
+        private final Path tickets;
         final List<TicketId> calls = new ArrayList<>();
 
-        Inner(Read read) {
+        Inner(Read read, Path tickets) {
             this.read = read;
+            this.tickets = tickets;
         }
 
         @Override
@@ -55,6 +61,7 @@ class FindingsReadNeverLoopsTest {
                 case CUT_REPORT -> ReportUnreadable.reportUnreadable(CUT, Malformed.malformed("report " + CUT, "XML document structures must start and end within the same entity."))
                                                    .result();
                 case COUNTED -> Result.success(SealFixture.FINDINGS);
+                case COUNTED_UNCLEARABLE -> Result.success(permitted(tickets.resolve(id.value()), "r-xr-xr-x")).map(_ -> SealFixture.FINDINGS);
             };
         }
     }
@@ -68,6 +75,14 @@ class FindingsReadNeverLoopsTest {
                           .seal(fixture.job(false));
         } catch (Throwable escaped) {
             throw new AssertionError("an Error of the findings read left the seal and would end the agent: " + escaped, escaped);
+        }
+    }
+
+    private static Path permitted(Path directory, String permissions) {
+        try {
+            return Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString(permissions));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 
@@ -89,7 +104,7 @@ class FindingsReadNeverLoopsTest {
     void anErrorOfTheFindingsRead_sealsTheTicketUnreadableOnce_andTheAgentGoesOn(@TempDir Path root) {
         var tickets = root.resolve("tickets");
         var fixture = SealFixture.of(root, SHOW);
-        var inner = new Inner(Read.HEAP_GONE);
+        var inner = new Inner(Read.HEAP_GONE, tickets);
 
         var sealed = sealed(inner, tickets, fixture);
 
@@ -103,7 +118,7 @@ class FindingsReadNeverLoopsTest {
     void aCutReport_sealsWithTheNamedCauseNamingTheFile_inOneRead(@TempDir Path root) {
         var tickets = root.resolve("tickets");
         var fixture = SealFixture.of(root, SHOW);
-        var inner = new Inner(Read.CUT_REPORT);
+        var inner = new Inner(Read.CUT_REPORT, tickets);
 
         var sealed = sealed(inner, tickets, fixture);
 
@@ -117,7 +132,7 @@ class FindingsReadNeverLoopsTest {
     void aReadBegunOnceByAnAgentThatDied_isMadeOnceMore_andClearedWhenItEnds(@TempDir Path root) throws IOException {
         var tickets = root.resolve("tickets");
         var fixture = SealFixture.of(root, SHOW);
-        var inner = new Inner(Read.COUNTED);
+        var inner = new Inner(Read.COUNTED, tickets);
 
         begun(tickets, 1);
         var sealed = sealed(inner, tickets, fixture);
@@ -133,7 +148,7 @@ class FindingsReadNeverLoopsTest {
     void twoReadsBegunByAgentsThatDied_areNotFollowedByAThird_andTheTicketSealsUnreadable(@TempDir Path root) throws IOException {
         var tickets = root.resolve("tickets");
         var fixture = SealFixture.of(root, SHOW);
-        var inner = new Inner(Read.HEAP_GONE);
+        var inner = new Inner(Read.HEAP_GONE, tickets);
 
         begun(tickets, 2);
         var sealed = sealed(inner, tickets, fixture);
@@ -141,5 +156,23 @@ class FindingsReadNeverLoopsTest {
         assertThat(sealed.isSuccess()).as("sealed without a read: %s", sealed).isTrue();
         assertThat(inner.calls).as("no read was made").isEmpty();
         assertThat(recordText(fixture)).as("the named reason").contains("unreadable: ").contains("findings read of ticket t00000000001 was begun 2 times");
+    }
+
+    /// FER pinned: a count that cannot be cleared after a read that ended is dropped; the findings the read gave are the record's, never `unreadable` for want of a clear.
+    @Test
+    void aCountThatCannotBeClearedAfterARead_dropsTheClear_andKeepsTheFindings(@TempDir Path root) {
+        var tickets = root.resolve("tickets");
+        var fixture = SealFixture.of(root, SHOW);
+        var inner = new Inner(Read.COUNTED_UNCLEARABLE, tickets);
+
+        try {
+            var sealed = sealed(inner, tickets, fixture);
+
+            assertThat(sealed.isSuccess()).as("sealed: %s", sealed).isTrue();
+            assertThat(recordText(fixture)).as("with the counts the read gave").doesNotContain("unreadable");
+            assertThat(Files.exists(attempts(tickets))).as("the clear failed: the count is still there").isTrue();
+        } finally {
+            permitted(tickets.resolve(POISON.value()), "rwxr-xr-x");
+        }
     }
 }

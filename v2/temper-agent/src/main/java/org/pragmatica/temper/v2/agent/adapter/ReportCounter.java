@@ -40,8 +40,8 @@ public sealed interface ReportCounter {
     String SUREFIRE = "surefire-reports";
     String FAILSAFE = "failsafe-reports";
     String TARGET = "target";
-    /// The JDK parser's property that splits a CDATA section into events (`jdk.xml.cdataChunkSize`), and the size of one in characters (marked guess: 64 Ki, a few buffers of the scanner).
-    String CDATA_CHUNK = "http://www.oracle.com/xml/jaxp/properties/cdataChunkSize";
+    /// The JDK parser's property that splits a CDATA section into events (the JDK 25 parser refuses its older name `http://www.oracle.com/xml/jaxp/properties/cdataChunkSize`, run w492-2), and the size of one in characters (marked guess: 64 Ki, a few buffers of the scanner).
+    String CDATA_CHUNK = "jdk.xml.cdataChunkSize";
     Integer CDATA_CHUNK_CHARS = 65_536;
 
     static Result<Tally> tally(Path root, LaunchMarker marker) {
