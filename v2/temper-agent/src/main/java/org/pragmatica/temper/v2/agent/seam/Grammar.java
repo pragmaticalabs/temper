@@ -139,7 +139,20 @@ public record Grammar(String what,
             return new Definition();
         }
 
+        /// Bare figures, one to a line, named by `names` in the order of the lines (`own-pinned.max`, the sampler's file: the max in bytes, then the seconds sampled). A text that
+        /// has more or fewer lines than names, a blank line, a line that is not a non-negative number, or one that ends inside its last line is unreadable.
+        static Form figures(String... names) {
+            return new Figures(List.of(names));
+        }
+
         record Lines() implements Form {}
+
+        record Figures(List<String> names) implements Form {
+            public Figures(List<String> names) {
+                this.names = List.copyOf(names);
+                Components.nonNull(this);
+            }
+        }
 
         record Mounts() implements Form {}
 
@@ -290,6 +303,10 @@ public record Grammar(String what,
                                                                      "file_dirty",
                                                                      "file_writeback",
                                                                      "slab_reclaimable"));
+
+    /// The sampler's own file, `<out>/<id>/own-pinned.max` (auto-sizing S1): the max pinned bytes of the run, then the seconds the sampler read the cgroup. Not a host file: the agent
+    /// writes it, and reads it back (a restart, the seal) through the same parser as every other text it reads.
+    public static final Grammar OWN_PINNED_MAX = grammar("own-pinned.max", Form.figures("max_bytes", "sampled_seconds"));
 
     public static final Grammar MEMORY_CURRENT = grammar("memory.current");
     public static final Grammar MEMORY_MAX = grammar("memory.max");

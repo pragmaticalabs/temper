@@ -11,7 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// existed has no such key and still reads, with no cause; stored records are hashed and served as their raw text, never re-written, so their hashes do not move.
 /// A named cause survives the JSON.
 class RecordCauseWireTest {
-    private static final String NO_CAUSE = ",\"cause\":null,\"mem_peak_bytes\":null,\"mem_anon_end_bytes\":null}";
+    private static final String NO_CAUSE = ",\"cause\":null,\"mem_peak_bytes\":null,\"mem_anon_end_bytes\":null,\"mem_pinned_max_bytes\":null,\"mem_sampled_seconds\":null,\"mem_own_oom_kills\":null}";
 
     @Test
     void aRecordWithoutACause_writesTheCauseKey_asNull() {

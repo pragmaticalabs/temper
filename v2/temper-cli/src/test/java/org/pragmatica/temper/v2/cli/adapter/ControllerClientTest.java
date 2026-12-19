@@ -31,7 +31,7 @@ class ControllerClientTest {
         return TicketRecord.ticketRecord(TicketId.fromWire("t10000000000"), Option.none(), "h1", 1, "v1", ENDED, Option.some(ENDED),
                                          Option.some(ENDED), Option.some(ENDED), Option.some(1L << 30), Exit.Exited.exited(0),
                                          Option.some(0), false, WindowKills.NONE, WindowDeltas.quiet(), Counts.none(),
-                                         ManifestResult.unspecified(), Summary.empty(), Option.none(), Option.none(), Option.none(), Option.none(), Option.none(), Option.none())
+                                         ManifestResult.unspecified(), Summary.empty(), Option.none(), Option.none(), Option.none(), Option.none(), Option.none(), Option.none(), Option.none(), Option.none(), Option.none())
                            .unwrap();
     }
 
@@ -41,7 +41,7 @@ class ControllerClientTest {
         return TicketRecord.ticketRecord(base.id(), base.spec(), base.host(), base.epoch(), base.agentVersion(), base.submittedAt(), base.startedAt(),
                                          base.endedAt(), base.ingestedAt(), base.diskFreeEnd(), base.exit(), base.rc(), base.cancelRequested(), base.window(),
                                          base.deltas(), base.counts(), base.manifest(), base.summary(), base.mutate(), base.archive(), base.findingsAbsent(),
-                                         base.cause(), Option.some(3_000_000_000L), Option.some(1_200_000_000L))
+                                         base.cause(), Option.some(3_000_000_000L), Option.some(1_200_000_000L), Option.none(), Option.none(), Option.none())
                            .unwrap();
     }
 

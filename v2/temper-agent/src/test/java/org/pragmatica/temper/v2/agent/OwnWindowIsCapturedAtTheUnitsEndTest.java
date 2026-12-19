@@ -146,7 +146,9 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
     void noCopiesLeftByTheUnit_areNoFiguresAtSeal(@TempDir Path root) throws IOException {
         var run = Run.granted(root).unitEnded(COPY_NONE);
 
-        assertThat(run.window().memoryAtSeal(ID)).isEqualTo(JobMemory.absent());
+        var memory = run.window().memoryAtSeal(ID);
+
+        assertThat(memory).isEqualTo(JobMemory.jobMemory(Option.none(), Option.none(), Option.none(), Option.none(), Option.some(0L)));
     }
 
     @Test

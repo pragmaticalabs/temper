@@ -50,6 +50,17 @@ final class FakeHost {
         return file(HostPath.CGROUP_MEMORY_STAT.in(name).unwrap(), statText(stat));
     }
 
+    /// A cgroup that is gone (systemd removed its unit): both files `cgroup` wrote are no longer there.
+    FakeHost gone(String name) {
+        try {
+            Files.deleteIfExists(root.resolve("." + HostPath.CGROUP_MEMORY_CURRENT.in(name).unwrap()).normalize());
+            Files.deleteIfExists(root.resolve("." + HostPath.CGROUP_MEMORY_STAT.in(name).unwrap()).normalize());
+            return this;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /// A host file that cannot be read though it is there (a directory stands where the file should be): the read ends `Unreadable`.
     FakeHost unreadable(String hostPath) {
         try {

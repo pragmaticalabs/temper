@@ -88,7 +88,10 @@ public record RecordBuilder(TicketId id,
                                                 facts.exit(),
                                                 facts.window().unreadable()),
                                          facts.memory().peakBytes(),
-                                         facts.memory().anonEndBytes());
+                                         facts.memory().anonEndBytes(),
+                                         facts.memory().pinnedMaxBytes(),
+                                         facts.memory().sampledSeconds(),
+                                         facts.memory().ownOomKills());
     }
 
     private static Option<String> joined(Option<String> jobCause, Exit exit, Option<String> windowRead) {
