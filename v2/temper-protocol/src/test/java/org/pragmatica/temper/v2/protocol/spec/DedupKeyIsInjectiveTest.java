@@ -27,7 +27,7 @@ class DedupKeyIsInjectiveTest {
     private static DedupKey build(List<String> tests, List<String> its) {
         return DedupKey.dedupKey(Spec.spec("pragmaticalabs/temper", SHA, JobKind.BUILD, List.of("verify"), tests, its, Option.none(), 1, false, List.of(), false, NetMode.HOST, Option.none())
                                      .unwrap(),
-                                 "v1");
+                                 "v1", Option.none());
     }
 
     @Test
