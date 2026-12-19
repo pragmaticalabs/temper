@@ -16,7 +16,7 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 /// ticket whose host is alive. The hit is loud: the answer is `dedup-of <id>`, never a new id. A record that did not pass, and a
 /// ticket that is only `WAITING` or `OFFERED`, is not a target. The Terra IT `DedupIsLoudTest` is a later lane's.
 class DedupIsLoudCoreTest {
-    private final Option<DedupKey> key = spec(1, false).dedupKey("v1");
+    private final Option<DedupKey> key = spec(1, false).dedupKey("v1", Option.none());
     private final Fleet fleet = Fleet.fleet(List.of(active("h1", 10, 1, 0)));
     private final ReadClock clock = clock(0, 10);
 
@@ -64,7 +64,7 @@ class DedupIsLoudCoreTest {
 
     @Test
     void aTicketWithAnotherKey_isNotATarget() {
-        var other = spec(1, true).dedupKey("v1");
+        var other = spec(1, true).dedupKey("v1", Option.none());
 
         assertThat(other).isNotEqualTo(key);
         assertThat(Dedup.target(other, List.of(Candidate.candidate(ingested("t00000000001"), Option.some(Verdict.Passed.passed()))), fleet, clock))

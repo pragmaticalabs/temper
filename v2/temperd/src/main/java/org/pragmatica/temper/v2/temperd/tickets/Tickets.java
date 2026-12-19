@@ -137,7 +137,8 @@ public interface Tickets {
                                                                                         .or(defaultBudget(parsed.kind())),
                                                                                   pinned,
                                                                                   source,
-                                                                                  parsed.dedupKey(FLEET_AGENT_VERSION)));
+                                                                                  parsed.dedupKey(FLEET_AGENT_VERSION,
+                                                                                                  pinned.map(HostName::text))));
         }
 
         private Result<HostName> pinName(String raw) {
