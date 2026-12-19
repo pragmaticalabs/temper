@@ -85,12 +85,12 @@ class SpecBootstrapTest {
 
     @Test
     void aDifferentModuleListIsADifferentDedupKey() {
-        var none = parsed(Option.none()).dedupKey("v1");
-        var one = parsed(Option.some(List.of("a"))).dedupKey("v1");
-        var other = parsed(Option.some(List.of("b"))).dedupKey("v1");
+        var none = parsed(Option.none()).dedupKey("v1", Option.none());
+        var one = parsed(Option.some(List.of("a"))).dedupKey("v1", Option.none());
+        var other = parsed(Option.some(List.of("b"))).dedupKey("v1", Option.none());
 
         assertThat(none).isNotEqualTo(one);
         assertThat(one).isNotEqualTo(other);
-        assertThat(parsed(Option.some(List.of("b", "a"))).dedupKey("v1")).isEqualTo(parsed(Option.some(List.of("a", "b"))).dedupKey("v1"));
+        assertThat(parsed(Option.some(List.of("b", "a"))).dedupKey("v1", Option.none())).isEqualTo(parsed(Option.some(List.of("a", "b"))).dedupKey("v1", Option.none()));
     }
 }

@@ -4,12 +4,17 @@ import java.util.List;
 import java.util.Locale;
 import java.util.stream.Collectors;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.check.Components;
 
 
 /// VR8's key: (repo, sha, normalised spec, agent version). Two submits dedup only when every part is equal; every component of the
 /// spec is a part of it (a PASSED under `--net host` answers no `--net isolated` submit; two mutate specs that differ only in
-/// their mutant ids answer neither).
+/// their mutant ids answer neither). The host pin is a part of it too (#493): a pinned check
+/// answers only for its own host, so a PASSED on one host answers no submit pinned to another, nor an unpinned one, and an unpinned
+/// PASSED answers no pinned one. The pin is not a `Spec` component, so it joins the normalised spec as its last field: the stored
+/// key keeps its four-field shape, and a row stored before #493 has the old text, which no new key equals (one extra run, never a
+/// wrong match).
 public record DedupKey(String repo, String sha, String normalisedSpec, String agentVersion) {
     public DedupKey(String repo, String sha, String normalisedSpec, String agentVersion) {
         this.repo = repo;
@@ -19,10 +24,10 @@ public record DedupKey(String repo, String sha, String normalisedSpec, String ag
         Components.nonNull(this);
     }
 
-    static DedupKey dedupKey(Spec spec, String agentVersion) {
+    static DedupKey dedupKey(Spec spec, String agentVersion, Option<String> pin) {
         return new DedupKey(spec.repo().toLowerCase(Locale.ROOT),
                             spec.sha(),
-                            normalised(spec),
+                            normalised(spec) + pinned(pin),
                             agentVersion);
     }
 
@@ -50,6 +55,12 @@ public record DedupKey(String repo, String sha, String normalisedSpec, String ag
                                                                                                                                                                                                     atom(runDeadlineSeconds.map(String::valueOf).or("-")),
                                                                                                                                                                                                     atom(bootstrap.map(DedupKey::set).or("-")));
         };
+    }
+
+    /// The last field: `n` for no pin, `p` then the host's atom for a pin, so no host name can read as the absence.
+    private static String pinned(Option<String> pin) {
+        return pin.map(host -> "p" + atom(host))
+                  .or("n");
     }
 
     private static String atom(String text) {

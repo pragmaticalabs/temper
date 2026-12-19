@@ -147,11 +147,11 @@ class RunShapeCheckedTest {
     /// source), nor is a run without `--exclusive` or with another deadline: each part is in the key.
     @Test
     void eachPart_isInTheDedupKey() {
-        var base = spec(false, "host", none()).dedupKey("v1").unwrap();
-        assertThat(spec(false, "host", none()).dedupKey("v1").unwrap()).as("control").isEqualTo(base);
-        assertThat(spec(true, "host", none()).dedupKey("v1").unwrap()).as("exclusive").isNotEqualTo(base);
-        assertThat(spec(false, "isolated", none()).dedupKey("v1").unwrap()).as("net").isNotEqualTo(base);
-        assertThat(spec(false, "host", some(600)).dedupKey("v1").unwrap()).as("deadline").isNotEqualTo(base);
-        assertThat(spec(false, "host", some(600)).dedupKey("v1").unwrap()).as("deadline vs other deadline").isNotEqualTo(spec(false, "host", some(601)).dedupKey("v1").unwrap());
+        var base = spec(false, "host", none()).dedupKey("v1", Option.none()).unwrap();
+        assertThat(spec(false, "host", none()).dedupKey("v1", Option.none()).unwrap()).as("control").isEqualTo(base);
+        assertThat(spec(true, "host", none()).dedupKey("v1", Option.none()).unwrap()).as("exclusive").isNotEqualTo(base);
+        assertThat(spec(false, "isolated", none()).dedupKey("v1", Option.none()).unwrap()).as("net").isNotEqualTo(base);
+        assertThat(spec(false, "host", some(600)).dedupKey("v1", Option.none()).unwrap()).as("deadline").isNotEqualTo(base);
+        assertThat(spec(false, "host", some(600)).dedupKey("v1", Option.none()).unwrap()).as("deadline vs other deadline").isNotEqualTo(spec(false, "host", some(601)).dedupKey("v1", Option.none()).unwrap());
     }
 }

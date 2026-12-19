@@ -85,7 +85,7 @@ final class Fixtures {
                                      budget,
                                      pin,
                                      "source-sha256",
-                                     spec.dedupKey("v1"));
+                                     spec.dedupKey("v1", Option.none()));
     }
 
     static Ticket waiting(String id, int priority, long budget) {

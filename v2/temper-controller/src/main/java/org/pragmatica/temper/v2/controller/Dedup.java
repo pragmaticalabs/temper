@@ -11,7 +11,7 @@ import org.pragmatica.temper.v2.protocol.spec.DedupKey;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 
-/// VR8: a submit with key (repo, sha, normalised spec, agent version) hits only an `INGESTED` ticket whose verdict is
+/// VR8: a submit with key (repo, sha, normalised spec incl. the host pin #493, agent version) hits only an `INGESTED` ticket whose verdict is
 /// `PASSED`, or a `RUNNING` ticket with the same key that is not host-silent (IB5's dedup row, `HostSilence.ticketSilence`).
 /// A submit with no key (`--fresh`, `--repeat`, `mutate`, `exec`: `Spec.dedupKey` is empty) never dedups. A hit is loud: the
 /// submit answers `dedup-of <id>` (`DedupOf.text`), never a new id.
