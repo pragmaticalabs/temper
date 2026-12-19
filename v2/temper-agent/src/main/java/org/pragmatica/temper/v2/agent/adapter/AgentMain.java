@@ -32,6 +32,7 @@ import org.pragmatica.temper.v2.agent.unit.IdentityStop;
 import org.pragmatica.temper.v2.agent.book.ProbeStore;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.unit.DockerProbe;
+import org.pragmatica.temper.v2.agent.unit.FindingsSource;
 import org.pragmatica.temper.v2.agent.unit.JobStart;
 import org.pragmatica.temper.v2.agent.unit.TicketProbe;
 import org.pragmatica.temper.v2.agent.unit.PinnedImage;
@@ -211,13 +212,14 @@ public sealed interface AgentMain {
                                    DiskRecordWriter.diskRecordWriter(onDisk),
                                    stop,
                                    UnitSettle.unitSettle(stop, seams.clock()),
-                                   ProbedFindings.probedFindings(seams.findings()
-                                                                      .or(() -> ReportFindings.reportFindings(onHost(host,
-                                                                                                                     dir.resolve("ws")),
-                                                                                                              onHost(host,
-                                                                                                                     dir.resolve("out")),
-                                                                                                              System.err::println)),
-                                                                 probes),
+                                   sealedFindings(seams.dockerProbed(),
+                                                  seams.findings()
+                                                       .or(() -> ReportFindings.reportFindings(onHost(host,
+                                                                                                      dir.resolve("ws")),
+                                                                                               onHost(host,
+                                                                                                      dir.resolve("out")),
+                                                                                               System.err::println)),
+                                                  probes),
                                    GuardedArchiveStore.guarded(DiskArchiveStore.diskArchiveStore(onDisk,
                                                                                                  onHost(host,
                                                                                                         dir.resolve("ws")),
@@ -265,7 +267,7 @@ public sealed interface AgentMain {
                                                                    identities,
                                                                    starter,
                                                                    sources,
-                                                                   ticketProbe(seams.dockerChecked(),
+                                                                   ticketProbe(seams.dockerProbed(),
                                                                                probes,
                                                                                DockerProbe.dockerProbe(runner,
                                                                                                        argv.manager()
@@ -346,9 +348,16 @@ public sealed interface AgentMain {
                                                                                                                                                                   .unstarted(task)));
     }
 
-    /// #414: the probe of a ticket's start. Production runs the docker probe on its own thread (never on the poll); a seam that is not about docker records `passed` at once.
-    public static TicketProbe ticketProbe(boolean checked, ProbeStore probes, DockerProbe probe) {
-        return checked
+    /// #414, #489: the findings the sealer reads. Only a probed seam (`AgentSeams.dockerProbed`) gates `PASSED` on the docker probe's outcome (`ProbedFindings`); every other, production included while #413 is open (C-T434-2), reads the findings bare, so neither a recorded outcome nor a missing one (a ticket the agent adopted without having started it) reaches the cause.
+    public static FindingsSource sealedFindings(boolean probed, FindingsSource findings, ProbeStore probes) {
+        return probed
+               ? ProbedFindings.probedFindings(findings, probes)
+               : findings;
+    }
+
+    /// #414: the probe of a ticket's start. A seam about docker (`AgentSeams.dockerProbed`) runs the docker probe on its own thread (never on the poll); every other, production included while #413 is open (C-T434-2, #489), records `passed` at once; `sealedFindings` gives the same split to the findings the sealer reads.
+    public static TicketProbe ticketProbe(boolean probed, ProbeStore probes, DockerProbe probe) {
+        return probed
                ? BackgroundProbe.backgroundProbe(probe, probes, probeWorkers())
                : TicketProbe.recording(probes);
     }
