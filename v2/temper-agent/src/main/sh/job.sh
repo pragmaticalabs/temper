@@ -53,6 +53,22 @@ mod='[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*'
 if [ -n "$bootstrap" ]; then [[ $bootstrap =~ ^$mod(,$mod)*$ && $bootstrap != *..* ]] || usage "--bootstrap is not a comma-separated list of relative module paths"; fi
 case "$phase" in prepare|run) ;; *) usage "--phase is prepare or run";; esac
 mkdir -p "$out"; [ "$phase" = run ] || : > "$out/trace"
+# fork_java (#496, C-T496.am1): every forked test JVM gets the job's own temp dir. `-DargLine` cannot carry it (the poms set an explicit argLine, which beats a user property), and a `-Djava.io.tmpdir` user property reaches the
+# fork only after JDK start-up, when `Files.createTempFile` has already cached /tmp (both measured, #496). Surefire's and failsafe's `jvm` parameter has no pom setting and takes the user property `-Djvm=`; it must end in `bin/java`.
+# So the job gets one wrapper `<out>/fork-java/bin/java` that execs the toolchain's java (resolved NOW: surefire exports JAVA_HOME to the fork as the wrapper's home, so it cannot be looked up then) with
+# `-Djava.io.tmpdir=$TMPDIR` first (a later `-D` in an argLine still wins), and `-Djvm=` joins `$margs`. `fork-java` links every other entry of the real JDK home, so a test that uses `$JAVA_HOME/bin/<tool>` or `$JAVA_HOME/lib` still finds it.
+# No TMPDIR or no java on the PATH: no wrapper, `$margs` unchanged.
+fork_java() {
+  local real=${JAVA_HOME:+$JAVA_HOME/bin/java} home=$out/fork-java jdk e
+  [ -x "$real" ] || real=$(command -v java) || return 0
+  [ -n "${TMPDIR:-}" ] || return 0
+  jdk=$(dirname "$(dirname "$(readlink -f "$real")")")
+  mkdir -p "$home/bin" || return 0
+  for e in "$jdk"/*; do [ "${e##*/}" = bin ] || ln -sfn "$e" "$home/${e##*/}"; done
+  for e in "$jdk"/bin/*; do [ "${e##*/}" = java ] || ln -sfn "$e" "$home/bin/${e##*/}"; done
+  printf '#!/bin/sh\nexec %q %q "$@"\n' "$(readlink -f "$real")" "-Djava.io.tmpdir=$TMPDIR" > "$home/bin/java" && chmod +x "$home/bin/java" && margs="$margs -Djvm=$home/bin/java"
+}
+fork_java
 step() { echo "$1" >> "$out/trace"; }
 source_failed() { echo fetch-failed > "$out/source-failed"; exit 4; }
 mvn_in_ws() { ( cd "$ws" && MAVEN_ARGS=$margs mvn -B "$@" ); }

@@ -87,7 +87,8 @@ class JobOwnTempDirTest {
         echo "$@"
         """;
 
-    /// #496 (C-T496.am1): `-DargLine` does not reach a fork whose pom sets an explicit argLine, so the job hands surefire a `java` wrapper (`-Djvm=`) that starts every fork with the job's `java.io.tmpdir`.
+    /// #496 (C-T496.am1): `-DargLine` does not reach a fork whose pom sets an explicit argLine, so the job hands surefire a `java` wrapper (`-Djvm=`) that starts every fork with the job's `java.io.tmpdir`. Surefire exports JAVA_HOME to the fork as the wrapper's home, so
+    /// the wrapper's home links the rest of the real JDK.
     @Test
     void mavenArgsCarryAJvmWrapperThatStartsEveryForkWithTheJobsTempDir(@TempDir Path root, @TempDir Path home) throws Exception {
         var fx = new JobFixture(root, Map.of()).bundled();
@@ -103,6 +104,8 @@ class JobOwnTempDirTest {
         assertThat(fx.calls()).anyMatch(call -> call.contains("-Djvm=" + wrapper));
         assertThat(wrapper).isExecutable();
         assertThat(run(wrapper, "-version")).isEqualTo("-Djava.io.tmpdir=" + temp + " -version");
+        assertThat(fx.out.resolve("fork-java/bin/javac")).isSymbolicLink();
+        assertThat(fx.out.resolve("fork-java/lib")).isSymbolicLink();
     }
 
     @Test
@@ -126,6 +129,8 @@ class JobOwnTempDirTest {
         Files.createDirectories(java.getParent());
         JobFixture.write(java, STUB_JAVA);
         java.toFile().setExecutable(true);
+        JobFixture.write(home.resolve("bin/javac"), STUB_JAVA);
+        Files.createDirectories(home.resolve("lib"));
         UnitArgv.jobEnvironment(tempOf(fx)).forEach(entry -> env.put(entry.substring(0, entry.indexOf('=')), entry.substring(entry.indexOf('=') + 1)));
         env.put("JAVA_HOME", home.toString());
 
