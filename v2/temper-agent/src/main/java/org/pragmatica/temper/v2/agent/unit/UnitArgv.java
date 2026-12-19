@@ -26,9 +26,9 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// - `MemoryMax=<b>` and `MemorySwapMax=0`: the kernel caps the job at its budget, with no swap to hide behind;
 /// - `Delegate=yes` for a `mutate` job only (MU1): no other unit is handed a subtree to manage;
 /// - `DOCKER_HOST` at uid `temper`'s rootless socket in every unit: no job reaches the system daemon (IP);
-/// - `TMPDIR` and `JAVA_TOOL_OPTIONS` (the JVM's temp-dir property) at the job's own temp dir `<state>/jobs/<id>/tmp` in every unit that has a layout (#471, C-471-1): concurrent jobs on one host never share a temp dir, it lies outside the workspace
-///   (no walker over the tree meets it) and the disk guard measures it (`WriteRoots`). A JVM on Linux does not take its temp-dir property from the environment, so the property travels in `JAVA_TOOL_OPTIONS`, the one variable every JVM reads, surefire and
-///   failsafe forks and test-started JVMs included. `HOME` and `user.home` are not touched;
+/// - `TMPDIR` at the job's own temp dir `<state>/jobs/<id>/tmp` in every unit that has a layout (#471, C-471-1): concurrent jobs on one host never share a temp dir, it lies outside the workspace
+///   (no walker over the tree meets it) and the disk guard measures it (`WriteRoots`). No unit carries `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` or `_JAVA_OPTIONS` (#496, C-T496): a JVM prints "Picked up <variable>: ..." on stderr for each, which breaks product tests that read a forked JVM's merged output;
+///   JVM temp files therefore go to the shared `/tmp` again (accepted cost). `HOME` and `user.home` are not touched;
 /// - `JAVA_HOME` and `PATH` from the one toolchain definition (`Toolchain`, #330) in every unit: the Maven and the JDK the provisioner installed, never whatever the user manager's PATH holds;
 /// - no `--slice` and no `Slice=`: the unit lands where the user manager is, `temper.slice` (placement is `seed-host`'s).
 ///
@@ -259,10 +259,9 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
                      .flatMap(part -> part);
     }
 
-    /// The per-job temp dir's environment (#471) for the temp dir `temp`: `TMPDIR` for the processes and `JAVA_TOOL_OPTIONS` carrying the JVM's temp-dir property for every JVM, nothing else.
-    /// MARKED GUESS: `JAVA_TOOL_OPTIONS` over `MAVEN_OPTS`, because `MAVEN_OPTS` does not reach surefire forks; its cost is a "Picked up JAVA_TOOL_OPTIONS" stderr line per JVM, which no log reader here matches (all anchor on `[LEVEL]`).
+    /// The per-job temp dir's environment (#471) for the temp dir `temp`: `TMPDIR` only (C-T496). No JVM option variable (`JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`) is carried: every JVM prints a "Picked up ..." notice line on stderr when one is set, which breaks product tests reading a forked JVM's merged output.
     public static List<String> jobEnvironment(String temp) {
-        return List.of("TMPDIR=" + temp, "JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=" + temp);
+        return List.of("TMPDIR=" + temp);
     }
 
     private static Stream<String> property(String property) {
