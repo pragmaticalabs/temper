@@ -1,12 +1,9 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
-import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
@@ -79,27 +76,12 @@ public sealed interface GuardedArchiveStore {
     /// that then failed (`keep`, the record write) must not leave a count that the next retry's attempt adds to. The file is deleted and the ticket's directory is forced to the disk
     /// (the force is `DiskRecordWriter`'s own directory force). A failure to clear is the seal's failure, never ignored: the next poll assembles again.
     private static Result<Unit> cleared(Path ticket) {
-        var file = ticket.resolve(ATTEMPTS);
-
-        return Result.lift(unusable(file),
-                           (ThrowingFn0<Boolean>)() -> Files.deleteIfExists(file))
-                     .flatMap(_ -> DiskRecordWriter.synced(DiskRecordWriter.channels()).sync(ticket));
+        return DurableAttempts.cleared(ticket, ATTEMPTS, unusable(ticket.resolve(ATTEMPTS)));
     }
 
-    /// The attempt's number, after it is counted: one byte appended and forced, then the file's size.
+    /// The attempt's number, after it is counted (`DurableAttempts`: one byte appended and forced, then the file's size).
     private static Result<Long> counted(Path ticket) {
-        var file = ticket.resolve(ATTEMPTS);
-
-        return Result.lift(unusable(file),
-                           (ThrowingFn0<Path>)() -> Files.createDirectories(ticket))
-                     .flatMap(_ -> Result.lift(unusable(file),
-                                               (ThrowingFn0<Path>)() -> Files.write(file,
-                                                                                    new byte[]{1},
-                                                                                    StandardOpenOption.CREATE,
-                                                                                    StandardOpenOption.APPEND,
-                                                                                    StandardOpenOption.SYNC)))
-                     .flatMap(_ -> Result.lift(unusable(file),
-                                               (ThrowingFn0<Long>)() -> Files.size(file)));
+        return DurableAttempts.counted(ticket, ATTEMPTS, unusable(ticket.resolve(ATTEMPTS)));
     }
 
     /// The one `catch` of `Throwable` of the archive's path, written by hand because `Result.lift` does not do it: it rethrows the fatal ones (`Causes.rethrowIfFatal`: an
