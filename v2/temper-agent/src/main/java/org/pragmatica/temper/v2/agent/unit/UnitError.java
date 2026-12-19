@@ -170,6 +170,41 @@ public sealed interface UnitError extends Cause {
         }
     }
 
+    /// The findings read of a ticket was begun twice and never finished (two agents died within it): it is never made again, and the seal records the findings `unreadable` with this reason (C-T492).
+    record FindingsAbandoned(String ticket, String begun, String message) implements UnitError {
+        public FindingsAbandoned(String ticket, String begun, String message) {
+            this.ticket = ticket;
+            this.begun = begun;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<FindingsAbandoned, String, String> FACTORY = Causes.forTwoValues("The findings read of ticket %s was begun %s times and never finished; it is not made again",
+                                                                                          FindingsAbandoned::new);
+
+        public static FindingsAbandoned findingsAbandoned(String ticket, long begun) {
+            return FACTORY.apply(ticket, Long.toString(begun));
+        }
+    }
+
+    /// The findings read of a ticket ended in a thrown failure (an `Error` such as a heap that ran out included), or its attempt could not be counted: the seal records the findings `unreadable`
+    /// with this reason, and the agent goes on (C-T492). `reason` names the thrown type and its message.
+    record FindingsReadFailed(String ticket, String reason, String message) implements UnitError {
+        public FindingsReadFailed(String ticket, String reason, String message) {
+            this.ticket = ticket;
+            this.reason = reason;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<FindingsReadFailed, String, String> FACTORY = Causes.forTwoValues("The findings read of ticket %s failed: %s",
+                                                                                           FindingsReadFailed::new);
+
+        public static FindingsReadFailed findingsReadFailed(String ticket, String reason) {
+            return FACTORY.apply(ticket, reason);
+        }
+    }
+
     /// A release of a unit whose ticket has no `record.json` yet: seal, then release, never the other way round (D801).
     record NotSealed(String ticket, String message) implements UnitError {
         public NotSealed(String ticket, String message) {
