@@ -10,6 +10,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
@@ -122,8 +123,18 @@ final class ProductionWiringFixture {
         this(dir, runner, windowHost, Option.some((FindingsSource) (id, spec) -> Result.success(SealFixture.FINDINGS)), controller, AgentSeams.PREPARE_DEADLINE, Option.some(preparations), Clock.systemUTC());
     }
 
+    /// The same wiring over seams the test shapes after the fixture filled them (#489: `AgentSeams.production()`'s docker settings, which `agentSeams` leaves off).
+    ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, Option<FindingsSource> findings, UnaryOperator<AgentSeams> shaped) {
+        this(dir, runner, windowHost, findings, null, AgentSeams.PREPARE_DEADLINE, Option.none(), Clock.systemUTC(), shaped);
+    }
+
     private ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, Option<FindingsSource> findings, String controller, Duration prepareDeadline,
                                     Option<Preparations> preparations, Clock clock) {
+        this(dir, runner, windowHost, findings, controller, prepareDeadline, preparations, clock, UnaryOperator.identity());
+    }
+
+    private ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, Option<FindingsSource> findings, String controller, Duration prepareDeadline,
+                                    Option<Preparations> preparations, Clock clock, UnaryOperator<AgentSeams> shaped) {
         var held = new PollLoop[1];
         var env = new java.util.HashMap<>(Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "cloudbb-9", "TEMPER_AGENT_DIR", STATE,
                                                  "TEMPER_AGENT_UID", "1001", "TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh"));
@@ -131,7 +142,7 @@ final class ProductionWiringFixture {
         env.put("TEMPER_AGENT_CONTROLLER_URL", controller == null ? QuietController.url() : controller);
 
         this.root = MountFixture.clean(windowHost);
-        AgentMain.run(env, root, seamsOver(runner, findings, controller, prepareDeadline, preparations, clock), duration -> Result.success(unit()), () -> false, loop -> {
+        AgentMain.run(env, root, shaped.apply(seamsOver(runner, findings, controller, prepareDeadline, preparations, clock)), duration -> Result.success(unit()), () -> false, loop -> {
             held[0] = loop;
             return loop;
         }).unwrap();
