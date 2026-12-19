@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent.source;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -79,6 +80,70 @@ class JobOwnTempDirTest {
 
         assertThat(doneA.get().exit()).as(doneA.get().output()).isZero();
         assertThat(doneB.get().exit()).as(doneB.get().output()).isZero();
+    }
+
+    private static final String STUB_JAVA = """
+        #!/bin/sh
+        echo "$@"
+        """;
+
+    /// #496 (C-T496.am1): `-DargLine` does not reach a fork whose pom sets an explicit argLine, so the job hands surefire a `java` wrapper (`-Djvm=`) that starts every fork with the job's `java.io.tmpdir`.
+    @Test
+    void mavenArgsCarryAJvmWrapperThatStartsEveryForkWithTheJobsTempDir(@TempDir Path root, @TempDir Path home) throws Exception {
+        var fx = fixture(root);
+        var temp = tempOf(fx);
+        var env = forkEnvironment(fx, home);
+        var bundle = List.of("--bundle", fx.bundle.toString(), "--", "test");
+
+        assertThat(fx.phase("prepare", fx.sha, Map.of(), bundle.toArray(String[]::new)).exit()).isZero();
+        assertThat(fx.phase("run", fx.sha, env, bundle.toArray(String[]::new)).exit()).isZero();
+
+        var wrapper = fx.out.resolve("fork-java/bin/java");
+
+        assertThat(fx.calls()).anyMatch(call -> call.contains("-Djvm=" + wrapper));
+        assertThat(wrapper).isExecutable();
+        assertThat(run(wrapper, "-version")).isEqualTo("-Djava.io.tmpdir=" + temp + " -version");
+    }
+
+    @Test
+    void withoutATempDirThereIsNoJvmWrapper(@TempDir Path root, @TempDir Path home) throws Exception {
+        var fx = fixture(root);
+        var env = new HashMap<>(forkEnvironment(fx, home));
+        var bundle = List.of("--bundle", fx.bundle.toString(), "--", "test");
+
+        env.put("TMPDIR", "");
+        assertThat(fx.phase("prepare", fx.sha, Map.of(), bundle.toArray(String[]::new)).exit()).isZero();
+        assertThat(fx.phase("run", fx.sha, env, bundle.toArray(String[]::new)).exit()).isZero();
+
+        assertThat(fx.out.resolve("fork-java")).doesNotExist();
+        assertThat(fx.calls()).noneMatch(call -> call.contains("-Djvm="));
+    }
+
+    private static Map<String, String> forkEnvironment(JobFixture fx, Path home) throws IOException {
+        var java = home.resolve("bin/java");
+        var env = new HashMap<String, String>();
+
+        Files.createDirectories(java.getParent());
+        JobFixture.write(java, STUB_JAVA);
+        java.toFile().setExecutable(true);
+        UnitArgv.jobEnvironment(tempOf(fx)).forEach(entry -> env.put(entry.substring(0, entry.indexOf('=')), entry.substring(entry.indexOf('=') + 1)));
+        env.put("JAVA_HOME", home.toString());
+
+        return env;
+    }
+
+    private static String run(Path script, String... args) throws Exception {
+        var command = new ArrayList<String>();
+
+        command.add(script.toString());
+        command.addAll(List.of(args));
+
+        var process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        var text = new String(process.getInputStream().readAllBytes()).trim();
+
+        process.waitFor();
+
+        return text;
     }
 
     private static JobFixture.Done call(JobFixture fx, Map<String, String> env) {
