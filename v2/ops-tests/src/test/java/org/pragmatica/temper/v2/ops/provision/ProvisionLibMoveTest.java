@@ -30,7 +30,7 @@ class ProvisionLibMoveTest {
     private static final String BROKER = LIB + "/gate/temper-gate";
     private static final String BROKER_B = "#!/usr/bin/python3 -IS\n# the broker, stand-in, next release\n";
     private static final String BROKER_A = "#!/usr/bin/python3 -IS\n# the broker, stand-in\n";
-    private static final String TERMS_PROGRAM_B = "#!/usr/bin/python3 -I\n# temper-terms, stand-in, next release\n";
+    private static final String TERMS_PROGRAM_B = "#!/usr/bin/python3 -I\n# temper-terms, stand-in, next release\n" + ProvisionFixture.CHECK_STUB;
     private static final String TERMS_INSTALLED = LIB + "/terms/temper-terms";
 
     @TempDir

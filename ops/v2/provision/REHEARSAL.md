@@ -45,6 +45,9 @@ place where a fake stands in for a host tool.
     before its append). It refuses only when the installed bytes are not what the tip installs (a Failed after the write, nothing appended); a ledger-append that
     fails fails the run (rc 4). `SUDO_USER` must name the owner's login user (not root, not temper), else the run is refused before any read or write: the sshd check compares root's and
     that user's settings with and without the drop-in.
+16a. target-terms check (#501, CTO 12-21, v501d F3): preflight checks the tip's terms before any write, with the tip's own temper-terms, or for a tip older than #501
+    with the host's INSTALLED LIB/terms/temper-terms through root-io. A rollback to a pre-#501 tip that got as far as the LIB exchange leaves LIB on that old temper-terms, so every
+    re-run of that tip is then refused `predates check_candidate` in preflight. That is by design (fail closed, nothing written unchecked); recovery is a forward move to a post-#501 tip.
 17. seed-host (item 5 of C-V247-R1): there is no ops/v2/provision/seed-host in the tree yet (S2's); the provisioner REFUSES a commit without an executable one and runs it before the ledger
     step, so the order of a rebuilt host is: provisioner steps, seed-host, the provisioner's ledger line (last).
 18. fs.protected_hardlinks (C-V245-G2): on each host `sysctl fs.protected_hardlinks` prints `fs.protected_hardlinks = 1`; record the value. Reason: /etc/temper inputs are read by a leaf-only reader, which is safe only because uid temper cannot hardlink a root-owned file there.
