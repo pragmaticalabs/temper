@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// into LIB/terms after the ops/v2 tree and before seed-host (`temper-install terms` refuses until LIB exists). Same predicate as temper-install's plan_terms.
 class ProvisionTermsTreeTest {
     private static final String PROGRAM = "usr/local/lib/temper-v2/terms/temper-terms";
-    private static final String STAND_IN = "#!/usr/bin/python3 -I\n# temper-terms, stand-in\n";
+    private static final String STAND_IN = ProvisionFixture.TERMS_STAND_IN;
 
     @TempDir
     Path work;

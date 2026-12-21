@@ -42,7 +42,7 @@ basis = "lowered with S to 1 GiB (2026-12-18): S_min above S protects more than 
 value = 1073741824
 provisional = true
 measured_in = "none"
-basis = "lowered 2 -> 1 GiB (owner first-hand 2026-12-18): SUnreclaim 0.41 GiB read 2026-12-18, x(1+m) = 0.51 GiB, rounded up to 1 GiB"
+basis = "lowered 2 -> 1 GiB (owner first-hand 2026-12-18): SUnreclaim 0.41 GiB read 2026-12-18, x(1+m) = 0.51 GiB, rounded up to 1 GiB; m=0.25"
 
 [terms.watermark]
 value = 134950912
