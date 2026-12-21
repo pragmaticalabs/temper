@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.cli;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.pragmatica.lang.Result;
@@ -13,11 +14,22 @@ public sealed interface PlainVerbs {
     static Cli.Answer show(List<String> args, Env env) {
         return Flags.parse(args,
                            Set.of(),
-                           Set.of("--json"))
-                    .flatMap(flags -> one(flags, "show needs a ticket id"))
-                    .flatMap(Refusal::safeTicketId)
-                    .flatMap(env.wire()::show)
+                           Set.of("--json", "--brief"))
+                    .flatMap(PlainVerbs::briefOrJson)
+                    .flatMap(flags -> one(flags, "show needs a ticket id").map(id -> Map.entry(flags.has("--brief"), id)))
+                    .flatMap(shown -> Refusal.safeTicketId(shown.getValue())
+                                             .flatMap(env.wire()::show)
+                                             .flatMap(body -> shown.getKey()
+                                                               ? BriefLine.brief(body)
+                                                               : Result.success(body)))
                     .fold(Cli::failed, PlainVerbs::served);
+    }
+
+    /// `--brief` is the one-line form, `--json` the body as served: asking for both is a usage refusal (30).
+    private static Result<Flags> briefOrJson(Flags flags) {
+        return flags.has("--brief") && flags.has("--json")
+               ? Refusal.usage("show: --brief and --json cannot be combined").result()
+               : Result.success(flags);
     }
 
     static Cli.Answer queue(List<String> args, Env env) {
