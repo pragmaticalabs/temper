@@ -212,4 +212,15 @@ class GcTicketsTest {
         assertThat(GcPlan.plan(now, GcFixture.KEEP, read)).containsExactly(new GcTarget.Output(stored.value()), new GcTarget.JobDir(stored.value()), new GcTarget.Workspace(stored.value()), new GcTarget.TicketDir(stored.value()));
         assertThat(GcPlan.plan(THEN.plus(GcPlan.TICKET_LIFE).minusSeconds(1), GcFixture.KEEP, read)).isEmpty();
     }
+
+    /// #516 item 4 / #505: a ticket listed by the poll whose directory vanished before the read is gone, not a failure of the whole collection.
+    @Test
+    void aListedTicketWhoseDirectoryVanishedIsSkippedNotFailed() throws IOException {
+        ticket("t00000000002", BookPaths.ACCEPT, UploadPaths.UPLOADED);
+        var vanished = TicketId.ticketId("t00000000001").unwrap();
+        var here = TicketId.ticketId("t00000000002").unwrap();
+
+        assertThat(GcTickets.read(tickets, listing(List.of(vanished, here), java.util.Set.of(), THEN, THEN)).unwrap())
+            .containsExactly(GcTicket.unsettled(here.value(), THEN, Option.none()));
+    }
 }
