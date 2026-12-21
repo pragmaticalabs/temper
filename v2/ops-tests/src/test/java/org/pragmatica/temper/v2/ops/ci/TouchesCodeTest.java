@@ -27,6 +27,9 @@ class TouchesCodeTest {
     @BeforeEach
     void aRepoWithABase() throws Exception {
         git("init", "-q", "-b", "main");
+        git("config", "gc.auto", "0");
+        git("config", "maintenance.auto", "false");
+        git("config", "gc.autoDetach", "false");
         write("README.md", "base");
         git("add", "-A");
         git("commit", "-q", "-m", "base");
