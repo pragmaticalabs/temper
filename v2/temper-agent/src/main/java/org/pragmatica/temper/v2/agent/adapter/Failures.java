@@ -78,7 +78,7 @@ public final class Failures {
         byStep.values().removeIf(entry -> entry.reported() && ONCE.contains(entry.step()));
         var texts = byStep.values().stream().map(Entry::text).toList();
 
-        byStep.replaceAll((key, entry) -> entry.asReported());
+        byStep.entrySet().forEach(held -> held.setValue(held.getValue().asReported()));
 
         return texts;
     }

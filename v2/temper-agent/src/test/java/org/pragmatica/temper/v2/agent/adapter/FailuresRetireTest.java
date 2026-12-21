@@ -46,10 +46,12 @@ class FailuresRetireTest {
     }
 
     @Test
-    void aSealFailureIsListedUntilItsCauseIsGone() {
+    void aSealFailureIsListedOnlyWhileEveryPollRaisesItAgain() {
         var failures = filled();
 
         assertThat(failures.listed()).hasSize(3);
-        assertThat(failures.listed()).hasSize(3);
+        failures.record(TicketAlarm.ofTicket("seal", HERE, CAUSE));
+
+        assertThat(failures.listed()).as("HERE raised again, GONE and the sweep entry did not").hasSize(1).allMatch(line -> line.contains(HERE.value()));
     }
 }
