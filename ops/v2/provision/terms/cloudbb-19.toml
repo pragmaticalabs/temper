@@ -12,7 +12,7 @@ basis = "D585 guess"
 value = 0
 provisional = true
 measured_in = "none"
-basis = "carried from cloudbb-16 (cpx62); cx53, re-read on cloudbb-19 when it is created, before it is provisioned: no ZFS expected"
+basis = "read 2026-12-21 on cloudbb-19 (cx53) by the lead: no ZFS (/proc/spl/kstat/zfs/arcstats absent)"
 
 [terms.L]
 value = 1610612736
@@ -45,10 +45,10 @@ measured_in = "none"
 basis = "lowered 2 -> 1 GiB (owner first-hand 2026-12-18): SUnreclaim 0.28 GiB read 2026-12-18, x(1+m) = 0.35 GiB, rounded up to 1 GiB; m=0.25"
 
 [terms.watermark]
-value = 134950912
+value = 134959104
 provisional = true
 measured_in = "none"
-basis = "carried from cloudbb-16 (cpx62 zoneinfo high 32947 pages x4096); cx53, re-read on cloudbb-19 when it is created, before it is provisioned"
+basis = "read 2026-12-21 on cloudbb-19 (cx53) by the lead: zoneinfo high 32949 pages (DMA 14 + DMA32 2038 + Normal 30865 + Movable 32) x4096"
 
 [terms.A]
 value = 1610625081
@@ -60,7 +60,7 @@ basis = "AgentPinnedPeak over S2 tests, +50%"
 value = 53687091200
 provisional = true
 measured_in = "none"
-basis = "D732 guess; cx53 / is 320 GB, free space re-read on cloudbb-19 when it is created"
+basis = "D732 guess; read 2026-12-21 on cloudbb-19 (cx53) by the lead: / has 306 GB free"
 
 [drift]
 min_free_kbytes = 67584
