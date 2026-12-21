@@ -69,7 +69,9 @@ public final class Failures {
 
     /// The entries of a ticket that is not among `present` (the ticket directories on disk) leave the list; host-level entries stay.
     public synchronized Unit retireAbsent(Set<String> present) {
-        byStep.values().removeIf(entry -> entry.ticket().map(id -> !present.contains(id)).or(false));
+        byStep.values().removeIf(entry -> entry.ticket()
+                                               .map(id -> !present.contains(id))
+                                               .or(false));
 
         return unit();
     }
