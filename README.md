@@ -27,3 +27,4 @@ A commit message is ONE line with a conventional prefix (`feat:`, `fix:`, `refac
 ## License
 
 Apache License 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE). Copyright (c) 2026 Pragmatica Labs - Sergiy Yevtushenko.
+
