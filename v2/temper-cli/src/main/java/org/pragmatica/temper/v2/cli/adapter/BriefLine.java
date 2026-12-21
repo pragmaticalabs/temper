@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.cli.adapter;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -14,10 +15,11 @@ import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 /// `temper show <id> --brief`: the served ticket body as ONE line of at most 600 characters (C-BUILDS-1221 T5). The CLI reads the
 /// verdict and cause the controller served and prints them; it derives nothing (S5:55). MARKED GUESSES: a cause is appended only
 /// when it is served, is not `none` and is not already the argument of the verdict text; failures are joined by `; ` and rows by a space;
-/// rows are listed in id order.
+/// rows are listed in id order; every served text field is cut at 60 code points and the final line is hard-capped at 600.
 public sealed interface BriefLine {
     int MAX_LINE = 600;
     int MAX_MESSAGE = 120;
+    int MAX_FIELD = 60;
     int MAX_FAILURES = 3;
     String ELLIPSIS = "…";
 
@@ -26,7 +28,8 @@ public sealed interface BriefLine {
                            .readString(body, Served.class)
                            .mapError(cause -> ReadFailure.Protocol.protocol("ticket body",
                                                                             cause.message()))
-                           .map(BriefLine::line);
+                           .map(BriefLine::line)
+                           .map(BriefLine::hardCap);
     }
 
     /// The first candidate that fits: rows give way first (to none), then failure entries, both from the end.
@@ -40,6 +43,13 @@ public sealed interface BriefLine {
                         .filter(candidate -> candidate.length() <= MAX_LINE)
                         .findFirst()
                         .orElseGet(() -> render(served, rows, failures, steps));
+    }
+
+    /// The last guard: whatever the input, the line is at most `MAX_LINE` code points, ending with an ellipsis when it was cut.
+    private static String hardCap(String line) {
+        return line.codePointCount(0, line.length()) <= MAX_LINE
+               ? line
+               : line.substring(0, line.offsetByCodePoints(0, MAX_LINE - 1)) + ELLIPSIS;
     }
 
     private static String render(Served served, List<String> rows, List<String> failures, int step) {
@@ -57,27 +67,30 @@ public sealed interface BriefLine {
     }
 
     private static String head(Served served) {
-        var id = served.id().or("?");
-        var state = served.state().or("?");
+        var id = field(served.id(), "?");
+        var state = field(served.state(), "?");
 
         return served.record()
                      .isPresent() || served.verdict()
                                            .isPresent()
                ? id
                 + " " + state + served.verdict()
-                                      .map(v -> " " + v + causeSuffix(v,
-                                                                      served.cause()))
+                                      .map(v -> " " + cut(v, MAX_FIELD) + causeSuffix(v,
+                                                                                      served.cause()))
                                       .or("") + counts(served)
-               : id + " " + state + " lane=" + served.lane()
-                                                     .or("?") + " submitted " + served.submittedAt()
-                                                                                      .or("?");
+               : id
+                + " " + state + served.lane()
+                                      .map(lane -> " lane=" + cut(lane, MAX_FIELD))
+                                      .or("") + served.submittedAt()
+                                                      .map(at -> " submitted " + cut(at, MAX_FIELD))
+                                                      .or("");
     }
 
     private static String causeSuffix(String verdict, Option<String> cause) {
         return cause.filter(text -> !text.isEmpty()
                                     && !text.equals("none")
                                     && !verdict.contains("(" + text + ")"))
-                    .map(text -> "(" + text + ")")
+                    .map(text -> "(" + cut(text, MAX_FIELD) + ")")
                     .or("");
     }
 
@@ -104,13 +117,16 @@ public sealed interface BriefLine {
                      .flatMap(Summary::failureDetails)
                      .or(List.of())
                      .stream()
+                     .filter(Objects::nonNull)
                      .map(BriefLine::failure)
                      .toList();
     }
 
     private static String failure(Failure failure) {
-        var name = simpleName(failure.className().or("?")) + "#" + failure.method().or("?");
-        var message = cut(firstLine(failure.message().or("")));
+        var name = cut(simpleName(failure.className().or("?")),
+                       MAX_FIELD) + "#" + field(failure.method(), "?");
+        var message = cut(firstLine(failure.message().or("")),
+                          MAX_MESSAGE);
 
         return message.isEmpty()
                ? name
@@ -128,11 +144,15 @@ public sealed interface BriefLine {
                       .strip();
     }
 
-    /// At most `MAX_MESSAGE` characters (code points, never bytes), then an ellipsis.
-    private static String cut(String text) {
-        return text.codePointCount(0, text.length()) <= MAX_MESSAGE
+    private static String field(Option<String> value, String missing) {
+        return cut(value.or(missing), MAX_FIELD);
+    }
+
+    /// At most `max` characters (code points, never bytes), then an ellipsis.
+    private static String cut(String text, int max) {
+        return text.codePointCount(0, text.length()) <= max
                ? text
-               : text.substring(0, text.offsetByCodePoints(0, MAX_MESSAGE)) + ELLIPSIS;
+               : text.substring(0, text.offsetByCodePoints(0, max)) + ELLIPSIS;
     }
 
     private static String failureSegment(Served served, List<String> failures, int shown) {
