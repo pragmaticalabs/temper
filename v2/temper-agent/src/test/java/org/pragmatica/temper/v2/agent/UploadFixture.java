@@ -10,6 +10,7 @@ import java.util.List;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.adapter.Quarantine;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.upload.RecordAnswer;
@@ -94,6 +95,11 @@ final class UploadFixture {
 
     RecordUploader uploader(RecordTransport transport) {
         return RecordUploader.recordUploader(files, buffer, transport, alarms::add);
+    }
+
+    /// The quarantine beside the tickets directory, made on first use.
+    Quarantine quarantine() {
+        return Quarantine.quarantine(dir, dir.resolveSibling("quarantine"));
     }
 
     byte[] onDisk(TicketId id, String name) throws Exception {

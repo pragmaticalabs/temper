@@ -23,7 +23,7 @@ class UnstatedUploadAlarmsEveryTenthTest {
     private static List<TicketAlarm> alarmsAfter(Path dir, int rounds, Object... answers) throws Exception {
         var fixture = UploadFixture.under(dir).sealedWith(SEALED).answers(answers);
         var alarms = new ArrayList<TicketAlarm>();
-        var worker = UploadWorker.uploadWorker(fixture.uploader(), new InlineExecutor(), alarms::add);
+        var worker = UploadWorker.uploadWorker(fixture.uploader(), new InlineExecutor(), alarms::add, fixture.quarantine());
 
         for (var round = 0; round < rounds; round++) {
             worker.hand(ID);
@@ -51,7 +51,7 @@ class UnstatedUploadAlarmsEveryTenthTest {
     void twentyConsecutiveConflicts_raiseOneAlarm_andTheRecordIsNeverSentAfterTheTenth(@TempDir Path dir) throws Exception {
         var fixture = UploadFixture.under(dir).sealedWith(SEALED).answers(409);
         var alarms = new ArrayList<TicketAlarm>();
-        var worker = UploadWorker.uploadWorker(fixture.uploader(), new InlineExecutor(), alarms::add);
+        var worker = UploadWorker.uploadWorker(fixture.uploader(), new InlineExecutor(), alarms::add, fixture.quarantine());
 
         for (var round = 0; round < 20; round++) {
             worker.hand(ID);

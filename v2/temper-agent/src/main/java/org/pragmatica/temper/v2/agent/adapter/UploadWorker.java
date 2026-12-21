@@ -35,20 +35,23 @@ public final class UploadWorker {
     private final RecordUploader uploader;
     private final ExecutorService worker;
     private final Consumer<TicketAlarm> alarms;
+    private final Quarantine quarantine;
     private final Map<TicketId, Future<Result<Unit>>> flying = new ConcurrentHashMap<>();
     private final Map<TicketId, Integer> unstated = new ConcurrentHashMap<>();
     private final Set<TicketId> abandoned = ConcurrentHashMap.newKeySet();
 
-    private UploadWorker(RecordUploader uploader, ExecutorService worker, Consumer<TicketAlarm> alarms) {
+    private UploadWorker(RecordUploader uploader, ExecutorService worker, Consumer<TicketAlarm> alarms, Quarantine quarantine) {
         this.uploader = uploader;
         this.worker = worker;
         this.alarms = alarms;
+        this.quarantine = quarantine;
     }
 
     public static UploadWorker uploadWorker(RecordUploader uploader,
                                             ExecutorService worker,
-                                            Consumer<TicketAlarm> alarms) {
-        return new UploadWorker(uploader, worker, alarms);
+                                            Consumer<TicketAlarm> alarms,
+                                            Quarantine quarantine) {
+        return new UploadWorker(uploader, worker, alarms, quarantine);
     }
 
     /// Starts the upload of `id` on the worker unless one is in flight, and returns without waiting for it.
