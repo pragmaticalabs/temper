@@ -174,7 +174,8 @@ class UpdateDrainTest {
         var agent = fx.log("agent.log").lines().filter(l -> !l.equals("agent is-active")).toList();
 
         assertThat(r.rc()).as("<<%s rc>> %s", activity, r.out()).isEqualTo(3);
-        assertThat(agent).as("<<%s: stopped, then restored>>", activity).containsExactly("agent stop", "agent start");
+        assertThat(r.out()).as("<<%s: the refusal is the drain gate's>> %s", activity, r.out()).contains("in-flight: aaaaaaaaaaaa RUNNING");
+        assertThat(agent).as("<<%s: stopped, then restored>> %s", activity, r.out()).containsExactly("agent stop", "agent start");
     }
 
     @org.junit.jupiter.params.ParameterizedTest
