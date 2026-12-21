@@ -1,0 +1,35 @@
+# The test classes that READ a file v2/ci/touches-code.sh calls not code (docs/*, *.md, ops/v2/provision/terms/*.toml). Ruling O-1221-PROC
+# item 3: on a change that touches no code, CI skips the tests, except the classes named here for the changed files, which still run.
+# Reader line:       <glob> <TestClass>    glob = a bash `case` pattern relative to the repo root (`*` also matches `/`); the class is an
+#                                          ops-tests class (the v2 job is skipped whole on a not-code change).
+# Not-a-reader line: - <Class> <reason>    a source the guard flags (it names a not-code path form, or walks a directory and reaches the
+#                                          repo) that reads no not-code file of the repo.
+# Kept true by ops-tests NotCodeReadersTest: the flagged sources are exactly the classes listed here.
+
+# readers
+ops/v2/provision/terms/*.toml CommittedTermsFlooredTest
+ops/v2/provision/terms/*.toml CommittedTermsPassCheckTest
+ops/v2/provision/terms/cloudbb-16.toml ProvisionTargetTermsCheckTest
+ops/v2/provision/REHEARSAL.md OomdEffectiveValueTest
+ops/v2/* NoQ0TokenTest
+ops/v2/provision/* RootIoGateTest
+ops/v2/cutover/* RootIoGateTest
+ops/v2/cutover/* CutoverIT
+
+# flagged, reads no not-code file of the repo
+- AcceptWireTest "s55/r.md" is a report name inside a wire record, not a file
+- ProtocolWireRoundTripTest "s55/r.md" is a report name inside a wire record, not a file
+- ProvisionFixture writes its own terms file into a temp --src tree; its walks fix modes under temp roots
+- ProvisionTermsScenarios writes terms into the fixture's temp --src tree
+- SeedHostPlanModeTest writes terms into a temp repo
+- TouchesCodeTest builds a temp git repo of not-code paths
+- NotCodeReadersTest this guard: names the forms and walks the test sources
+- CutoverGateTest scanOps reads only the scripts named in ops/v2/gate-scripts.txt
+- InstallWrites walks a temp host root for its snapshot
+- SeedHostFixture walks the temp terra source and temp host trees
+- TunnelFixture walks temp work and root trees
+- InstallFixture walks temp work, root and --src trees
+- AgentInstallFixture walks the temp home
+- UpdateFixture lists its temp work directory
+- ReleaseFixture walks the temp remote's work/release
+- OomdHost walks the temp host root
