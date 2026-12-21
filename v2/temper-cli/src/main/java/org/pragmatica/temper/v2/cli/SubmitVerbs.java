@@ -223,11 +223,19 @@ public sealed interface SubmitVerbs {
         return Result.all(list(flags, "--tests"),
                           list(flags, "--its"),
                           mem(kind, flags),
-                          positive(flags, "--repeat").map(count -> count.or(1)),
+                          repeat(kind, flags),
                           Result.success(flags.value("--net").or("host")),
                           deadline(kind, flags),
                           bootstrap(flags))
                      .map(Options::options);
+    }
+
+    /// `--repeat` (default 1). #524: a mutate builds the control and each mutant once, so a repeat on it is refused here by name, before any upload,
+    /// as `Spec.parse` refuses it for the controller; only a build repeats.
+    private static Result<Integer> repeat(String kind, Flags flags) {
+        return positive(flags, "--repeat").map(count -> count.or(1))
+                                          .filter(Refusal.usage("mutate: --repeat is refused: a mutate builds the control and each mutant once, only a build repeats"),
+                                                  count -> !kind.equals("mutate") || count == 1);
     }
 
     /// `--mem` in GiB: required for `build` and `mutate` (C-BUILDS-1221 T1: an unset `--mem` wasted 60% of 68 tickets); `exec` keeps the server's 1 GiB default. The server refusal is a later ticket (#502).
