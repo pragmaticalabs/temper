@@ -46,7 +46,9 @@ public sealed interface GcTickets {
                                                                                                   files,
                                                                                                   id.value())))
                                                     .toList()))
-                    .map(found -> found.stream().flatMap(Option::stream).toList());
+                    .map(found -> found.stream()
+                                       .flatMap(Option::stream)
+                                       .toList());
     }
 
     private static Option<Result<Option<GcTicket>>> settled(TicketFiles known, TicketId id) {

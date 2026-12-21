@@ -153,13 +153,13 @@ public record HostPollSource(HostFiles files,
                                                          SealedHashes.sealedHashes(bytes),
                                                          retired())
                                                     .map((book, sealed, _) -> body(epoch,
-                                                                                read,
-                                                                                guards,
-                                                                                drifted,
-                                                                                Capacity.read(admission,
-                                                                                              Cgroups.cgroups(files)),
-                                                                                book,
-                                                                                sealed)));
+                                                                                   read,
+                                                                                   guards,
+                                                                                   drifted,
+                                                                                   Capacity.read(admission,
+                                                                                                 Cgroups.cgroups(files)),
+                                                                                   book,
+                                                                                   sealed)));
     }
 
     /// #505: the local alarms of a ticket whose directory is gone leave the list before it is read (the ticket was collected). A listing that fails retires nothing: the sweep raises its own alarm for it.
