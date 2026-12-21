@@ -57,11 +57,11 @@ class BuildCheckTest {
         assertThat(run(List.of("--tests", "FooTest", "--its", "FooIT"), List.of("verify")).code()).isZero();
         assertThat(run(List.of("--tests", "FooTest"), List.of("verify", "-DskipITs")).code()).isZero();
         assertThat(run(List.of("--tests", "FooTest"), List.of("test")).code()).isZero();
-        assertThat(run(List.of(), List.of("verify")).code()).isZero();
+        assertThat(run(List.of("--full-reason", "CI cannot run it"), List.of("verify")).code()).isZero();
     }
 
     private Cli.Answer run(List<String> flags, List<String> command) {
-        var args = new ArrayList<String>(List.of("build", "--src", "/src", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30"));
+        var args = new ArrayList<String>(List.of("build", "--src", "/src", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4"));
 
         args.addAll(flags);
         args.add("--");

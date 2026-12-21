@@ -57,7 +57,7 @@ class MutateVerbTest {
         write(otherSpec, Files.readString(Path.of(spec)));
         head = FixtureRepo.commitAll(other, "without the definitions");
 
-        var answer = run("mutate", "--src", other.toString(), "--spec", otherSpec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+        var answer = run("mutate", "--src", other.toString(), "--spec", otherSpec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "verify");
 
         assertThat(answer.code()).as(answer.err()).isEqualTo(30);
         assertThat(answer.err()).contains(".temper/mutants.json").contains(head);
@@ -70,7 +70,7 @@ class MutateVerbTest {
     void aShaTheLocalRepositoryDoesNotHold_isRefusedAsUnknown_notPassed() {
         head = SHA;
 
-        var answer = run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+        var answer = run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "verify");
 
         assertThat(answer.code()).as(answer.err()).isEqualTo(30);
         assertThat(answer.err()).contains("not in the local repo").contains(SHA);
@@ -107,7 +107,7 @@ class MutateVerbTest {
 
     @Test
     void aSpecPathThatIsTheSameFileSpelledDifferently_isTheFixedPath() {
-        var answer = run("mutate", "--src", src + "/", "--spec", src + "/./.temper/../.temper/mutants.json", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+        var answer = run("mutate", "--src", src + "/", "--spec", src + "/./.temper/../.temper/mutants.json", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "verify");
 
         assertThat(answer.code()).as(answer.err()).isZero();
     }
@@ -118,7 +118,7 @@ class MutateVerbTest {
         write(directory.resolve("work/mutants.json").toString(), "{\"mutants\":[{\"id\":\"m1\"}]}");
 
         for (var other : List.of(directory.resolve("elsewhere/mutants.json").toString(), directory.resolve("work/mutants.json").toString())) {
-            var answer = run("mutate", "--src", src, "--spec", other, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+            var answer = run("mutate", "--src", src, "--spec", other, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "verify");
 
             assertThat(answer.code()).as(other).isEqualTo(30);
             assertThat(answer.err()).as(other).contains(".temper/mutants.json");
@@ -129,12 +129,12 @@ class MutateVerbTest {
 
     @Test
     void srcAndShaTogether_areRefusedNamingBoth_andAShaAloneNamesWhy() {
-        var both = run("mutate", "--src", src, "--sha", SHA, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+        var both = run("mutate", "--src", src, "--sha", SHA, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "verify");
 
         assertThat(both.code()).isEqualTo(30);
         assertThat(both.err()).contains("--src and --sha together");
 
-        var alone = run("mutate", "--sha", SHA, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+        var alone = run("mutate", "--sha", SHA, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "verify");
 
         assertThat(alone.code()).isEqualTo(30);
         assertThat(alone.err()).contains("--sha names a commit with no bundle");
@@ -143,12 +143,12 @@ class MutateVerbTest {
 
     @Test
     void aMissingFlagOrCommand_isUsageNamingIt_andAsksNothing() {
-        assertThat(run("mutate", "--src", src, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").err()).contains("--spec");
-        assertThat(run("mutate", "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").err()).contains("--src");
-        assertThat(run("mutate", "--src", src, "--spec", spec, "--lane", "lane-a", "--deadline", "30", "--", "verify").err()).contains("--repo");
-        assertThat(run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--deadline", "30", "--", "verify").err()).contains("--lane");
-        assertThat(run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30").err()).contains("Maven arguments");
-        assertThat(run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--", "verify").err()).contains("--deadline");
+        assertThat(run("mutate", "--src", src, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "verify").err()).contains("--spec");
+        assertThat(run("mutate", "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "verify").err()).contains("--src");
+        assertThat(run("mutate", "--src", src, "--spec", spec, "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "verify").err()).contains("--repo");
+        assertThat(run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--deadline", "30", "--mem", "4", "--", "verify").err()).contains("--lane");
+        assertThat(run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4").err()).contains("Maven arguments");
+        assertThat(run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--mem", "4", "--", "verify").err()).contains("--deadline");
         assertThat(calls).isEmpty();
     }
 
@@ -163,7 +163,7 @@ class MutateVerbTest {
         for (var row : bad) {
             write(spec, row[0]);
 
-            var answer = run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+            var answer = run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "verify");
 
             assertThat(answer.code()).as(row[0]).isEqualTo(30);
             assertThat(answer.err()).as(row[0]).contains(row[1]);
@@ -171,7 +171,7 @@ class MutateVerbTest {
 
         Files.delete(Path.of(spec));
 
-        var absent = run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+        var absent = run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "verify");
 
         assertThat(absent.code()).isEqualTo(30);
         assertThat(absent.err()).contains("mutants.json");
@@ -180,7 +180,7 @@ class MutateVerbTest {
 
     @Test
     void buildAndExec_doNotTakeSpec() {
-        assertThat(run("build", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").err()).contains("unknown flag --spec");
+        assertThat(run("build", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "verify").err()).contains("unknown flag --spec");
         assertThat(run("exec", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "true").err()).contains("unknown flag --spec");
     }
 

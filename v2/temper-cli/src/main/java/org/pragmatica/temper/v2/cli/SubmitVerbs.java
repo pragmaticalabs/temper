@@ -38,6 +38,7 @@ public sealed interface SubmitVerbs {
                String lane,
                Option<String> pin,
                Option<String> definitions,
+               Option<String> fullReason,
                Fn2<RawSpec, String, List<String>> spec) {
         public static Ask ask(String src,
                               String base,
@@ -45,8 +46,9 @@ public sealed interface SubmitVerbs {
                               String lane,
                               Option<String> pin,
                               Option<String> definitions,
+                              Option<String> fullReason,
                               Fn2<RawSpec, String, List<String>> spec) {
-            return new Ask(src, base, repo, lane, pin, definitions, spec);
+            return new Ask(src, base, repo, lane, pin, definitions, fullReason, spec);
         }
     }
 
@@ -94,8 +96,9 @@ public sealed interface SubmitVerbs {
                            valued(kind),
                            Set.of("--exclusive", "--fresh"))
                     .flatMap(flags -> sourced(kind, flags, command))
-                    .flatMap(ask -> submitted(ask, env))
-                    .fold(Cli::failed, SubmitVerbs::printed);
+                    .flatMap(ask -> submitted(ask, env).map(answer -> printed(answer,
+                                                                              ask.fullReason())))
+                    .fold(Cli::failed, answer -> answer);
     }
 
     private static Set<String> valued(String kind) {
@@ -114,7 +117,7 @@ public sealed interface SubmitVerbs {
 
         return switch (kind) {
             case "mutate" -> Stream.concat(common.stream(), Stream.of("--spec")).collect(Collectors.toSet());
-            case "build" -> Stream.concat(common.stream(), Stream.of("--bootstrap")).collect(Collectors.toSet());
+            case "build" -> Stream.concat(common.stream(), Stream.of("--bootstrap", "--full-reason")).collect(Collectors.toSet());
             default -> common;
         };
     }
@@ -129,22 +132,26 @@ public sealed interface SubmitVerbs {
                             commandOf(kind, command),
                             options(kind, flags)).flatMap((src, repo, lane, argv, options) -> buildChecked(kind,
                                                                                                            argv,
-                                                                                                           options).flatMap(checked -> definitions(kind,
-                                                                                                                                                   flags))
-                                                                                                          .map(file -> Ask.ask(src,
-                                                                                                                               flags.value("--base")
-                                                                                                                                    .or(DEFAULT_BASE),
-                                                                                                                               repo,
-                                                                                                                               lane,
-                                                                                                                               flags.value("--host"),
-                                                                                                                               file,
-                                                                                                                               (sha, ids) -> spec(kind,
-                                                                                                                                                  repo,
-                                                                                                                                                  sha,
-                                                                                                                                                  argv,
-                                                                                                                                                  ids,
+                                                                                                           options).flatMap(checked -> fullReason(kind,
                                                                                                                                                   flags,
-                                                                                                                                                  options))));
+                                                                                                                                                  argv,
+                                                                                                                                                  options))
+                                                                                                          .flatMap(reason -> definitions(kind,
+                                                                                                                                         flags).map(file -> Ask.ask(src,
+                                                                                                                                                                    flags.value("--base")
+                                                                                                                                                                         .or(DEFAULT_BASE),
+                                                                                                                                                                    repo,
+                                                                                                                                                                    lane,
+                                                                                                                                                                    flags.value("--host"),
+                                                                                                                                                                    file,
+                                                                                                                                                                    reason,
+                                                                                                                                                                    (sha, ids) -> spec(kind,
+                                                                                                                                                                                       repo,
+                                                                                                                                                                                       sha,
+                                                                                                                                                                                       argv,
+                                                                                                                                                                                       ids,
+                                                                                                                                                                                       flags,
+                                                                                                                                                                                       options)))));
     }
 
     /// A commit named by `--sha` has no bundle; for a mutate, whose definitions travel in the bundle of `--src`, the two flags together are refused by name.
@@ -197,6 +204,13 @@ public sealed interface SubmitVerbs {
                : Result.success(argv);
     }
 
+    /// `--full-reason` is a build's only (`FullRunCheck`); the other kinds do not declare it, so the parser has already refused it there.
+    private static Result<Option<String>> fullReason(String kind, Flags flags, List<String> argv, Options options) {
+        return kind.equals("build")
+               ? FullRunCheck.check(argv, options, flags.value("--full-reason"))
+               : Result.success(Option.none());
+    }
+
     private static Result<List<String>> commandOf(String kind, List<String> command) {
         return command.isEmpty()
                ? Refusal.usage(kind + (kind.equals("exec")
@@ -208,12 +222,22 @@ public sealed interface SubmitVerbs {
     private static Result<Options> options(String kind, Flags flags) {
         return Result.all(list(flags, "--tests"),
                           list(flags, "--its"),
-                          positive(flags, "--mem"),
+                          mem(kind, flags),
                           positive(flags, "--repeat").map(count -> count.or(1)),
                           Result.success(flags.value("--net").or("host")),
                           deadline(kind, flags),
                           bootstrap(flags))
                      .map(Options::options);
+    }
+
+    /// `--mem` in GiB: required for `build` and `mutate` (C-BUILDS-1221 T1: an unset `--mem` wasted 60% of 68 tickets); `exec` keeps the server's 1 GiB default. The server refusal is a later ticket (#502).
+    private static Result<Option<Integer>> mem(String kind, Flags flags) {
+        return kind.equals("exec")
+               ? positive(flags, "--mem")
+               : flags.value("--mem")
+                      .toResult(Refusal.usage(kind
+                                             + " needs --mem <GiB>: an unset --mem wasted 60% of 68 tickets (C-BUILDS-1221)"))
+                      .flatMap(_ -> positive(flags, "--mem"));
     }
 
     /// `--deadline` in minutes, as seconds: required, because the agent refuses a spec with no run deadline (C-S11-DEADLINE, `NO_RUN_DEADLINE`) on every offer and the ticket would
@@ -330,8 +354,13 @@ public sealed interface SubmitVerbs {
                                                      ask.pin()));
     }
 
-    private static Cli.Answer printed(SubmitAnswer answer) {
-        return Cli.Answer.answer(0, answer.text() + "\n", "");
+    /// The answer line, then `full-reason: <text>` when the build gave one, so the reason lands in the lane transcript.
+    private static Cli.Answer printed(SubmitAnswer answer, Option<String> fullReason) {
+        return Cli.Answer.answer(0,
+                                 answer.text()
+                                + "\n" + fullReason.fold(() -> "",
+                                                         reason -> "full-reason: " + reason + "\n"),
+                                 "");
     }
 
     record unused() implements SubmitVerbs {}

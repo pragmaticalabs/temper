@@ -86,7 +86,7 @@ class RefusingVerbsTest {
     private Map<String, List<String>> wellFormed() {
         var table = new LinkedHashMap<String, List<String>>();
 
-        table.put("build", List.of("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify"));
+        table.put("build", List.of("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify"));
         table.put("mutate", mutateRow());
         table.put("exec", List.of("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "true"));
         table.put("wait", List.of("wait", "ticket:t10000000000", "--deadline", "1", "--result", "r.json"));
@@ -112,7 +112,7 @@ class RefusingVerbsTest {
 
             mutateHead = FixtureRepo.commitAll(work, "m");
 
-            return List.of("mutate", "--src", work.toString(), "--spec", file.toString(), "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+            return List.of("mutate", "--src", work.toString(), "--spec", file.toString(), "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "verify");
         } catch (java.io.IOException failure) {
             throw new java.io.UncheckedIOException(failure);
         } catch (InterruptedException interrupted) {
