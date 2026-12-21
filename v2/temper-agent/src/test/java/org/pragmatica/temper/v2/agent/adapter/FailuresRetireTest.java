@@ -4,6 +4,7 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
@@ -13,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class FailuresRetireTest {
     private static final TicketId GONE = TicketId.ticketId("g00000000001").unwrap();
     private static final TicketId HERE = TicketId.ticketId("h00000000001").unwrap();
-    private static final Cause CAUSE = Cause.cause("boom");
+    private static final Cause CAUSE = Causes.cause("boom");
 
     private static Failures filled() {
         var failures = Failures.failures();
