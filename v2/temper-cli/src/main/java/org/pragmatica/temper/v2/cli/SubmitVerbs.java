@@ -130,9 +130,11 @@ public sealed interface SubmitVerbs {
                             required(kind, flags, "--repo"),
                             required(kind, flags, "--lane"),
                             commandOf(kind, command),
-                            options(kind, flags)).flatMap((src, repo, lane, argv, options) -> buildChecked(kind,
-                                                                                                           argv,
-                                                                                                           options).flatMap(checked -> fullReason(kind,
+                            options(kind, flags)).flatMap((src, repo, lane, argv, options) -> ReactorCheck.check(kind,
+                                                                                                                         argv,
+                                                                                                                         options.bootstrap()).flatMap(reactor -> buildChecked(kind,
+                                                                                                                                                                              argv,
+                                                                                                                                                                              options)).flatMap(checked -> fullReason(kind,
                                                                                                                                                   flags,
                                                                                                                                                   argv,
                                                                                                                                                   options))
@@ -216,7 +218,7 @@ public sealed interface SubmitVerbs {
                ? Refusal.usage(kind + (kind.equals("exec")
                                        ? " needs an argv after --"
                                        : " needs the Maven arguments after --")).result()
-               : ReactorCheck.check(kind, List.copyOf(command));
+               : Result.success(List.copyOf(command));
     }
 
     private static Result<Options> options(String kind, Flags flags) {
