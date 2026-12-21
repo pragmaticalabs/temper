@@ -191,4 +191,6 @@ public sealed interface BriefLine {
     record Failure(Option<String> className, Option<String> method, Option<String> message) {}
 
     record Mutate(Option<Map<String, String>> rows) {}
+
+    record unused() implements BriefLine {}
 }
