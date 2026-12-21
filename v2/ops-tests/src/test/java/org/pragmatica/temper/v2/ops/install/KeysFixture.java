@@ -167,6 +167,11 @@ final class KeysFixture {
         return run(null, "host", dir.toString(), name);
     }
 
+    /// `temper-keys drop DIR NAME`: one host's agent key out of the set in DIR.
+    Out drop(Path dir, String name) throws IOException, InterruptedException {
+        return run(null, "drop", dir.toString(), name);
+    }
+
     /// The agent-only tar of [#CLOUD_HOST] (minted into DIR on the first call): what a cloud host is placed.
     byte[] agentTar(Path dir) throws IOException, InterruptedException {
         var tar = dir.resolve("agent-" + CLOUD_HOST + ".tar");
@@ -233,6 +238,23 @@ final class KeysFixture {
             at += 512 + (size + 511) / 512 * 512;
         }
         return CONTROLLER_HOST;
+    }
+
+    /// Member `member` of a ustar tar as text; an AssertionError when the tar has no such member.
+    static String tarText(byte[] tar, String member) {
+        for (var at = 0; at + 512 <= tar.length; ) {
+            var name = new String(tar, at, 100, StandardCharsets.UTF_8).replace("\0", "");
+            var size = sizeOf(tar, at);
+
+            if (name.isEmpty()) {
+                break;
+            }
+            if (name.equals(member) && at + 512 + size <= tar.length) {
+                return new String(tar, at + 512, size, StandardCharsets.UTF_8);
+            }
+            at += 512 + (size + 511) / 512 * 512;
+        }
+        throw new AssertionError("no member " + member + " in the tar");
     }
 
     private static int sizeOf(byte[] tar, int at) {
