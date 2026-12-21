@@ -29,7 +29,8 @@ public sealed interface ReactorCheck {
                : Result.success(command);
     }
 
-    private static boolean selects(List<String> command) {
+    /// True when the arguments select projects or a resume point, in any spelling.
+    static boolean selects(List<String> command) {
         return command.stream()
                       .anyMatch(ReactorCheck::selector);
     }
