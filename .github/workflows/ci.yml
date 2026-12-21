@@ -1,12 +1,26 @@
 # CI runs the v2 reactor (job `v2`, and `v2-ops` with `v2-ops-sum` for the ops/v2 host-script tests, module v2/ops-tests).
 # v1 was removed from main; it is archived on branch v1-archive.
 # `ci-ok` is the one always-run check that is green only when every job above it is green; branch protection requires it.
+#
+# Two tiers of ops-tests (owner 2026-12-21). FAST (v2, v2-ops, v2-ops-sum, ci-ok) runs on every push: every class NOT in v2/ci/ops-heavy.txt.
+# HEAVY (v2-ops-heavy, v2-ops-heavy-sum, heavy-ok) runs the classes in v2/ci/ops-heavy.txt (max time >= 120 s), only on a push to main, a
+# workflow_dispatch, or when the label `heavy` is added to a PR. ci-ok does not depend on the heavy jobs.
+# THE PRE-MERGE GATE: `heavy-ok` green at the PR head (a REQUIRED check, C-HEAVY-REQ). Procedure: add the label `heavy`, wait for
+# `heavy-ok` on the head, then merge. The heavy tier runs on EVERY event of a PR that carries the label `heavy` (labeled, synchronize,
+# reopened), so a push after labelling re-runs it at the new head by itself: chosen over "remove and re-add the label" because a
+# required check that silently stays missing at the new head is a merge blocker nobody sees, and a manual step is one more thing to forget.
+# A manual re-run of the same head is still remove + re-add `heavy`. heavy-ok always reports on such a head: no `paths` filter anywhere;
+# when v2/ci/touches-code.sh says the PR changes no code (only docs/, *.md, ops/v2/provision/terms/*.toml) the heavy steps are skipped and
+# heavy-ok goes green.
+# The heavy tier stays in this file because workflow_dispatch only reaches workflows already on the default branch.
 name: CI
 
 on:
   push:
     branches: [main, m1]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,7 +28,8 @@ permissions:
 # main: one group per commit and never cancelled, so every merge's run completes and a red names its merge (owner O-1206-VERIFY 1);
 # other refs: a newer push still cancels the superseded run.
 concurrency:
-  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
+  # a `labeled` event gets its own group per label, so adding an unrelated label never cancels a running heavy gate
+  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}${{ github.event.action == 'labeled' && format('-label-{0}', github.event.label.name) || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -137,7 +152,7 @@ jobs:
 
       - name: Shard classes
         id: shard
-        run: v2/ci/ops-shard.sh ${{ matrix.shard }} 5 | tee -a "$GITHUB_OUTPUT"
+        run: v2/ci/ops-shard.sh ${{ matrix.shard }} 5 fast | tee -a "$GITHUB_OUTPUT"
 
       - name: Build and test v2 ops-tests (shard ${{ matrix.shard }})
         run: >-
@@ -174,7 +189,121 @@ jobs:
             v2/**/target/failsafe-reports*/
           if-no-files-found: ignore
 
-  # The shard sum: every ops-tests class in the source ran in exactly one shard, and the totals are printed beside the unsplit
+  # C-HEAVY-REQ: does the PR change code? Always runs with the heavy tier and always succeeds; the heavy jobs read its output. push and
+  # workflow_dispatch are always code.
+  heavy-scope:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'heavy')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.scope.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Classify the change
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then v2/ci/touches-code.sh "$BASE_SHA" "$HEAD_SHA" | tee -a "$GITHUB_OUTPUT"; else echo code=true | tee -a "$GITHUB_OUTPUT"; fi
+
+  # The HEAVY tier of the ops-tests (classes in v2/ci/ops-heavy.txt, one class in exactly one shard): the pre-merge gate. Sized from
+  # v2/ci/ops-shard-times.txt: 5 shards of about 24 min of test time each (longest class 1270 s), so 40 min covers the build and a margin.
+  v2-ops-heavy:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'heavy')) }}
+    needs: [heavy-scope]
+    name: v2-ops-heavy (${{ matrix.shard }}/5)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        if: needs.heavy-scope.outputs.code == 'true'
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: actions/cache@v6
+        if: needs.heavy-scope.outputs.code == 'true'
+        with:
+          path: .m2-local
+          key: m2-v2-${{ runner.os }}-${{ hashFiles('v2/**/pom.xml') }}
+          restore-keys: m2-v2-${{ runner.os }}-
+
+      # Terra (pragmatica 96f7df9ae661) is in no public repository (CTO ruling C-CI-TERRA, 2026-12-04): CI builds it from the
+      # public source at the sha in v2/ci/terra-pin, the one file the host freeze reads too. The claim is "same source", not
+      # "same bytes" (the pinned pom has no outputTimestamp; reproducible re-freeze R1 is deferred).
+      - name: Terra build script self-test
+        if: needs.heavy-scope.outputs.code == 'true'
+        run: v2/ci/test-terra-build.sh
+
+      - name: Cache the Terra repository
+        if: needs.heavy-scope.outputs.code == 'true'
+        id: terra-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/terra-repo
+          key: terra-${{ runner.os }}-${{ hashFiles('v2/ci/terra-pin', 'v2/ci/terra-build.sh') }}
+
+      - name: Build Terra at the pin
+        if: needs.heavy-scope.outputs.code == 'true' && steps.terra-cache.outputs.cache-hit != 'true'
+        run: v2/ci/terra-build.sh v2/ci/terra-pin "$RUNNER_TEMP/terra-repo"
+
+      # The enforcer. Runs on a cache hit too: the cached repo records the sha it was built from. Fails before the v2 build.
+      - name: Terra sources equal the pin
+        if: needs.heavy-scope.outputs.code == 'true'
+        run: v2/ci/check-terra-pin.sh v2/ci/terra-pin "$RUNNER_TEMP/terra-repo"
+
+      - name: Shard classes
+        if: needs.heavy-scope.outputs.code == 'true'
+        id: shard
+        run: v2/ci/ops-shard.sh ${{ matrix.shard }} 5 heavy | tee -a "$GITHUB_OUTPUT"
+
+      - name: Build and test v2 ops-tests (heavy shard ${{ matrix.shard }})
+        if: needs.heavy-scope.outputs.code == 'true'
+        run: >-
+          mvn -B -ntp -Dmaven.repo.local=.m2-local -f v2/pom.xml install -pl ops-tests -Dmaven.repo.local.tail="$RUNNER_TEMP/terra-repo"
+          -Dtest="${{ steps.shard.outputs.test }}" -Dit.test="${{ steps.shard.outputs.it }}"
+          -Dsurefire.failIfNoSpecifiedTests=false -Dfailsafe.failIfNoSpecifiedTests=false
+
+      # One line per report: "<plugin> <class> <testcases>". The shard fails on zero testcases; v2-ops-sum reads every shard's list.
+      - name: Shard testcase list
+        if: needs.heavy-scope.outputs.code == 'true' && always()
+        run: |
+          for k in surefire failsafe; do
+            find v2/ops-tests/target/$k-reports -name 'TEST-*.xml' 2>/dev/null | while read -r f; do
+              c=${f##*/TEST-}; c=${c%.xml}; echo "$k ${c##*.} $(grep -o '<testcase[ >]' "$f" | wc -l)"
+            done
+          done | LC_ALL=C sort > ops-heavy-shard-${{ matrix.shard }}.txt
+          awk '{n[$1]+=$3} END {print "surefire", n["surefire"]+0, "failsafe", n["failsafe"]+0}' ops-heavy-shard-${{ matrix.shard }}.txt
+          test "$(awk '{t+=$3} END {print t+0}' ops-heavy-shard-${{ matrix.shard }}.txt)" -gt 0
+
+      - name: Upload the shard testcase list
+        if: needs.heavy-scope.outputs.code == 'true' && always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ops-heavy-shard-${{ matrix.shard }}
+          path: ops-heavy-shard-${{ matrix.shard }}.txt
+
+      - name: Test reports
+        if: needs.heavy-scope.outputs.code == 'true' && failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: v2-ops-heavy-test-reports-${{ matrix.shard }}
+          path: |
+            v2/**/target/surefire-reports*/
+            v2/**/target/failsafe-reports*/
+          if-no-files-found: ignore
+
+  # The shard sum: every FAST ops-tests class (all minus v2/ci/ops-heavy.txt) ran in exactly one shard, and the totals are printed beside the unsplit
   # job's (2400 surefire + 39 failsafe at the split, run 48008652103).
   v2-ops-sum:
     needs: [v2-ops]
@@ -191,14 +320,41 @@ jobs:
       - name: Every class ran in exactly one shard
         run: |
           cat ops-shard-*.txt | awk '{print $2}' | LC_ALL=C sort > ran.txt
-          find v2/ops-tests/src/test/java \( -name '*Test.java' -o -name '*IT.java' \) -type f | sed 's|.*/||; s|\.java$||' | LC_ALL=C sort > want.txt
+          find v2/ops-tests/src/test/java \( -name '*Test.java' -o -name '*IT.java' \) -type f | sed 's|.*/||; s|\.java$||' | LC_ALL=C sort > all.txt
+          grep -v -e '^#' -e '^[[:space:]]*$' v2/ci/ops-heavy.txt | LC_ALL=C sort -u > heavy.txt
+          LC_ALL=C comm -23 all.txt heavy.txt > want.txt   # fast set: every class minus the heavy list
           cat ops-shard-*.txt | awk '{n[$1]+=$3} END {print "shard sum: surefire", n["surefire"]+0, "failsafe", n["failsafe"]+0}'
           dup=$(uniq -d ran.txt); miss=$(comm -13 ran.txt want.txt); extra=$(comm -23 <(uniq ran.txt) want.txt)
           echo "classes: want $(wc -l < want.txt), ran $(wc -l < ran.txt)"
           [ -z "$dup$miss$extra" ] || { echo "duplicated: $dup"; echo "missing: $miss"; echo "unexpected: $extra"; exit 1; }
 
+  # The heavy shard sum: the classes that ran in the heavy shards are exactly v2/ci/ops-heavy.txt, each once.
+  v2-ops-heavy-sum:
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'heavy'))) }}
+    needs: [heavy-scope, v2-ops-heavy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        if: needs.heavy-scope.outputs.code == 'true'
+        with:
+          pattern: ops-heavy-shard-*
+          merge-multiple: true
+
+      - name: The heavy classes ran in exactly one shard each
+        if: needs.heavy-scope.outputs.code == 'true'
+        run: |
+          cat ops-heavy-shard-*.txt | awk '{print $2}' | LC_ALL=C sort > ran.txt
+          grep -v -e '^#' -e '^[[:space:]]*$' v2/ci/ops-heavy.txt | LC_ALL=C sort -u > want.txt
+          cat ops-heavy-shard-*.txt | awk '{n[$1]+=$3} END {print "heavy shard sum: surefire", n["surefire"]+0, "failsafe", n["failsafe"]+0}'
+          dup=$(uniq -d ran.txt); miss=$(comm -13 ran.txt want.txt); extra=$(comm -23 <(uniq ran.txt) want.txt)
+          echo "classes: want $(wc -l < want.txt), ran $(wc -l < ran.txt)"
+          [ -z "$dup$miss$extra" ] || { echo "duplicated: $dup"; echo "missing: $miss"; echo "unexpected: $extra"; exit 1; }
+
   # The one required check (C-CI-V1-FROZEN 3). Always runs; green only when every job in `needs` succeeded. A job that was skipped
-  # or cancelled is not green: no job above has an `if`, so a skip can only mean something upstream went wrong.
+  # or cancelled is not green: no job it needs has an `if`, so a skip can only mean something upstream went wrong. The heavy jobs are not needed here.
   ci-ok:
     if: always()
     needs: [v2, v2-ops, v2-ops-sum]
@@ -210,4 +366,21 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e 'length > 0 and all(.[]; .result == "success")' > /dev/null
+
+  # The pre-merge gate (owner 2026-12-21): green only when the heavy shards and their sum succeeded at this head. ALWAYS runs and FAILS
+  # when the heavy tier did not run (its needs are skipped): GitHub counts a job skipped by `if` as passing a required check, so a
+  # skipped heavy-ok would let an unlabelled PR through the gate. Not a `needs` of ci-ok.
+  heavy-ok:
+    if: always()
+    needs: [heavy-scope, v2-ops-heavy, v2-ops-heavy-sum]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every heavy job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          if echo "$NEEDS" | jq -e 'all(.[]; .result == "skipped")' > /dev/null; then echo "heavy gate not run at this head: add the label heavy"; exit 1; fi
           echo "$NEEDS" | jq -e 'length > 0 and all(.[]; .result == "success")' > /dev/null
