@@ -13,16 +13,18 @@ place that writes a number is emit(); it rejects anything that is not a non-nega
   sha256       prints the sha-256 of the terms file (its bytes as they are on disk, not parsed): the ONLY agent-side terms hasher
   derive q | bmax | h_nominal | headroom_base | agent memory_max|xmx|non_heap | temperd memory_max|memory_min|xmx
   live total | free | kreclaimable
-  check        prints nothing
+  check        prints nothing; refuses a file whose Q (derive q) is below Q_min or whose S is below S_min (#501 F2: seed-host's live invariant, read here too)
   schema       prints the one schema version this program parses
 
 The terms file is /etc/temper/terms. Two seams exist for tests and are refused (83 test-seam-at-root) at euid 0, so only a
 non-root caller can use them: --terms-file <path> (get, derive, check, sha256) and --meminfo-file <path> (derive, check, live).
 --terms-file is not a mode: every derive and check still reads live.
+check_candidate(raw, where, meminfo_path) is the in-process form of `check` for a caller that holds terms BYTES not yet written (temper-provision, #501 F1):
+the same parse, validation, memtotal-drop and invariants, no seam, so it serves a root caller; it raises Refusal and prints nothing.
 
 Refusals: 84 terms-optional-absent (`get overlap` on a file with no [terms.overlap] block: the file is valid, the term is not measured; a
 PRESENT block that is malformed is 83 terms-schema, never 84); 83 terms-parse | terms-schema | terms-m | terms-absent (no terms file, or an absent term) | terms-negative | terms-too-small (a derive written as a limit, below 1 MiB) | meminfo-parse | usage | internal |
-test-seam-at-root; terms-schema also covers a memtotal that is not a multiple of 256 MiB (C-SWITCH-R8: a floor, not a measurement); 82 memtotal-drop (live total below the file's memtotal, on every derive and on check).
+test-seam-at-root | terms-q-small | terms-s-min (check and check_candidate only); terms-schema also covers a memtotal that is not a multiple of 256 MiB (C-SWITCH-R8: a floor, not a measurement); 82 memtotal-drop (live total below the file's memtotal, on every derive and on check).
 """
 import hashlib
 import os
@@ -38,6 +40,8 @@ INT64_MAX = 2**63 - 1
 MIB = 1 << 20
 # C-SWITCH-R8: the file's memtotal is a floor (a multiple of 256 MiB), never a byte-exact measurement.
 MEMTOTAL_STEP = 256 * MIB
+# #501 F2: the least Q a host may book, the same floor seed-host's check_terms holds (ops/v2/provision/seed-host Q_MIN); check refuses below it.
+Q_MIN = 8 << 30
 
 TERM_NAMES = ("arc_cap", "L", "t_L", "S", "S_min", "C", "P", "reserve", "watermark", "A", "disk_floor")
 CONTROLLER_TERMS = ("C", "P")
@@ -187,10 +191,14 @@ def read_terms_text(path):
 
 
 def load_document(path):
+    return parse_document(read_terms_text(path), path)
+
+
+def parse_document(text, where):
     try:
-        return tomllib.loads(read_terms_text(path))
+        return tomllib.loads(text)
     except (tomllib.TOMLDecodeError, ValueError, RecursionError) as error:
-        refuse(83, "terms-parse", "%s: %s" % (path, error))
+        refuse(83, "terms-parse", "%s: %s" % (where, error))
 
 
 def validate_term(name, term):
@@ -269,7 +277,10 @@ def check_margin_basis(document):
 
 def load_terms(path):
     """Parses and validates the whole file (every command that reads it), returns plain numbers."""
-    document = load_document(path)
+    return terms_of(load_document(path))
+
+
+def terms_of(document):
     validate_schema(document)
     ppm = margin_ppm(document)
     check_margin_basis(document)
@@ -333,6 +344,27 @@ def closed_sum(terms):
     """Q = memtotal - arc_cap - L - S - reserve - watermark (D709)."""
     values = terms["values"]
     return terms["memtotal"] - sum(values[name] for name in ("arc_cap", "L", "S", "reserve", "watermark"))
+
+
+def check_invariants(terms):
+    """#501 F2: the file books a lawful host, the invariant seed-host's check_terms refuses live (Q >= Q_min, S >= S_min), so a file that
+    passes `check` passes it too (the #488 class: merged green, refused only on a live host)."""
+    q = closed_sum(terms)
+    if q < Q_MIN:
+        refuse(83, "terms-q-small", "Q %d (memtotal - arc_cap - L - S - reserve - watermark) is below Q_min %d" % (q, Q_MIN))
+    if term_value(terms, "S") < term_value(terms, "S_min"):
+        refuse(83, "terms-s-min", "S %d is below S_min %d" % (term_value(terms, "S"), term_value(terms, "S_min")))
+
+
+def check_candidate(raw, where, meminfo_path):
+    """#501 F1: `check` of terms bytes not yet written (the module docstring); `where` names them in a refusal."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        refuse(83, "terms-parse", "%s: %s" % (where, error))
+    terms = terms_of(parse_document(text, where))
+    refuse_on_drop(terms, {"--meminfo-file": meminfo_path})
+    check_invariants(terms)
 
 
 def get_value(terms, name):
@@ -433,6 +465,7 @@ def run(argv):
         return emit(get_value(terms, words[1]))
     refuse_on_drop(terms, options)
     if command == "check":
+        check_invariants(terms)
         return ""
     return emit(derive_value(terms, words[1:]))
 

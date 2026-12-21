@@ -76,6 +76,10 @@ LIB_BESIDE = LIB + ".prev"  # a LIB move builds the new tree here, then root-io 
 SEED_HOST = LIB + "/provision/seed-host"
 TERMS_SUBDIR = "v2/temper-terms/src/main/python"  # the same tree `temper-install terms` installs
 TERMS_DEST = LIB + "/terms"
+HERE = os.path.dirname(os.path.abspath(__file__))
+# #501: the temper-terms beside this provisioner, checking a target commit whose own predates check_candidate: run from a checkout, then from LIB
+CURRENT_CHECKERS = (os.path.join(HERE, "..", "..", "..", TERMS_SUBDIR, "temper-terms"), os.path.join(HERE, "..", "terms", "temper-terms"))
+MEMINFO_PATH = "/proc/meminfo"  # the live MemTotal the target terms are checked against (check_target_terms); a fake root holds its own
 GATE_BROKER = LIB + "/gate/temper-gate"  # the one sudo target (bigbang-plan section 2 S1)
 SUDOERS_DIR, SUDOERS = "/etc/sudoers.d", "/etc/sudoers.d/temper-gate"
 CHECK_DIR = "/run/temper-provision"  # root-owned 0700: the sudoers check copy (C-B5-GAPS2 Q5)
@@ -435,6 +439,46 @@ def terms_bytes(ctx, listing):
     return source_bytes(ctx, rel)
 
 
+def load_checker(source, name):
+    """temper-terms run from its bytes in this process (rows_digest's way): its namespace when it has check_candidate and Refusal, else None (a program that predates #501)."""
+    namespace = {"__name__": "temper_terms"}
+    try:
+        exec(compile(source, name, "exec", dont_inherit=True), namespace)
+    except Exception as e:
+        raise Refuse("terms-check: %s does not load: %s" % (name, e))
+    return namespace if callable(namespace.get("check_candidate")) and isinstance(namespace.get("Refusal"), type) else None
+
+
+def current_checker():
+    """the temper-terms beside this provisioner (a checkout, or LIB): the checker for a target commit whose own temper-terms predates check_candidate."""
+    for path in CURRENT_CHECKERS:
+        if os.path.isfile(path):
+            with open(path, "rb") as handle:
+                namespace = load_checker(handle.read(), path)
+            if namespace is not None:
+                return namespace, path
+    raise Refuse("terms-check: the commit's temper-terms predates check_candidate (#501) and no temper-terms beside this provisioner has it (%s): "
+                 "the terms cannot be checked before the write" % " or ".join(os.path.normpath(p) for p in CURRENT_CHECKERS))
+
+
+def check_target_terms(ctx, s):
+    """#501 F1 (the #488 level raise): temper-terms checks the commit's terms blob against this host's live MemTotal in preflight, so before any write,
+    DRY and LIVE alike: schema, m, memtotal-drop, Q >= Q_min, S >= S_min. seed-host checks only the INSTALLED file, after the write (how #488 half-applied
+    on cloudbb-14). The checker is the commit's own temper-terms; for an older tip whose temper-terms predates check_candidate (a rollback), the one beside
+    this provisioner (CTO 12-21: old tips stay provisionable and stay checked). Never an unchecked write."""
+    program = s["tfiles"].get("temper-terms")
+    if program is None:
+        raise Refuse("terms-check: the commit's %s holds no temper-terms" % TERMS_SUBDIR)
+    namespace, checker = load_checker(program[1], "the commit's temper-terms"), "the commit's"
+    if namespace is None:
+        namespace, checker = current_checker()
+    where = "ops/v2/provision/terms/%s.toml at %s" % (ctx.args.host, ctx.args.tip)
+    try:
+        namespace["check_candidate"](s["terms"], where, ctx.p(MEMINFO_PATH))
+    except namespace["Refusal"] as r:
+        raise Refuse("terms-check: temper-terms refused %s (exit %d, checker %s): %s" % (r.reason, r.code, checker, r.detail))
+
+
 def terms_readback_ok(ctx, s):
     """after the write, the installed terms read back through root-io must be the commit's blob byte for byte (terms-not-repo): md5 compared."""
     return md5(read_bytes(ctx, TERMS_PATH) or b"") == md5(s["terms"])
@@ -451,6 +495,7 @@ def load_sources(ctx):
     srcs = {"gate": source_bytes(ctx, "gate/temper-gate"), "rows": source_bytes(ctx, "gate/rows/host-gates.rows"), "files": listing}
     srcs["terms"] = terms_bytes(ctx, listing)
     srcs["tfiles"] = terms_tree(ctx)
+    check_target_terms(ctx, srcs)
     if listing.get("provision/seed-host", 0) & 0o111 == 0:
         raise Refuse("the commit holds no executable ops/v2/provision/seed-host: S2's seed-host ships in it (never a stub)")
     if "lib/root-io" not in listing:
