@@ -81,7 +81,7 @@ class SubmitVerbsTest {
     /// #455 NIT: the check that the submitted sha holds the definitions file (#451) belongs to `mutate` alone; the other kinds name no file, so they never ask the repository.
     @Test
     void buildAndExec_neverAskTheRepositoryWhetherTheShaHoldsAFile() {
-        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").code()).isZero();
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify").code()).isZero();
         assertThat(run("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "true").code()).isZero();
         assertThat(calls).containsExactly("upload 3", "submit", "upload 3", "submit");
         assertThat(held).isEmpty();
@@ -91,14 +91,14 @@ class SubmitVerbsTest {
     void aDedupAnswer_isPrintedAsTheControllerWroteIt() {
         submitAnswer = Result.success("{\"id\":\"t-3\",\"dedup\":true,\"text\":\"dedup-of t-3\"}");
 
-        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").out()).isEqualTo("dedup-of t-3\n");
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify").out()).isEqualTo("dedup-of t-3\nfull-reason: CI cannot run it\n");
     }
 
     @Test
     void aBundleOf64MiBPlusOne_isRefusedBeforeAnyUpload_andOf64MiBIsAccepted() {
         bundle = Result.success(Sources.Bundle.bundle(HEAD, new byte[CAP + 1]));
 
-        var refused = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+        var refused = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify");
 
         assertThat(refused.code()).isEqualTo(30);
         assertThat(refused.err()).contains("64 MiB");
@@ -106,38 +106,38 @@ class SubmitVerbsTest {
 
         bundle = Result.success(Sources.Bundle.bundle(HEAD, new byte[CAP]));
 
-        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").code()).isZero();
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify").code()).isZero();
         assertThat(calls).containsExactly("upload " + CAP, "submit");
     }
 
     @Test
     void aMissingDeadline_isUsageNamingTheFlag_andAsksNothing() {
         assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify").code()).isEqualTo(30);
-        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify").err()).contains("--deadline");
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify").err()).contains("--deadline");
         assertThat(run("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "true").err()).contains("--deadline");
         assertThat(calls).isEmpty();
     }
 
     @Test
     void aDeadlineOverTheMaximum_isUsageNamingTheMaximum_andAsksNothing() {
-        var over = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "2400", "--", "verify");
+        var over = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "2400", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify");
 
         assertThat(over.code()).isEqualTo(30);
         assertThat(over.err()).contains("--deadline").contains("1440");
-        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "1441", "--", "verify").code()).isEqualTo(30);
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "1441", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify").code()).isEqualTo(30);
         assertThat(calls).isEmpty();
     }
 
     @Test
     void aDeadlineAtTheMaximum_isAccepted() {
-        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "1440", "--", "verify").code()).isZero();
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "1440", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify").code()).isZero();
     }
 
     @Test
     void aMissingSourceRepoOrLane_isUsageNamingIt_andAsksNothing() {
-        assertThat(run("build", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").err()).contains("--src");
-        assertThat(run("build", "--src", "work", "--lane", "lane-a", "--deadline", "30", "--", "verify").err()).contains("--repo");
-        assertThat(run("build", "--src", "work", "--repo", "o/r", "--deadline", "30", "--", "verify").err()).contains("--lane");
+        assertThat(run("build", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify").err()).contains("--src");
+        assertThat(run("build", "--src", "work", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify").err()).contains("--repo");
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify").err()).contains("--lane");
         assertThat(run("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30").err()).contains("argv");
         assertThat(calls).isEmpty();
         assertThat(bundled).isEmpty();
@@ -145,11 +145,11 @@ class SubmitVerbsTest {
 
     @Test
     void aShaSource_isUsageNamingWhy_andAFlagTheVerbDoesNotNameIsUsage() {
-        var sha = run("build", "--sha", HEAD, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+        var sha = run("build", "--sha", HEAD, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify");
 
         assertThat(sha.code()).isEqualTo(30);
         assertThat(sha.err()).contains("--sha");
-        var noGate = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--no-gate", "--", "verify");
+        var noGate = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--no-gate", "--full-reason", "CI cannot run it", "--", "verify");
 
         assertThat(noGate.code()).isEqualTo(30);
         assertThat(noGate.err()).as("a job has no gate (CTO 2026-12-12): the flag is unknown like any other").contains("unknown flag --no-gate");
@@ -160,7 +160,7 @@ class SubmitVerbsTest {
     void gitFailing_refusesWithItsText_andUploadsNothing() {
         bundle = Refusal.usage("git: bad revision origin/main").result();
 
-        var answer = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+        var answer = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify");
 
         assertThat(answer.code()).isEqualTo(30);
         assertThat(answer.err()).contains("bad revision");
@@ -171,14 +171,14 @@ class SubmitVerbsTest {
     void aFailedUpload_submitsNothing_andAFailedSubmitEndsOnItsCode() {
         uploadAnswer = Refusal.auth("the controller refused the key").result();
 
-        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").code()).isEqualTo(31);
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify").code()).isEqualTo(31);
         assertThat(calls).containsExactly("upload 3");
 
         calls.clear();
         uploadAnswer = Result.success(BLOB);
         submitAnswer = Refusal.usage("the controller refused the submit (422)").result();
 
-        var refused = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+        var refused = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify");
 
         assertThat(refused.code()).isEqualTo(30);
         assertThat(refused.err()).contains("422");
@@ -188,7 +188,7 @@ class SubmitVerbsTest {
     void anAnswerThatIsNotTheSubmitAnswer_isProtocol32() {
         submitAnswer = Result.success("not json");
 
-        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").code()).isEqualTo(32);
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify").code()).isEqualTo(32);
     }
 
     @Test
@@ -204,7 +204,7 @@ class SubmitVerbsTest {
         Files.writeString(work.resolve("a.txt"), "three, not committed\n");
         realSources = GitSources.GIT;
 
-        var refused = run("build", "--src", work.toString(), "--base", "HEAD~1", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+        var refused = run("build", "--src", work.toString(), "--base", "HEAD~1", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify");
 
         assertThat(refused.code()).isEqualTo(30);
         assertThat(refused.err()).contains("1 changed path");
@@ -227,7 +227,7 @@ class SubmitVerbsTest {
         git(work, "update-ref", "refs/remotes/origin/main", "HEAD~2");
         realSources = GitSources.GIT;
 
-        var refused = run("build", "--src", work.toString(), "--base", "HEAD~1", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+        var refused = run("build", "--src", work.toString(), "--base", "HEAD~1", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify");
 
         assertThat(refused.code()).isEqualTo(30);
         assertThat(refused.err()).contains("no remote-tracking branch");
@@ -248,7 +248,7 @@ class SubmitVerbsTest {
         git(work, "update-ref", "refs/remotes/fork/main", "HEAD");
         realSources = GitSources.GIT;
 
-        var refused = run("build", "--src", work.toString(), "--base", "HEAD~1", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify");
+        var refused = run("build", "--src", work.toString(), "--base", "HEAD~1", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify");
 
         assertThat(refused.code()).isEqualTo(30);
         assertThat(refused.err()).contains("--repo o/r").contains("fork=https://github.com/someone/r.git");
@@ -257,7 +257,7 @@ class SubmitVerbsTest {
 
     @Test
     void theSubmitBody_carriesNoAgentVersion_theControllerStampsTheFleetsOwn() {
-        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "verify").code()).isZero();
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify").code()).isZero();
         assertThat(submitted).hasSize(1);
         assertThat(submitted.getFirst()).doesNotContain("agent_version").doesNotContain("agentVersion");
     }
@@ -283,6 +283,88 @@ class SubmitVerbsTest {
         assertThat(submitted).hasSize(1);
 
         return ProtocolJson.mapper().readString(submitted.getFirst(), SubmitBody.class).unwrap();
+    }
+
+    private static final String[] BASE = {"--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30"};
+
+    private Cli.Answer submit(String kind, List<String> flags, List<String> command) {
+        var args = new ArrayList<String>(List.of(kind));
+
+        args.addAll(List.of(BASE));
+        args.addAll(flags);
+        args.add("--");
+        args.addAll(command);
+        return Cli.run(args, Result.success(env()));
+    }
+
+    @Test
+    void buildAndMutateWithoutMem_areUsageNamingTheFlag_andAskNothing() {
+        for (var kind : List.of("build", "mutate")) {
+            var refused = submit(kind, kind.equals("mutate") ? List.of("--spec", "m.json") : List.<String> of(), List.of("-pl", "x", "-am", "test"));
+
+            assertThat(refused.code()).as(kind).isEqualTo(30);
+            assertThat(refused.err()).as(kind).contains(kind + " needs --mem <GiB>").contains("C-BUILDS-1221");
+        }
+
+        assertThat(submit("build", List.of(), List.of("-pl", "x", "-am", "test")).code()).isEqualTo(30);
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void buildWithMem_isAccepted_andExecWithoutMem_isAccepted() {
+        assertThat(submit("build", List.of("--mem", "4"), List.of("-pl", "x", "-am", "test")).code()).isZero();
+        assertThat(submit("exec", List.of(), List.of("true")).code()).isZero();
+    }
+
+    @Test
+    void aWholeReactorVerifyWithoutAReason_isUsage_andAsksNothing() {
+        var refused = submit("build", List.of("--mem", "16"), List.of("verify"));
+
+        assertThat(refused.code()).isEqualTo(30);
+        assertThat(refused.err()).contains("a host full run needs --full-reason \"<what CI cannot run>\"").contains("C-BUILDS-1221 T4");
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void aWholeReactorVerifyWithAReason_isAccepted_printsTheReason_andSendsItNowhere() {
+        var answer = submit("build", List.of("--mem", "16", "--full-reason", "  needs the cloud ITs  "), List.of("verify"));
+
+        assertThat(answer.code()).as(answer.err()).isZero();
+        assertThat(answer.out()).isEqualTo("ticket t-9\nfull-reason: needs the cloud ITs\n");
+        assertThat(submitted).hasSize(1);
+        assertThat(submitted.getFirst()).doesNotContain("needs the cloud ITs").doesNotContain("full");
+    }
+
+    @Test
+    void buildsThatAreNotFullRuns_needNoReason() {
+        assertThat(submit("build", List.of("--mem", "4"), List.of("-pl", "x", "-am", "verify")).code()).isZero();
+        assertThat(submit("build", List.of("--mem", "4", "--tests", "FooTest"), List.of("test")).code()).isZero();
+        assertThat(submit("build", List.of("--mem", "4", "--its", "FooIT"), List.of("verify")).code()).isZero();
+        assertThat(submit("build", List.of("--mem", "4", "--bootstrap", "jbct/jbct-maven-plugin"), List.of("verify")).code()).isZero();
+        assertThat(submit("build", List.of("--mem", "4"), List.of("compile")).code()).isZero();
+    }
+
+    @Test
+    void aReasonOnABuildThatIsNotAFullRun_isUsage() {
+        var selected = submit("build", List.of("--mem", "4", "--full-reason", "x"), List.of("-pl", "x", "-am", "verify"));
+        var compile = submit("build", List.of("--mem", "4", "--full-reason", "x"), List.of("compile"));
+        var filtered = submit("build", List.of("--mem", "4", "--full-reason", "x", "--tests", "FooTest"), List.of("test"));
+
+        assertThat(List.of(selected.code(), compile.code(), filtered.code())).containsOnly(30);
+        assertThat(selected.err()).contains("--full-reason is for a host full run only");
+        assertThat(submit("exec", List.of("--full-reason", "x"), List.of("true")).err()).contains("unknown flag --full-reason");
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void anEmptyOrOverlongReason_isUsage() {
+        var empty = submit("build", List.of("--mem", "4", "--full-reason", "   "), List.of("verify"));
+        var over = submit("build", List.of("--mem", "4", "--full-reason", "x".repeat(201)), List.of("verify"));
+
+        assertThat(List.of(empty.code(), over.code())).containsOnly(30);
+        assertThat(over.err()).contains("--full-reason must be 1 to 200 characters");
+        assertThat(calls).isEmpty();
+        assertThat(submit("build", List.of("--mem", "4", "--full-reason", "x".repeat(200)), List.of("verify")).code()).isZero();
     }
 
     private Cli.Answer run(String... args) {

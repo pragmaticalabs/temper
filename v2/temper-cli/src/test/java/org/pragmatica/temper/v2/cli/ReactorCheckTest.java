@@ -63,7 +63,7 @@ class ReactorCheckTest {
 
     @Test
     void aWholeReactorBuild_passes() {
-        var answer = build(List.of("verify", "-DskipTests"));
+        var answer = run("build", List.of("--full-reason", "CI cannot run it"), List.of("verify", "-DskipTests"));
 
         assertThat(answer.code()).as(answer.err()).isZero();
         assertThat(calls).containsExactly("upload", "submit");
@@ -83,11 +83,18 @@ class ReactorCheckTest {
     }
 
     private Cli.Answer build(List<String> command) {
-        return run("build", command);
+        return run("build", List.of(), command);
     }
 
     private Cli.Answer run(String kind, List<String> command) {
-        var args = new ArrayList<String>(List.of(kind, "--src", "/src", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--"));
+        return run(kind, List.of(), command);
+    }
+
+    private Cli.Answer run(String kind, List<String> flags, List<String> command) {
+        var args = new ArrayList<String>(List.of(kind, "--src", "/src", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4"));
+
+        args.addAll(flags);
+        args.add("--");
 
         args.addAll(command);
         calls.clear();
