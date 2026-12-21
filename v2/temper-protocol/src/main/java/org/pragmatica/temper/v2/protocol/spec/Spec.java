@@ -357,7 +357,8 @@ public record Spec(String repo,
                                                                                  ids -> mutantIdsFit(kind, ids),
                                                                                  malformed("mutantIds",
                                                                                            "a mutate spec lists its distinct mutant ids without whitespace; no other kind lists any"))
-                                                                         .flatMap(_ -> repeatFits(kind, raw.repeat()))
+                                                                         .flatMap(_ -> repeatFits(kind,
+                                                                                                  raw.repeat()))
                                                                          .map(_ -> kind));
     }
 
