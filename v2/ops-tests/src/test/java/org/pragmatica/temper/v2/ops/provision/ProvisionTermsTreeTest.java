@@ -97,6 +97,9 @@ class ProvisionTermsTreeTest {
         assertThat(seedHost).as("<<layout seed-host names the wrapper at LIB/lib/dockerd-narrow (ops/v2/lib/dockerd-narrow of the commit)>>")
                             .contains("WRAPPER = \"" + lib + "/lib/dockerd-narrow\"");
         assertThat(Files.exists(Path.of("..", "..", "ops", "v2", "lib", "dockerd-narrow").toAbsolutePath().normalize())).isTrue();
+        assertThat(seedHost).as("<<layout seed-host puts the busctl shim dir (#512) first on temper-docker's PATH at LIB/lib/busctl-shim>>")
+                            .contains("SHIM_DIR = \"" + lib + "/lib/busctl-shim\"");
+        assertThat(Files.exists(Path.of("..", "..", "ops", "v2", "lib", "busctl-shim", "busctl").toAbsolutePath().normalize())).isTrue();
     }
 
     private static void assertRefused(ProvisionFixture f) throws Exception {

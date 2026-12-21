@@ -43,7 +43,8 @@ class SeedHostPortsTest {
     void theRowsCarryTheRangesAndTheDropInNamesTheWrapper() throws Exception {
         assertThat(fx.apply().rc()).isZero();
         assertThat(Files.readString(fx.root.resolve(CONF))).isEqualTo("net.ipv4.ip_local_port_range = 49152 60999\n");
-        assertThat(Files.readString(fx.root.resolve(DROPIN))).isEqualTo("[Service]\nEnvironment=DOCKERD=/usr/local/lib/temper-v2/lib/dockerd-narrow\n");
+        assertThat(Files.readString(fx.root.resolve(DROPIN))).isEqualTo("[Service]\nEnvironment=DOCKERD=/usr/local/lib/temper-v2/lib/dockerd-narrow\n"
+                + "Environment=PATH=/usr/local/lib/temper-v2/lib/busctl-shim:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n");
     }
 
     @Test
