@@ -43,6 +43,7 @@ class SeedHostBusctlShimTest {
 
     private Run run(String realOut, int realRc, Map<String, String> env, String... args) throws Exception {
         Files.writeString(work.resolve("out"), realOut);
+        Files.deleteIfExists(work.resolve("log"));
         var cmd = new ArrayList<String>(List.of("/bin/sh", shim.toString()));
         cmd.addAll(List.of(args));
         var pb = new ProcessBuilder(cmd).directory(work.toFile()).redirectErrorStream(true);
