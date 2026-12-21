@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.cli;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -139,6 +140,96 @@ class ShowBriefTest {
         var body = "{\"id\":\"t10000000000\",\"state\":\"WAITING\",\"lane\":\"wt5\",\"submitted_at\":\"2026-12-21T10:00:00Z\",\"record\":null}";
 
         assertThat(brief(body).out()).isEqualTo("t10000000000 WAITING lane=wt5 submitted 2026-12-21T10:00:00Z\n");
+    }
+
+    private static int points(String line) {
+        return line.strip().codePointCount(0, line.strip().length());
+    }
+
+    private static boolean wellFormed(String line) {
+        return new String(line.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8).equals(line);
+    }
+
+    @Test
+    void oneOversizedMethodName_withAllFailuresDropped_stillFitsIn600CodePoints() {
+        var details = detail("a.b.CTest", "m".repeat(2000), "boom");
+        var line = brief(sealed("FAILED(tests)", "product", record(1, details, 1, ""))).out();
+
+        assertThat(points(line)).isLessThanOrEqualTo(600);
+        assertThat(line).startsWith("t10000000000 SEALED FAILED(tests)(product) sf 120/1/3 fs 8/0/0");
+    }
+
+    @Test
+    void anOversizedCause_isCutAndTheLineKeepsIdVerdictAndCounts() {
+        var line = brief(sealed("LOST(host-oom)", "c".repeat(2000), record(0, "", 0, ""))).out();
+
+        assertThat(points(line)).isLessThanOrEqualTo(600);
+        assertThat(line).startsWith("t10000000000 SEALED LOST(host-oom)(")
+                        .contains("…) sf 120/0/3 fs 8/0/0");
+    }
+
+    @Test
+    void aNullElementInFailureDetails_isSkipped() {
+        var line = brief(sealed("FAILED(tests)", "product", record(1, "null," + detail("a.b.CTest", "m", "boom"), 1, ""))).out();
+
+        assertThat(line).isEqualTo("t10000000000 SEALED FAILED(tests)(product) sf 120/1/3 fs 8/0/0 | CTest#m: boom\n");
+    }
+
+    @Test
+    void aNullVerdict_printsNoVerdictButKeepsTheCounts() {
+        var body = "{\"id\":\"t10000000000\",\"state\":\"SEALED\",\"verdict\":null,\"cause\":null,\"record\":{" + COUNTS.formatted(0) + "}}";
+
+        assertThat(brief(body).out()).isEqualTo("t10000000000 SEALED sf 120/0/3 fs 8/0/0\n");
+    }
+
+    @Test
+    void anEmptyRecord_printsTheVerdictAndNoCounts() {
+        assertThat(brief(sealed("PASSED", "none", "{}")).out()).isEqualTo("t10000000000 SEALED PASSED\n");
+    }
+
+    @Test
+    void anEmojiAtTheMessageCutPoint_isNeverSplit() {
+        var message = "a".repeat(119) + "😀😀tail";
+        var line = brief(sealed("FAILED(tests)", "product", record(1, detail("a.b.CTest", "m", message), 1, ""))).out();
+
+        assertThat(wellFormed(line)).isTrue();
+        assertThat(line).contains("CTest#m: " + "a".repeat(119) + "😀…");
+    }
+
+    @Test
+    void anEmojiAtTheCauseCutPoint_isNeverSplit() {
+        var line = brief(sealed("LOST(host-oom)", "😀".repeat(1000), record(0, "", 0, ""))).out();
+
+        assertThat(wellFormed(line)).isTrue();
+        assertThat(points(line)).isLessThanOrEqualTo(600);
+    }
+
+    @Test
+    void fiftyFailuresWithALargeMutateBlock_stayWithin600CodePoints() {
+        var details = IntStream.rangeClosed(1, 50)
+                               .mapToObj(i -> detail("a.b.C" + i + "Test", "m" + i, "x".repeat(1000)))
+                               .collect(Collectors.joining(","));
+        var rows = IntStream.rangeClosed(1, 80)
+                            .mapToObj(i -> "\"mutant-%02d\":\"SURVIVED\"".formatted(i))
+                            .collect(Collectors.joining(","));
+        var line = brief(sealed("FAILED(tests)", "product", record(50, details, 50, ",\"mutate\":{\"rows\":{" + rows + "}}"))).out();
+
+        assertThat(points(line)).isLessThanOrEqualTo(600);
+        assertThat(line).startsWith("t10000000000 SEALED FAILED(tests)(product) sf 120/50/3 fs 8/0/0");
+    }
+
+    @Test
+    void running_printsLaneAndSubmittedAt() {
+        var body = "{\"id\":\"t10000000000\",\"state\":\"RUNNING\",\"lane\":\"wt5\",\"submitted_at\":\"2026-12-21T10:00:00Z\",\"record\":null}";
+
+        assertThat(brief(body).out()).isEqualTo("t10000000000 RUNNING lane=wt5 submitted 2026-12-21T10:00:00Z\n");
+    }
+
+    @Test
+    void sealedWithNoVerdictAndNoRecord_printsNoPlaceholders() {
+        var body = "{\"id\":\"t10000000000\",\"state\":\"SEALED\"}";
+
+        assertThat(brief(body).out()).isEqualTo("t10000000000 SEALED\n");
     }
 
     @Test
