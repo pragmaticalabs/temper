@@ -102,14 +102,15 @@ class ShowBriefTest {
     @Test
     void failureEntriesThatCannotFit_giveWayFromTheEndAndTheRestIsCounted() {
         var details = IntStream.rangeClosed(1, 50)
-                               .mapToObj(i -> detail("a.b.C" + i + "Test", "m" + "z".repeat(280) + i, "boom"))
+                               .mapToObj(i -> detail("a.b.C" + i + "Test", "m" + "z".repeat(100) + i, "y".repeat(120)))
                                .collect(Collectors.joining(","));
         var line = brief(sealed("FAILED(tests)", "product", record(50, details, 50, ""))).out();
 
         assertThat(line).hasSizeLessThanOrEqualTo(601)
                         .startsWith("t10000000000 SEALED FAILED(tests)(product) sf 120/50/3 fs 8/0/0 | C1Test#m")
-                        .doesNotContain("C2Test")
-                        .endsWith("+49 more\n");
+                        .contains("C2Test#m")
+                        .doesNotContain("C3Test")
+                        .endsWith("+48 more\n");
     }
 
     @Test
