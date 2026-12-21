@@ -3,6 +3,7 @@
 
   temper-keys gen DIR --host NAME [--ssh-keygen PATH]   the owner's machine: new keys into the new 0700 directory DIR (the work of temper-keys-gen)
   temper-keys host DIR NAME                     the owner's machine: one more host's own agent key into the set in DIR (temper-keys-gen; CTO 2026-12-10)
+  temper-keys drop DIR NAME                     the owner's machine: one deleted host's agent key out of the set in DIR (temper-keys-gen; cattle phase 1)
   temper-keys place --host H [--live TIP]       a host, as root: a tar of key files on STDIN, written through root-io. DRY unless --live <tip>. H must be
                                                 the host the provisioner installed (/etc/temper/terms `host = "H"`) and the tar must be H's (CTO 2026-12-10)
   temper-keys check controller|agent            a host: refuses unless every key file of the set is present with its owner, group and mode AND the stamp says one
@@ -371,7 +372,7 @@ def parse(argv):
 
 
 def main(argv):
-    if argv[:1] in (["gen"], ["host"]):
+    if argv[:1] in (["gen"], ["host"], ["drop"]):
         return subprocess.run([GEN] + argv, check=False).returncode
     args = parse(argv)
     if args is None:

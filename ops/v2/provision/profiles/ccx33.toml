@@ -1,5 +1,7 @@
+# Profile of Hetzner server type ccx33 (cattle design 2.2, owner-approved 2026-12-21): the terms every ccx33 builder books, and the [bounds]
+# its boot measurement (phase 2) holds a fresh server to. Values copied from terms/cloudbb-17.toml (2026-12-21); measured on cloudbb-17.
 schema = 1
-host = "cloudbb-16"
+profile = "ccx33"
 controller = false
 memtotal = 32749125632
 
@@ -12,7 +14,7 @@ basis = "D585 guess"
 value = 0
 provisional = true
 measured_in = "none"
-basis = "read 2026-12-16 on cloudbb-16 by lane-c16: no ZFS on this host"
+basis = "read 2026-12-21 on cloudbb-17 (ccx33) by the lead: no ZFS on this host (no arcstats, zfs not loaded)"
 
 [terms.L]
 value = 1610612736
@@ -45,10 +47,10 @@ measured_in = "none"
 basis = "lowered 2 -> 1 GiB (owner first-hand 2026-12-18): SUnreclaim 0.28 GiB read 2026-12-18, x(1+m) = 0.35 GiB, rounded up to 1 GiB; m=0.25"
 
 [terms.watermark]
-value = 134950912
+value = 134959104
 provisional = true
 measured_in = "none"
-basis = "read 2026-12-16 on cloudbb-16 by lane-c16: zoneinfo high 32947 pages x4096"
+basis = "read 2026-12-21 on cloudbb-17 (ccx33) by the lead: zoneinfo high 32949 pages x4096"
 
 [terms.A]
 value = 1610625081
@@ -60,8 +62,19 @@ basis = "AgentPinnedPeak over S2 tests, +50%"
 value = 53687091200
 provisional = true
 measured_in = "none"
-basis = "D732 guess; / has 574 GB free"
+basis = "D732 guess; / has 228 GB free (read 2026-12-21 on cloudbb-17, ccx33)"
 
 [drift]
 min_free_kbytes = 67584
 watermark_scale_factor = 10
+
+# bounds basis (2026-12-21, read by the lead on cloudbb-17):
+#   watermark_max = terms.watermark: zoneinfo high 32949 pages x4096 on every one (a bound above the booked watermark would leave Q smaller than booked)
+#   nproc_min: nproc = 8 on every one (read by lane-cattle1 over ssh, 2026-12-21)
+#   zfs = false: /proc/spl/kstat/zfs/arcstats absent on every one
+#   disk_free_min = terms.disk_floor (D732 guess): / free 228 GB (cloudbb-17)
+[bounds]
+watermark_max = 134959104
+nproc_min = 8
+zfs = false
+disk_free_min = 53687091200

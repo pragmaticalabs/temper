@@ -1,0 +1,80 @@
+# Profile of Hetzner server type cx53 (cattle design 2.2, owner-approved 2026-12-21): the terms every cx53 builder books, and the [bounds]
+# its boot measurement (phase 2) holds a fresh server to. Values copied from terms/cloudbb-18.toml (2026-12-21); measured on cloudbb-18, cloudbb-19.
+schema = 1
+profile = "cx53"
+controller = false
+memtotal = 32749125632
+
+[m]
+value = 0.25
+provisional = true
+basis = "D585 guess"
+
+[terms.arc_cap]
+value = 0
+provisional = true
+measured_in = "none"
+basis = "read 2026-12-21 on cloudbb-18 (cx53) by the lead: no ZFS (/proc/spl/kstat/zfs/arcstats absent)"
+
+[terms.L]
+value = 1610612736
+provisional = true
+measured_in = "none"
+basis = "lowered 3 -> 1.5 GiB (owner first-hand 2026-12-18): user.slice memory.peak 1.00 GiB read 2026-12-18 19:2xZ, nearly all page cache (anon <= 13 MiB); no interactive builds run on cloud hosts; m=0.25"
+
+[terms.t_L]
+value = 1073741824
+provisional = true
+measured_in = "none"
+basis = "temper's own login sessions only (the manager sits in temper.slice); lead guess"
+
+[terms.S]
+value = 1073741824
+provisional = true
+measured_in = "none"
+basis = "lowered 2 -> 1 GiB (owner first-hand 2026-12-18): system.slice anon 0.08 GiB read 2026-12-18, peak above that is page cache; x(1+m) and room; m=0.25"
+
+[terms.S_min]
+value = 1073741824
+provisional = true
+measured_in = "none"
+basis = "lowered with S to 1 GiB (2026-12-18): S_min above S protects more than S books; lead guess"
+
+[terms.reserve]
+value = 1073741824
+provisional = true
+measured_in = "none"
+basis = "lowered 2 -> 1 GiB (owner first-hand 2026-12-18): SUnreclaim 0.28 GiB read 2026-12-18, x(1+m) = 0.35 GiB, rounded up to 1 GiB; m=0.25"
+
+[terms.watermark]
+value = 134959104
+provisional = true
+measured_in = "none"
+basis = "read 2026-12-21 on cloudbb-18 (cx53) by the lead: zoneinfo high 32949 pages (DMA 14 + DMA32 2038 + Normal 30865 + Movable 32) x4096"
+
+[terms.A]
+value = 1610625081
+provisional = true
+measured_in = "S2"
+basis = "AgentPinnedPeak over S2 tests, +50%"
+
+[terms.disk_floor]
+value = 53687091200
+provisional = true
+measured_in = "none"
+basis = "D732 guess; read 2026-12-21 on cloudbb-18 (cx53) by the lead: / has 286 GB free"
+
+[drift]
+min_free_kbytes = 67584
+watermark_scale_factor = 10
+
+# bounds basis (2026-12-21, read by the lead on cloudbb-18, cloudbb-19):
+#   watermark_max = terms.watermark: zoneinfo high 32949 pages x4096 on every one (a bound above the booked watermark would leave Q smaller than booked)
+#   nproc_min: nproc = 16 on every one (read by lane-cattle1 over ssh, 2026-12-21)
+#   zfs = false: /proc/spl/kstat/zfs/arcstats absent on every one
+#   disk_free_min = terms.disk_floor (D732 guess): / free 286 GB (cloudbb-18), 306 GB (cloudbb-19)
+[bounds]
+watermark_max = 134959104
+nproc_min = 16
+zfs = false
+disk_free_min = 53687091200
