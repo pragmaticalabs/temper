@@ -85,7 +85,7 @@ class ProvisionTargetTermsCheckTest {
         assertThat(f.snapshot()).as("<<target-terms drop: root unchanged>>").isEqualTo(before);
     }
 
-    /// CTO 12-21: an old tip (its temper-terms predates check_candidate) stays provisionable, checked by the temper-terms beside the provisioner.
+    /// CTO 12-21: an old tip (its temper-terms predates check_candidate) stays provisionable, checked by the host's installed temper-terms (LIB/terms).
     @Test
     void anOldTipWithLawfulTerms_isCheckedByTheCurrentChecker_andPlanningGoesOn() throws Exception {
         var f = ProvisionScenarios.fresh(work);
@@ -117,7 +117,7 @@ class ProvisionTargetTermsCheckTest {
         assertThat(f.snapshot()).as("<<old tip m3: root unchanged>>").isEqualTo(before);
     }
 
-    /// With no checker that has check_candidate (neither the commit's nor one beside the provisioner), the terms cannot be checked: refused, never written unchecked.
+    /// With no checker that has check_candidate (neither the commit's nor the host's installed one), the terms cannot be checked: refused, never written unchecked.
     @Test
     void anOldTipWithNoCurrentChecker_isRefused_neverAnUncheckedWrite() throws Exception {
         var f = ProvisionScenarios.fresh(work);

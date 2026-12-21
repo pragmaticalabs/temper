@@ -19,8 +19,9 @@ place that writes a number is emit(); it rejects anything that is not a non-nega
 The terms file is /etc/temper/terms. Two seams exist for tests and are refused (83 test-seam-at-root) at euid 0, so only a
 non-root caller can use them: --terms-file <path> (get, derive, check, sha256) and --meminfo-file <path> (derive, check, live).
 --terms-file is not a mode: every derive and check still reads live.
-check_candidate(raw, where, meminfo_path) is the in-process form of `check` for a caller that holds terms BYTES not yet written (temper-provision, #501 F1):
-the same parse, validation, memtotal-drop and invariants, no seam, so it serves a root caller; it raises Refusal and prints nothing.
+check_candidate(raw, where, host_root) is the in-process form of `check` for a caller that holds terms BYTES not yet written (temper-provision, #501 F1):
+the same parse, validation, memtotal-drop (live from <host_root>/proc/meminfo; a fake root holds its own) and invariants, no seam, so it serves a root caller;
+it raises Refusal and prints nothing.
 
 Refusals: 84 terms-optional-absent (`get overlap` on a file with no [terms.overlap] block: the file is valid, the term is not measured; a
 PRESENT block that is malformed is 83 terms-schema, never 84); 83 terms-parse | terms-schema | terms-m | terms-absent (no terms file, or an absent term) | terms-negative | terms-too-small (a derive written as a limit, below 1 MiB) | meminfo-parse | usage | internal |
@@ -356,14 +357,14 @@ def check_invariants(terms):
         refuse(83, "terms-s-min", "S %d is below S_min %d" % (term_value(terms, "S"), term_value(terms, "S_min")))
 
 
-def check_candidate(raw, where, meminfo_path):
+def check_candidate(raw, where, host_root):
     """#501 F1: `check` of terms bytes not yet written (the module docstring); `where` names them in a refusal."""
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as error:
         refuse(83, "terms-parse", "%s: %s" % (where, error))
     terms = terms_of(parse_document(text, where))
-    refuse_on_drop(terms, {"--meminfo-file": meminfo_path})
+    refuse_on_drop(terms, {"--meminfo-file": os.path.join(host_root, MEMINFO_PATH.lstrip("/"))})
     check_invariants(terms)
 
 

@@ -76,10 +76,7 @@ LIB_BESIDE = LIB + ".prev"  # a LIB move builds the new tree here, then root-io 
 SEED_HOST = LIB + "/provision/seed-host"
 TERMS_SUBDIR = "v2/temper-terms/src/main/python"  # the same tree `temper-install terms` installs
 TERMS_DEST = LIB + "/terms"
-HERE = os.path.dirname(os.path.abspath(__file__))
-# #501: the temper-terms beside this provisioner, checking a target commit whose own predates check_candidate: run from a checkout, then from LIB
-CURRENT_CHECKERS = (os.path.join(HERE, "..", "..", "..", TERMS_SUBDIR, "temper-terms"), os.path.join(HERE, "..", "terms", "temper-terms"))
-MEMINFO_PATH = "/proc/meminfo"  # the live MemTotal the target terms are checked against (check_target_terms); a fake root holds its own
+INSTALLED_CHECKER = TERMS_DEST + "/temper-terms"  # #501 (CTO 12-21): the checker for a target commit whose own temper-terms predates check_candidate, read through root-io
 GATE_BROKER = LIB + "/gate/temper-gate"  # the one sudo target (bigbang-plan section 2 S1)
 SUDOERS_DIR, SUDOERS = "/etc/sudoers.d", "/etc/sudoers.d/temper-gate"
 CHECK_DIR = "/run/temper-provision"  # root-owned 0700: the sudoers check copy (C-B5-GAPS2 Q5)
@@ -449,32 +446,32 @@ def load_checker(source, name):
     return namespace if callable(namespace.get("check_candidate")) and isinstance(namespace.get("Refusal"), type) else None
 
 
-def current_checker():
-    """the temper-terms beside this provisioner (a checkout, or LIB): the checker for a target commit whose own temper-terms predates check_candidate."""
-    for path in CURRENT_CHECKERS:
-        if os.path.isfile(path):
-            with open(path, "rb") as handle:
-                namespace = load_checker(handle.read(), path)
-            if namespace is not None:
-                return namespace, path
-    raise Refuse("terms-check: the commit's temper-terms predates check_candidate (#501) and no temper-terms beside this provisioner has it (%s): "
-                 "the terms cannot be checked before the write" % " or ".join(os.path.normpath(p) for p in CURRENT_CHECKERS))
+def current_checker(ctx):
+    """the host's installed temper-terms (LIB/terms, the tree of the last provisioned commit), read through root-io: the checker for a target commit whose own
+    temper-terms predates check_candidate (a rollback to an older tip)."""
+    program = read_bytes(ctx, INSTALLED_CHECKER)
+    namespace = None if program is None else load_checker(program, INSTALLED_CHECKER)
+    if namespace is None:
+        raise Refuse("terms-check: the commit's temper-terms predates check_candidate (#501) and the installed %s is absent or has none either: "
+                     "the terms cannot be checked before the write" % INSTALLED_CHECKER)
+    return namespace, INSTALLED_CHECKER
 
 
 def check_target_terms(ctx, s):
-    """#501 F1 (the #488 level raise): temper-terms checks the commit's terms blob against this host's live MemTotal in preflight, so before any write,
+    """#501 F1 (the #488 level raise): temper-terms checks the commit's terms blob against this host's live memory in preflight, so before any write,
     DRY and LIVE alike: schema, m, memtotal-drop, Q >= Q_min, S >= S_min. seed-host checks only the INSTALLED file, after the write (how #488 half-applied
-    on cloudbb-14). The checker is the commit's own temper-terms; for an older tip whose temper-terms predates check_candidate (a rollback), the one beside
-    this provisioner (CTO 12-21: old tips stay provisionable and stay checked). Never an unchecked write."""
+    on cloudbb-14). The checker is the commit's own temper-terms; for an older tip whose temper-terms predates check_candidate (a rollback), the host's installed
+    one (CTO 12-21: old tips stay provisionable and stay checked). Never an unchecked write. The host root is all this script hands over: temper-terms is the
+    one live memory reader (C-S0-CODE 3)."""
     program = s["tfiles"].get("temper-terms")
     if program is None:
         raise Refuse("terms-check: the commit's %s holds no temper-terms" % TERMS_SUBDIR)
     namespace, checker = load_checker(program[1], "the commit's temper-terms"), "the commit's"
     if namespace is None:
-        namespace, checker = current_checker()
+        namespace, checker = current_checker(ctx)
     where = "ops/v2/provision/terms/%s.toml at %s" % (ctx.args.host, ctx.args.tip)
     try:
-        namespace["check_candidate"](s["terms"], where, ctx.p(MEMINFO_PATH))
+        namespace["check_candidate"](s["terms"], where, ctx.p("/"))
     except namespace["Refusal"] as r:
         raise Refuse("terms-check: temper-terms refused %s (exit %d, checker %s): %s" % (r.reason, r.code, checker, r.detail))
 
