@@ -16,12 +16,13 @@ public sealed interface PlainVerbs {
                            Set.of(),
                            Set.of("--json", "--brief"))
                     .flatMap(PlainVerbs::briefOrJson)
-                    .flatMap(flags -> one(flags, "show needs a ticket id").map(id -> Map.entry(flags.has("--brief"), id)))
+                    .flatMap(flags -> one(flags, "show needs a ticket id").map(id -> Map.entry(flags.has("--brief"),
+                                                                                               id)))
                     .flatMap(shown -> Refusal.safeTicketId(shown.getValue())
                                              .flatMap(env.wire()::show)
                                              .flatMap(body -> shown.getKey()
-                                                               ? BriefLine.brief(body)
-                                                               : Result.success(body)))
+                                                              ? BriefLine.brief(body)
+                                                              : Result.success(body)))
                     .fold(Cli::failed, PlainVerbs::served);
     }
 

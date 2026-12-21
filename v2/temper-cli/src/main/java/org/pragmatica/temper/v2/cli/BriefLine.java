@@ -24,7 +24,8 @@ public sealed interface BriefLine {
     static Result<String> brief(String body) {
         return ProtocolJson.mapper()
                            .readString(body, Served.class)
-                           .mapError(cause -> ReadFailure.Protocol.protocol("ticket body", cause.message()))
+                           .mapError(cause -> ReadFailure.Protocol.protocol("ticket body",
+                                                                            cause.message()))
                            .map(BriefLine::line);
     }
 
@@ -45,7 +46,8 @@ public sealed interface BriefLine {
         var rowsShown = Math.max(0, rows.size() - step);
         var failuresShown = Math.min(failures.size(), MAX_FAILURES) - Math.max(0, step - rows.size());
 
-        return head(served) + segment(failureSegment(served, failures, failuresShown)) + segment(rowSegment(rows, rowsShown));
+        return head(served) + segment(failureSegment(served, failures, failuresShown)) + segment(rowSegment(rows,
+                                                                                                            rowsShown));
     }
 
     private static String segment(String text) {
@@ -58,13 +60,23 @@ public sealed interface BriefLine {
         var id = served.id().or("?");
         var state = served.state().or("?");
 
-        return served.record().isPresent() || served.verdict().isPresent()
-               ? id + " " + state + served.verdict().map(v -> " " + v + causeSuffix(v, served.cause())).or("") + counts(served)
-               : id + " " + state + " lane=" + served.lane().or("?") + " submitted " + served.submittedAt().or("?");
+        return served.record()
+                     .isPresent() || served.verdict()
+                                           .isPresent()
+               ? id
+                + " " + state + served.verdict()
+                                      .map(v -> " " + v + causeSuffix(v,
+                                                                      served.cause()))
+                                      .or("") + counts(served)
+               : id + " " + state + " lane=" + served.lane()
+                                                     .or("?") + " submitted " + served.submittedAt()
+                                                                                      .or("?");
     }
 
     private static String causeSuffix(String verdict, Option<String> cause) {
-        return cause.filter(text -> !text.isEmpty() && !text.equals("none") && !verdict.contains("(" + text + ")"))
+        return cause.filter(text -> !text.isEmpty()
+                                    && !text.equals("none")
+                                    && !verdict.contains("(" + text + ")"))
                     .map(text -> "(" + text + ")")
                     .or("");
     }
@@ -72,12 +84,18 @@ public sealed interface BriefLine {
     private static String counts(Served served) {
         return served.record()
                      .flatMap(Stored::counts)
-                     .map(counts -> plugin(" sf ", counts.surefire()) + plugin(" fs ", counts.failsafe()))
+                     .map(counts -> plugin(" sf ",
+                                           counts.surefire()) + plugin(" fs ",
+                                                                       counts.failsafe()))
                      .or("");
     }
 
     private static String plugin(String label, Option<Plugin> plugin) {
-        return plugin.map(p -> label + p.testcases().or(0) + "/" + p.failed().or(0) + "/" + p.skipped().or(0)).or("");
+        return plugin.map(p -> label + p.testcases()
+                                        .or(0) + "/" + p.failed()
+                                                        .or(0) + "/" + p.skipped()
+                                                                        .or(0))
+                     .or("");
     }
 
     private static List<String> failuresOf(Served served) {
@@ -119,10 +137,7 @@ public sealed interface BriefLine {
 
     private static String failureSegment(Served served, List<String> failures, int shown) {
         var total = Math.max(failures.size(),
-                             served.record()
-                                   .flatMap(Stored::summary)
-                                   .flatMap(Summary::failuresTotal)
-                                   .or(0));
+                             served.record().flatMap(Stored::summary).flatMap(Summary::failuresTotal).or(0));
         var listed = failures.subList(0, Math.max(0, shown));
         var rest = total - listed.size();
 
@@ -149,8 +164,11 @@ public sealed interface BriefLine {
     private static String rowSegment(List<String> rows, int shown) {
         return rows.isEmpty()
                ? ""
-               : "mut" + (shown > 0 ? " " + String.join(" ", rows.subList(0, shown)) : "")
-                 + (shown < rows.size() ? " +" + (rows.size() - shown) + " rows" : "");
+               : "mut" + (shown > 0
+                          ? " " + String.join(" ", rows.subList(0, shown))
+                          : "") + (shown < rows.size()
+                                   ? " +" + (rows.size() - shown) + " rows"
+                                   : "");
     }
 
     /// The members of the served ticket this line reads; the mapper ignores every other member, and a missing one is `none`.
