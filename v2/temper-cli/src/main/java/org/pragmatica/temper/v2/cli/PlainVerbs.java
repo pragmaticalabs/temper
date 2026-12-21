@@ -21,7 +21,8 @@ public sealed interface PlainVerbs {
                     .flatMap(shown -> Refusal.safeTicketId(shown.getValue())
                                              .flatMap(env.wire()::show)
                                              .flatMap(body -> shown.getKey()
-                                                              ? BriefLine.brief(body)
+                                                              ? env.codec()
+                                                                   .brief(body)
                                                               : Result.success(body)))
                     .fold(Cli::failed, PlainVerbs::served);
     }

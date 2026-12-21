@@ -1,4 +1,4 @@
-package org.pragmatica.temper.v2.cli;
+package org.pragmatica.temper.v2.cli.adapter;
 
 import java.util.List;
 import java.util.Map;
