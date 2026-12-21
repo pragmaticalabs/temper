@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.agent.adapter;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
@@ -50,11 +51,16 @@ public record Quarantine(Path tickets, Path quarantine) {
         return unit();
     }
 
+    /// A file that is not there is done (no existence probe: the move or the delete says so).
     private static void settle(Path from, Path to, boolean kept) throws IOException {
-        if (kept && Files.exists(from)) {
-            Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
-        } else {
-            Files.deleteIfExists(from);
+        try {
+            if (kept) {
+                Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
+            } else {
+                Files.deleteIfExists(from);
+            }
+        } catch (NoSuchFileException gone) {
+            return;
         }
     }
 }
