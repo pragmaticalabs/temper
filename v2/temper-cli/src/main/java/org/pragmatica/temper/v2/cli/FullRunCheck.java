@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.cli;
 
-import java.nio.file.Path;
 import java.util.List;
 
 import org.pragmatica.lang.Option;
@@ -46,9 +45,9 @@ public sealed interface FullRunCheck {
     }
 
     private static boolean isSubPom(String file) {
-        var path = Path.of(file).normalize().toString();
+        var path = file.replaceFirst("^(\\./)+", "");
 
-        return ! path.isEmpty() && !path.equals("pom.xml");
+        return ! (path.isEmpty() || path.equals(".") || path.equals("pom.xml"));
     }
 
     private static Result<Option<String>> missing() {
