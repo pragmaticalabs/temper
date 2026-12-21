@@ -44,8 +44,8 @@ public sealed interface CauseTable {
                              Row.row(8, CauseTable::disk),
                              Row.row(11, CauseTable::bootstrap),
                              Row.row(12, CauseTable::depsUnresolved),
-                             Row.row(14, CauseTable::undecided),
                              Row.row(13, CauseTable::dockerUnavailable),
+                             Row.row(14, CauseTable::undecided),
                              Row.row(9, CauseTable::product),
                              Row.row(10, CauseTable::passedRow));
 
