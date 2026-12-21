@@ -34,8 +34,7 @@ public record Quarantine(Path tickets, Path quarantine) {
     /// Moves the ticket's result files to quarantine and clears the rest of its ticket files.
     public Result<Unit> move(TicketId id) {
         return Result.lift(thrown -> HostAdapters.failure(thrown,
-                                                          quarantine.resolve(id.value())
-                                                                    .toString()),
+                                                          quarantine.resolve(id.value()).toString()),
                            () -> moved(id));
     }
 
@@ -43,11 +42,11 @@ public record Quarantine(Path tickets, Path quarantine) {
         var held = Files.createDirectories(quarantine.resolve(id.value()));
 
         for (var name : AckHandler.DELETE_ORDER) {
-            settle(tickets.resolve(id.value())
-                          .resolve(name),
+            settle(tickets.resolve(id.value()).resolve(name),
                    held.resolve(name),
                    KEPT.contains(name));
         }
+
         return unit();
     }
 

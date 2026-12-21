@@ -89,8 +89,8 @@ public final class GcWorker {
 
     private Result<List<TicketAlarm>> collection() {
         return read().flatMap(this::withOrphans)
-                   .flatMap(tickets -> GcTickets.quarantined(root.resolve("quarantine"))
-                                                .flatMap(held -> collected(tickets, held)));
+                   .flatMap(tickets -> GcTickets.quarantined(root.resolve("quarantine")).flatMap(held -> collected(tickets,
+                                                                                                                   held)));
     }
 
     private Result<List<GcTicket>> read() {
@@ -102,7 +102,8 @@ public final class GcWorker {
     private Result<List<TicketAlarm>> collected(List<GcTicket> tickets, List<GcQuarantined> held) {
         var now = clock.instant();
         var targets = Stream.concat(GcPlan.plan(now, KEEP, tickets).stream(),
-                                    GcPlan.quarantine(now, held).stream()).toList();
+                                    GcPlan.quarantine(now, held).stream())
+                            .toList();
 
         return GcAlarmRecords.pending(root)
                              .flatMap(recovered -> owed(recovered,
@@ -126,11 +127,10 @@ public final class GcWorker {
     /// C-TEMPER-516-5: the alarm of a record still in quarantine is raised by EVERY collection (`Failures` lists it while it is raised again), so it ends when the record leaves.
     private static List<TicketAlarm> refusals(List<GcQuarantined> held) {
         return held.stream()
-                   .flatMap(record -> TicketId.ticketId(record.id())
-                                              .fold(cause -> Stream.<TicketAlarm> empty(),
-                                                    id -> Stream.of(TicketAlarm.ofTicket("upload-refused",
-                                                                                         id,
-                                                                                         UploadError.TicketSealed.ticketSealed(record.id())))))
+                   .flatMap(record -> TicketId.ticketId(record.id()).fold(cause -> Stream.<TicketAlarm> empty(),
+                                                                          id -> Stream.of(TicketAlarm.ofTicket("upload-refused",
+                                                                                                               id,
+                                                                                                               UploadError.TicketSealed.ticketSealed(record.id())))))
                    .toList();
     }
 
@@ -139,7 +139,6 @@ public final class GcWorker {
                           .filter(alarm -> alarmed.add(GcAlarmRecords.key(alarm)))
                           .map(GcWorker::alarmOf)
                           .toList();
-
         var listed = Stream.concat(raised.stream(), refusals.stream()).toList();
 
         return GcRun.run(root, targets).fold(cause -> success(Stream.concat(listed.stream(),
