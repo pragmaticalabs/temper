@@ -101,7 +101,7 @@ class ShowBriefTest {
     @Test
     void failureEntriesThatCannotFit_giveWayFromTheEndAndTheRestIsCounted() {
         var details = IntStream.rangeClosed(1, 50)
-                               .mapToObj(i -> detail("a.b.C" + i + "Test", "m" + "z".repeat(200) + i, "boom"))
+                               .mapToObj(i -> detail("a.b.C" + i + "Test", "m" + "z".repeat(280) + i, "boom"))
                                .collect(Collectors.joining(","));
         var line = brief(sealed("FAILED(tests)", "product", record(50, details, 50, ""))).out();
 
