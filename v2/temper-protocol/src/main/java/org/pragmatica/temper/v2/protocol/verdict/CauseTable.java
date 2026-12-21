@@ -44,6 +44,7 @@ public sealed interface CauseTable {
                              Row.row(8, CauseTable::disk),
                              Row.row(11, CauseTable::bootstrap),
                              Row.row(12, CauseTable::depsUnresolved),
+                             Row.row(14, CauseTable::undecided),
                              Row.row(13, CauseTable::dockerUnavailable),
                              Row.row(9, CauseTable::product),
                              Row.row(10, CauseTable::passedRow));
@@ -79,7 +80,7 @@ public sealed interface CauseTable {
             case Verdict.Refused _ -> some(TicketCause.REFUSED);
             case Verdict.Cancelled _ -> some(TicketCause.CANCELLED);
             case Verdict.Expired _ -> some(TicketCause.EXPIRED);
-            case Verdict.Lost _, Verdict.Failed _, Verdict.Empty _, Verdict.Passed _, Verdict.Running _, Verdict.Overdue _ -> none();
+            case Verdict.Lost _, Verdict.Failed _, Verdict.Empty _, Verdict.Passed _, Verdict.Running _, Verdict.Overdue _, Verdict.Undecided _ -> none();
         };
     }
 
@@ -146,7 +147,7 @@ public sealed interface CauseTable {
         return switch (verdict) {
             case Verdict.Failed failed -> failed.kind() == FailureKind.TESTS || failed.kind() == FailureKind.RC || failed.kind() == FailureKind.MISSING_CLASSES || failed.kind() == FailureKind.CONTROL_RED;
             case Verdict.Empty _ -> true;
-            case Verdict.Refused _, Verdict.Cancelled _, Verdict.Expired _, Verdict.Lost _, Verdict.Passed _, Verdict.Running _, Verdict.Overdue _ -> false;
+            case Verdict.Refused _, Verdict.Cancelled _, Verdict.Expired _, Verdict.Lost _, Verdict.Passed _, Verdict.Running _, Verdict.Overdue _, Verdict.Undecided _ -> false;
         };
     }
 
@@ -184,6 +185,11 @@ public sealed interface CauseTable {
         return end < 0
                ? cause
                : cause.substring(0, end);
+    }
+
+    /// #461: a ticket sealed `UNDECIDED` (no VR1 rule matched its record) is `undecided`, never `product`.
+    private static Option<TicketCause> undecided(TicketRecord record, Verdict verdict) {
+        return matching(verdict instanceof Verdict.Undecided, TicketCause.UNDECIDED);
     }
 
     private static Option<TicketCause> product(TicketRecord record, Verdict verdict) {

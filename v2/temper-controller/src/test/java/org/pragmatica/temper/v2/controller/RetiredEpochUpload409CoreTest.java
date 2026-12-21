@@ -17,7 +17,7 @@ class RetiredEpochUpload409CoreTest {
 
     @Test
     void theLeaseHolder_stores_andTheRowTurnsIngested() {
-        var stored = running.uploaded(host("h1"), 2, "hash-a", at(9)).unwrap();
+        var stored = running.uploaded(host("h1"), 2, "hash-a", Fixtures.sealedPassed(), at(9)).unwrap();
 
         assertThat(stored).isInstanceOf(Upload.Stored.class);
         assertThat(stored.ticket().state()).isEqualTo(Ingested.ingested("hash-a", at(9)));
@@ -25,24 +25,24 @@ class RetiredEpochUpload409CoreTest {
 
     @Test
     void anUploadFromAnOlderEpoch_isNotTheLeaseHolder() {
-        assertThat(failureOf(running.uploaded(host("h1"), 1, "hash-a", at(9)))).isInstanceOf(NotLeaseHolder.class);
+        assertThat(failureOf(running.uploaded(host("h1"), 1, "hash-a", Fixtures.sealedPassed(), at(9)))).isInstanceOf(NotLeaseHolder.class);
     }
 
     @Test
     void anUploadFromAnotherHost_isNotTheLeaseHolder() {
-        assertThat(failureOf(running.uploaded(host("h2"), 2, "hash-a", at(9)))).isInstanceOf(NotLeaseHolder.class);
+        assertThat(failureOf(running.uploaded(host("h2"), 2, "hash-a", Fixtures.sealedPassed(), at(9)))).isInstanceOf(NotLeaseHolder.class);
     }
 
     @Test
     void anUploadAfterRetire_fromTheRetiredEpoch_isForASealedTicket() {
         var lost = running.retiredFrom(host("h1"), at(5));
 
-        assertThat(failureOf(lost.uploaded(host("h1"), 2, "hash-a", at(9)))).as("#453: the ticket is sealed, which never heals").isInstanceOf(TicketAlreadySealed.class);
+        assertThat(failureOf(lost.uploaded(host("h1"), 2, "hash-a", Fixtures.sealedPassed(), at(9)))).as("#453: the ticket is sealed, which never heals").isInstanceOf(TicketAlreadySealed.class);
     }
 
     @Test
     void anUploadForAnUnstartedTicket_isNotTheLeaseHolder() {
-        assertThat(failureOf(waiting("t00000000002", 0, 1).uploaded(host("h1"), 1, "hash-a", at(9)))).isInstanceOf(NotLeaseHolder.class);
-        assertThat(failureOf(offered("t00000000003", "h1", 1, 1, 0).uploaded(host("h1"), 1, "hash-a", at(9)))).isInstanceOf(NotLeaseHolder.class);
+        assertThat(failureOf(waiting("t00000000002", 0, 1).uploaded(host("h1"), 1, "hash-a", Fixtures.sealedPassed(), at(9)))).isInstanceOf(NotLeaseHolder.class);
+        assertThat(failureOf(offered("t00000000003", "h1", 1, 1, 0).uploaded(host("h1"), 1, "hash-a", Fixtures.sealedPassed(), at(9)))).isInstanceOf(NotLeaseHolder.class);
     }
 }

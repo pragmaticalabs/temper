@@ -78,7 +78,11 @@ public sealed interface VerdictRules {
 
     /// The first rule that matches the record.
     static Option<Match> firstMatch(TicketRecord record) {
-        return Option.from(RULES.stream()
+        return firstMatch(RULES, record);
+    }
+
+    private static Option<Match> firstMatch(List<Rule> rules, TicketRecord record) {
+        return Option.from(rules.stream()
                                 .map(rule -> rule.match()
                                                  .apply(record)
                                                  .map(verdict -> Match.match(rule.number(),
@@ -92,8 +96,17 @@ public sealed interface VerdictRules {
                          .toResult(NoRuleMatches.noRuleMatches(record.id()));
     }
 
-    static Result<StoredVerdict> stored(TicketRecord record) {
-        return verdict(record).map(found -> StoredVerdict.storedVerdict(found, VERDICT_RULES_VERSION));
+    /// The seal's verdict (#445, #461): the verdict the table gives the record, stored with the table's version, and `UNDECIDED` for a record no rule matches. Total: a seal
+    /// always has a verdict to store; the version is the one the verdict was derived under, and a reader serves both as stored.
+    static StoredVerdict sealed(TicketRecord record) {
+        return sealedBy(RULES, record);
+    }
+
+    /// `sealed` over a given table: the one place an unmatched record becomes `UNDECIDED`.
+    static StoredVerdict sealedBy(List<Rule> rules, TicketRecord record) {
+        return StoredVerdict.storedVerdict(firstMatch(rules, record).map(Match::verdict)
+                                                           .or(Verdict.Undecided.undecided()),
+                                           VERDICT_RULES_VERSION);
     }
 
     /// Rule 9's predicate alone: only `exited(0)` without a missing requirement earns `PASSED`: the findings were read, or the spec expects none.

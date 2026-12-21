@@ -18,6 +18,7 @@ import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.StoredVerdict;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import static org.pragmatica.lang.Option.none;
@@ -74,7 +75,8 @@ public sealed interface StateCodec {
                   Option<Boolean> cancelRequested,
                   Option<String> verdict,
                   Option<String> hash,
-                  Option<List<Held>> refusals) {
+                  Option<List<Held>> refusals,
+                  Option<Integer> rulesVersion) {
         public static Detail detail(Option<String> refusal,
                                     Option<String> host,
                                     Option<Long> epoch,
@@ -84,7 +86,21 @@ public sealed interface StateCodec {
                                     Option<String> verdict,
                                     Option<String> hash,
                                     Option<List<Held>> refusals) {
-            return new Detail(refusal, host, epoch, seq, at, cancelRequested, verdict, hash, refusals);
+            return new Detail(refusal, host, epoch, seq, at, cancelRequested, verdict, hash, refusals, none());
+        }
+
+        /// The detail of an `INGESTED` row: the verdict stored at its seal and the rules version it was derived under (#445), both absent for a row written before them.
+        static Detail ofIngested(Ingested ingested) {
+            return new Detail(none(),
+                              none(),
+                              none(),
+                              none(),
+                              some(ingested.at().text()),
+                              none(),
+                              ingested.stored().map(stored -> stored.verdict().text()),
+                              some(ingested.hash()),
+                              none(),
+                              ingested.stored().map(StoredVerdict::verdictRulesVersion));
         }
 
         static Detail ofWaiting(Waiting waiting, List<VersionRefusal> refusals) {
@@ -132,18 +148,6 @@ public sealed interface StateCodec {
                           none(),
                           some(sealed.verdict().text()),
                           none(),
-                          none());
-        }
-
-        static Detail ofIngested(Ingested ingested) {
-            return detail(none(),
-                          none(),
-                          none(),
-                          none(),
-                          some(ingested.at().text()),
-                          none(),
-                          none(),
-                          some(ingested.hash()),
                           none());
         }
 
@@ -268,8 +272,27 @@ public sealed interface StateCodec {
     private static Result<TicketState> ingested(Detail fields) {
         return Result.all(required(fields.hash(),
                                    "hash"),
-                          instant(fields))
+                          instant(fields),
+                          storedVerdict(fields))
                      .map(Ingested::ingested);
+    }
+
+    /// The seal stored with an ingest (#445): both fields or neither; a verdict without its rules version, or the reverse, is a corrupt row, never a guessed one.
+    private static Result<Option<StoredVerdict>> storedVerdict(Detail fields) {
+        return fields.verdict()
+                     .flatMap(text -> fields.rulesVersion().map(version -> sealedAs(text, version)))
+                     .or(() -> storedAbsent(fields));
+    }
+
+    private static Result<Option<StoredVerdict>> sealedAs(String text, int version) {
+        return Verdict.verdict(text)
+                      .map(verdict -> Option.some(StoredVerdict.storedVerdict(verdict, version)));
+    }
+
+    private static Result<Option<StoredVerdict>> storedAbsent(Detail fields) {
+        return fields.verdict().isPresent() || fields.rulesVersion().isPresent()
+               ? LACKS.apply(fields.verdict().isPresent() ? "rules_version" : "verdict").result()
+               : success(Option.none());
     }
 
     private static Result<HostName> host(Detail fields) {
