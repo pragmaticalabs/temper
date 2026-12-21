@@ -21,8 +21,8 @@ import static org.pragmatica.lang.Unit.unit;
 ///
 /// An entry leaves when its cause is gone (#505), by two mechanisms: [#retireAbsent] drops the entries of a ticket whose directory is gone (the ticket
 /// was collected, so nothing of it can be retried or acted on), and an entry of a step in `ONCE` is listed by one poll and retired by the next unless the step
-/// raised it again meanwhile (`upload-sealed`, `upload-overdue`: a fact the controller holds once the poll carried it; `seal`, `gc`: raised again by every
-/// poll that still fails, so a cause that is gone stops being listed). MARKED GUESS: a poll that
+/// raised it again meanwhile (`upload-overdue`: a fact the controller holds once the poll carried it; `upload-refused`, `seal`, `gc`: raised again by every
+/// poll that still holds the cause (`upload-refused`: by the collection while the record is quarantined), so a cause that is gone stops being listed). MARKED GUESS: a poll that
 /// failed after `listed()` loses that one report; the controller's own record of the ticket (sealed LOST) is the durable fact.
 public final class Failures {
     /// The most entries sent in one poll.
@@ -30,7 +30,7 @@ public final class Failures {
     /// The most characters of one entry.
     public static final int WIDTH = 200;
     /// The steps whose entry is reported once, then retired.
-    private static final Set<String> ONCE = Set.of("upload-sealed", "upload-overdue", "seal", "gc");
+    private static final Set<String> ONCE = Set.of("upload-refused", "upload-overdue", "seal", "gc");
 
     private record Entry(String step, Option<String> ticket, String text, boolean reported) {
         Entry asReported() {

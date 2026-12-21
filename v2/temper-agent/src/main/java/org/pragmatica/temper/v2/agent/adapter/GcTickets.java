@@ -13,6 +13,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.book.TicketFiles;
+import org.pragmatica.temper.v2.agent.gc.GcQuarantined;
 import org.pragmatica.temper.v2.agent.gc.GcTicket;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
@@ -86,6 +87,14 @@ public sealed interface GcTickets {
                                                                                                              .equals(id)))
                                                                .map(id -> modified(directory.resolve(id)).map(at -> GcTicket.acknowledged(id,
                                                                                                                                           at)))
+                                                               .toList()));
+    }
+
+    /// The records in the quarantine directory, each dated by its own directory (made at the move); a quarantine directory proven absent holds none.
+    static Result<List<GcQuarantined>> quarantined(Path directory) {
+        return names(directory).flatMap(ids -> Result.allOf(ids.stream()
+                                                               .map(id -> modified(directory.resolve(id)).map(at -> GcQuarantined.quarantined(id,
+                                                                                                                                              at)))
                                                                .toList()));
     }
 

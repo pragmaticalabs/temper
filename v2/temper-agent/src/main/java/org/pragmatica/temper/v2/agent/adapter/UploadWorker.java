@@ -25,8 +25,8 @@ import static org.pragmatica.lang.Unit.unit;
 /// that carries a record `hand`s it over and returns, and a later poll `collect`s what the worker finished. At most one upload per ticket is in flight, however many polls pass. The outcomes are read on the poll thread
 /// (`collect`), so every alarm is raised there, one consumer thread. FER (degrade forward): a failed upload is that ticket's local alarm and the record stays in the buffer (`AckHandler` deletes only a record marked
 /// uploaded), so the guarantee is a record never deleted unsent, delivered by a later poll. A `409` that names no reason, or `not-stated`, is the order PUT-before-poll and heals at the next poll, so it is retried with no alarm, up to the bound: every
-/// `UNSTATED_EVERY`th consecutive such `409` of a ticket raises the local alarm `upload-unstated` once and drops the ticket from the retry set (#329 N3); a `409` that names `ticket-sealed` never heals (#453), so it raises
-/// `upload-sealed` at once and drops the ticket; any other outcome ends the run. The counts and the set are in memory (a restart starts again).
+/// `UNSTATED_EVERY`th consecutive such `409` of a ticket raises the local alarm `upload-unstated` once and drops the ticket from the retry set (#329 N3); a `409` that names `ticket-sealed` never heals (#453), so it quarantines the record, raises
+/// `upload-refused` at once and drops the ticket; any other outcome ends the run. The counts and the set are in memory (a restart starts again).
 /// The worker is ONE thread of its own (CTO ruling: one single-thread worker per kind of work, the prepares have another), and each upload is ONE bounded attempt (`RecordUploader`: 30 s, no retry inside), so a hung upload delays the
 /// next upload by at most that bound and never a prepare; the next poll hands the record again.
 public final class UploadWorker {
@@ -105,14 +105,23 @@ public final class UploadWorker {
         };
     }
 
-    /// #453: the controller named `ticket-sealed`: it sealed the ticket (`LOST(host-unsealed)`, a cancel, a verdict) before the record arrived, and a sealed ticket takes no record, now or later. One
-    /// alarm, `upload-sealed`, says the record will never be accepted and that the local copy is kept; the ticket leaves the retry set at once (no ten PUTs first), and the record and archive stay on the
-    /// disk (this path deletes nothing). The set is in memory, so a restart sends once more and raises the alarm once more (bounded, never forever).
+    /// #453, C-TEMPER-516-5: the controller named `ticket-sealed`: it sealed the ticket (`LOST(host-unsealed)`, a cancel, a verdict) before the record arrived, and a sealed ticket takes no record, now or later, so the refusal is
+    /// permanent. The record moves to the agent's quarantine (`Quarantine`) and is the one alarm, `upload-refused`, naming the controller's seal; the ticket leaves the retry set. The record is no longer a sealed-and-unstored one,
+    /// so the `upload-overdue` timer and `result-lost` never see it, and the quarantine's collection (`GcWorker`) lists the alarm until the record is gone. FER (degrade forward): a move that fails is the local alarm `quarantine`,
+    /// the ticket stays in the retry set, and the next poll sends, is refused and moves again: the guarantee is a record never deleted, retried at the poll's rate. The set is in memory, so a restart sends once more and finds
+    /// the record gone (nothing is sealed there to send).
     private Unit sealed(TicketId id, Cause cause) {
         unstated.remove(id);
+
+        return quarantine.move(id)
+                         .fold(failure -> raised("quarantine", id, failure),
+                               moved -> refusedForGood(id, cause));
+    }
+
+    private Unit refusedForGood(TicketId id, Cause cause) {
         abandoned.add(id);
 
-        return raised("upload-sealed", id, cause);
+        return raised("upload-refused", id, cause);
     }
 
     private Unit conflicted(TicketId id, Cause cause) {

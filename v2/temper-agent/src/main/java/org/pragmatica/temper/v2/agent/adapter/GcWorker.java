@@ -21,9 +21,11 @@ import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.book.TicketFiles;
 import org.pragmatica.temper.v2.agent.gc.GcAlarm;
 import org.pragmatica.temper.v2.agent.gc.GcPlan;
+import org.pragmatica.temper.v2.agent.gc.GcQuarantined;
 import org.pragmatica.temper.v2.agent.gc.GcTarget;
 import org.pragmatica.temper.v2.agent.gc.GcTicket;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
+import org.pragmatica.temper.v2.agent.upload.UploadError;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 import static org.pragmatica.lang.Result.success;
@@ -87,7 +89,8 @@ public final class GcWorker {
 
     private Result<List<TicketAlarm>> collection() {
         return read().flatMap(this::withOrphans)
-                   .flatMap(this::collected);
+                   .flatMap(tickets -> GcTickets.quarantined(root.resolve("quarantine"))
+                                                .flatMap(held -> collected(tickets, held)));
     }
 
     private Result<List<GcTicket>> read() {
@@ -96,14 +99,17 @@ public final class GcWorker {
 
     /// The alarms first (computed from what is on the disk before anything goes), each raised once per process: `upload-overdue` and `result-lost` are facts about a ticket that stay true on every later collection. A deletion
     /// that fails is one more alarm, `gc`, so the alarms of this collection are never lost to it.
-    private Result<List<TicketAlarm>> collected(List<GcTicket> tickets) {
+    private Result<List<TicketAlarm>> collected(List<GcTicket> tickets, List<GcQuarantined> held) {
         var now = clock.instant();
+        var targets = Stream.concat(GcPlan.plan(now, KEEP, tickets).stream(),
+                                    GcPlan.quarantine(now, held).stream()).toList();
 
         return GcAlarmRecords.pending(root)
                              .flatMap(recovered -> owed(recovered,
                                                         GcPlan.alarms(now, tickets)))
                              .flatMap(owing -> deleted(owing,
-                                                       GcPlan.plan(now, KEEP, tickets)));
+                                                       targets,
+                                                       refusals(GcPlan.refused(now, held))));
     }
 
     /// The alarms due that no record holds yet are made durable here, BEFORE anything is deleted: a failure to record one stops the collection (the `gc` alarm, the next poll tries again), so no deletion can outrun its alarm.
@@ -117,18 +123,31 @@ public final class GcWorker {
                                                                     .toList());
     }
 
-    private Result<List<TicketAlarm>> deleted(List<GcAlarm> owing, List<GcTarget> targets) {
+    /// C-TEMPER-516-5: the alarm of a record still in quarantine is raised by EVERY collection (`Failures` lists it while it is raised again), so it ends when the record leaves.
+    private static List<TicketAlarm> refusals(List<GcQuarantined> held) {
+        return held.stream()
+                   .flatMap(record -> TicketId.ticketId(record.id())
+                                              .fold(cause -> Stream.<TicketAlarm> empty(),
+                                                    id -> Stream.of(TicketAlarm.ofTicket("upload-refused",
+                                                                                         id,
+                                                                                         UploadError.TicketSealed.ticketSealed(record.id())))))
+                   .toList();
+    }
+
+    private Result<List<TicketAlarm>> deleted(List<GcAlarm> owing, List<GcTarget> targets, List<TicketAlarm> refusals) {
         var raised = owing.stream()
                           .filter(alarm -> alarmed.add(GcAlarmRecords.key(alarm)))
                           .map(GcWorker::alarmOf)
                           .toList();
 
-        return GcRun.run(root, targets).fold(cause -> success(Stream.concat(raised.stream(),
+        var listed = Stream.concat(raised.stream(), refusals.stream()).toList();
+
+        return GcRun.run(root, targets).fold(cause -> success(Stream.concat(listed.stream(),
                                                                             Stream.of(TicketAlarm.ticketAlarm(COLLECTION,
                                                                                                               Option.none(),
                                                                                                               cause)))
                                                                     .toList()),
-                                             done -> success(raised));
+                                             done -> success(listed));
     }
 
     private static TicketAlarm alarmOf(GcAlarm alarm) {
