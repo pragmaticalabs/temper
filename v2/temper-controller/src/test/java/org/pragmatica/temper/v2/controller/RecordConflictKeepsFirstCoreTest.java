@@ -16,7 +16,7 @@ class RecordConflictKeepsFirstCoreTest {
     @Test
     void aDifferentHash_isAConflict_andTheFirstStays() {
         assertThat(failureOf(stored.uploaded(host("h1"), 1, "second", Fixtures.sealedPassed(), at(10)))).isInstanceOf(RecordConflict.class);
-        assertThat(stored.state()).isEqualTo(Ingested.ingested("first", at(9)));
+        assertThat(stored.state()).isEqualTo(Ingested.ingested("first", at(9), Fixtures.sealedPassed()));
     }
 
     @Test

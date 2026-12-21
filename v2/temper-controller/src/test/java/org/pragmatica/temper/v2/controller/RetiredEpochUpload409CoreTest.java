@@ -20,7 +20,7 @@ class RetiredEpochUpload409CoreTest {
         var stored = running.uploaded(host("h1"), 2, "hash-a", Fixtures.sealedPassed(), at(9)).unwrap();
 
         assertThat(stored).isInstanceOf(Upload.Stored.class);
-        assertThat(stored.ticket().state()).isEqualTo(Ingested.ingested("hash-a", at(9)));
+        assertThat(stored.ticket().state()).isEqualTo(Ingested.ingested("hash-a", at(9), Fixtures.sealedPassed()));
     }
 
     @Test
