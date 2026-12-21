@@ -40,7 +40,10 @@ public final class UploadWorker {
     private final Map<TicketId, Integer> unstated = new ConcurrentHashMap<>();
     private final Set<TicketId> abandoned = ConcurrentHashMap.newKeySet();
 
-    private UploadWorker(RecordUploader uploader, ExecutorService worker, Consumer<TicketAlarm> alarms, Quarantine quarantine) {
+    private UploadWorker(RecordUploader uploader,
+                         ExecutorService worker,
+                         Consumer<TicketAlarm> alarms,
+                         Quarantine quarantine) {
         this.uploader = uploader;
         this.worker = worker;
         this.alarms = alarms;
