@@ -39,6 +39,7 @@ final class ProvisionFixture {
     /// three-line TERMS pass; the real check runs in ProvisionTargetTermsCheckTest (commitRealTermsCheck).
     static final String CHECK_STUB = "class Refusal(Exception):\n    pass\n\n\ndef check_candidate(raw, where, host_root):\n    pass\n";
     static final String TERMS_STAND_IN = "#!/usr/bin/python3 -I\n# temper-terms, stand-in\n" + CHECK_STUB;
+    static final String INSTALLED_CHECKER = "usr/local/lib/temper-v2/terms/temper-terms";
     static final Path REAL_TERMS_PROGRAM = Path.of("..", "temper-terms", "src", "main", "python", "temper-terms").toAbsolutePath().normalize();
     static final String KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItemperlogin temper-session";
 
@@ -294,7 +295,25 @@ final class ProvisionFixture {
     /// #501 (CTO 12-21): the REAL temper-terms installed on the host (LIB/terms, the last provisioned commit's): the checker for a target commit whose own
     /// temper-terms predates check_candidate, read through root-io.
     void installCurrentChecker() throws IOException {
-        plant("usr/local/lib/temper-v2/terms/temper-terms", Files.readString(REAL_TERMS_PROGRAM));
+        installChecker(Files.readString(REAL_TERMS_PROGRAM));
+    }
+
+    /// the host's installed temper-terms (LIB/terms) with these bytes: an older one predates check_candidate
+    void installChecker(String program) throws IOException {
+        plant(INSTALLED_CHECKER, program);
+    }
+
+    /// #501 (CTO 12-21 amendment): the REAL temper-terms beside the copied provisioner, as in a checkout (work/v2/temper-terms/...), NOT on the host: the
+    /// provisioner must not read it (only root-io's read of the host LIB counts).
+    void placeCheckerBesideTheProvisioner() throws IOException {
+        var dir = Files.createDirectories(work.resolve(TERMS_PROGRAM).getParent());
+        var program = dir.resolve("temper-terms");
+
+        Files.copy(REAL_TERMS_PROGRAM, program, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Files.setPosixFilePermissions(program, PosixFilePermissions.fromString("rwxr-xr-x"));
+        for (var d = dir; !d.equals(work); d = d.getParent()) {
+            Files.setPosixFilePermissions(d, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
     }
 
     /// the host's live /proc/meminfo, as the provisioner's target-terms check reads it (a fake root holds its own)

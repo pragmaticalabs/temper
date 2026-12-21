@@ -131,4 +131,59 @@ class ProvisionTargetTermsCheckTest {
         assertThat(r.out()).as("<<no checker names it>>").contains("predates check_candidate");
         assertThat(f.snapshot()).as("<<no checker: root unchanged>>").isEqualTo(before);
     }
+    /// CTO 12-21 amendment, must fail against a provisioner that reads a checker beside itself: the only checker for an old tip is the host's installed one,
+    /// read through root-io. A real temper-terms beside the provisioner (a checkout) and none on the host: refused, never planned.
+    @Test
+    void anOldTipWithACheckerOnlyBesideTheProvisioner_isRefused_theHostLibIsTheOnlySource() throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.commitTermsProgram(OLD_TIP_PROGRAM, c16(C16_MEMTOTAL));
+        f.writeMeminfo(C16_MEMTOTAL);
+        f.placeCheckerBesideTheProvisioner();
+
+        var before = f.snapshot();
+        var r = f.live(ProvisionFixture.SCRIPT);
+
+        assertThat(r.rc()).as("<<beside only: live rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<beside only: names the refusal>>").contains("predates check_candidate").doesNotContain("plan terms-tree");
+        assertThat(f.snapshot()).as("<<beside only: root unchanged>>").isEqualTo(before);
+    }
+
+    /// A host provisioned before #501: its installed temper-terms predates check_candidate too, so an old tip is refused (CTO 12-21 amendment).
+    @Test
+    void anOldTipOnAHostWhoseInstalledCheckerPredates_isRefused() throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.commitTermsProgram(OLD_TIP_PROGRAM, c16(C16_MEMTOTAL));
+        f.writeMeminfo(C16_MEMTOTAL);
+        f.installChecker(OLD_TIP_PROGRAM);
+
+        var before = f.snapshot();
+        var r = f.live(ProvisionFixture.SCRIPT);
+
+        assertThat(r.rc()).as("<<pre-501 host: live rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<pre-501 host: names the refusal>>").contains("predates check_candidate");
+        assertThat(f.snapshot()).as("<<pre-501 host: root unchanged>>").isEqualTo(before);
+    }
+
+    /// The installed checker is read through root-io, so root-io's walk applies: a link at LIB/terms/temper-terms is refused, never followed or run.
+    @Test
+    void anInstalledCheckerThatIsALink_isRefusedByRootIo() throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.commitTermsProgram(OLD_TIP_PROGRAM, c16(C16_MEMTOTAL));
+        f.writeMeminfo(C16_MEMTOTAL);
+        f.plant("opt/elsewhere/temper-terms", Files.readString(ProvisionFixture.REAL_TERMS_PROGRAM));
+        f.installCurrentChecker();
+        var installed = f.root.resolve(ProvisionFixture.INSTALLED_CHECKER);
+        Files.delete(installed);
+        Files.createSymbolicLink(installed, f.root.resolve("opt/elsewhere/temper-terms"));
+
+        var before = f.snapshot();
+        var r = f.live(ProvisionFixture.SCRIPT);
+
+        assertThat(r.rc()).as("<<link: live rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<link: root-io's read refused it>>").contains("read /usr/local/lib/temper-v2/terms/temper-terms").doesNotContain("plan terms-tree");
+        assertThat(f.snapshot()).as("<<link: root unchanged>>").isEqualTo(before);
+    }
 }
