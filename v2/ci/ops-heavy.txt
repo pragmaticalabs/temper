@@ -6,7 +6,6 @@ ProvisionItemsTest
 ProvisionLibMoveTest
 ProvisionMutantTest
 ProvisionResumeTest
-ProvisionRetiredQ0Test
 ProvisionSeedTest
 ProvisionTermsTest
 ProvisionTrustTest

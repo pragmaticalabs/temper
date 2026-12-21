@@ -60,7 +60,6 @@
 1270 ProvisionMutantTest
 68 ProvisionReadTest
 709 ProvisionResumeTest
-861 ProvisionRetiredQ0Test
 344 ProvisionSeedTest
 29 ProvisionSliceTest
 42 ProvisionSourceTest
