@@ -5,13 +5,6 @@
 0 CommittedTermsFlooredTest
 0 CommittedTermsPassCheckTest
 16 ControllerMarkerTest
-4 CutoverCensusIT
-0 CutoverFakesIT
-0 CutoverGateTest
-194 CutoverIT
-93 CutoverItemsIT
-35 CutoverReadsIT
-18 CutoverRound2IT
 32 DriftReadAdminsTest
 12 DriftReadGapTest
 12 DriftReadPolkitExceptionsTest
