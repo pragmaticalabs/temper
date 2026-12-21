@@ -13,6 +13,8 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import com.sun.net.httpserver.HttpServer;
@@ -34,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class HungUploadDelaysTheNextUploadByAtMostItsBoundTest {
     private static final Duration BOUND = Duration.ofMillis(200);
     private static final long SLACK_MILLIS = 1500;
+    private static final long SECOND_ANSWER_DELAY_MILLIS = 300;
     private static final TicketId FIRST = TicketId.fromWire("t00000000001");
     private static final TicketId SECOND = TicketId.fromWire("t00000000002");
 
@@ -54,12 +57,22 @@ class HungUploadDelaysTheNextUploadByAtMostItsBoundTest {
                 }
                 if (ticket.endsWith(FIRST.value())) {
                     hold();
+                } else {
+                    pause(SECOND_ANSWER_DELAY_MILLIS);
                 }
                 exchange.sendResponseHeaders(201, -1);
                 exchange.close();
             });
             server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
             server.start();
+        }
+
+        private static void pause(long millis) {
+            try {
+                Thread.sleep(millis);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
 
         private void hold() {
@@ -96,7 +109,7 @@ class HungUploadDelaysTheNextUploadByAtMostItsBoundTest {
 
     @Test
     void aHungUpload_delaysTheNextUploadByAtMostItsBound(@TempDir Path dir) throws Exception {
-        var executor = Executors.newSingleThreadExecutor();
+        var executor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>());
 
         try (var controller = new Controller()) {
             var fixture = sealed(dir);
@@ -109,6 +122,7 @@ class HungUploadDelaysTheNextUploadByAtMostItsBoundTest {
             assertThat(controller.bothArrived.await(20, TimeUnit.SECONDS)).as("both PUTs reached the controller").isTrue();
             assertThat(TimeUnit.NANOSECONDS.toMillis(controller.arrival(SECOND) - controller.arrival(FIRST))).as("the next upload starts within the bound of the hung one, plus slack")
                                                                                                            .isLessThan(BOUND.toMillis() + SLACK_MILLIS);
+            assertThat(executor.getActiveCount()).as("no upload still runs when the temp directory is discarded (#528)").isZero();
         } finally {
             executor.shutdownNow();
         }
