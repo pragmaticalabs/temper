@@ -38,6 +38,11 @@ public sealed interface ProtocolSubmitCodec {
                                                                + " is not " + MutantsFile.SHAPE
                                                                + ": " + cause.message()));
         }
+
+        @Override
+        public Result<String> brief(String body) {
+            return BriefLine.brief(body);
+        }
     };
 
     /// The file's shape: `{"mutants": [...]}`; no `mutants` is none listed.

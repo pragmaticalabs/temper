@@ -13,4 +13,6 @@ public interface SubmitCodec {
     Result<SubmitAnswer> read(String body);
     /// The definitions of a mutate's file, read through the record the agent reads them with (`MutantDef`): a file the agent could not read is a usage refusal here (#406).
     Result<List<MutantDef>> definitions(String text);
+    /// The one-line form of a served ticket body (`show --brief`): a body this CLI cannot read is a protocol failure, 32.
+    Result<String> brief(String body);
 }
