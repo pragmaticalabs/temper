@@ -16,6 +16,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// O-1221-PROC item 3 in .github/workflows/ci.yml: one `scope` job (touches-code.sh) feeds both tiers; every job still runs and reports (no
 /// workflow `paths` filter, `scope` has no `if`); on a not-code change only steps are skipped: the v2 job's steps gate on scope's `code`, the
 /// ops shards run only the classes `readers` names, and the sums check exactly that set.
+/// C-TEMPER-MQ (merge-queue trial): the fast tier and ci-ok run on pull_request and merge_group; the heavy tier runs on merge_group, push to main
+/// and workflow_dispatch, never on pull_request, with no label path; heavy-ok on a pull_request only reports "deferred", and `scope` diffs the
+/// merge_group base...head shas in the queue.
 class CiScopeWorkflowTest {
     private static final Path CI = Path.of("..", "..", ".github", "workflows", "ci.yml").toAbsolutePath().normalize();
     private static final Pattern JOB = Pattern.compile("^  ([A-Za-z0-9_-]+):\\s*$");
@@ -56,6 +59,25 @@ class CiScopeWorkflowTest {
             }
         }
         return steps;
+    }
+
+    /// the lines of the top-level `on:` block
+    private static List<String> triggers() throws Exception {
+        var lines = Files.readAllLines(CI);
+        var start = lines.indexOf("on:");
+        var block = new ArrayList<String>();
+
+        for (var line : lines.subList(start + 1, lines.size())) {
+            if (!line.isEmpty() && !line.startsWith(" ")) {
+                break;
+            }
+            block.add(line);
+        }
+        return block;
+    }
+
+    private static String ifLine(List<String> job) {
+        return job.stream().filter(l -> l.startsWith("    if:")).findFirst().orElse("");
     }
 
     private static String needs(List<String> job) {
@@ -102,5 +124,59 @@ class CiScopeWorkflowTest {
         for (var job : List.of("v2-ops-sum", "v2-ops-heavy-sum")) {
             assertThat(String.join("\n", jobs().get(job))).as(job).contains("needs.scope.outputs.readers").contains("not code");
         }
+    }
+
+    @Test
+    void theMergeQueueTriggersTheWorkflow() throws Exception {
+        var on = String.join("\n", triggers());
+
+        assertThat(on).contains("  merge_group:\n    types: [checks_requested]").contains("  pull_request:").contains("  workflow_dispatch:");
+    }
+
+    @Test
+    void theHeavyTierRunsInTheQueueAndNeverOnAPullRequest() throws Exception {
+        var jobs = jobs();
+
+        for (var job : List.of("v2-ops-heavy", "v2-ops-heavy-sum")) {
+            assertThat(ifLine(jobs.get(job))).as(job)
+                                             .contains("github.event_name == 'merge_group'")
+                                             .contains("github.event_name == 'workflow_dispatch'")
+                                             .contains("github.event_name == 'push' && github.ref == 'refs/heads/main'")
+                                             .doesNotContain("pull_request");
+        }
+        for (var job : List.of("v2", "v2-ops", "v2-ops-sum", "scope")) {
+            assertThat(ifLine(jobs.get(job))).as("%s runs on every trigger, the queue included", job).isEmpty();
+        }
+        assertThat(ifLine(jobs.get("ci-ok"))).isEqualTo("    if: always()");
+    }
+
+    @Test
+    void heavyOkDefersOnlyOnAPullRequestAndStaysStrictElsewhere() throws Exception {
+        var job = jobs().get("heavy-ok");
+        var text = String.join("\n", job);
+        var deferral = job.stream().filter(l -> l.contains("heavy gate deferred to the merge queue (C-TEMPER-MQ)")).toList();
+
+        assertThat(ifLine(job)).isEqualTo("    if: always()");
+        assertThat(deferral).singleElement().satisfies(l -> assertThat(l).contains("[ \"$EVENT\" = pull_request ]").contains("exit 0"));
+        assertThat(text).contains("EVENT: ${{ github.event_name }}").contains("heavy gate not run at this head");
+        assertThat(job.stream().filter(l -> l.contains("exit 0"))).as("the deferral is the one early success").hasSize(1);
+    }
+
+    @Test
+    void scopeDiffsTheMergeGroupShasInTheQueue() throws Exception {
+        var scope = String.join("\n", jobs().get("scope"));
+
+        assertThat(scope).contains("github.event.merge_group.base_sha")
+                         .contains("github.event.merge_group.head_sha")
+                         .contains("pull_request|merge_group)");
+    }
+
+    @Test
+    void noLabelConditionRemains() throws Exception {
+        var text = Files.readString(CI);
+        var code = String.join("\n", Files.readAllLines(CI).stream().filter(l -> !l.stripLeading().startsWith("#")).toList());
+
+        assertThat(code).doesNotContain("labels").doesNotContain("github.event.label").doesNotContain("labeled");
+        assertThat(text).contains("C-TEMPER-MQ");
     }
 }
