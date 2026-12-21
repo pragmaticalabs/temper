@@ -7,8 +7,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -124,39 +122,28 @@ class OpsShardTierTest {
         assertThat(shard("1", "2", "medium").rc()).isNotEqualTo(0);
     }
 
-    // C-HEAVY-REQ F1: v2/ci/touches-code.sh short-circuits the heavy tier for a PR that changes only docs/, *.md or ops/v2/provision/terms/*.toml.
-    // That is sound only while no heavy class reads such a path (OomdEffectiveValueTest reads provision/REHEARSAL.md; it is fast). The scan reads
-    // each listed class's own source for the not-code path forms; a helper class that copies committed files is not traced.
-    private static final Path REAL_HEAVY = Path.of("..", "ci", "ops-heavy.txt").toAbsolutePath().normalize();
-    private static final Path TEST_SOURCES = Path.of("src", "test", "java").toAbsolutePath().normalize();
-    private static final Pattern NOT_CODE_PATH = Pattern.compile("\\.md\"|\"docs/|provision/terms|\"terms\"");
+    // O-1221-PROC item 3: a not-code change runs only the classes that read the changed files (v2/ci/not-code-readers.txt, through
+    // touches-code.sh's readers=). The 4th argument restricts the tier to those classes: ALL (code changed) places the whole tier, NONE places
+    // nothing, a list places its members that are in the tier, each in exactly one shard.
+    @Test
+    void onlyAllPlacesTheWholeTier() throws Exception {
+        assertThat(placed(3, "fast", "ALL")).containsExactlyInAnyOrderElementsOf(placed(3, "fast"));
+        assertThat(placed(3, "heavy", "ALL")).containsExactlyInAnyOrderElementsOf(HEAVY);
+    }
 
-    private static List<String> readersOfNotCodePaths(List<String> classes) throws IOException {
-        var offenders = new ArrayList<String>();
+    @Test
+    void onlyNonePlacesNothing() throws Exception {
+        for (var k = 1; k <= 3; k++) {
+            var out = shard(String.valueOf(k), "3", "fast", "NONE");
 
-        for (var c : classes) {
-            List<Path> sources;
-            try (Stream<Path> files = Files.walk(TEST_SOURCES)) {
-                sources = files.filter(f -> f.getFileName().toString().equals(c + ".java")).toList();
-            }
-            assertThat(sources).as("<<test source of heavy class %s>>", c).hasSize(1);
-            if (NOT_CODE_PATH.matcher(Files.readString(sources.getFirst())).find()) {
-                offenders.add(c);
-            }
+            assertThat(out.rc()).as(out.err()).isEqualTo(0);
+            assertThat(out.out()).isEqualTo("test=NONE\nit=NONE\n");
         }
-        return offenders;
     }
 
     @Test
-    void noHeavyClassReadsAPathTheHeavyShortCircuitCallsNotCode() throws IOException {
-        var heavy = Files.readAllLines(REAL_HEAVY).stream().map(String::strip).filter(l -> !l.isEmpty() && !l.startsWith("#")).toList();
-
-        assertThat(heavy).as("<<the real heavy list>>").isNotEmpty();
-        assertThat(readersOfNotCodePaths(heavy)).as("<<heavy classes that read docs/, *.md or provision/terms: a docs-only PR would skip them>>").isEmpty();
-    }
-
-    @Test
-    void theGuardNamesAClassThatReadsMarkdown() throws IOException {
-        assertThat(readersOfNotCodePaths(List.of("OomdEffectiveValueTest", "UpdateDrainTest"))).containsExactly("OomdEffectiveValueTest");
+    void onlyAListPlacesItsMembersOfTheTierOnceEach() throws Exception {
+        assertThat(placed(3, "fast", "AlphaTest,BetaIT,EpsilonIT")).containsExactlyInAnyOrder("AlphaTest", "EpsilonIT");
+        assertThat(placed(3, "heavy", "AlphaTest,BetaIT,EpsilonIT")).containsExactly("BetaIT");
     }
 }
