@@ -105,7 +105,7 @@ public sealed interface VerdictRules {
     /// `sealed` over a given table: the one place an unmatched record becomes `UNDECIDED`.
     static StoredVerdict sealedBy(List<Rule> rules, TicketRecord record) {
         return StoredVerdict.storedVerdict(firstMatch(rules, record).map(Match::verdict)
-                                                           .or(Verdict.Undecided.undecided()),
+                                                     .or(Verdict.Undecided.undecided()),
                                            VERDICT_RULES_VERSION);
     }
 
