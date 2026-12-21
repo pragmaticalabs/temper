@@ -33,7 +33,7 @@ public final class Failures {
     private static final Set<String> ONCE = Set.of("upload-sealed", "upload-overdue", "seal", "gc");
 
     private record Entry(String step, Option<String> ticket, String text, boolean reported) {
-        Entry reported() {
+        Entry asReported() {
             return new Entry(step, ticket, text, true);
         }
     }
@@ -78,7 +78,7 @@ public final class Failures {
         byStep.values().removeIf(entry -> entry.reported() && ONCE.contains(entry.step()));
         var texts = byStep.values().stream().map(Entry::text).toList();
 
-        byStep.replaceAll((key, entry) -> entry.reported());
+        byStep.replaceAll((key, entry) -> entry.asReported());
 
         return texts;
     }
