@@ -3,19 +3,27 @@
 # `ci-ok` is the one always-run check that is green only when every job above it is green; branch protection requires it.
 #
 # Two tiers of ops-tests (owner 2026-12-21). FAST (v2, v2-ops, v2-ops-sum, ci-ok) runs on every push: every class NOT in v2/ci/ops-heavy.txt.
-# HEAVY (v2-ops-heavy, v2-ops-heavy-sum, heavy-ok) runs the classes in v2/ci/ops-heavy.txt (max time >= 120 s), only on a push to main, a
-# workflow_dispatch, or when the label `heavy` is added to a PR. ci-ok does not depend on the heavy jobs.
-# THE PRE-MERGE GATE: `heavy-ok` green at the PR head (a REQUIRED check, C-HEAVY-REQ). Procedure: add the label `heavy`, wait for
-# `heavy-ok` on the head, then merge. The heavy tier runs on EVERY event of a PR that carries the label `heavy` (labeled, synchronize,
-# reopened), so a push after labelling re-runs it at the new head by itself: chosen over "remove and re-add the label" because a
-# required check that silently stays missing at the new head is a merge blocker nobody sees, and a manual step is one more thing to forget.
-# A manual re-run of the same head is still remove + re-add `heavy`. heavy-ok always reports on such a head: no `paths` filter anywhere;
-# when v2/ci/touches-code.sh says the PR changes no code (only docs/, *.md, ops/v2/provision/terms/*.toml) the heavy shards run only the
-# heavy classes that read a changed file (see NOT-CODE SHORT-CIRCUIT below) and heavy-ok goes green.
+# HEAVY (v2-ops-heavy, v2-ops-heavy-sum, heavy-ok) runs the classes in v2/ci/ops-heavy.txt (max time >= 120 s), only on a merge_group, a push
+# to main, or a workflow_dispatch; never on a pull_request. ci-ok does not depend on the heavy jobs.
+#
+# MERGE QUEUE (trial, CTO ruling C-TEMPER-MQ, 2026-12-21). main is merged through GitHub's merge queue with group size 1 (max_entries_to_build
+# = max_entries_to_merge = 1): each queued PR is tested alone as main + that PR, on the queue's merge_group ref. Required checks: ci-ok and
+# heavy-ok (C-HEAVY-REQ), and the queue needs both to report on the merge_group ref as well as on the PR head before it can be enqueued.
+# - pull_request: the fast tier and ci-ok run as before (the PR's own check). The heavy tier is skipped, and heavy-ok only logs "heavy gate
+#   deferred to the merge queue (C-TEMPER-MQ)" and succeeds: on a PR, heavy-ok green means DEFERRED, not tested. It exists so the PR can be
+#   enqueued.
+# - merge_group: the fast tier, ci-ok and the heavy tier all run on main + PR, and heavy-ok keeps the strict rule (it fails when every heavy
+#   job was skipped). THE PRE-MERGE GATE IS THIS RUN: the queue merges only when ci-ok and heavy-ok are green on the merge_group ref.
+# - push to main and workflow_dispatch: both tiers run; heavy-ok is strict.
+# Rollback: remove the merge_queue rule from the ruleset and restore the `heavy` label path (the heavy-job `if`s, the `labeled` trigger and
+# heavy-ok's message) from git history, the commit before C-TEMPER-MQ. Until then a PR cannot pass the heavy gate outside the queue.
+# No `paths` filter anywhere: when v2/ci/touches-code.sh says the change is not code (only docs/, *.md, ops/v2/provision/terms/*.toml) the
+# heavy shards run only the heavy classes that read a changed file (see NOT-CODE SHORT-CIRCUIT below) and heavy-ok goes green.
 # The heavy tier stays in this file because workflow_dispatch only reaches workflows already on the default branch.
 #
 # NOT-CODE SHORT-CIRCUIT (ruling O-1221-PROC item 3, owner 2026-12-21, extending C-HEAVY-REQ's in-job short-circuit to ci-ok's Maven jobs
-# v2 and v2-ops). One job, `scope`, runs v2/ci/touches-code.sh on a pull_request (push and workflow_dispatch are always code) and outputs
+# v2 and v2-ops). One job, `scope`, runs v2/ci/touches-code.sh on a pull_request (base...head of the PR) and on a merge_group (the queue's base_sha...head_sha;
+# push and workflow_dispatch are always code) and outputs
 # `code` and `readers`. On a change of only docs/, *.md or ops/v2/provision/terms/*.toml: the v2 job skips every step after its scope line
 # (no v2-reactor test reads such a file: NotCodeReadersTest), and every ops shard, fast and heavy, runs only the classes `readers` names (the
 # tests v2/ci/not-code-readers.txt lists as reading a changed file; NONE = no test). Every job still runs and reports: never a workflow
@@ -26,17 +34,18 @@ on:
   push:
     branches: [main, m1]
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened]
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 # main: one group per commit and never cancelled, so every merge's run completes and a red names its merge (owner O-1206-VERIFY 1);
-# other refs: a newer push still cancels the superseded run.
+# other refs: a newer push still cancels the superseded run. Each merge_group run has its own ref (gh-readonly-queue/main/pr-<n>-<sha>).
 concurrency:
-  # a `labeled` event gets its own group per label, so adding an unrelated label never cancels a running heavy gate
-  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}${{ github.event.action == 'labeled' && format('-label-{0}', github.event.label.name) || '' }}
+  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -233,7 +242,8 @@ jobs:
           if-no-files-found: ignore
 
   # C-HEAVY-REQ and O-1221-PROC item 3: does the change touch code, and which tests read the not-code files it changed? Always runs (no `if`);
-  # both tiers read its outputs. push and workflow_dispatch are always code (readers=ALL). A failure here fails every job that needs it.
+  # both tiers read its outputs. pull_request diffs the PR's base...head, merge_group the queue's base_sha...head_sha (C-TEMPER-MQ: head is
+  # main + the PR, so the three-dot range is the PR's change); push and workflow_dispatch are always code (readers=ALL). A failure here fails every job that needs it.
   scope:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -248,16 +258,20 @@ jobs:
       - name: Classify the change
         id: scope
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
         run: |
           set -o pipefail
-          if [ "${{ github.event_name }}" = pull_request ]; then v2/ci/touches-code.sh "$BASE_SHA" "$HEAD_SHA" | tee -a "$GITHUB_OUTPUT"; else printf 'code=true\nreaders=ALL\n' | tee -a "$GITHUB_OUTPUT"; fi
+          case "$EVENT" in
+            pull_request|merge_group) v2/ci/touches-code.sh "$BASE_SHA" "$HEAD_SHA" | tee -a "$GITHUB_OUTPUT" ;;
+            *) printf 'code=true\nreaders=ALL\n' | tee -a "$GITHUB_OUTPUT" ;;
+          esac
 
-  # The HEAVY tier of the ops-tests (classes in v2/ci/ops-heavy.txt, one class in exactly one shard): the pre-merge gate. Sized from
+  # The HEAVY tier of the ops-tests (classes in v2/ci/ops-heavy.txt, one class in exactly one shard): the pre-merge gate, run in the merge queue. Sized from
   # v2/ci/ops-shard-times.txt: 5 shards of about 24 min of test time each (longest class 1270 s), so 40 min covers the build and a margin.
   v2-ops-heavy:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'heavy')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     needs: [scope]
     name: v2-ops-heavy (${{ matrix.shard }}/5)
     runs-on: ubuntu-24.04
@@ -394,7 +408,7 @@ jobs:
 
   # The heavy shard sum: the classes that ran in the heavy shards are exactly v2/ci/ops-heavy.txt, each once.
   v2-ops-heavy-sum:
-    if: ${{ always() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'heavy'))) }}
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     needs: [scope, v2-ops-heavy]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -437,9 +451,10 @@ jobs:
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$NEEDS" | jq -e 'length > 0 and all(.[]; .result == "success")' > /dev/null
 
-  # The pre-merge gate (owner 2026-12-21): green only when the heavy shards and their sum succeeded at this head. ALWAYS runs and FAILS
-  # when the heavy tier did not run (its needs are skipped): GitHub counts a job skipped by `if` as passing a required check, so a
-  # skipped heavy-ok would let an unlabelled PR through the gate. Not a `needs` of ci-ok.
+  # The pre-merge gate (owner 2026-12-21, C-TEMPER-MQ): on a merge_group, push or workflow_dispatch, green only when the heavy shards and their
+  # sum succeeded at this head. ALWAYS runs and FAILS there when the heavy tier did not run (its needs are skipped): GitHub counts a job skipped
+  # by `if` as passing a required check, so a skipped heavy-ok would let an untested change through. On a pull_request it only reports
+  # "deferred" (the heavy tier never runs there), so the PR can be enqueued; the gate is the merge_group run. Not a `needs` of ci-ok.
   heavy-ok:
     if: always()
     needs: [scope, v2-ops-heavy, v2-ops-heavy-sum]
@@ -448,8 +463,10 @@ jobs:
     steps:
       - name: Every heavy job succeeded
         env:
+          EVENT: ${{ github.event_name }}
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          if echo "$NEEDS" | jq -e '[.["v2-ops-heavy"], .["v2-ops-heavy-sum"]] | all(.[]; .result == "skipped")' > /dev/null; then echo "heavy gate not run at this head: add the label heavy"; exit 1; fi
+          if [ "$EVENT" = pull_request ]; then echo "heavy gate deferred to the merge queue (C-TEMPER-MQ)"; exit 0; fi
+          if echo "$NEEDS" | jq -e '[.["v2-ops-heavy"], .["v2-ops-heavy-sum"]] | all(.[]; .result == "skipped")' > /dev/null; then echo "heavy gate not run at this head ($EVENT)"; exit 1; fi
           echo "$NEEDS" | jq -e 'length > 0 and all(.[]; .result == "success")' > /dev/null
