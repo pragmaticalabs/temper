@@ -41,13 +41,14 @@ public sealed interface FullRunCheck {
                         .stream()
                         .filter(applied -> applied.option() == Arguments.MavenOption.FILE)
                         .anyMatch(applied -> applied.value()
-                                                    .fold(() -> false, FullRunCheck::isSubPom));
+                                                    .fold(() -> false,
+                                                          FullRunCheck::isSubPom));
     }
 
     private static boolean isSubPom(String file) {
         var path = Path.of(file).normalize().toString();
 
-        return !path.isEmpty() && !path.equals("pom.xml");
+        return ! path.isEmpty() && !path.equals("pom.xml");
     }
 
     private static Result<Option<String>> missing() {
@@ -59,8 +60,7 @@ public sealed interface FullRunCheck {
     }
 
     private static Result<Option<String>> valid(String reason) {
-        var text = reason.strip()
-                         .replaceAll("\\s*\\R\\s*", " ");
+        var text = reason.strip().replaceAll("\\s*\\R\\s*", " ");
 
         return text.isEmpty() || text.length() > MAX_REASON
                ? Refusal.usage("--full-reason must be 1 to " + MAX_REASON
