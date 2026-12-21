@@ -48,6 +48,22 @@ class SeedHostPortsTest {
     }
 
     @Test
+    void aDropInWrittenBeforeTheShimLineIsRestoredNotRefused() throws Exception {
+        assertThat(fx.apply().rc()).isZero();
+        fx.reboot();
+
+        var dropin = fx.root.resolve(DROPIN);
+        Files.setPosixFilePermissions(dropin, PosixFilePermissions.fromString("rw-r--r--"));
+        Files.writeString(dropin, "[Service]\nEnvironment=DOCKERD=/usr/local/lib/temper-v2/lib/dockerd-narrow\n");
+        fx.tighten();
+
+        var out = fx.apply();
+
+        assertThat(out.rc()).as(out.out()).isZero();
+        assertThat(Files.readString(dropin)).contains("Environment=PATH=/usr/local/lib/temper-v2/lib/busctl-shim:");
+    }
+
+    @Test
     void aStockHostWithASymlinkedXdgUserDirectoryIsSeededAtTheRealSystemdPath() throws Exception {
         assertThat(Files.isSymbolicLink(fx.root.resolve("etc/xdg/systemd/user"))).as("<<the fixture models the stock host>>").isTrue();
 

@@ -1,0 +1,10 @@
+#!/bin/sh
+# busctl shim (#512): LIB code, installed root-owned 0755 at /usr/local/lib/temper-v2/lib/busctl-shim/busctl; seed-host's dockerd.conf drop-in puts its directory first on temper-docker's PATH.
+# Why: runc's DetectUID reads OwnerUID from `busctl --user status`. With user@T under temper.slice systemd prints no OwnerUID, so runc falls back to the system bus and polkit refuses the scope.
+# Add the rootless parent's uid when the real output lacks OwnerUID; every other call is the real busctl, and its exit code is kept.
+out=$(/usr/bin/busctl "$@"); rc=$?
+printf '%s\n' "$out"
+case " $* " in *" --user "*" status "*|*" status "*" --user "*)
+  if [ $rc -eq 0 ] && [ -n "${ROOTLESSKIT_PARENT_EUID:-}" ] && ! printf '%s\n' "$out" | grep -q '^OwnerUID='; then echo "OwnerUID=$ROOTLESSKIT_PARENT_EUID"; fi;;
+esac
+exit $rc
