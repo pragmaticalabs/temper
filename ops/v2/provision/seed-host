@@ -79,6 +79,8 @@ TERRA_INCOMING = "/srv/temper/incoming"  # where the owner stages terra-<pin12>.
 PORTS_CONF = "/etc/sysctl.d/90-temper-ports.conf"
 LEDGER_FORM = "/usr/local/lib/temper-v2/gate/lib/ledger_form.py"  # LIB code (ops/v2/gate/lib/ledger_form.py): its rows_digest is field 3 (C-SWITCH-R10c1); read, never written
 WRAPPER = "/usr/local/lib/temper-v2/lib/dockerd-narrow"  # LIB code (ops/v2/lib/dockerd-narrow), installed by the installer: referenced here, never written or removed
+SHIM_DIR = "/usr/local/lib/temper-v2/lib/busctl-shim"  # LIB code (ops/v2/lib/busctl-shim/busctl), installed by the installer: first on temper-docker's PATH so runc's DetectUID finds an OwnerUID (#512)
+SHIM_PATH = SHIM_DIR + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 DOCKER_ROOT_FILE = "/usr/local/lib/temper-v2/provision/docker-root"  # LIB data (ops/v2/provision/docker-root): the ONE definition of the rootless docker's data root; the agent's drift check packs the same file
 DOCKER_DROPIN = "/etc/systemd/user/temper-docker.service.d/dockerd.conf"
 SYSTEM = "/etc/systemd/system"
@@ -149,6 +151,8 @@ def docker_unit(data_root):
 
 def restorable(row):
     """bytes of a row that an older seed-host wrote: restored by apply and taken back by unseed like the current ones (D1 migration), never any other foreign bytes"""
+    if row.arg == "docker-dropin":
+        return (("[Service]\nEnvironment=DOCKERD=%s\n" % WRAPPER).encode(),)  # the drop-in before the busctl shim line (#512)
     return (docker_unit(LEGACY_DATA_ROOT).encode(),) if row.arg == "docker-unit" else ()
 
 
@@ -163,7 +167,8 @@ def content(ctx, row, v):
     if row.arg == "host-ports":
         return "%s = %d %d\n" % (RANGE_KEY, HOST_RANGE[0], HOST_RANGE[1])
     if row.arg == "docker-dropin":
-        return "[Service]\nEnvironment=DOCKERD=%s\n" % WRAPPER
+        # PATH: runc's DetectUID runs `busctl --user status`; with user@T under temper.slice it prints no OwnerUID and the scope goes to the system bus, which polkit refuses (#512)
+        return "[Service]\nEnvironment=DOCKERD=%s\nEnvironment=PATH=%s\n" % (WRAPPER, SHIM_PATH)
     if row.arg == "login-cap":
         return "[Slice]\nMemoryMax=%d\n" % v["L"]
     if row.arg == "standing-cap":
