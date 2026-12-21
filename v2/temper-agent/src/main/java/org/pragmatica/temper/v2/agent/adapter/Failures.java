@@ -47,6 +47,10 @@ public final class Failures {
         return unit();
     }
 
+    public synchronized Unit retireAbsent(java.util.Set<String> present) {
+        return unit();
+    }
+
     public synchronized List<String> listed() {
         return new ArrayList<>(byStep.values());
     }
