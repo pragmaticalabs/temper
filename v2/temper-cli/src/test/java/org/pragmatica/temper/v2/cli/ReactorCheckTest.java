@@ -75,6 +75,51 @@ class ReactorCheckTest {
         assertThat(run("exec", List.of("mvn", "-pl", "x", "-am")).code()).isZero();
     }
 
+    static Stream<Arguments> bootstrappedSelections() {
+        return Stream.of(Arguments.of("x", List.of("-pl", "x")),
+                         Arguments.of("x", List.of("-plx")),
+                         Arguments.of("x", List.of("-pl=x")),
+                         Arguments.of("x", List.of("--projects", "x")),
+                         Arguments.of("x", List.of("--projects=x")),
+                         Arguments.of("x,y", List.of("-pl", "x,y")),
+                         Arguments.of("x,y", List.of("-pl", "y", "-pl", "x")),
+                         Arguments.of("a/x,y", List.of("-f", "v2/pom.xml", "-pl", "a/x")));
+    }
+
+    @ParameterizedTest
+    @MethodSource("bootstrappedSelections")
+    void aSelectionOfBootstrapModulesWithoutAlsoMake_passes(String bootstrap, List<String> selection) {
+        var answer = run("build", List.of("--bootstrap", bootstrap), withExtra(selection, "test"));
+
+        assertThat(answer.code()).as(answer.err()).isZero();
+        assertThat(calls).containsExactly("upload", "submit");
+    }
+
+    static Stream<Arguments> unbootstrappedSelections() {
+        return Stream.of(Arguments.of("x", List.of("-pl", "y")),
+                         Arguments.of("x", List.of("-pl", "x,y")),
+                         Arguments.of("x", List.of("-pl", "x", "-pl", "y")),
+                         Arguments.of("x", List.of("-pl", "!x")),
+                         Arguments.of("x", List.of("-pl", "x,!y")),
+                         Arguments.of("x", List.of("-pl", "-x")),
+                         Arguments.of("x", List.of("-pl", "x", "-rf", "x")),
+                         Arguments.of("x", List.of("-rf", "x")),
+                         Arguments.of("x", List.of("--resume-from=x")),
+                         Arguments.of("x", List.of("-pl", "x", "-amd")),
+                         Arguments.of("x/y", List.of("-pl", "x")),
+                         Arguments.of("x", List.of("-pl", "x/y")));
+    }
+
+    @ParameterizedTest
+    @MethodSource("unbootstrappedSelections")
+    void aSelectionBeyondTheBootstrapModulesWithoutAlsoMake_isStillRefused(String bootstrap, List<String> selection) {
+        var answer = run("build", List.of("--bootstrap", bootstrap), withExtra(selection, "test"));
+
+        assertThat(answer.code()).isEqualTo(30);
+        assertThat(answer.err()).contains("add -am").contains("--bootstrap");
+        assertThat(calls).isEmpty();
+    }
+
     private static List<String> withExtra(List<String> selection, String extra) {
         var all = new ArrayList<String>(selection);
 
