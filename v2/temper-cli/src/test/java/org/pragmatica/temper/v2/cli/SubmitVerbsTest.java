@@ -335,6 +335,15 @@ class SubmitVerbsTest {
         assertThat(submitted.getFirst()).doesNotContain("needs the cloud ITs").doesNotContain("full");
     }
 
+    /// C-506-R (v506a NIT): a reason holding line breaks prints as ONE line, so it cannot add lines to the transcript.
+    @Test
+    void aReasonWithLineBreaks_printsAsOneLine() {
+        var answer = submit("build", List.of("--mem", "16", "--full-reason", "needs\nthe cloud\r\n  ITs"), List.of("verify"));
+
+        assertThat(answer.code()).as(answer.err()).isZero();
+        assertThat(answer.out()).isEqualTo("ticket t-9\nfull-reason: needs the cloud ITs\n");
+    }
+
     @Test
     void buildsThatAreNotFullRuns_needNoReason() {
         assertThat(submit("build", List.of("--mem", "4"), List.of("-pl", "x", "-am", "verify")).code()).isZero();
