@@ -342,6 +342,30 @@ class SubmitVerbsTest {
         assertThat(submit("build", List.of("--mem", "4", "--its", "FooIT"), List.of("verify")).code()).isZero();
         assertThat(submit("build", List.of("--mem", "4", "--bootstrap", "jbct/jbct-maven-plugin"), List.of("verify")).code()).isZero();
         assertThat(submit("build", List.of("--mem", "4"), List.of("compile")).code()).isZero();
+        assertThat(submit("build", List.of("--mem", "4"), List.of("-f", "sub/pom.xml", "verify")).code()).as("-f <sub-pom> selects (C-506-R F3)").isZero();
+        assertThat(submit("build", List.of("--mem", "4"), List.of("--file=sub", "verify")).code()).as("--file=<sub dir> selects").isZero();
+    }
+
+    /// C-506-R F3: `-f` naming the root pom is still the whole reactor.
+    @Test
+    void aRootPomFile_staysAWholeReactorBuild() {
+        for (var file : List.of("pom.xml", "./pom.xml", ".")) {
+            var refused = submit("build", List.of("--mem", "4"), List.of("-f", file, "verify"));
+
+            assertThat(refused.code()).as(file).isEqualTo(30);
+            assertThat(refused.err()).as(file).contains("needs --full-reason");
+        }
+        assertThat(calls).isEmpty();
+    }
+
+    /// C-506-R R1 (CTO 2026-12-21): --bootstrap is exempt from --full-reason only, never from --mem: a bootstrap is a real Maven run.
+    @Test
+    void aBootstrapBuildWithoutMem_isUsage() {
+        var refused = submit("build", List.of("--bootstrap", "jbct/jbct-maven-plugin"), List.of("verify"));
+
+        assertThat(refused.code()).isEqualTo(30);
+        assertThat(refused.err()).contains("build needs --mem <GiB>");
+        assertThat(calls).isEmpty();
     }
 
     @Test
@@ -351,7 +375,7 @@ class SubmitVerbsTest {
         var filtered = submit("build", List.of("--mem", "4", "--full-reason", "x", "--tests", "FooTest"), List.of("test"));
 
         assertThat(List.of(selected.code(), compile.code(), filtered.code())).containsOnly(30);
-        assertThat(selected.err()).contains("--full-reason is for a host full run only");
+        assertThat(selected.err()).contains("--full-reason is for a whole-reactor build only").doesNotContain("runs tests");
         assertThat(submit("exec", List.of("--full-reason", "x"), List.of("true")).err()).contains("unknown flag --full-reason");
         assertThat(calls).isEmpty();
     }
