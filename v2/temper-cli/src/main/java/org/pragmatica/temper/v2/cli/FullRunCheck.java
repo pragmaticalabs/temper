@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.cli;
 
+import java.nio.file.Path;
 import java.util.List;
 
 import org.pragmatica.lang.Option;
@@ -7,8 +8,9 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.protocol.spec.Arguments;
 
 
-/// The host-full-run refusal (C-BUILDS-1221 T4, CTO ruling Q1-Q3 2026-12-21), an argv check like `BuildCheck`: CI is the full run, so a
-/// `build` that selects no module, names no `--tests` and no `--its`, runs tests and is not a `--bootstrap` build must say what CI cannot
+/// The host-full-run refusal (C-BUILDS-1221 T4, CTO ruling Q1-Q3 2026-12-21; C-506-R), an argv check like `BuildCheck`: CI is the full run, so
+/// a whole-reactor `build` (no -pl/-rf selector and no `-f` naming a sub-module pom), naming no `--tests` and no `--its`, to a phase that
+/// includes test (-DskipTests stays full: the whole-reactor cost is the point) and not a `--bootstrap` build must say what CI cannot
 /// run with `--full-reason "<text>"`; the flag on any other build is refused, so it stays meaningful. The reason is not sent to the
 /// server (CLI only): it is printed as a line after the answer.
 public sealed interface FullRunCheck {
@@ -29,7 +31,23 @@ public sealed interface FullRunCheck {
                && !options.bootstrap()
                           .isPresent()
                && !ReactorCheck.selects(argv)
+               && !selectsSubPom(Arguments.arguments(argv))
                && Arguments.arguments(argv).runsTests();
+    }
+
+    /// C-506-R F3: `-f <path>` other than the root pom (pom.xml, ./pom.xml, .) builds a sub-module, so it selects.
+    private static boolean selectsSubPom(Arguments arguments) {
+        return arguments.options()
+                        .stream()
+                        .filter(applied -> applied.option() == Arguments.MavenOption.FILE)
+                        .anyMatch(applied -> applied.value()
+                                                    .fold(() -> false, FullRunCheck::isSubPom));
+    }
+
+    private static boolean isSubPom(String file) {
+        var path = Path.of(file).normalize().toString();
+
+        return !path.isEmpty() && !path.equals("pom.xml");
     }
 
     private static Result<Option<String>> missing() {
@@ -37,11 +55,12 @@ public sealed interface FullRunCheck {
     }
 
     private static Result<Option<String>> notFullRun() {
-        return Refusal.usage("--full-reason is for a host full run only (no -pl, no --tests/--its, no --bootstrap, an argv that runs tests); this build is not one").<Option<String>> result();
+        return Refusal.usage("--full-reason is for a whole-reactor build only (no -pl/-rf/-f selector, no --tests/--its, no --bootstrap, a phase that includes test); this build is not one").<Option<String>> result();
     }
 
     private static Result<Option<String>> valid(String reason) {
-        var text = reason.strip();
+        var text = reason.strip()
+                         .replaceAll("\\s*\\R\\s*", " ");
 
         return text.isEmpty() || text.length() > MAX_REASON
                ? Refusal.usage("--full-reason must be 1 to " + MAX_REASON
