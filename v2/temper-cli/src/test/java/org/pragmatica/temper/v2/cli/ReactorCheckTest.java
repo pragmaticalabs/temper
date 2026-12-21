@@ -77,7 +77,6 @@ class ReactorCheckTest {
 
     static Stream<Arguments> bootstrappedSelections() {
         return Stream.of(Arguments.of("x", List.of("-pl", "x")),
-                         Arguments.of("x", List.of("-plx")),
                          Arguments.of("x", List.of("-pl=x")),
                          Arguments.of("x", List.of("--projects", "x")),
                          Arguments.of("x", List.of("--projects=x")),

@@ -18,7 +18,7 @@ import org.pragmatica.temper.v2.protocol.spec.Arguments.MavenOption;
 /// `--bootstrap` exempts a selection from `-am` (#533): its pre-step installs the listed modules with their upstream (`install -DskipTests
 /// -pl <modules> -am`) in the same job, so a `-pl` whose every entry is one of the listed modules finds everything it needs; any `-pl`
 /// spelling counts, repeated or comma-joined. It does not exempt `-rf`/`--resume-from` (a resume point reaches modules the pre-step never
-/// built), an entry that is not in the list, an exclusion (`!x`, `-x`) or an argument the table does not classify (fail closed). The
+/// built), `-amd` (the dependents it adds have upstream the pre-step did not install), an entry that is not in the list, an exclusion (`!x`, `-x`) or an argument the table does not classify (fail closed). The
 /// controller does not apply this check (it reads `Spec`, not argv), so there is no second site.
 /// MARKED GUESS (for the CTO): module entries are compared as written, so `./x` or a trailing `/` is not `x` and is refused; an exclusion-only selection such as `-pl !a` counts as a selection and needs `-am`; the check also runs for
 /// `exec`, whose argv is taken to be a Maven command line when it carries these selectors; there is no override flag, because an empty
@@ -42,14 +42,15 @@ public sealed interface ReactorCheck {
     private static boolean selectsOnly(List<String> command, Option<List<String>> bootstrap) {
         var arguments = Arguments.arguments(command);
 
-        return bootstrap.map(modules -> arguments.allClassified() && resumesNothing(arguments) && projects(arguments).allMatch(modules::contains))
+        return bootstrap.map(modules -> arguments.allClassified() && reachesOnlyListed(arguments) && projects(arguments).allMatch(modules::contains))
                         .or(false);
     }
 
-    private static boolean resumesNothing(Arguments arguments) {
+    /// No resume point and no `-amd`: dependents of the selection are built in the job but their own upstream is not installed.
+    private static boolean reachesOnlyListed(Arguments arguments) {
         return arguments.options()
                         .stream()
-                        .noneMatch(applied -> applied.option() == MavenOption.RESUME_FROM);
+                        .noneMatch(applied -> applied.option() == MavenOption.RESUME_FROM || applied.option() == MavenOption.ALSO_MAKE_DEPENDENTS);
     }
 
     /// The comma-separated entries of every `-pl`/`--projects`; a `-pl` without a value yields the empty entry, which no module list holds.
