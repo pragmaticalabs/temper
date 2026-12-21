@@ -35,6 +35,12 @@ final class ProvisionFixture {
     static final String KEY_ARG = "/login.pub";
     static final String HOST = "cloudbb-11";
     static final String TERMS = "# fixture terms (test only)\nschema = 1\nhost = \"cloudbb-11\"\n";
+    /// #501 F1: the provisioner runs the commit's temper-terms check_candidate on the terms blob before any write. The stand-in's accepts, so the fixture's
+    /// three-line TERMS pass; the real check runs in ProvisionTargetTermsCheckTest (commitRealTermsCheck).
+    static final String CHECK_STUB = "class Refusal(Exception):\n    pass\n\n\ndef check_candidate(raw, where, host_root):\n    pass\n";
+    static final String TERMS_STAND_IN = "#!/usr/bin/python3 -I\n# temper-terms, stand-in\n" + CHECK_STUB;
+    static final String INSTALLED_CHECKER = "usr/local/lib/temper-v2/terms/temper-terms";
+    static final Path REAL_TERMS_PROGRAM = Path.of("..", "temper-terms", "src", "main", "python", "temper-terms").toAbsolutePath().normalize();
     static final String KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItemperlogin temper-session";
 
     record Out(int rc, String out) {}
@@ -139,7 +145,7 @@ final class ProvisionFixture {
         writeToolchain();
         writeSeedHost();
         Files.createDirectories(src.resolve("v2/temper-terms/src/main/python"));  // the tree `temper-install terms` installs under LIB/terms; the provisioner installs it before seed-host
-        Files.writeString(src.resolve(TERMS_PROGRAM), "#!/usr/bin/python3 -I\n# temper-terms, stand-in\n");
+        Files.writeString(src.resolve(TERMS_PROGRAM), TERMS_STAND_IN);
 
         for (var exe : List.of(gate.resolve("temper-gate"), gate.resolve("lib/drift-read"), gate.resolve("lib/controller-hosts"), src.resolve("ops/v2/lib/root-io"),
                                src.resolve("ops/v2/provision/temper-provision"), src.resolve(TERMS_PROGRAM), src.resolve("ops/v2/install/temper-update"))) {
@@ -270,6 +276,49 @@ final class ProvisionFixture {
     void removeSeedHost() throws IOException, InterruptedException {
         git("rm", "-q", "ops/v2/provision/seed-host");
         git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "no seed-host");
+    }
+
+    /// #501 F1: a new commit (tip() moves) whose temper-terms is `program` and whose terms blob for HOST is `terms`.
+    void commitTermsProgram(String program, String terms) throws IOException, InterruptedException {
+        Files.writeString(src.resolve(TERMS_PROGRAM), program);
+        Files.setPosixFilePermissions(src.resolve(TERMS_PROGRAM), PosixFilePermissions.fromString("rwxr-xr-x"));
+        Files.writeString(src.resolve("ops/v2/provision/terms/" + HOST + ".toml"), terms);
+        git("add", ".");
+        git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "terms program and blob");
+    }
+
+    /// #501 F1: the commit carries the REAL temper-terms and `terms` as the host's blob, so the provisioner's pre-write check is the production one.
+    void commitRealTermsCheck(String terms) throws IOException, InterruptedException {
+        commitTermsProgram(Files.readString(REAL_TERMS_PROGRAM), terms);
+    }
+
+    /// #501 (CTO 12-21): the REAL temper-terms installed on the host (LIB/terms, the last provisioned commit's): the checker for a target commit whose own
+    /// temper-terms predates check_candidate, read through root-io.
+    void installCurrentChecker() throws IOException {
+        installChecker(Files.readString(REAL_TERMS_PROGRAM));
+    }
+
+    /// the host's installed temper-terms (LIB/terms) with these bytes: an older one predates check_candidate
+    void installChecker(String program) throws IOException {
+        plant(INSTALLED_CHECKER, program);
+    }
+
+    /// #501 (CTO 12-21 amendment): the REAL temper-terms beside the copied provisioner, as in a checkout (work/v2/temper-terms/...), NOT on the host: the
+    /// provisioner must not read it (only root-io's read of the host LIB counts).
+    void placeCheckerBesideTheProvisioner() throws IOException {
+        var dir = Files.createDirectories(work.resolve(TERMS_PROGRAM).getParent());
+        var program = dir.resolve("temper-terms");
+
+        Files.copy(REAL_TERMS_PROGRAM, program, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Files.setPosixFilePermissions(program, PosixFilePermissions.fromString("rwxr-xr-x"));
+        for (var d = dir; !d.equals(work); d = d.getParent()) {
+            Files.setPosixFilePermissions(d, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+    }
+
+    /// the host's live /proc/meminfo, as the provisioner's target-terms check reads it (a fake root holds its own)
+    void writeMeminfo(long memtotalBytes) throws IOException {
+        plant("proc/meminfo", "MemTotal:       " + memtotalBytes / 1024 + " kB\nMemFree:        1048576 kB\nKReclaimable:    1024 kB\n");
     }
 
     /// The commit no longer holds the temper-terms tree (a new commit; tip() moves).
