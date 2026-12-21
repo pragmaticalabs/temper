@@ -122,7 +122,8 @@ class HungUploadDelaysTheNextUploadByAtMostItsBoundTest {
             assertThat(controller.bothArrived.await(20, TimeUnit.SECONDS)).as("both PUTs reached the controller").isTrue();
             assertThat(TimeUnit.NANOSECONDS.toMillis(controller.arrival(SECOND) - controller.arrival(FIRST))).as("the next upload starts within the bound of the hung one, plus slack")
                                                                                                            .isLessThan(BOUND.toMillis() + SLACK_MILLIS);
-            assertThat(executor.getActiveCount()).as("no upload still runs when the temp directory is discarded (#528)").isZero();
+            executor.shutdown();
+            assertThat(executor.awaitTermination(20, TimeUnit.SECONDS)).as("the worker finished the second upload before the temp directory is discarded (#528)").isTrue();
         } finally {
             executor.shutdownNow();
         }
