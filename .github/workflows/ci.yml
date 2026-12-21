@@ -368,10 +368,11 @@ jobs:
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$NEEDS" | jq -e 'length > 0 and all(.[]; .result == "success")' > /dev/null
 
-  # The pre-merge gate (owner 2026-12-21): green only when the heavy shards and their sum succeeded at this head. Skipped (never green)
-  # when the heavy tier did not run. Not a `needs` of ci-ok.
+  # The pre-merge gate (owner 2026-12-21): green only when the heavy shards and their sum succeeded at this head. ALWAYS runs and FAILS
+  # when the heavy tier did not run (its needs are skipped): GitHub counts a job skipped by `if` as passing a required check, so a
+  # skipped heavy-ok would let an unlabelled PR through the gate. Not a `needs` of ci-ok.
   heavy-ok:
-    if: ${{ always() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'heavy'))) }}
+    if: always()
     needs: [heavy-scope, v2-ops-heavy, v2-ops-heavy-sum]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -381,4 +382,5 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          if echo "$NEEDS" | jq -e 'all(.[]; .result == "skipped")' > /dev/null; then echo "heavy gate not run at this head: add the label heavy"; exit 1; fi
           echo "$NEEDS" | jq -e 'length > 0 and all(.[]; .result == "success")' > /dev/null
