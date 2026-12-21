@@ -4,7 +4,11 @@
 # Add the rootless parent's uid when the real output lacks OwnerUID; every other call is the real busctl, and its exit code is kept.
 out=$(/usr/bin/busctl "$@"); rc=$?
 printf '%s\n' "$out"
-case " $* " in *" --user "*" status "*|*" status "*" --user "*)
-  if [ $rc -eq 0 ] && [ -n "${ROOTLESSKIT_PARENT_EUID:-}" ] && ! printf '%s\n' "$out" | grep -q '^OwnerUID='; then echo "OwnerUID=$ROOTLESSKIT_PARENT_EUID"; fi;;
-esac
+user=0; status=0
+for a in "$@"; do
+  case $a in --user) user=1;; status) status=1;; esac
+done
+if [ $user -eq 1 ] && [ $status -eq 1 ] && [ $rc -eq 0 ] && [ -n "${ROOTLESSKIT_PARENT_EUID:-}" ] && ! printf '%s\n' "$out" | grep -q '^OwnerUID='; then
+  echo "OwnerUID=$ROOTLESSKIT_PARENT_EUID"
+fi
 exit $rc
