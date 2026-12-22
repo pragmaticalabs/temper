@@ -123,6 +123,7 @@ class ProtocolWireRoundTripTest {
         samples.put(UtcInstant.class, List.of(at));
         samples.put(TicketId.class, List.of(ID));
         samples.put(Verdict.Passed.class, List.of(Verdict.Passed.passed()));
+        samples.put(Verdict.Undecided.class, List.of(Verdict.Undecided.undecided()));
         samples.put(Verdict.Cancelled.class, List.of(Verdict.Cancelled.cancelled()));
         samples.put(Verdict.Expired.class, List.of(Verdict.Expired.expired()));
         samples.put(Verdict.Empty.class, List.of(Verdict.Empty.empty()));

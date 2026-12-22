@@ -13,8 +13,6 @@ ops/v2/provision/terms/cloudbb-16.toml ProvisionTargetTermsCheckTest
 ops/v2/provision/REHEARSAL.md OomdEffectiveValueTest
 ops/v2/* NoQ0TokenTest
 ops/v2/provision/* RootIoGateTest
-ops/v2/cutover/* RootIoGateTest
-ops/v2/cutover/* CutoverIT
 
 # flagged, reads no not-code file of the repo
 - AcceptWireTest "s55/r.md" is a report name inside a wire record, not a file
@@ -24,7 +22,6 @@ ops/v2/cutover/* CutoverIT
 - SeedHostPlanModeTest writes terms into a temp repo
 - TouchesCodeTest builds a temp git repo of not-code paths
 - NotCodeReadersTest this guard: names the forms and walks the test sources
-- CutoverGateTest scanOps reads only the scripts named in ops/v2/gate-scripts.txt
 - InstallWrites walks a temp host root for its snapshot
 - SeedHostFixture walks the temp terra source and temp host trees
 - TunnelFixture walks temp work and root trees

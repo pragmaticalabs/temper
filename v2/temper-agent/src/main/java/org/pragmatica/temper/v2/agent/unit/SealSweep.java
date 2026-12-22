@@ -138,12 +138,20 @@ public record SealSweep(TicketStore tickets,
     }
 
     /// F4 (#364), FER (degrade forward): a started unit whose `grant.json` does not parse (an old agent's shape) is read and sealed ONCE, now, like any ended unit: the seal reads the window from that same `grant.json`,
-    /// fails with the same named cause (`GrantUnparseable`), and `Sealer` absorbs it as an `unreadable` window that carries the cause in the record. What this earns: one terminal record, no alarm on every poll, the ticket
-    /// settled (the sweep skips it). A ticket with no unit (nothing to seal against) and any other grant failure stay the ticket's alarm, as before. Pinned by `UnparseableGrantSealsOnceTest`.
+    /// fails with the same named cause (`GrantUnparseable`), and `Sealer` absorbs it as an `unreadable` window that carries the cause in the record. What this earns: one terminal record, no alarm on every poll, the tick
+    /// settled (the sweep skips it). #516 item 1, design-out: a ticket with no unit identity (revoked, or never started) and an unparseable grant has nothing to seal against and no window to read, so it is treated like
+    /// a ticket with no grant (see `unstarted`): left to the controller's backstop, no alarm. What this earns: no `seal-failed` on every poll for a ticket the controller settles itself. Any other grant failure stays the ticket's alarm.
+    /// Pinned by `UnparseableGrantSealsOnceTest` and `UnparseableGrantWithoutUnitSettlesTest`.
     private Result<Unit> unparseableGrant(Cause cause, boolean unitStarted, TicketId id, long epoch) {
-        return cause instanceof TicketStore.GrantUnparseable && unitStarted
-               ? read(id, epoch)
+        return cause instanceof TicketStore.GrantUnparseable
+               ? unparseable(unitStarted, id, epoch)
                : cause.result();
+    }
+
+    private Result<Unit> unparseable(boolean unitStarted, TicketId id, long epoch) {
+        return unitStarted
+               ? read(id, epoch)
+               : success(unit());
     }
 
     /// A ticket with an `accept.json` and no `grant.json` (the grant fails on every poll, or has not been written yet) is left to the controller (#329, v331 F1+F3): its row is RUNNING

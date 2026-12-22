@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.controller;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.StoredVerdict;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 
@@ -75,10 +76,20 @@ public sealed interface TicketState {
         }
     }
 
-    /// `INGESTED`: the lease holder's record is stored under `hash` (IB4); `at` is the controller's `ingested_at` (VR1).
-    record Ingested(String hash, UtcInstant at) implements TicketState {
+    /// `INGESTED`: the lease holder's record is stored under `hash` (IB4); `at` is the controller's `ingested_at` (VR1). `stored` is the verdict sealed at the upload with
+    /// the rules version it was derived under (#445, #461): what a read serves, never re-derived under a newer table. Absent only for a row written before the seal was
+    /// stored: its verdict is derived on read (MARKED GUESS: the version such a row was sealed under is not recorded, so no stored verdict is invented for it).
+    record Ingested(String hash, UtcInstant at, Option<StoredVerdict> stored) implements TicketState {
         public static Ingested ingested(String hash, UtcInstant at) {
-            return new Ingested(hash, at);
+            return new Ingested(hash, at, Option.none());
+        }
+
+        public static Ingested ingested(String hash, UtcInstant at, StoredVerdict stored) {
+            return new Ingested(hash, at, Option.some(stored));
+        }
+
+        public static Ingested ingested(String hash, UtcInstant at, Option<StoredVerdict> stored) {
+            return new Ingested(hash, at, stored);
         }
 
         @Override
