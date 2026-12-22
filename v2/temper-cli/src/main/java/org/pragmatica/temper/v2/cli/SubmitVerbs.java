@@ -234,8 +234,8 @@ public sealed interface SubmitVerbs {
     /// as `Spec.parse` refuses it for the controller; only a build repeats.
     private static Result<Integer> repeat(String kind, Flags flags) {
         return positive(flags, "--repeat").map(count -> count.or(1))
-                                          .filter(Refusal.usage("mutate: --repeat is refused: a mutate builds the control and each mutant once, only a build repeats"),
-                                                  count -> !kind.equals("mutate") || count == 1);
+                       .filter(Refusal.usage("mutate: --repeat is refused: a mutate builds the control and each mutant once, only a build repeats"),
+                               count -> !kind.equals("mutate") || count == 1);
     }
 
     /// `--mem` in GiB: required for `build` and `mutate` (C-BUILDS-1221 T1: an unset `--mem` wasted 60% of 68 tickets); `exec` keeps the server's 1 GiB default. The server refusal is a later ticket (#502).
