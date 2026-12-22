@@ -8,6 +8,7 @@ import org.pragmatica.aether.resource.db.RowMapper.RowAccessor;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.controller.HostName;
+import org.pragmatica.temper.v2.controller.RebookLink;
 import org.pragmatica.temper.v2.controller.Submission;
 import org.pragmatica.temper.v2.controller.Ticket;
 import org.pragmatica.temper.v2.controller.TicketState;
@@ -34,7 +35,8 @@ public sealed interface TicketRows {
 
     String COLUMNS = "t.id, t.spec::text AS spec, t.priority, t.submitted_at, t.deadline, t.budget, t.pin, t.pin IS NOT NULL AS pin_set, t.source,"
                    + " t.dedup_key, t.dedup_key IS NOT NULL AS dedup_key_set, t.last_seq, t.state, t.state_detail::text AS state_detail,"
-                   + " t.state_detail IS NOT NULL AS state_detail_set, t.lane,"
+                   + " t.state_detail IS NOT NULL AS state_detail_set, t.lane, t.rebook_of, t.rebook_of IS NOT NULL AS rebook_of_set, t.rebook_avoid,"
+                   + " t.rebook_avoid IS NOT NULL AS rebook_avoid_set, t.rebook_hard, t.rebook_final,"
                    + " t.sealed_hash IS NOT NULL AS sealed_hash_set";
 
     String SELECT_ROWS = "SELECT " + COLUMNS + " FROM tickets t";
@@ -51,6 +53,25 @@ public sealed interface TicketRows {
     /// host name nor a key's JSON can be), so no parameter is ever a null.
     String INSERT = "INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, pin, source, dedup_key, last_seq, state,"
                   + " state_detail, lane) VALUES (?, ?::jsonb, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), 0, ?, ?::jsonb, ?)";
+
+    /// The V011 columns of a row as read: the original's id and the host to avoid (none for a ticket that is not a re-book), and the two flags.
+    record Rebooked(Option<String> of, Option<String> avoid, boolean hard, boolean exhausted) {
+        public static final Rebooked NONE = new Rebooked(Option.none(), Option.none(), false, false);
+
+        public static Rebooked rebooked(Option<String> of, Option<String> avoid, boolean hard, boolean exhausted) {
+            return new Rebooked(of, avoid, hard, exhausted);
+        }
+
+        Result<Option<RebookLink>> link() {
+            return Parsing.optionally(of,
+                                      original -> Result.all(TicketId.ticketId(original),
+                                                             Parsing.optionally(avoid, HostName::hostName))
+                                                        .map((id, host) -> RebookLink.rebookLink(id,
+                                                                                                 host,
+                                                                                                 hard,
+                                                                                                 exhausted)));
+        }
+    }
 
     /// A ticket as stored: the core's row, the lane it was submitted to and its record, when one is stored.
     record Stored(Ticket ticket, String lane, Option<TicketRecord> record) {
@@ -77,7 +98,8 @@ public sealed interface TicketRows {
                String state,
                Option<String> stateDetail,
                String lane,
-               Option<VerifiedRecord> verified) {
+               Option<VerifiedRecord> verified,
+               Rebooked rebooked) {
         public static Raw raw(String id,
                               String spec,
                               int priority,
@@ -105,7 +127,8 @@ public sealed interface TicketRows {
                            state,
                            stateDetail,
                            lane,
-                           verified);
+                           verified,
+                           Rebooked.NONE);
         }
 
         /// The columns of a row read without its record (the [#SELECT_ROWS] shape).
@@ -139,20 +162,39 @@ public sealed interface TicketRows {
         }
 
         Raw withRecord(Option<VerifiedRecord> record) {
-            return raw(id,
-                       spec,
-                       priority,
-                       submittedAt,
-                       deadline,
-                       budget,
-                       pin,
-                       source,
-                       dedupKey,
-                       lastSeq,
-                       state,
-                       stateDetail,
-                       lane,
-                       record);
+            return new Raw(id,
+                           spec,
+                           priority,
+                           submittedAt,
+                           deadline,
+                           budget,
+                           pin,
+                           source,
+                           dedupKey,
+                           lastSeq,
+                           state,
+                           stateDetail,
+                           lane,
+                           record,
+                           rebooked);
+        }
+
+        Raw withRebooked(Rebooked link) {
+            return new Raw(id,
+                           spec,
+                           priority,
+                           submittedAt,
+                           deadline,
+                           budget,
+                           pin,
+                           source,
+                           dedupKey,
+                           lastSeq,
+                           state,
+                           stateDetail,
+                           lane,
+                           verified,
+                           link);
         }
 
         Result<Stored> parsed() {
@@ -165,7 +207,8 @@ public sealed interface TicketRows {
                               StateCodec.decode(state,
                                                 stateDetail.or("{}")),
                               StateCodec.refusals(stateDetail.or("{}")),
-                              Result.success(verified.map(VerifiedRecord::record)))
+                              Result.success(verified.map(VerifiedRecord::record)),
+                              rebooked.link())
                          .map(this::assembled)
                          .mapError(cause -> CorruptRow.corruptRow(TABLE,
                                                                   id,
@@ -180,7 +223,8 @@ public sealed interface TicketRows {
                                  Option<DedupKey> key,
                                  TicketState current,
                                  List<VersionRefusal> refused,
-                                 Option<TicketRecord> stored) {
+                                 Option<TicketRecord> stored,
+                                 Option<RebookLink> link) {
             return Stored.stored(Ticket.ticket(Submission.submission(ticketId,
                                                                      parsedSpec,
                                                                      priority,
@@ -189,7 +233,8 @@ public sealed interface TicketRows {
                                                                      budget,
                                                                      pinned,
                                                                      source,
-                                                                     key),
+                                                                     key,
+                                                                     link),
                                                lastSeq,
                                                current,
                                                refused),
@@ -288,7 +333,16 @@ public sealed interface TicketRows {
                           row.getString("state"),
                           Parsing.nullable(row, "state_detail", String.class),
                           row.getString("lane"))
-                     .map(Raw::columns);
+                     .map(Raw::columns)
+                     .flatMap(raw -> rebookedOf(row).map(raw::withRebooked));
+    }
+
+    private static Result<Rebooked> rebookedOf(RowAccessor row) {
+        return Result.all(Parsing.nullable(row, "rebook_of", String.class),
+                          Parsing.nullable(row, "rebook_avoid", String.class),
+                          row.getBoolean("rebook_hard"),
+                          row.getBoolean("rebook_final"))
+                     .map(Rebooked::rebooked);
     }
 
     private static Result<Object[]> update(Ticket row) {

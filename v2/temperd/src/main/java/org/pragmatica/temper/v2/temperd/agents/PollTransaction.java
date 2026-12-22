@@ -361,6 +361,9 @@ sealed interface PollTransaction {
     private static Promise<PollReply> stored(SqlConnector tx, Locked locked, Answered answered) {
         return writes(locked, answered).async()
                      .flatMap(writes -> write(tx, writes))
+                     .flatMap(_ -> Rebookings.afterSeals(tx,
+                                                         answered.changed(),
+                                                         locked.clock().now()))
                      .flatMap(_ -> Sealing.stated(tx,
                                                   locked.parsed().host(),
                                                   locked.parsed().poll()))

@@ -22,7 +22,8 @@ public record WaitSubject(String subject,
                           Option<String> recordHash,
                           UtcInstant lastReadAt,
                           Option<UtcInstant> observedAt,
-                          Option<UtcInstant> artifactEndedAt) {
+                          Option<UtcInstant> artifactEndedAt,
+                          Option<String> rebookedAs) {
     private static final Fn1<Cause, WaitOutcome> CODE_DISAGREES = Causes.forOneValue("The code is not the exit code of the outcome: %s");
 
     /// Every way in is checked by the type itself: the canonical constructor refuses a `code` that is not the outcome's.
@@ -34,7 +35,8 @@ public record WaitSubject(String subject,
                        Option<String> recordHash,
                        UtcInstant lastReadAt,
                        Option<UtcInstant> observedAt,
-                       Option<UtcInstant> artifactEndedAt) {
+                       Option<UtcInstant> artifactEndedAt,
+                       Option<String> rebookedAs) {
         outcome = agreeing(outcome, code).unwrap();
         this.subject = subject;
         this.outcome = outcome;
@@ -44,6 +46,7 @@ public record WaitSubject(String subject,
         this.lastReadAt = lastReadAt;
         this.observedAt = observedAt;
         this.artifactEndedAt = artifactEndedAt;
+        this.rebookedAs = rebookedAs;
         Components.nonNull(this);
     }
 
@@ -54,6 +57,18 @@ public record WaitSubject(String subject,
                                           UtcInstant lastReadAt,
                                           Option<UtcInstant> observedAt,
                                           Option<UtcInstant> artifactEndedAt) {
+        return waitSubject(subject, outcome, verdict, recordHash, lastReadAt, observedAt, artifactEndedAt, Option.none());
+    }
+
+    /// A subject whose ticket was re-booked once (#538): `rebookedAs` is the id of the re-book whose seal the subject reads.
+    public static WaitSubject waitSubject(String subject,
+                                          WaitOutcome outcome,
+                                          Option<Verdict> verdict,
+                                          Option<String> recordHash,
+                                          UtcInstant lastReadAt,
+                                          Option<UtcInstant> observedAt,
+                                          Option<UtcInstant> artifactEndedAt,
+                                          Option<String> rebookedAs) {
         return new WaitSubject(subject,
                                outcome,
                                ExitCodes.exitCode(outcome),
@@ -61,7 +76,8 @@ public record WaitSubject(String subject,
                                recordHash,
                                lastReadAt,
                                observedAt,
-                               artifactEndedAt);
+                               artifactEndedAt,
+                               rebookedAs);
     }
 
     private static Result<WaitOutcome> agreeing(WaitOutcome outcome, int code) {

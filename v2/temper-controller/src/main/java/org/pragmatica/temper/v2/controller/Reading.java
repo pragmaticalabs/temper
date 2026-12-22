@@ -67,11 +67,11 @@ public sealed interface Reading {
                        .or(() -> ofRecord(record));
     }
 
-    private static Result<Served> ofRecord(TicketRecord record) {
+    static Result<Served> ofRecord(TicketRecord record) {
         return VerdictRules.verdict(record).map(verdict -> Served.served(verdict, CauseTable.cause(record, verdict)));
     }
 
-    private static Served ofVerdict(Ticket ticket, Verdict verdict) {
+    static Served ofVerdict(Ticket ticket, Verdict verdict) {
         return Served.served(verdict, CauseTable.cause(unrecorded(ticket), verdict));
     }
 

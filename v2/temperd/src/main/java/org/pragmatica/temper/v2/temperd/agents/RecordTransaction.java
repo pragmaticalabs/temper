@@ -243,6 +243,12 @@ sealed interface RecordTransaction {
                          .flatMap(_ -> Archives.insert(tx,
                                                        parsed.id().value(),
                                                        archive.bytes()))
+                         .flatMap(_ -> UtcInstant.utcInstant(Instant.now()).async())
+                         .flatMap(now -> Rebookings.afterRecord(tx,
+                                                                stored.ticket(),
+                                                                parsed.content(),
+                                                                parsed.host(),
+                                                                now))
                          .map(_ -> RecordReply.stored(parsed.hash()));
     }
 

@@ -21,7 +21,8 @@ public record Submission(TicketId id,
                          long budget,
                          Option<HostName> pin,
                          String source,
-                         Option<DedupKey> dedupKey) {
+                         Option<DedupKey> dedupKey,
+                         Option<RebookLink> rebook) {
     public static Submission submission(TicketId id,
                                         Spec spec,
                                         int priority,
@@ -31,15 +32,37 @@ public record Submission(TicketId id,
                                         Option<HostName> pin,
                                         String source,
                                         Option<DedupKey> dedupKey) {
-        return new Submission(id, spec, priority, submittedAt, deadline, budget, pin, source, dedupKey);
+        return new Submission(id, spec, priority, submittedAt, deadline, budget, pin, source, dedupKey, Option.none());
+    }
+
+    /// A submission that replaces a sealed one (#538): the link names the original and the host to avoid.
+    public static Submission submission(TicketId id,
+                                        Spec spec,
+                                        int priority,
+                                        UtcInstant submittedAt,
+                                        UtcInstant deadline,
+                                        long budget,
+                                        Option<HostName> pin,
+                                        String source,
+                                        Option<DedupKey> dedupKey,
+                                        Option<RebookLink> rebook) {
+        return new Submission(id, spec, priority, submittedAt, deadline, budget, pin, source, dedupKey, rebook);
     }
 
     public boolean exclusive() {
         return spec.exclusive();
     }
 
+    /// True when `host` can never run this ticket: it is pinned elsewhere, or it is the host a re-book must not return to (a full disk).
     public boolean pinnedElsewhere(HostName host) {
         return pin.filter(pinned -> !pinned.equals(host))
-                  .isPresent();
+                  .isPresent() || rebook.filter(link -> link.excludes(host))
+                                        .isPresent();
+    }
+
+    /// True when `host` is the one a re-book ran on, whose preference is soft: it is offered the ticket only when no other host can take it.
+    public boolean avoids(HostName host) {
+        return rebook.filter(link -> link.avoids(host))
+                     .isPresent();
     }
 }

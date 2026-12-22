@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.InstantSource;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
@@ -136,8 +137,18 @@ public sealed interface WaitVerb {
 
     private static Cli.Answer answer(WaitResult result) {
         return Cli.Answer.answer(result.code(),
-                                 "wait " + result.outcome() + " (exit " + result.code() + ")\n",
+                                 "wait " + result.outcome() + " (exit " + result.code() + ")\n" + rebooked(result),
                                  "");
+    }
+
+    /// One line per subject that was re-booked (#538): the asked ticket and the re-book whose seal the wait read.
+    private static String rebooked(WaitResult result) {
+        return result.subjects()
+                     .stream()
+                     .flatMap(subject -> subject.rebookedAs()
+                                                .map(id -> subject.subject() + " re-booked as " + id + "\n")
+                                                .stream())
+                     .collect(Collectors.joining());
     }
 
     record unused() implements WaitVerb {}

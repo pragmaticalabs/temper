@@ -67,7 +67,9 @@ public sealed interface BriefLine {
     }
 
     private static String head(Served served) {
-        var id = field(served.id(), "?");
+        var id = field(served.id(), "?") + served.original()
+                                                 .map(original -> " (re-book of " + cut(original, MAX_FIELD) + ")")
+                                                 .or("");
         var state = field(served.state(), "?");
 
         return served.record()
@@ -193,6 +195,7 @@ public sealed interface BriefLine {
 
     /// The members of the served ticket this line reads; the mapper ignores every other member, and a missing one is `none`.
     record Served(Option<String> id,
+                  Option<String> original,
                   Option<String> state,
                   Option<String> lane,
                   Option<String> submittedAt,
