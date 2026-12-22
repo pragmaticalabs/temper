@@ -93,7 +93,7 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
 
         assertThat(rebooksOf(ORIGINAL)).isEqualTo("0");
         assertThat(query("SELECT count(*) FROM tickets")).as("no second ticket").isEqualTo("1");
-        assertThat(query("SELECT state FROM tickets WHERE id = '" + ORIGINAL + "'")).isEqualTo("SEALED");
+        assertThat(query("SELECT rebook_final::text FROM tickets WHERE id = '" + ORIGINAL + "'")).as("final: the seal stands").isEqualTo("true");
         assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).contains("rebook-no-host").contains(ORIGINAL).doesNotContain("budget-exceeds-fleet");
         assertThat(query("SELECT count(*) FROM hosts")).as("a re-book never creates a host").isEqualTo("1");
     }
