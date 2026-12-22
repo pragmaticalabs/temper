@@ -1,8 +1,10 @@
 package org.pragmatica.temper.v2.temperd.tickets;
 
 import java.time.Duration;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.pragmatica.aether.resource.db.Sql;
 import org.pragmatica.aether.resource.db.SqlConnector;
@@ -36,10 +38,16 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 import org.pragmatica.temper.v2.temperd.rows.Blobs;
+import org.pragmatica.temper.v2.temperd.rows.RowRead.Decoded;
+import org.pragmatica.temper.v2.temperd.rows.RowRead.Unreadable;
+import org.pragmatica.temper.v2.temperd.rows.RowRead;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows.Stored;
+import org.pragmatica.temper.v2.temperd.rows.UnreadableRow;
+import org.pragmatica.temper.v2.temperd.rows.UnreadableRows;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.BadRequest;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.NoSuchSource;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.NoSuchTicket;
+import org.pragmatica.temper.v2.temperd.tickets.TicketsError.UnreadableTicket;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
 import org.pragmatica.temper.v2.temperd.rows.Parsing;
@@ -181,6 +189,28 @@ public interface Tickets {
             return new ListQuery(lane, host, state, since);
         }
 
+        /// What the SQL may filter on without decoding a row (#556): lane, `since` and the stored states a ticket shown in the wanted state can
+        /// have. A lapsed offer or a passed queue deadline is applied in memory, so the exact state filter stays after the decode.
+        ListSql sql() {
+            var clauses = Stream.of(lane.map(wanted -> ListSql.listSql("t.lane = ?", wanted)),
+                                    since.map(wanted -> ListSql.listSql("t.submitted_at >= ?",
+                                                                        wanted.value().truncatedTo(ChronoUnit.MICROS))),
+                                    state.map(wanted -> ListSql.listSql("t.state IN (" + storedStates(wanted) + ")")))
+                                .flatMap(Option::stream)
+                                .toList();
+
+            return ListSql.joined(clauses);
+        }
+
+        /// `wanted` is one of the state names [#parse] accepts, so it is safe in the text.
+        private static String storedStates(String wanted) {
+            return switch (wanted) {
+                case "WAITING" -> "'WAITING', 'OFFERED'";
+                case "SEALED" -> "'SEALED', 'WAITING', 'OFFERED', 'RUNNING'";
+                default -> "'" + wanted + "'";
+            };
+        }
+
         /// The raw query parts of the route, each refused as a `400` naming the part.
         public static Result<ListQuery> parse(Option<String> lane,
                                               Option<String> host,
@@ -222,6 +252,23 @@ public interface Tickets {
 
         private static Result<UtcInstant> sinceTime(String raw) {
             return UtcInstant.utcInstant(raw).mapError(cause -> BadRequest.badRequest("since", cause.message()));
+        }
+    }
+
+    /// A `WHERE` clause (or the whole `WHERE` of a list query) with its parameters.
+    record ListSql(String text, List<Object> parameters) {
+        static ListSql listSql(String text, Object... parameters) {
+            return new ListSql(text, List.of(parameters));
+        }
+
+        static ListSql joined(List<ListSql> clauses) {
+            var text = clauses.stream().map(ListSql::text).collect(Collectors.joining(" AND "));
+
+            return new ListSql(clauses.isEmpty()
+                               ? ""
+                               : " WHERE " + text,
+                               clauses.stream().flatMap(clause -> clause.parameters()
+                                                                        .stream()).toList());
         }
     }
 
@@ -301,6 +348,47 @@ public interface Tickets {
                                 Option.some(id));
         }
 
+        /// A row this release cannot decode (#556): its plain columns, state `UNREADABLE`, and no spec, record, verdict or cause, so it
+        /// never looks finished.
+        static TicketServed unreadable(UnreadableRow row) {
+            return unreadable(row.id(),
+                              row.lane(),
+                              row.lastSeq(),
+                              row.priority(),
+                              row.submittedAt(),
+                              row.deadline(),
+                              row.budget(),
+                              row.pin(),
+                              row.source());
+        }
+
+        static TicketServed unreadable(String id,
+                                       String lane,
+                                       long lastSeq,
+                                       int priority,
+                                       UtcInstant submittedAt,
+                                       UtcInstant deadline,
+                                       long budget,
+                                       Option<String> pin,
+                                       String source) {
+            return ticketServed(id,
+                                "UNREADABLE",
+                                lane,
+                                lastSeq,
+                                priority,
+                                submittedAt,
+                                deadline,
+                                budget,
+                                pin,
+                                source,
+                                Option.none(),
+                                Option.none(),
+                                Option.none(),
+                                Option.none(),
+                                Option.none(),
+                                Option.none());
+        }
+
         /// A refusal as a sealed ticket: `SEALED`, the verdict and cause the core computes for a refused record, no spec. MARKED GUESS:
         /// the columns a refusal has no value for read as zero (`lastSeq`, `priority`, `budget`) and the deadline as the submit time
         /// (it is born sealed, nothing waits).
@@ -333,13 +421,14 @@ public interface Tickets {
                                   stored.record(),
                                   fleet,
                                   clock)
+                          .onSuccess(_ -> UnreadableRows.served(ticket.id().text()))
                           .map(beside -> assembled(stored,
                                                    ticket,
                                                    beside,
                                                    HostSilence.displayState(ticket, fleet, clock)));
         }
 
-        static Result<List<TicketServed>> listed(List<Stored> rows, ListQuery query, Fleet fleet, ReadClock clock) {
+        static List<TicketServed> listed(List<Stored> rows, ListQuery query, Fleet fleet, ReadClock clock) {
             var byId = rows.stream()
                            .map(row -> row.withTicket(row.ticket().viewed(clock)))
                            .collect(Collectors.toMap(row -> row.ticket()
@@ -352,9 +441,34 @@ public interface Tickets {
                                                    .toList(),
                                                query.since().or(EPOCH));
 
-            return Result.allOf(matching.stream().map(ticket -> served(byId.get(ticket.id()),
-                                                                       fleet,
-                                                                       clock)));
+            return matching.stream()
+                           .map(ticket -> listedRow(byId.get(ticket.id()),
+                                                    fleet,
+                                                    clock))
+                           .toList();
+        }
+
+        /// FER (#556): a row that cannot be served is listed `UNREADABLE`, so it shows no verdict and the others are listed; its id
+        /// raises `ticket-unreadable` through [UnreadableRows#unserved].
+        private static TicketServed listedRow(Stored stored, Fleet fleet, ReadClock clock) {
+            var id = stored.ticket().id().text();
+
+            return served(stored, fleet, clock).onFailure(cause -> UnreadableRows.unserved(id, cause))
+                         .or(() -> unserved(stored));
+        }
+
+        private static TicketServed unserved(Stored stored) {
+            var submission = stored.ticket().submission();
+
+            return unreadable(stored.ticket().id().text(),
+                              stored.lane(),
+                              stored.ticket().lastSeq(),
+                              submission.priority(),
+                              submission.submittedAt(),
+                              submission.deadline(),
+                              submission.budget(),
+                              submission.pin().map(HostName::text),
+                              submission.source());
         }
 
         private static TicketServed assembled(Stored stored, Ticket ticket, Reading.Served beside, String displayed) {
@@ -393,7 +507,6 @@ public interface Tickets {
     /// Every derived state is read against `ControllerClock` (IB5: the process start and the time of the read).
     record tickets(SqlConnector connector) implements Tickets {
         private static final String BY_ID = TicketRows.SELECT + " WHERE t.id = ?";
-        private static final String BY_LANE = TicketRows.SELECT + " WHERE t.lane = ?";
         private static final String LOCKED_BY_ID = BY_ID + " FOR UPDATE OF t";
         private static final String BY_DEDUP_KEY = TicketRows.SELECT + " WHERE t.dedup_key = ?";
         /// #538: the re-book replacing a ticket, when it has one; a ticket and its re-book answer as one result (the re-book's seal, the original id attached).
@@ -406,11 +519,18 @@ public interface Tickets {
         @Override
         public Promise<Option<TicketServed>> ticket(TicketQuery query) {
             return connector.queryOptional(BY_ID,
-                                           TicketRows::stored,
+                                           RowRead.reading(TicketRows::stored),
                                            query.id().text())
                             .flatMap(found -> found.fold(() -> Refusals.served(connector,
                                                                                query.id()),
-                                                         stored -> following(stored).map(Option::some)));
+                                                         read -> shown(read).map(Option::some)));
+        }
+
+        private Promise<TicketServed> shown(RowRead<Stored> read) {
+            return switch (read) {
+                case Decoded<Stored>(var stored) -> following(stored);
+                case Unreadable<Stored>(var row) -> Promise.success(TicketServed.unreadable(row));
+            };
         }
 
         private Promise<TicketServed> following(Stored stored) {
@@ -422,11 +542,20 @@ public interface Tickets {
         }
 
         private Promise<TicketServed> replacement(Stored original, String rebookId) {
-            return connector.queryOptional(BY_ID, TicketRows::stored, rebookId)
+            return connector.queryOptional(BY_ID,
+                                           RowRead.reading(TicketRows::stored),
+                                           rebookId)
                             .flatMap(found -> found.fold(() -> serve(connector, original),
-                                                         rebook -> serve(connector, rebook).map(served -> served.answeringFor(original.ticket()
-                                                                                                                                      .id()
-                                                                                                                                      .text()))));
+                                                         rebook -> answering(original, rebook)));
+        }
+
+        private Promise<TicketServed> answering(Stored original, RowRead<Stored> rebook) {
+            var originalId = original.ticket().id().text();
+
+            return switch (rebook) {
+                case Decoded<Stored>(var stored) -> serve(connector, stored).map(served -> served.answeringFor(originalId));
+                case Unreadable<Stored>(var row) -> Promise.success(TicketServed.unreadable(row).answeringFor(originalId));
+            };
         }
 
         private Promise<List<TicketServed>> withoutReplaced(List<TicketServed> tickets) {
@@ -439,12 +568,25 @@ public interface Tickets {
 
         @Override
         public Promise<List<TicketServed>> list(ListQuery query) {
-            return rows(query).flatMap(rows -> clockAndFleet(connector).flatMap((clock, fleet) -> TicketServed.listed(rows,
-                                                                                                                      query,
-                                                                                                                      fleet,
-                                                                                                                      clock).async()))
-                       .flatMap(this::withoutReplaced)
+            return rows(query).flatMap(rows -> decoded(query, rows).map(served -> withUnreadable(served, rows)))
                        .flatMap(tickets -> Refusals.listed(connector, query, tickets));
+        }
+
+        private Promise<List<TicketServed>> decoded(ListQuery query, List<RowRead<Stored>> rows) {
+            var stored = rows.stream().flatMap(RowRead::decodedOnly).toList();
+
+            return clockAndFleet(connector).flatMap((clock, fleet) -> Promise.success(TicketServed.listed(stored,
+                                                                                                          query,
+                                                                                                          fleet,
+                                                                                                          clock)))
+                                .flatMap(this::withoutReplaced);
+        }
+
+        /// Every unreadable row the SQL filter passed is listed (#556), with no host filter: its columns name none.
+        private static List<TicketServed> withUnreadable(List<TicketServed> served, List<RowRead<Stored>> rows) {
+            return Stream.concat(served.stream(),
+                                 rows.stream().flatMap(RowRead::unreadableOnly).map(TicketServed::unreadable))
+                         .toList();
         }
 
         @Override
@@ -455,9 +597,11 @@ public interface Tickets {
         @Override
         public Promise<TicketServed> cancel(CancelCommand command) {
             return connector.transactional(transaction -> transaction.queryOptional(LOCKED_BY_ID,
-                                                                                    TicketRows::stored,
+                                                                                    RowRead.reading(TicketRows::stored),
                                                                                     command.id().text())
                                                                      .flatMap(found -> found.async(NoSuchTicket.noSuchTicket(command.id())))
+                                                                     .flatMap(read -> read.decodedOr(UnreadableTicket::unreadableTicket)
+                                                                                          .async())
                                                                      .flatMap(stored -> cancelled(transaction,
                                                                                                   stored,
                                                                                                   command.lane())));
@@ -523,16 +667,37 @@ public interface Tickets {
                                       key -> ProtocolJson.mapper().writeAsString(key))
                           .async()
                           .flatMap(key -> key.fold(() -> Promise.success(List.<Stored> of()),
-                                                   text -> transaction.queryList(BY_DEDUP_KEY, TicketRows::stored, text)))
-                          .flatMap(rows -> candidatesOf(rows, fleet, clock).async());
+                                                   text -> dedupRows(transaction, text)))
+                          .map(rows -> candidatesOf(rows, fleet, clock));
+        }
+
+        /// An unreadable row is no dedup target (#556, FER): the submit books a new ticket, and reading it raised the alarm.
+        private static Promise<List<Stored>> dedupRows(SqlConnector transaction, String key) {
+            return transaction.queryList(BY_DEDUP_KEY,
+                                         RowRead.reading(TicketRows::stored),
+                                         key)
+                              .map(reads -> reads.stream()
+                                                 .flatMap(RowRead::decodedOnly)
+                                                 .toList());
         }
 
         /// A stored ticket as a dedup target: its lazy rows applied, its verdict computed on read (VR1) when it has one.
-        private static Result<List<Candidate>> candidatesOf(List<Stored> rows, Fleet fleet, ReadClock clock) {
-            return Result.allOf(rows.stream()
-                                    .map(row -> candidate(row.withTicket(row.ticket().viewed(clock)),
-                                                          fleet,
-                                                          clock)));
+        private static List<Candidate> candidatesOf(List<Stored> rows, Fleet fleet, ReadClock clock) {
+            return rows.stream()
+                       .map(row -> target(row.withTicket(row.ticket().viewed(clock)),
+                                          fleet,
+                                          clock))
+                       .flatMap(Option::stream)
+                       .toList();
+        }
+
+        /// FER (#556): a row whose verdict cannot be computed is no dedup target, so the submit books a new ticket; its id raises
+        /// `ticket-unreadable`.
+        private static Option<Candidate> target(Stored row, Fleet fleet, ReadClock clock) {
+            var id = row.ticket().id().text();
+
+            return candidate(row, fleet, clock).onFailure(cause -> UnreadableRows.unserved(id, cause))
+                            .option();
         }
 
         private static Result<Candidate> candidate(Stored row, Fleet fleet, ReadClock clock) {
@@ -560,10 +725,12 @@ public interface Tickets {
                              .map(_ -> SubmitAnswer.created(submission.id()));
         }
 
-        private Promise<List<Stored>> rows(ListQuery query) {
-            return query.lane()
-                        .fold(() -> connector.queryList(TicketRows.SELECT, TicketRows::stored),
-                              lane -> connector.queryList(BY_LANE, TicketRows::stored, lane));
+        private Promise<List<RowRead<Stored>>> rows(ListQuery query) {
+            var where = query.sql();
+
+            return connector.queryList(TicketRows.SELECT + where.text(),
+                                       RowRead.reading(TicketRows::stored),
+                                       where.parameters().toArray());
         }
 
         private Promise<TicketServed> cancelled(SqlConnector transaction, Stored stored, String requestLane) {

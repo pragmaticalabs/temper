@@ -1,0 +1,91 @@
+package org.pragmatica.temper.v2.controller;
+
+import java.util.stream.Stream;
+
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.protocol.record.Counts;
+import org.pragmatica.temper.v2.protocol.record.Counts.PluginCount;
+import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.record.ManifestResult;
+import org.pragmatica.temper.v2.protocol.record.Summary;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
+import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.verdict.Rebook;
+import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.pragmatica.temper.v2.controller.Fixtures.*;
+
+/// #553: a run whose record counts a failed testcase is never re-booked and never `exhausted`, whatever re-bookable cause it sealed with; the same record
+/// with no failed testcase re-books as before. The rows are every cause whose `rebook()` is not `NO`, so a cause made re-bookable later needs a record here.
+class RebookFailedTestCoreTest {
+    private static final PluginCount GREEN = PluginCount.pluginCount(3, 0);
+    private static final PluginCount ONE_FAILED = PluginCount.pluginCount(3, 1);
+
+    static Stream<TicketCause> rebookable() {
+        return Stream.of(TicketCause.values()).filter(cause -> cause.rebook() != Rebook.NO);
+    }
+
+    private static TicketRecord sealedAs(TicketCause cause, Counts counts) {
+        return switch (cause) {
+            case DISK -> record(Exit.Exited.exited(1), Option.some(1), Option.some(0L), Option.none(), counts);
+            case DEPS_TRANSFER -> record(Exit.Exited.exited(1), Option.some(1), Option.none(), Option.some("deps-transfer; Could not transfer artifact"), counts);
+            case DOCKER_RESTART -> record(Exit.Lost.lost(LostReason.DOCKER_RESTART), Option.none(), Option.none(), Option.none(), counts);
+            case ORPHANED -> record(Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.none(), Option.none(), Option.none(), counts);
+            default -> throw new IllegalStateException("No record sealed as " + cause + ": add its row");
+        };
+    }
+
+    private static TicketRecord record(Exit exit, Option<Integer> rc, Option<Long> diskFreeEnd, Option<String> cause, Counts counts) {
+        return TicketRecord.ticketRecord(id("t00000000001"), Option.none(), "h1", 1, "v1", at(0), Option.some(at(1)), Option.some(at(2)), Option.some(at(3)),
+                                         diskFreeEnd, exit, rc, false, WindowKills.NONE, WindowDeltas.quiet(), counts, ManifestResult.unspecified(),
+                                         Summary.empty(), Option.none(), Option.none(), Option.none(), cause, Option.none(), Option.none(), Option.none(),
+                                         Option.none(), Option.none())
+                           .unwrap();
+    }
+
+    private static Ticket original() {
+        return waiting("t00000000001", 0, 2);
+    }
+
+    private static Ticket rebook() {
+        var spec = submission("t00000000001", 0, 2, 0, 3600);
+        var link = RebookLink.rebookLink(id("original0001"), Option.some(host("h1")), false, false);
+
+        return Ticket.waiting(Submission.submission(spec.id(), spec.spec(), 0, spec.submittedAt(), spec.deadline(), 2, Option.none(), spec.source(), Option.none(), Option.some(link)));
+    }
+
+    private static boolean replaced(TicketCause cause, Counts counts) {
+        var seal = Rebooks.causeOf(original(), sealedAs(cause, counts)).unwrap();
+
+        return Rebooks.replacing(original(), seal, Option.some(host("h1")), at(4)).isPresent();
+    }
+
+    private static boolean exhausted(TicketCause cause, Counts counts) {
+        return Rebooks.exhausted(rebook(), Rebooks.causeOf(rebook(), sealedAs(cause, counts)).unwrap());
+    }
+
+    @ParameterizedTest
+    @MethodSource("rebookable")
+    void aFailedTest_isNeverRebooked_inEitherPlugin(TicketCause cause) {
+        assertThat(replaced(cause, Counts.counts(ONE_FAILED, GREEN))).as("surefire").isFalse();
+        assertThat(replaced(cause, Counts.counts(GREEN, ONE_FAILED))).as("failsafe").isFalse();
+    }
+
+    @ParameterizedTest
+    @MethodSource("rebookable")
+    void aRebookThatFailsATest_isNotExhausted(TicketCause cause) {
+        assertThat(exhausted(cause, Counts.counts(ONE_FAILED, GREEN))).isFalse();
+    }
+
+    @ParameterizedTest
+    @MethodSource("rebookable")
+    void noFailedTest_rebooksAndExhaustsAsBefore(TicketCause cause) {
+        assertThat(replaced(cause, Counts.counts(GREEN, GREEN))).isTrue();
+        assertThat(exhausted(cause, Counts.counts(GREEN, GREEN))).isTrue();
+    }
+}

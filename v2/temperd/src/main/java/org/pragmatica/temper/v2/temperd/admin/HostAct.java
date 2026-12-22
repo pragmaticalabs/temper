@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.temperd.admin;
 
 import java.util.List;
+import java.util.stream.Collectors;
 
 import org.pragmatica.aether.resource.db.SqlConnector;
 import org.pragmatica.lang.Functions.Fn1;
@@ -15,8 +16,11 @@ import org.pragmatica.temper.v2.temperd.admin.Admin.Acted;
 import org.pragmatica.temper.v2.temperd.admin.Admin.HostCommand;
 import org.pragmatica.temper.v2.temperd.admin.AdminError.BadRequest;
 import org.pragmatica.temper.v2.temperd.admin.AdminError.NoSuchHost;
+import org.pragmatica.temper.v2.temperd.admin.AdminError.UnreadableTicket;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
+import org.pragmatica.temper.v2.temperd.rows.RowRead;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
+import org.pragmatica.temper.v2.temperd.rows.UnreadableRow;
 
 
 /// The four host verbs (design 3.2) in ONE transaction each: the `hosts` row locked `FOR UPDATE` (before any `tickets` row, the lock
@@ -115,11 +119,25 @@ sealed interface HostAct {
 
     private static Promise<UtcInstant> sealRunning(SqlConnector transaction, Host next) {
         return transaction.queryList(RUNNING_ON,
-                                     TicketRows::ticket,
+                                     RowRead.reading(TicketRows::ticket),
                                      next.name().text())
+                          .flatMap(reads -> allReadable(reads).async())
                           .flatMap(rows -> sealed(transaction,
                                                   rows,
                                                   next.name()));
+    }
+
+    /// A retire seals every `RUNNING` row of the host; one this release cannot decode is never sealed (#556), so the retire is refused by name
+    /// and the transaction rolls back.
+    private static Result<List<Ticket>> allReadable(List<RowRead<Ticket>> reads) {
+        var bad = reads.stream()
+                       .flatMap(RowRead::unreadableOnly)
+                       .map(UnreadableRow::id)
+                       .collect(Collectors.joining(", "));
+
+        return bad.isEmpty()
+               ? Result.success(reads.stream().flatMap(RowRead::decodedOnly).toList())
+               : UnreadableTicket.unreadableTicket(bad).result();
     }
 
     private static Promise<UtcInstant> sealed(SqlConnector transaction, List<Ticket> rows, HostName host) {

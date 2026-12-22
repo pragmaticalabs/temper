@@ -12,6 +12,7 @@ import org.pragmatica.temper.v2.agent.adapter.DriftSource;
 import org.pragmatica.temper.v2.agent.adapter.Refusals;
 import org.pragmatica.temper.v2.agent.drift.DriftReading;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Accepted;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Refused;
@@ -80,6 +81,23 @@ class HostPollSourceReportsTheHostTest {
         assertThat(body.free()).isEqualTo(-2 * GIB);
         assertThat(body.localAlarms()).containsExactly("reserve-low");
         assertThat(raised).containsExactly(org.pragmatica.temper.v2.agent.guard.Alarm.RESERVE_LOW);
+    }
+
+    /// #551: reclaimable slab above the whole reserve, on an idle host, leaves the offered headroom as it is.
+    @Test
+    void idleReclaimableCacheAboveTheReserve_leavesHAsItIs(@TempDir Path root) {
+        var total = BookFixture.DEFAULT_MEM_TOTAL;
+        var cache = 2 * WiredFixture.RESERVE;
+        var host = withSlices(WiredFixture.quiet(root)).file(HostPath.MEMINFO.path(),
+                                                             "MemTotal: " + total / 1024 + " kB\nMemFree: "
+                                                             + (total - WiredFixture.CHARGED - WiredFixture.RESERVE - cache) / 1024
+                                                             + " kB\nKReclaimable: " + (WiredFixture.SLAB + cache) / 1024 + " kB\n");
+
+        var body = poll(host, FakeTickets.empty(), Refusals.refusals(), new ArrayList<>());
+
+        assertThat(body.h()).isEqualTo(8 * GIB);
+        assertThat(body.free()).isEqualTo(8 * GIB);
+        assertThat(body.localAlarms()).isEmpty();
     }
 
     @Test

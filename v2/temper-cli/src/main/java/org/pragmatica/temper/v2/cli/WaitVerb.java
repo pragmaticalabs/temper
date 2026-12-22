@@ -137,7 +137,9 @@ public sealed interface WaitVerb {
 
     private static Cli.Answer answer(WaitResult result) {
         return Cli.Answer.answer(result.code(),
-                                 "wait " + result.outcome() + " (exit " + result.code() + ")\n" + rebooked(result),
+                                 "wait " + result.outcome()
+                                + " (exit " + result.code()
+                                + ")\n" + rebooked(result) + unreadable(result),
                                  "");
     }
 
@@ -148,6 +150,13 @@ public sealed interface WaitVerb {
                      .flatMap(subject -> subject.rebookedAs()
                                                 .map(id -> subject.subject() + " re-booked as " + id + "\n")
                                                 .stream())
+                     .collect(Collectors.joining());
+    }
+
+    private static String unreadable(WaitResult result) {
+        return Waiter.unreadableLines(result.subjects())
+                     .stream()
+                     .map(line -> line + "\n")
                      .collect(Collectors.joining());
     }
 
