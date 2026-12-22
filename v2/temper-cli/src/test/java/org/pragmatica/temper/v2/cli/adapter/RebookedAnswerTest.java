@@ -7,7 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// #538, C-T538: a ticket the controller answered with its re-book's seal reads as one result: the wait names the re-book, `show --brief` names the original.
 class RebookedAnswerTest {
-    private static final String BODY = "{\"id\":\"t20000000000\",\"state\":\"SEALED\",\"original\":\"t10000000000\",\"rebookedAs\":\"t20000000000\"}";
+    private static final String BODY = "{\"id\":\"t20000000000\",\"state\":\"SEALED\",\"original\":\"t10000000000\",\"rebooked_as\":\"t20000000000\"}";
 
     @Test
     void theClient_readsTheRebooksIdAsTheOneThatAnswered() throws Exception {

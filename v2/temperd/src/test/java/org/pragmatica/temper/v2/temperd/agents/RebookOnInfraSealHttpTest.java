@@ -224,7 +224,7 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
         var shown = get(SUBMIT_KEY, "/api/v1/tickets/" + ORIGINAL).body();
         var listed = get(SUBMIT_KEY, "/api/v1/tickets").body();
 
-        assertThat(shown).contains("\"id\":\"" + booked + "\"").contains("\"original\":\"" + ORIGINAL + "\"").contains("\"rebookedAs\":\"" + booked + "\"");
+        assertThat(shown).contains("\"id\":\"" + booked + "\"").contains("\"original\":\"" + ORIGINAL + "\"").contains("\"rebooked_as\":\"" + booked + "\"");
         assertThat(listed).contains("\"id\":\"" + booked + "\"").doesNotContain("\"id\":\"" + ORIGINAL + "\"");
         assertThat(get(SUBMIT_KEY, "/api/v1/tickets/" + booked).body()).contains("\"original\":\"" + ORIGINAL + "\"");
     }
