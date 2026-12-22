@@ -245,6 +245,21 @@ class ControllerClientTest {
     }
 
     @Test
+    void queue_putsTheGivenPartsInTheQueryInOrder() throws Exception {
+        try (var controller = FakeController.serving("/api/v1/tickets", _ -> Reply.ok("[]"))) {
+            var client = client(controller, "k");
+
+            client.queue(Option.none(), Option.none(), Option.none()).unwrap();
+            client.queue(Option.some("h1"), Option.some("SEALED"), Option.some("2026-12-01T00:00:00Z")).unwrap();
+            client.queue(Option.none(), Option.some("RUNNING"), Option.none()).unwrap();
+
+            assertThat(controller.queries()).containsExactly("null",
+                                                             "host=h1&state=SEALED&since=2026-12-01T00%3A00%3A00Z",
+                                                             "state=RUNNING");
+        }
+    }
+
+    @Test
     void alarms_readTheServedIds() throws Exception {
         try (var controller = FakeController.serving("/api/v1/alarms",
                                                      _ -> Reply.ok("[{\"id\":\"host-stale(cloudbb-9)\",\"name\":\"host-stale\",\"subject\":\"cloudbb-9\"},"

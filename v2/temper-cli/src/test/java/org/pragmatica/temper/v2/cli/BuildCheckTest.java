@@ -80,7 +80,7 @@ class BuildCheckTest {
                            }
 
                            @Override
-                           public Result<String> queue(Option<String> host) {
+                           public Result<String> queue(Option<String> host, Option<String> state, Option<String> since) {
                                throw new AssertionError("a submit reads nothing");
                            }
 

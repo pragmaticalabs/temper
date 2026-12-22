@@ -30,6 +30,7 @@ final class FakeController implements AutoCloseable {
 
     private final HttpServer server;
     private final List<String> requests = new CopyOnWriteArrayList<>();
+    private final List<String> queries = new CopyOnWriteArrayList<>();
     private final AtomicBoolean firstSeen = new AtomicBoolean();
     private volatile long firstDelayMillis;
 
@@ -73,6 +74,7 @@ final class FakeController implements AutoCloseable {
     private void answer(HttpExchange exchange, Function<String, Reply> route) throws IOException {
         var path = exchange.getRequestURI().getPath();
 
+        queries.add(String.valueOf(exchange.getRequestURI().getRawQuery()));
         requests.add(path + "|" + exchange.getRequestHeaders().getFirst("X-API-Key"));
 
         delayIfFirst();
@@ -92,6 +94,11 @@ final class FakeController implements AutoCloseable {
 
     String url() {
         return "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+
+    /// The raw query of each request in arrival order (`null` printed as `null` when there is none).
+    List<String> queries() {
+        return queries;
     }
 
     List<String> requests() {

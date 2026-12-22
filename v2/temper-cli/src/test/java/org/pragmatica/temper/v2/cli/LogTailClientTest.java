@@ -117,7 +117,7 @@ class LogTailClientTest {
         }
 
         @Override
-        public Result<String> queue(Option<String> host) {
+        public Result<String> queue(Option<String> host, Option<String> state, Option<String> since) {
             throw new AssertionError("log reads only the log route");
         }
 

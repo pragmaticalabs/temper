@@ -63,8 +63,8 @@ class CliVerbsTest {
 
     @Test
     void queue_withAHost_passesTheHost() {
-        assertThat(run("queue", "--host", "bigboy").out()).isEqualTo("queue bigboy\n");
-        assertThat(run("queue").out()).isEqualTo("queue -\n");
+        assertThat(run("queue", "--host", "bigboy", "--all").out()).isEqualTo("queue bigboy - -\n");
+        assertThat(run("queue", "--all").out()).isEqualTo("queue - - -\n");
     }
 
     @Test
@@ -128,8 +128,8 @@ class CliVerbsTest {
         }
 
         @Override
-        public Result<String> queue(Option<String> host) {
-            return said("queue " + host.or("-"));
+        public Result<String> queue(Option<String> host, Option<String> state, Option<String> since) {
+            return said("queue " + host.or("-") + " " + state.or("-") + " " + since.or("-"));
         }
 
         @Override
