@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.temperd.rows;
 
 import java.util.stream.Stream;
 
+import org.pragmatica.aether.resource.db.RowMapper;
 import org.pragmatica.aether.resource.db.RowMapper.RowAccessor;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
@@ -25,7 +26,7 @@ public sealed interface RowRead<T> {
 
     /// `mapper` ([TicketRows#stored] or [TicketRows#ticket]) as a mapper that fails only when the plain columns themselves cannot be read. Each
     /// call tells [UnreadableRows] what it met.
-    static <T> Fn1<Result<RowRead<T>>, RowAccessor> reading(Fn1<Result<T>, RowAccessor> mapper) {
+    static <T> RowMapper<RowRead<T>> reading(Fn1<Result<T>, RowAccessor> mapper) {
         return row -> mapper.apply(row)
                             .fold(cause -> UnreadableRow.fromColumns(row)
                                                         .onSuccess(bad -> UnreadableRows.met(bad, cause))
