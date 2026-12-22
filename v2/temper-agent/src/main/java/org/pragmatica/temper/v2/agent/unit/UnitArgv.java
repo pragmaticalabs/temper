@@ -150,7 +150,7 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
 
     /// The arguments of `job.sh --phase run` (the agent prepared the workspace in Java, so `job.sh` runs only the run phase: the Maven runs, the final status), when the
     /// vector knows the layout: the ticket's workspace, out directory, head and mirror; the forced Maven repository (`MavenArgs`); `--bundle` only for a bundle source (a sha source has none); the repeat count; the effective-POM step (`--pom-arg`, one token each: the planner's step, whose program `mvn` is the unit's own, run by `job.sh` in the unit so the
-    /// agent never runs the build tool; none when the spec reaches no test phase); and, after `--`, the Maven arguments of the spec. A job has no gate (CTO 2026-12-12): it runs exactly the goals its spec names.
+    /// agent never runs the build tool; none when the spec reaches no test phase); `--script` for a `script` ticket (#550); and, after `--`, the Maven arguments of the spec, or the path and arguments of its script (`command`). A job has no gate (CTO 2026-12-12): it runs exactly the goals its spec names.
     private Stream<String> runPhase(TicketId id, Spec spec, Option<String> bundle, long budget) {
         return layout.stream()
                      .flatMap(where -> Stream.of(Stream.of("--phase", "run"),
@@ -174,8 +174,9 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
                                                  mutateStep(spec.kind(),
                                                             budget),
                                                  bootstrapStep(spec),
+                                                 scriptStep(spec.kind()),
                                                  Stream.of("--"),
-                                                 spec.mavenArguments().stream())
+                                                 command(spec))
                                              .flatMap(part -> part));
     }
 
@@ -185,6 +186,28 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
         return kind == JobKind.MUTATE
                ? Stream.of("--mutate-budget", Long.toString(budget), "--mutate-need", Long.toString(MUTATE_DRIVER_NEED))
                : Stream.empty();
+    }
+
+    /// #550: `--script` tells `job.sh` that the words after `--` are a file of the workspace and its argv, to be run once, and not Maven's. The kind is the only switch.
+    private static Stream<String> scriptStep(JobKind kind) {
+        return kind == JobKind.SCRIPT
+               ? Stream.of("--script")
+               : Stream.empty();
+    }
+
+    /// The words after `--`. A script's reach it unchanged, so each is written `literal`; Maven's are passed as they always were (systemd replaces a `$NAME` in them: not changed by #550).
+    private static Stream<String> command(Spec spec) {
+        return spec.kind() == JobKind.SCRIPT
+               ? spec.args()
+                     .stream()
+                     .map(UnitArgv::literal)
+               : spec.mavenArguments()
+                     .stream();
+    }
+
+    /// `word` as systemd hands it to the process unchanged: systemd replaces `$NAME` and `${NAME}` in a unit's command and turns `$$` into `$`; it leaves `$(x)`, `;`, `*`, `%n` and quotes as they are (observed on systemd 255).
+    private static String literal(String word) {
+        return word.replace("$", "$$");
     }
 
     /// #379: `--bootstrap <modules>` (comma-joined, the spec's validated list) when the spec has one; the pre-step's argv is `job.sh`'s alone, so the flag carries nothing but the modules.
