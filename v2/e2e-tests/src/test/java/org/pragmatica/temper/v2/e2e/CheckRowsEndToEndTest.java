@@ -9,8 +9,10 @@ import java.security.MessageDigest;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -30,6 +32,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class CheckRowsEndToEndTest {
     private static final String SHA = "0123456789abcdef0123456789abcdef01234567";
     private static final String AGENTS_SHA = "89abcdef0123456789abcdef0123456789abcdef";
+    private static final String HEADER = "release " + SHA + ", agents' release " + AGENTS_SHA + "\n";
     private static final String PLAIN = "aaaaaaaaaaa1";
     private static final String ORIGINAL = "aaaaaaaaaaa2";
     private static final String REBOOK = "aaaaaaaaaaa3";
@@ -55,7 +58,7 @@ class CheckRowsEndToEndTest {
         for (var id : List.of(PLAIN, ORIGINAL, REBOOK)) {
             temperd.insertPassedTicket(id, "lane-check");
         }
-        temperd.stop();
+        temperd.close();
         sql("UPDATE tickets SET rebooked_as = '" + REBOOK + "' WHERE id = '" + ORIGINAL + "'");
         sql("UPDATE tickets SET rebook_of = '" + ORIGINAL + "' WHERE id = '" + REBOOK + "'");
         var tar = tar("the log of the run\n");
@@ -76,7 +79,7 @@ class CheckRowsEndToEndTest {
     @Test
     void goodRowsOfEveryKind_areAllRead_fromTheContainerAndFromADump() throws Exception {
         var expected = """
-                rows open-for-agents read 0 of 0
+                %srows open-for-agents read 0 of 0
                 rows hosts read 1 of 1
                 rows tickets read 3 of 3
                 rows refusals read 1 of 1
@@ -85,7 +88,7 @@ class CheckRowsEndToEndTest {
                 rows logs-expired read 1 of 1
                 rows accepts read 1 of 1
                 CHECK-ROWS OK %s
-                """.formatted(SHA);
+                """.formatted(HEADER, SHA);
         // Terra's ledger holds rows in these two as well: no decoder, and no reason not to run
         assertThat(one("SELECT count(*) FROM aether_schema_history_meta")).isNotEqualTo("0");
         assertThat(one("SELECT count(*) FROM aether_schema_owner")).isNotEqualTo("0");
@@ -138,7 +141,7 @@ class CheckRowsEndToEndTest {
 
         var ran = check(release(builtArchive()), "--from", source.getContainerId());
 
-        assertThat(ran.out()).startsWith("rows open-for-agents read 1 of 1\n").endsWith("CHECK-ROWS OK " + SHA + "\n");
+        assertThat(ran.out()).startsWith(HEADER + "rows open-for-agents read 1 of 1\n").endsWith("CHECK-ROWS OK " + SHA + "\n");
         assertThat(ran.rc()).isZero();
     }
 
@@ -173,7 +176,7 @@ class CheckRowsEndToEndTest {
 
         var ran = check(release(builtArchive()), "--from", source.getContainerId());
 
-        assertThat(ran.out()).startsWith("CHECK-ROWS NOT RUN ").contains("public.surprise").doesNotContain("empty_extra");
+        assertThat(ran.out()).startsWith(HEADER + "CHECK-ROWS NOT RUN ").contains("public.surprise").doesNotContain("empty_extra");
         assertThat(ran.rc()).isEqualTo(4);
     }
 
@@ -187,8 +190,138 @@ class CheckRowsEndToEndTest {
 
         var ran = check(release(zip), "--from", source.getContainerId());
 
-        assertThat(ran.out()).startsWith("CHECK-ROWS NOT RUN the controller of " + SHA + " did not start").doesNotContain("CHECK-ROWS OK");
+        assertThat(ran.out()).startsWith(HEADER + "CHECK-ROWS NOT RUN the controller of " + SHA + " did not start").doesNotContain("CHECK-ROWS OK");
         assertThat(ran.rc()).isEqualTo(4);
+    }
+
+    @Test
+    void anUnreadableOriginalWithAGoodRebook_isRefusedByName() throws Exception {
+        sql("UPDATE tickets SET spec = '{\"not\":\"a spec\"}'::jsonb WHERE id = '" + ORIGINAL + "'");
+
+        var ran = check(release(builtArchive()), "--from", source.getContainerId());
+
+        assertThat(ran.out()).contains("rows tickets read 2 of 3\n").contains("UNREADABLE tickets " + ORIGINAL + " UNREADABLE\n").contains("CHECK-ROWS REFUSED ");
+        assertThat(ran.rc()).isEqualTo(3);
+    }
+
+    @Test
+    void anUnreadableRefusal_isRefusedByName_asARefusal() throws Exception {
+        sql("UPDATE refusals SET reason = 'no-such-reason'");
+
+        var ran = check(release(builtArchive()), "--from", source.getContainerId());
+
+        assertThat(ran.out()).contains("rows refusals read 0 of 1\n").contains("UNREADABLE refusals " + REFUSED + " UNREADABLE\n").contains("CHECK-ROWS REFUSED ");
+        assertThat(ran.rc()).isEqualTo(3);
+    }
+
+    @Test
+    void aHostWhoseReportDoesNotDecode_isRefused() throws Exception {
+        sql("UPDATE hosts SET report = '{\"x\":1}'::jsonb");
+
+        var ran = check(release(builtArchive()), "--from", source.getContainerId());
+
+        assertThat(ran.out()).contains("rows hosts read 0 of 1\n").contains("UNREADABLE hosts ").contains("CHECK-ROWS REFUSED ");
+        assertThat(ran.rc()).isEqualTo(3);
+    }
+
+    @Test
+    void rowsTheListsDoNotReturn_areRefusedByName_neverCountedAsRead() throws Exception {
+        var answers = goodAnswers();
+        answers.put("/api/v1/hosts", "[]");
+        answers.put("/api/v1/tickets", "[" + listed(REBOOK) + "]");
+
+        var ran = check(release(answering(answers)), "--from", source.getContainerId());
+
+        assertThat(ran.out()).isEqualTo(HEADER + """
+                rows open-for-agents read 0 of 0
+                rows hosts read 0 of 1
+                rows tickets read 2 of 3
+                rows refusals read 0 of 1
+                rows records read 3 of 3
+                rows logs read 1 of 1
+                rows logs-expired read 1 of 1
+                rows accepts read 1 of 1
+                UNREADABLE hosts h1 missing-from-list
+                UNREADABLE refusals %s missing-from-list
+                UNREADABLE tickets %s missing-from-list
+                CHECK-ROWS REFUSED 3
+                """.formatted(REFUSED, PLAIN));
+        assertThat(ran.rc()).isEqualTo(3);
+    }
+
+    @Test
+    void anAnswerThatHoldsNothing_isNotRun_neverOk() throws Exception {
+        var record = goodAnswers();
+        record.put("/api/v1/records/" + PLAIN, "null");
+        var alarms = goodAnswers();
+        alarms.put("/api/v1/alarms", "null");
+
+        assertThat(check(release(answering(goodAnswers())), "--from", source.getContainerId()).rc()).as("<<control: the good answers pass>>").isZero();
+
+        var noRecord = check(release(answering(record)), "--from", source.getContainerId());
+
+        assertThat(noRecord.out()).endsWith("CHECK-ROWS NOT RUN rows neither read nor refused: records 2 of 3\n").doesNotContain("CHECK-ROWS OK");
+        assertThat(noRecord.rc()).isEqualTo(4);
+
+        var noAlarms = check(release(answering(alarms)), "--from", source.getContainerId());
+
+        assertThat(noAlarms.out()).endsWith("CHECK-ROWS NOT RUN GET /api/v1/alarms answered 200 without a list\n").doesNotContain("CHECK-ROWS OK");
+        assertThat(noAlarms.rc()).isEqualTo(4);
+    }
+
+    private static String listed(String id) {
+        return "{\"id\":\"" + id + "\",\"state\":\"INGESTED\"}";
+    }
+
+    /// What a controller that reads every seeded row answers; the pruned log's 410 is a missing body.
+    private static Map<String, String> goodAnswers() {
+        var answers = new HashMap<String, String>();
+        answers.put("/__terra/health/ready", "{}");
+        answers.put("/api/v1/hosts", "[{\"name\":\"h1\"}]");
+        answers.put("/api/v1/tickets", "[" + listed(PLAIN) + "," + listed(REBOOK) + "," + listed(REFUSED) + "]");
+        for (var id : List.of(PLAIN, ORIGINAL, REBOOK)) {
+            answers.put("/api/v1/tickets/" + id, listed(id));
+            answers.put("/api/v1/records/" + id, "{}");
+        }
+        answers.put("/api/v1/tickets/" + PLAIN + "/log", "log");
+        answers.put("/api/v1/accepts", "[{}]");
+        answers.put("/api/v1/alarms", "[]");
+        return answers;
+    }
+
+    /// A release whose controller answers each path with a fixed text, and 410 for any other.
+    private Path answering(Map<String, String> answers) throws Exception {
+        var zip = dir.resolve("answering.zip");
+        var cases = new StringBuilder();
+        answers.forEach((path, body) -> cases.append("case \"").append(path).append("\" -> \"").append(body.replace("\"", "\\\"")).append("\";\n"));
+        try (var out = new ZipOutputStream(Files.newOutputStream(zip))) {
+            out.putNextEntry(new ZipEntry("bin/terra"));
+            out.write("exec /opt/java/bin/java /app/Answers.java\n".getBytes(StandardCharsets.UTF_8));
+            out.putNextEntry(new ZipEntry("Answers.java"));
+            out.write("""
+                    class Answers {
+                        static String body(String path) {
+                            return switch (path) {
+                                %s
+                                default -> null;
+                            };
+                        }
+
+                        public static void main(String[] args) throws Exception {
+                            var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress(8443), 50);
+                            server.createContext("/", exchange -> {
+                                var body = body(exchange.getRequestURI().getPath());
+                                var bytes = (body == null ? "gone" : body).getBytes();
+                                exchange.sendResponseHeaders(body == null ? 410 : 200, bytes.length);
+                                exchange.getResponseBody().write(bytes);
+                                exchange.close();
+                            });
+                            server.start();
+                        }
+                    }
+                    """.formatted(cases).getBytes(StandardCharsets.UTF_8));
+        }
+        return zip;
     }
 
     private static Path builtArchive() throws IOException {

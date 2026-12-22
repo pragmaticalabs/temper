@@ -87,13 +87,9 @@ final class LiveTemperd implements AutoCloseable {
     }
 
     /// A `temperd` over the `public` schema of a database of the caller's own, as the live one is: it applies the migrations, the caller
-    /// writes rows through this object and then [#stop]s it. Never [#close] it: that drops the schema.
+    /// writes rows through this object, and [#close] keeps the schema and the rows.
     static LiveTemperd launchPublic(Path directory, String jdbc) throws Exception {
         return launched(directory, jdbc, "public", jdbc);
-    }
-
-    void stop() {
-        server.close().await(timeSpan(10).seconds()).unwrap();
     }
 
     String url() {
@@ -115,7 +111,9 @@ final class LiveTemperd implements AutoCloseable {
     @Override
     public void close() throws Exception {
         server.close().await(timeSpan(10).seconds()).unwrap();
-        execute(base, "DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+        if (!schema.equals("public")) {
+            execute(base, "DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+        }
     }
 
     /// A ticket of one plain build, ingested with the record of a run that exited 0: the controller serves it with a verdict. Written the

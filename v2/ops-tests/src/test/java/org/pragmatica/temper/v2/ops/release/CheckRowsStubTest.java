@@ -27,6 +27,8 @@ class CheckRowsStubTest {
     private static final Path SCRIPT = Path.of("..", "..", "ops", "v2", "release", "check-rows");
     private static final String SHA = "0123456789abcdef0123456789abcdef01234567";
 
+    private static final String HEADER = "release " + SHA + ", agents' release " + SHA + "\n";
+
     @TempDir
     Path dir;
 
@@ -63,9 +65,14 @@ class CheckRowsStubTest {
                   inspect) case "$3" in *Image*) echo sha256:abc ;; *) case "$4" in *-ctl) echo false ;; *) echo true ;; esac ;; esac ;;
                   exec) case "$*" in
                           *pg_isready*) [ -e "$S/slow" ] && { : > "$S/waiting"; exec sleep 60; } ;;
-                          *pg_dump*) printf PGDMP ;;
-                          *pg_restore*) cat > /dev/null ;;
+                          *pg_terminate_backend*) ;;
+                          *pg_database_size*) echo 1000000 ;;
+                          *"df -Pk"*) echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
+                                      echo "/dev/x 99999999 1 $(cat "$S/free" 2>/dev/null || echo 90000000) 1% /var/lib/postgresql/data" ;;
+                          *pg_dump*) if [ -e "$S/no-restore" ]; then exec head -c 50000000 /dev/zero; else printf PGDMP; fi ;;
+                          *pg_restore*) [ -e "$S/no-restore" ] && { echo 'No space left on device' >&2; exit 1; }; cat > /dev/null ;;
                         esac ;;
+                  ps) cat "$S/leftovers" 2>/dev/null ;;
                   port) echo 127.0.0.1:1 ;;
                   logs) tr '\\n' ' ' < "$S/env" ;;
                 esac
@@ -120,7 +127,7 @@ class CheckRowsStubTest {
 
         var ran = check(from("pg"), stub.toString());
 
-        assertThat(ran.out()).isEqualTo("CHECK-ROWS NOT RUN no docker\n");
+        assertThat(ran.out()).isEqualTo(HEADER + "CHECK-ROWS NOT RUN no docker\n");
         assertThat(ran.rc()).isEqualTo(4);
         assertThat(files(tmp)).isEmpty();
     }
@@ -129,14 +136,17 @@ class CheckRowsStubTest {
     void aControllerThatStops_isNotRun_removesExactlyItsOwnContainers_andShowsNoKey() throws Exception {
         var ran = check(from("live-pg"));
 
-        assertThat(ran.out()).startsWith("CHECK-ROWS NOT RUN the controller of " + SHA + " did not start").contains("<secret>");
+        assertThat(ran.out()).startsWith(HEADER + "CHECK-ROWS NOT RUN the controller of " + SHA + " did not start").contains("<secret>");
         assertThat(ran.rc()).isEqualTo(4);
         assertRemovedWhatItMade(2);
         assertNoSecret(ran.out());
         var calls = Files.readAllLines(stub.resolve("argv"));
         assertThat(calls.stream().filter(line -> line.contains("live-pg")))
-                .as("<<the source is only inspected and dumped>>")
-                .allMatch(line -> line.startsWith("inspect --format {{.Image}} ") || line.startsWith("exec live-pg sh -c exec pg_dump "));
+                .as("<<the source is only inspected, measured and dumped>>")
+                .hasSize(3)
+                .allMatch(line -> line.startsWith("inspect --format {{.Image}} ") || line.matches("exec live-pg sh -c exec psql .*SELECT pg_database_size\\(current_database\\(\\)\\)\"")
+                                  || line.matches("exec -e PGAPPNAME=check-rows-[0-9a-f]{12} live-pg sh -c exec pg_dump .*"));
+        assertThat(calls.stream().filter(line -> line.startsWith("run "))).allMatch(line -> line.contains("--label org.pragmatica.temper.check-rows.owner="));
         assertThat(calls.stream().filter(line -> line.startsWith("run ") && line.contains(" -p "))).allMatch(line -> line.contains("-p 127.0.0.1::8443 "));
     }
 
@@ -149,7 +159,63 @@ class CheckRowsStubTest {
 
         assertThat(ran.rc()).isEqualTo(4);
         assertThat(ran.out()).containsPattern("KEPT container check-rows-[0-9a-f]{12}-agents-ctl\n").containsPattern("KEPT container check-rows-[0-9a-f]{12}-pg\n");
-        assertThat(Files.readString(stub.resolve("argv"))).doesNotContain("rm -f");
+        assertThat(Files.readString(stub.resolve("argv"))).doesNotContain("rm -f").doesNotContain("check-rows.owner=");
+    }
+
+    @Test
+    void tooLittleFreeSpace_isNotRun_beforeTheSourceIsDumped() throws Exception {
+        Files.writeString(stub.resolve("free"), "1050000");
+
+        var ran = check(from("live-pg"));
+
+        assertThat(ran.out()).isEqualTo(HEADER + "CHECK-ROWS NOT RUN not enough free space for the copy: 1025 MiB free, 1025 MiB needed\n");
+        assertThat(ran.rc()).isEqualTo(4);
+        assertThat(Files.readString(stub.resolve("argv"))).doesNotContain("pg_dump");
+        assertRemovedWhatItMade(1);
+    }
+
+    @Test
+    void aFailedRestore_isNamedFirst_withItsReason_andTheDumpInTheSourceIsEnded() throws Exception {
+        Files.writeString(stub.resolve("no-restore"), "");
+
+        var ran = check(from("live-pg"));
+
+        assertThat(ran.out()).startsWith(HEADER + "CHECK-ROWS NOT RUN restoring into the copy failed (rc 1): No space left on device; pg_dump in live-pg ended with rc ");
+        assertThat(ran.rc()).isEqualTo(4);
+        var calls = Files.readString(stub.resolve("argv"));
+        var tag = calls.lines().filter(line -> line.startsWith("run -d --name ")).map(line -> line.split(" ")[3].replaceFirst("-pg$", "")).findFirst().orElseThrow();
+        assertThat(calls.lines().filter(line -> line.contains("pg_terminate_backend")))
+                .singleElement().asString().startsWith("exec live-pg sh -c exec psql ").endsWith("application_name = '" + tag + "'");
+        assertRemovedWhatItMade(1);
+    }
+
+    @Test
+    void whatAKilledRunLeft_isRemoved_andARunThatMayStillLiveIsNot() throws Exception {
+        var boot = Files.readString(Path.of("/proc/sys/kernel/random/boot_id")).strip();
+        var space = Files.readSymbolicLink(Path.of("/proc/self/ns/pid")).toString();
+        var self = ProcessHandle.current().pid();
+        var stat = Files.readString(Path.of("/proc/self/stat"));
+        var start = stat.substring(stat.lastIndexOf(')') + 2).split(" ")[19];
+        var old = Files.createDirectories(dir.resolve("check-rows-0123"));
+        var live = Files.createDirectories(dir.resolve("check-rows-4567"));
+        var foreign = Files.createDirectories(dir.resolve("somebody-elses"));
+        Files.writeString(old.resolve("ctl.env"), "key");
+        Files.writeString(stub.resolve("leftovers"), String.join("\n",
+                                                                 "otherboot\tb,pid:[1]," + self + "," + start + "\t" + old,
+                                                                 "pidgone\t" + boot + "," + space + ",99999999,1\t" + foreign,
+                                                                 "pidusedagain\t" + boot + "," + space + "," + self + ",1\t" + old,
+                                                                 "running\t" + boot + "," + space + "," + self + "," + start + "\t" + live,
+                                                                 "otherspace\t" + boot + ",pid:[1],99999999,1\t" + live,
+                                                                 ""));
+
+        var ran = check(from("live-pg"));
+
+        assertThat(Files.readAllLines(stub.resolve("argv")).stream().filter(line -> line.startsWith("rm -f -v ") && !line.contains("check-rows-")))
+                .containsExactly("rm -f -v otherboot", "rm -f -v pidgone", "rm -f -v pidusedagain");
+        assertThat(ran.out()).startsWith(HEADER + "removed the leftover container otherboot of a killed run\n");
+        assertThat(old).doesNotExist();
+        assertThat(live).exists();
+        assertThat(foreign).exists();
     }
 
     @Test
@@ -165,7 +231,7 @@ class CheckRowsStubTest {
         process.destroy();
 
         assertThat(process.waitFor(60, TimeUnit.SECONDS)).isTrue();
-        assertThat(Files.readString(dir.resolve("output"))).isEqualTo("CHECK-ROWS NOT RUN stopped by SIGTERM\n");
+        assertThat(Files.readString(dir.resolve("output"))).isEqualTo(HEADER + "CHECK-ROWS NOT RUN stopped by SIGTERM\n");
         assertThat(process.exitValue()).isEqualTo(4);
         assertRemovedWhatItMade(1);
     }
