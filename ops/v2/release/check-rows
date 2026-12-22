@@ -233,7 +233,8 @@ def copy_from(run, source, pg):
 
 def copy_dump(run, path, pg):
     try:
-        with open(path, "rb") as dump:
+        # unbuffered: pg_restore reads the descriptor, so the seek has to move the descriptor itself
+        with open(path, "rb", buffering=0) as dump:
             if dump.read(5) != b"PGDMP":
                 raise NotRun("%s is not a pg_dump -Fc file" % path)
             dump.seek(0)

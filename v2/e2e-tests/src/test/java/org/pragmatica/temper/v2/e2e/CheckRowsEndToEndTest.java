@@ -207,7 +207,7 @@ class CheckRowsEndToEndTest {
 
         var calls = Files.readString(argv);
         var made = calls.lines().filter(line -> line.startsWith("run -d --name ")).map(line -> line.split(" ")[3]).toList();
-        assertThat(made).as("<<the database and the controller>>").hasSize(2);
+        assertThat(made).as("<<the database and the controller>> %s", ran.out()).hasSize(2);
         for (var name : made) {
             assertThat(new ProcessBuilder("docker", "inspect", name).redirectOutput(ProcessBuilder.Redirect.DISCARD)
                                                                     .redirectError(ProcessBuilder.Redirect.DISCARD).start().waitFor())
