@@ -14,6 +14,7 @@ import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
 import org.pragmatica.temper.v2.protocol.wait.WaitOutcome;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.pragmatica.temper.v2.agent.mutate.MutateDriverFixtures.mutant;
 
 /// The driver's sequence (MU1, MU4-MU6, C-S6-SPLIT G6) over fake seams: what it applies, builds, restores and seals, in order.
@@ -63,6 +64,18 @@ class MutateDriverTest {
         world.driver().run(job("", "m1", "m2", "m3")).unwrap();
 
         assertThat(world.sealed()).extracting(row -> row.id()).containsExactly("m1", "m2", "m3");
+    }
+
+    /// #539: a killed mutant's row names its own run's failing tests; a survivor and a no-verdict row carry none.
+    @Test
+    void aKilledRowCarriesItsOwnFailures_andASurvivorAndANoVerdictRowCarryNone() {
+        world.ends.put("m1", MutateDriverFixtures.killed());
+
+        var end = (Finished) world.driver().run(job("", "m1", "m2")).unwrap();
+
+        assertThat(end.rows()).extracting(row -> row.id(), row -> row.killers())
+                              .containsExactly(tuple("m1", List.of("org.x.ATest#t")),
+                                               tuple("m2", List.of()));
     }
 
     @Test

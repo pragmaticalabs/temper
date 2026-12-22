@@ -30,7 +30,7 @@ import org.pragmatica.temper.v2.protocol.record.MutateBlock.MutantRow;
 
 
 /// MU1: a finished mutant's row is `rows/<mid>.json`, written to a temp file, fsynced, and renamed into place, so a reader sees a whole
-/// row or none. Marked guess (G4): the row is `{id, outcome}`, the outcome in its wire text; the directory is not fsynced.
+/// row or none. Marked guess (G4): the row is `{id, outcome, killers}`, the outcome in its wire text; the directory is not fsynced.
 public record DiskRowSink(Path rows) implements RowSink {
     private static final JsonMapper MAPPER = ProtocolJson.mapper();
     private static final String CONTROL_FILE = "control.json";
@@ -52,8 +52,9 @@ public record DiskRowSink(Path rows) implements RowSink {
                              target -> rows.equals(target.getParent()),
                              _ -> NOT_PLAIN.apply(row.id()))
                      .flatMap(target -> MAPPER.writeAsString(RowFile.rowFile(row.id(),
-                                                                             row.outcome().text())).flatMap(text -> durable(target,
-                                                                                                                            text)));
+                                                                             row.outcome().text(),
+                                                                             row.killers())).flatMap(text -> durable(target,
+                                                                                                                     text)));
     }
 
     /// #497: the red control's evidence is `control.json` beside the `rows` directory (`<out>/<id>/control.json`), written the way a row is (temp file, fsync, rename), before the driver ends with exit 16.
@@ -127,7 +128,8 @@ public record DiskRowSink(Path rows) implements RowSink {
                            .map(bytes -> new String(bytes, StandardCharsets.UTF_8))
                            .flatMap(text -> MAPPER.readString(text, RowFile.class))
                            .flatMap(parsed -> MutantOutcome.mutantOutcome(parsed.outcome()).map(outcome -> MutantRow.mutantRow(parsed.id(),
-                                                                                                                               outcome)));
+                                                                                                                               outcome,
+                                                                                                                               parsed.killers())));
     }
 
     private static Result<Unit> durable(Path target, String text) {
@@ -186,15 +188,19 @@ public record DiskRowSink(Path rows) implements RowSink {
     }
 
     /// The row's file shape.
-    record RowFile(String id, String outcome) {
-        public RowFile(String id, String outcome) {
+    /// `killers` (#539) is absent in a row an older agent sealed: it reads as empty.
+    record RowFile(String id, String outcome, List<String> killers) {
+        public RowFile(String id, String outcome, List<String> killers) {
             this.id = id;
             this.outcome = outcome;
+            this.killers = killers == null
+                           ? List.of()
+                           : List.copyOf(killers);
             Components.nonNull(this);
         }
 
-        public static RowFile rowFile(String id, String outcome) {
-            return new RowFile(id, outcome);
+        public static RowFile rowFile(String id, String outcome, List<String> killers) {
+            return new RowFile(id, outcome, killers);
         }
     }
 }

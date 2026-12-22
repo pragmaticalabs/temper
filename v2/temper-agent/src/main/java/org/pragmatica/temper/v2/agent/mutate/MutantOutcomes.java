@@ -76,6 +76,14 @@ public sealed interface MutantOutcomes {
                      .anyMatch(entry -> entry.covers(actual));
     }
 
+    /// #539: the failing tests of a mutant that was killed (`RED` or `KILLED-ELSEWHERE`), for the row's `killers` (the row caps and
+    /// orders them); every other outcome has none, so `SURVIVED` and the no-verdict outcomes carry `[]`.
+    static List<String> killers(OwnRun run, MutantOutcome outcome) {
+        return outcome == MutantOutcome.RED || outcome == MutantOutcome.KILLED_ELSEWHERE
+               ? run.failures()
+               : List.of();
+    }
+
     /// The text a `KILLED-ELSEWHERE` outcome carries when a failure is in the class of a method-level `expect` entry but not in its
     /// method: `expected C#m(Path); failed C#m(String)`, the first such pair. Nothing when no failure is that close.
     static Option<String> nearMiss(OwnRun run, List<String> expect) {
