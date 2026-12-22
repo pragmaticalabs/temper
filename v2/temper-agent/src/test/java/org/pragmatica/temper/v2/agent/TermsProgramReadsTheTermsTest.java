@@ -16,6 +16,8 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.adapter.TermsProgram;
+import org.pragmatica.temper.v2.agent.guard.Guards;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.terms.TermsClient;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -123,6 +125,28 @@ class TermsProgramReadsTheTermsTest {
 
         assertThat(read.isSuccess()).as("terms with an overlap: %s", read).isTrue();
         assertThat(read.unwrap().guard().overlap()).isEqualTo(Option.some(1480000000L));
+    }
+
+    /// #551: the committed terms of each cloud builder, through the real program, against what the three hosts read on 2026-12-22 at
+    /// 16:13:52Z while they offered nothing: most of the uncharged memory is reclaimable slab, which must not cost the host its headroom.
+    @Test
+    void aCloudBuilderWithIdleReclaimableCache_keepsItsHeadroom(@TempDir Path root) throws Exception {
+        idleCacheKeepsHeadroom(root, "cloudbb-18", "MemTotal: 32089128 kB\nMemFree: 14144048 kB\nKReclaimable: 2318988 kB\n",
+                               "anon 1320075264\nfile 14049992704\nkernel 1115148288\nsock 12288\nslab_reclaimable 1075738872\n");
+        idleCacheKeepsHeadroom(root, "cloudbb-19", "MemTotal: 32089136 kB\nMemFree: 12760336 kB\nKReclaimable: 2497492 kB\n",
+                               "anon 1359253504\nfile 15227252736\nkernel 1235050496\nsock 12288\nslab_reclaimable 1198163960\n");
+        idleCacheKeepsHeadroom(root, "cloudbb-20", "MemTotal: 32089120 kB\nMemFree: 9815780 kB\nKReclaimable: 2373008 kB\n",
+                               "anon 3999973376\nfile 15520788480\nkernel 1284591616\nsock 12288\nslab_reclaimable 1237282504\n");
+    }
+
+    private static void idleCacheKeepsHeadroom(Path root, String name, String meminfo, String rootStat) throws IOException {
+        var committed = Path.of("..", "..", "ops", "v2", "provision", "terms", name + ".toml").toAbsolutePath().normalize();
+        var terms = installed(root, committed).read().unwrap().guard();
+        var host = FakeHost.under(root.resolve(name)).file(HostPath.MEMINFO.path(), meminfo).file(HostPath.ROOT_MEMORY_STAT.path(), rootStat);
+        var reading = Guards.read(host.files(), FakeDisk.uniform(terms.diskFloor() * 2), terms).unwrap();
+
+        assertThat(reading.alarms()).as("%s: pinned uncharged %d against reserve %d", name, reading.reserveUsed(), terms.reserve()).isEmpty();
+        assertThat(reading.headroomZero()).as(name).isFalse();
     }
 
     @Test
