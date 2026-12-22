@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -31,35 +30,38 @@ public record Quarantine(Path tickets, Path quarantine) {
         return new Quarantine(tickets, quarantine);
     }
 
-    /// Moves the ticket's result files to quarantine and clears the rest of its ticket files.
+    /// Moves the ticket's result files to quarantine and clears the rest of its ticket files; the first failing step stops the walk.
     public Result<Unit> move(TicketId id) {
-        return Result.lift(thrown -> HostAdapters.failure(thrown,
-                                                          quarantine.resolve(id.value()).toString()),
-                           () -> moved(id));
-    }
-
-    private Unit moved(TicketId id) throws IOException {
-        var held = Files.createDirectories(quarantine.resolve(id.value()));
+        var held = quarantine.resolve(id.value());
+        var done = Result.lift(thrown -> HostAdapters.failure(thrown,
+                                                              held.toString()),
+                               () -> Files.createDirectories(held))
+                         .map(_ -> unit());
 
         for (var name : AckHandler.DELETE_ORDER) {
-            settle(tickets.resolve(id.value()).resolve(name),
-                   held.resolve(name),
-                   KEPT.contains(name));
+            done = done.flatMap(_ -> settle(tickets.resolve(id.value()).resolve(name),
+                                            held.resolve(name),
+                                            KEPT.contains(name)));
         }
 
-        return unit();
+        return done;
     }
 
     /// A file that is not there is done (no existence probe: the move or the delete says so).
-    private static void settle(Path from, Path to, boolean kept) throws IOException {
-        try {
-            if (kept) {
-                Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
-            } else {
-                Files.deleteIfExists(from);
-            }
-        } catch (NoSuchFileException gone) {
-            return;
-        }
+    private static Result<Unit> settle(Path from, Path to, boolean kept) {
+        return Result.lift(thrown -> HostAdapters.failure(thrown, from.toString()),
+                           () -> {
+                               try {
+                               if (kept) {
+                               Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
+                           } else {
+                               Files.deleteIfExists(from);
+                           }
+                           } catch (NoSuchFileException gone) {
+                               return unit();
+                           }
+
+                               return unit();
+                           });
     }
 }
