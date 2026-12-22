@@ -62,6 +62,11 @@ final class LiveTemperd implements AutoCloseable {
         var url = base + "&currentSchema=" + schema;
 
         execute(base, "CREATE SCHEMA " + schema);
+
+        return launched(directory, base, schema, url);
+    }
+
+    private static LiveTemperd launched(Path directory, String base, String schema, String url) throws Exception {
         copy(Path.of("../temperd/src/main/terra"), directory);
         Files.writeString(directory.resolve("terra.toml"), """
                 [http]
@@ -79,6 +84,16 @@ final class LiveTemperd implements AutoCloseable {
                                     .start().await(timeSpan(60).seconds()).unwrap();
 
         return new LiveTemperd(base, schema, url, server);
+    }
+
+    /// A `temperd` over the `public` schema of a database of the caller's own, as the live one is: it applies the migrations, the caller
+    /// writes rows through this object and then [#stop]s it. Never [#close] it: that drops the schema.
+    static LiveTemperd launchPublic(Path directory, String jdbc) throws Exception {
+        return launched(directory, jdbc, "public", jdbc);
+    }
+
+    void stop() {
+        server.close().await(timeSpan(10).seconds()).unwrap();
     }
 
     String url() {

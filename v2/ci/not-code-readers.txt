@@ -31,3 +31,5 @@ ops/v2/provision/* RootIoGateTest
 - UpdateFixture lists its temp work directory
 - ReleaseFixture walks the temp remote's work/release
 - OomdHost walks the temp host root
+- CheckRowsStubTest runs ops/v2/release/check-rows and lists its own temp dir
+- CheckRowsEndToEndTest runs ops/v2/release/check-rows and lists temperd/target

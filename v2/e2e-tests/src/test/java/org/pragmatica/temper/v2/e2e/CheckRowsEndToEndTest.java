@@ -1,0 +1,279 @@
+package org.pragmatica.temper.v2.e2e;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.MessageDigest;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.testcontainers.containers.PostgreSQLContainer;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// `ops/v2/release/check-rows` (#556 rule 3) against a real database and the built Terra archive. The source is a `postgres:16` of its own
+/// per test (the Debian image: the copy and the controller run the source's image), seeded through the shipped migrations. `docker` on the
+/// script's PATH is a shim that records argv and each `--env-file` and then runs the real one, so every run also proves (g): no container it
+/// made is left and the source holds the rows it held, and (h): no key or password in argv or output.
+class CheckRowsEndToEndTest {
+    private static final String SHA = "0123456789abcdef0123456789abcdef01234567";
+    private static final String PLAIN = "aaaaaaaaaaa1";
+    private static final String ORIGINAL = "aaaaaaaaaaa2";
+    private static final String REBOOK = "aaaaaaaaaaa3";
+    private static final String REFUSED = "rrrrrrrrrrr1";
+
+    private final PostgreSQLContainer<?> source = new PostgreSQLContainer<>("postgres:16");
+
+    @TempDir
+    Path dir;
+
+    private String jdbc;
+
+    private record Ran(int rc, String out) {}
+
+    @BeforeEach
+    void seed() throws Exception {
+        source.start();
+        jdbc = source.getJdbcUrl() + "&user=" + source.getUsername() + "&password=" + source.getPassword();
+
+        var temperd = LiveTemperd.launchPublic(Files.createDirectories(dir.resolve("terra")), jdbc);
+
+        temperd.insertHost("h1", 64);
+        for (var id : List.of(PLAIN, ORIGINAL, REBOOK)) {
+            temperd.insertPassedTicket(id, "lane-check");
+        }
+        temperd.stop();
+        sql("UPDATE tickets SET rebooked_as = '" + REBOOK + "' WHERE id = '" + ORIGINAL + "'");
+        sql("UPDATE tickets SET rebook_of = '" + ORIGINAL + "' WHERE id = '" + REBOOK + "'");
+        var tar = tar("the log of the run\n");
+        archive(PLAIN, tar);
+        sql("INSERT INTO archives(id, tar) VALUES ('" + PLAIN + "', decode('" + HexFormat.of().formatHex(tar) + "', 'hex'))");
+        archive(REBOOK, tar);
+        sql("INSERT INTO archives(id, tar, expired_at) VALUES ('" + REBOOK + "', NULL, now())");
+        sql("INSERT INTO refusals(id, lane, spec, source, reason, refused_at) VALUES ('" + REFUSED
+            + "', 'lane-check', '{}'::jsonb, 'source-sha256', 'budget-over-score-bound', now())");
+        sql("INSERT INTO accepts(pr, sha, verdict, reviewer, report, accepted_at) VALUES (7, '" + SHA + "', 'accept', 'rev', 'r.md', now())");
+    }
+
+    @AfterEach
+    void stop() {
+        source.stop();
+    }
+
+    @Test
+    void goodRowsOfEveryKind_areAllRead_fromTheContainerAndFromADump() throws Exception {
+        var expected = """
+                rows hosts read 1 of 1
+                rows tickets read 3 of 3
+                rows refusals read 1 of 1
+                rows records read 3 of 3
+                rows logs read 1 of 1
+                rows logs-expired read 1 of 1
+                rows accepts read 1 of 1
+                CHECK-ROWS OK %s
+                """.formatted(SHA);
+        var fromContainer = check(release(builtArchive()), "--from", source.getContainerId());
+
+        assertThat(fromContainer.out()).isEqualTo(expected);
+        assertThat(fromContainer.rc()).isZero();
+
+        assertThat(source.execInContainer("sh", "-c", "pg_dump -Fc -U " + source.getUsername() + " -d " + source.getDatabaseName() + " -f /tmp/live.dump")
+                         .getExitCode()).isZero();
+        var dump = dir.resolve("live.dump");
+        source.copyFileFromContainer("/tmp/live.dump", dump.toString());
+        var fromDump = check(release(builtArchive()), "--dump", dump.toString(), "--image", "postgres:16");
+
+        assertThat(fromDump.out()).isEqualTo(expected);
+        assertThat(fromDump.rc()).isZero();
+    }
+
+    @Test
+    void aTicketWhoseSpecDoesNotDecode_isRefusedByName() throws Exception {
+        sql("UPDATE tickets SET spec = '{\"not\":\"a spec\"}'::jsonb WHERE id = '" + PLAIN + "'");
+
+        var ran = check(release(builtArchive()), "--from", source.getContainerId());
+
+        assertThat(ran.out()).contains("UNREADABLE tickets " + PLAIN + " ").contains("CHECK-ROWS REFUSED ").doesNotContain("CHECK-ROWS OK");
+        assertThat(ran.rc()).isEqualTo(3);
+    }
+
+    @Test
+    void aRecordWhoseStoredTextDoesNotDecode_isRefusedByName() throws Exception {
+        // both hashes agree with the bytes, so only the decoding can fail
+        var bytes = "not a record".getBytes(StandardCharsets.UTF_8);
+        sql("UPDATE records SET raw = decode('" + HexFormat.of().formatHex(bytes) + "', 'hex'), hash = '" + sha256(bytes) + "' WHERE id = '" + PLAIN + "'");
+        sql("UPDATE tickets SET sealed_hash = '" + sha256(bytes) + "' WHERE id = '" + PLAIN + "'");
+
+        var ran = check(release(builtArchive()), "--from", source.getContainerId());
+
+        assertThat(ran.out()).contains("UNREADABLE records " + PLAIN + " 500").contains("CHECK-ROWS REFUSED ");
+        assertThat(ran.rc()).isEqualTo(3);
+    }
+
+    @Test
+    void aBrokenArchiveLog_isRefusedByName() throws Exception {
+        sql("UPDATE archives SET tar = tar || '\\x00'::bytea WHERE id = '" + PLAIN + "'");
+
+        var ran = check(release(builtArchive()), "--from", source.getContainerId());
+
+        assertThat(ran.out()).contains("rows logs read 0 of 1\n").contains("UNREADABLE logs " + PLAIN + " 500\nCHECK-ROWS REFUSED 1\n");
+        assertThat(ran.rc()).isEqualTo(3);
+    }
+
+    @Test
+    void anUnknownTableWithRows_isNotRun_byName_andAnEmptyOneIsNot() throws Exception {
+        sql("CREATE TABLE empty_extra (x int)");
+        sql("CREATE TABLE surprise (x int)");
+        sql("INSERT INTO surprise VALUES (1)");
+
+        var ran = check(release(builtArchive()), "--from", source.getContainerId());
+
+        assertThat(ran.out()).startsWith("CHECK-ROWS NOT RUN ").contains("public.surprise").doesNotContain("empty_extra");
+        assertThat(ran.rc()).isEqualTo(4);
+    }
+
+    @Test
+    void aControllerThatDoesNotStart_isNotRun_neverOk() throws Exception {
+        var zip = dir.resolve("broken.zip");
+        try (var out = new ZipOutputStream(Files.newOutputStream(zip))) {
+            out.putNextEntry(new ZipEntry("bin/terra"));
+            out.write("echo no start >&2\nexit 1\n".getBytes(StandardCharsets.UTF_8));
+        }
+
+        var ran = check(release(zip), "--from", source.getContainerId());
+
+        assertThat(ran.out()).startsWith("CHECK-ROWS NOT RUN the controller did not start").doesNotContain("CHECK-ROWS OK");
+        assertThat(ran.rc()).isEqualTo(4);
+    }
+
+    private static Path builtArchive() throws IOException {
+        try (var files = Files.list(Path.of("..", "temperd", "target"))) {
+            var found = files.filter(p -> p.getFileName().toString().endsWith("-terra.zip")).toList();
+
+            assertThat(found).as("<<exactly one Terra archive in temperd/target>>").hasSize(1);
+            return found.getFirst();
+        }
+    }
+
+    private Path release(Path zip) throws Exception {
+        var release = Files.createDirectories(dir.resolve("release"));
+        Files.copy(zip, release.resolve("temperd-terra.zip"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Files.writeString(release.resolve("RELEASE-RECORD"),
+                          "checkout head " + SHA + " clean\nartifact " + sha256(Files.readAllBytes(zip)) + "  temperd-terra.zip\n");
+        return release;
+    }
+
+    private Ran check(Path release, String... origin) throws Exception {
+        var shim = Files.createDirectories(dir.resolve("shim"));
+        var argv = shim.resolve("argv");
+        var env = shim.resolve("env");
+        var docker = shim.resolve("docker");
+        Files.writeString(docker, """
+                #!/bin/bash
+                echo "$*" >> '%s'
+                prev=
+                for a in "$@"; do [ "$prev" = --env-file ] && cat "$a" >> '%s'; prev=$a; done
+                PATH=${PATH#*:} exec docker "$@"
+                """.formatted(argv, env));
+        Files.setPosixFilePermissions(docker, PosixFilePermissions.fromString("rwx------"));
+        Files.deleteIfExists(argv);
+        Files.deleteIfExists(env);
+        // under target/, not the JVM's temp dir: the docker daemon must see the work dir it bind-mounts
+        var tmp = Files.createDirectories(Path.of("target", "check-rows-tmp").toAbsolutePath());
+        var before = rows();
+
+        var command = new ArrayList<>(List.of("python3", Path.of("..", "..", "ops", "v2", "release", "check-rows").toString(), "--release",
+                                              release.toString(), "--java-home", System.getProperty("java.home")));
+        command.addAll(List.of(origin));
+        var builder = new ProcessBuilder(command).redirectErrorStream(true);
+        builder.environment().put("PATH", shim + ":" + System.getenv("PATH"));
+        builder.environment().put("TMPDIR", tmp.toString());
+        var output = dir.resolve("output");
+        var process = builder.redirectOutput(output.toFile()).start();
+        assertThat(process.waitFor(10, TimeUnit.MINUTES)).as("<<check-rows ends>>").isTrue();
+        var ran = new Ran(process.exitValue(), Files.readString(output));
+
+        var calls = Files.readString(argv);
+        var made = calls.lines().filter(line -> line.startsWith("run -d --name ")).map(line -> line.split(" ")[3]).toList();
+        assertThat(made).as("<<the database and the controller>>").hasSize(2);
+        for (var name : made) {
+            assertThat(new ProcessBuilder("docker", "inspect", name).redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                                                                    .redirectError(ProcessBuilder.Redirect.DISCARD).start().waitFor())
+                    .as("<<container %s is removed>>", name).isNotZero();
+        }
+        assertThat(rows()).as("<<the source holds the rows it held>>").isEqualTo(before);
+        var secrets = Files.readString(env).lines()
+                           .filter(line -> line.matches("(TERRA_API_KEYS__.*__KEY|POSTGRES_PASSWORD)=.*"))
+                           .map(line -> line.substring(line.indexOf('=') + 1))
+                           .toList();
+        assertThat(secrets).hasSize(4);
+        for (var secret : secrets) {
+            assertThat(calls).doesNotContain(secret);
+            assertThat(ran.out()).doesNotContain(secret);
+        }
+        return ran;
+    }
+
+    private List<String> rows() throws SQLException {
+        var found = new ArrayList<String>();
+        for (var table : List.of("hosts", "tickets", "records", "archives", "refusals", "accepts")) {
+            found.add(table + " " + one("SELECT md5(COALESCE(string_agg(t::text, ',' ORDER BY t::text), '')) FROM " + table + " t"));
+        }
+        return found;
+    }
+
+    /// The record of `id` gets the pointer to `tar`, and the three places that hold its hash follow.
+    private void archive(String id, byte[] tar) throws Exception {
+        var old = one("SELECT hash FROM records WHERE id = '" + id + "'");
+        var text = one("SELECT convert_from(raw, 'UTF8') FROM records WHERE id = '" + id + "'");
+        var pointer = "\"archive\":{\"sha256\":\"" + sha256(tar) + "\",\"size\":" + tar.length + "}";
+        var changed = text.contains("\"archive\":null") ? text.replace("\"archive\":null", pointer) : "{" + pointer + "," + text.substring(1);
+        var raw = changed.getBytes(StandardCharsets.UTF_8);
+        var hash = sha256(raw);
+
+        sql("UPDATE records SET raw = decode('" + HexFormat.of().formatHex(raw) + "', 'hex'), hash = '" + hash + "' WHERE id = '" + id + "'");
+        sql("UPDATE tickets SET sealed_hash = '" + hash + "', state_detail = replace(state_detail::text, '" + old + "', '" + hash
+            + "')::jsonb WHERE id = '" + id + "'");
+    }
+
+    private byte[] tar(String log) throws Exception {
+        var content = Files.createDirectories(dir.resolve("tar"));
+        Files.writeString(content.resolve("log"), log);
+        var out = dir.resolve("archive.tar");
+        assertThat(new ProcessBuilder("tar", "--format=ustar", "-C", content.toString(), "-cf", out.toString(), "log").inheritIO().start().waitFor())
+                .isZero();
+        return Files.readAllBytes(out);
+    }
+
+    private static String sha256(byte[] content) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
+    }
+
+    private void sql(String sql) throws SQLException {
+        try (var connection = DriverManager.getConnection(jdbc);
+             var statement = connection.createStatement()) {
+            statement.execute(sql);
+        }
+    }
+
+    private String one(String sql) throws SQLException {
+        try (var connection = DriverManager.getConnection(jdbc);
+             var statement = connection.createStatement();
+             var rows = statement.executeQuery(sql)) {
+            rows.next();
+            return rows.getString(1);
+        }
+    }
+}
