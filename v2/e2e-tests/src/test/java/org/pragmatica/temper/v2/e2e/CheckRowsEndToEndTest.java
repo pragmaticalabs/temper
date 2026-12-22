@@ -84,6 +84,9 @@ class CheckRowsEndToEndTest {
                 rows accepts read 1 of 1
                 CHECK-ROWS OK %s
                 """.formatted(SHA);
+        // Terra's ledger holds rows in these two as well: no decoder, and no reason not to run
+        assertThat(one("SELECT count(*) FROM aether_schema_history_meta")).isNotEqualTo("0");
+        assertThat(one("SELECT count(*) FROM aether_schema_owner")).isNotEqualTo("0");
         var fromContainer = check(release(builtArchive()), "--from", source.getContainerId());
 
         assertThat(fromContainer.out()).isEqualTo(expected);
