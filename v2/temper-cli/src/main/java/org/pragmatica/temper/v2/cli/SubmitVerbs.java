@@ -131,13 +131,15 @@ public sealed interface SubmitVerbs {
                             required(kind, flags, "--lane"),
                             commandOf(kind, command),
                             options(kind, flags)).flatMap((src, repo, lane, argv, options) -> ReactorCheck.check(kind,
-                                                                                                                         argv,
-                                                                                                                         options.bootstrap()).flatMap(reactor -> buildChecked(kind,
-                                                                                                                                                                              argv,
-                                                                                                                                                                              options)).flatMap(checked -> fullReason(kind,
-                                                                                                                                                  flags,
-                                                                                                                                                  argv,
-                                                                                                                                                  options))
+                                                                                                                 argv,
+                                                                                                                 options.bootstrap())
+                                                                                                          .flatMap(reactor -> buildChecked(kind,
+                                                                                                                                           argv,
+                                                                                                                                           options))
+                                                                                                          .flatMap(checked -> fullReason(kind,
+                                                                                                                                         flags,
+                                                                                                                                         argv,
+                                                                                                                                         options))
                                                                                                           .flatMap(reason -> definitions(kind,
                                                                                                                                          flags).map(file -> Ask.ask(src,
                                                                                                                                                                     flags.value("--base")

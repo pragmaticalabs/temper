@@ -42,7 +42,9 @@ public sealed interface ReactorCheck {
     private static boolean selectsOnly(List<String> command, Option<List<String>> bootstrap) {
         var arguments = Arguments.arguments(command);
 
-        return bootstrap.map(modules -> arguments.allClassified() && reachesOnlyListed(arguments) && projects(arguments).allMatch(modules::contains))
+        return bootstrap.map(modules -> arguments.allClassified()
+                                        && reachesOnlyListed(arguments)
+                                        && projects(arguments).allMatch(modules::contains))
                         .or(false);
     }
 
