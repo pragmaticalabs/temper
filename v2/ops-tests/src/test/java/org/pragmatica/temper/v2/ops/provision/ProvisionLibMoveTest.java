@@ -18,6 +18,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,6 +27,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// #307: LIB (/usr/local/lib/temper-v2) moves from the ledgered tip A to a LATER tip B, and only then: B descends from A, GitHub's required check ci-ok of exactly B (read by root from the public API; the tests point --ci-api at a local server) is a success and
 /// every required job green, and the ledger names A. The new tree is built beside LIB (LIB.prev) and exchanged in one step, so a stop leaves the old tree whole; the ledger line that
 /// records the move is appended even when a run stopped after the exchange. Each refusal leaves the whole root byte-identical.
+/// Tests run side by side (`@Execution(CONCURRENT)`): each owns its @TempDir fixture and its own ci server (one test instance per method), and shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionLibMoveTest {
     private static final String LIB = "usr/local/lib/temper-v2";
     private static final String BROKER = LIB + "/gate/temper-gate";
