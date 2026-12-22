@@ -32,3 +32,5 @@ ops/v2/provision/* RootIoGateTest
 - ReleaseFixture walks the temp remote's work/release
 - OomdHost walks the temp host root
 - ScopeTest names docs/ and .md paths as strings of a made change list; it opens no file
+- PlanTest names .md paths as strings of a made change list; it opens no file
+- ProveFixtures holds a made prove.json with an .md glob; it opens no file
