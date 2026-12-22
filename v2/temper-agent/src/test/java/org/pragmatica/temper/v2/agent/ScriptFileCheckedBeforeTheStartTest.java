@@ -28,6 +28,7 @@ import org.pragmatica.temper.v2.agent.unit.PrepareState;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.NetMode;
+import org.pragmatica.temper.v2.protocol.spec.ScriptFile;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -170,7 +171,7 @@ class ScriptFileCheckedBeforeTheStartTest {
     private static void assertRefused(PrepareState state, String named) {
         assertThat(state).as("expected a refusal: " + named).isInstanceOfSatisfying(PrepareState.Failed.class, failed -> {
             assertThat(failed.cause().message()).contains(named);
-            assertThat(failed.cause()).isInstanceOf(SourceError.class);
+            assertThat(failed.cause()).isInstanceOf(ScriptFile.Unusable.class);
             assertThat(PrepareExits.exitOf(failed.cause())).isEqualTo(PrepareExits.TERMINAL);
         });
     }

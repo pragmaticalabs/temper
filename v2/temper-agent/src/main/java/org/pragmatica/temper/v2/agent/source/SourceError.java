@@ -162,25 +162,6 @@ public sealed interface SourceError extends Cause {
         }
     }
 
-    /// #550: the path a `script` ticket names is not a regular file in the tree of the submitted sha; `origin` is what the commit holds there (`ScriptFile.Unusable`), whose name and path the message repeats, so the submitter reads them in the record.
-    record ScriptUnusable(Cause origin, String message) implements SourceError, Cause.Wrapped {
-        public ScriptUnusable(Cause origin, String message) {
-            this.origin = origin;
-            this.message = message;
-            Components.nonNull(this);
-        }
-
-        public static ScriptUnusable scriptUnusable(Cause origin) {
-            return new ScriptUnusable(origin,
-                                      "The script is not a regular file of the submitted commit: " + origin.message());
-        }
-
-        @Override
-        public String reason() {
-            return "script-unusable";
-        }
-    }
-
     /// Git or the filesystem failed under a step: the host cannot make the workspace now.
     record NotMade(String step, String message) implements SourceError {
         public NotMade(String step, String message) {

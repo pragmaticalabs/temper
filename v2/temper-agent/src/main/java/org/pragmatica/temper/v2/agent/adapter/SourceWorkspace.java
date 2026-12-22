@@ -71,13 +71,13 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
                                            workspace.toAbsolutePath()));
     }
 
-    /// #550: whether the commit `headSha` holds a regular file at `file`, asked of git in the made workspace; anything else there is `ScriptUnusable` (terminal). A listing git could not print says nothing about
+    /// #550: whether the commit `headSha` holds a regular file at `file`, asked of git in the made workspace; anything else there is `ScriptFile.Unusable`, which names it (terminal, `PrepareExits`). A listing git could not print says nothing about
     /// the commit, whose tree the workspace was just made from, so it is `NotMade` (transient). The listing is read by `ScriptFile`, not by the grammar parser: the CLI reads the same text by the same rule at submit.
     public Result<Unit> holdsScript(String headSha, String file, Path workspace) {
         return run(workspace,
                    detail -> SourceError.NotMade.notMade("script", detail),
                    ScriptFile.listingCommand(headSha, file).toArray(String[]::new)).flatMap(printed -> ScriptFile.listing(file,
-                                                                                                                          printed).mapError(SourceError.ScriptUnusable::scriptUnusable))
+                                                                                                                          printed))
                   .map(_ -> Unit.unit());
     }
 
