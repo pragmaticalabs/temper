@@ -90,7 +90,7 @@ class ValueTypesCheckedTest {
     void spec_isCheckedOnJsonRead() {
         var valid = json(spec());
         assertThat(read(valid, Spec.class)).as("control").isEqualTo(spec());
-        assertThat(read(valid.replace("\"verify\"", "\"-Dtest=X\""), Spec.class)).as("raw selector").isEqualTo("READ-FAILED");
+        assertThat(read(valid.replace("\"verify\"", "\"-Dtest=X\""), Spec.class)).as("raw selector: submit refuses it, a stored row reads (#556)").isNotEqualTo("READ-FAILED");
         assertThat(read(valid.replace(Raw.SHA, "zz"), Spec.class)).as("sha").isEqualTo("READ-FAILED");
         assertThat(read(valid.replace("\"repeat\":1", "\"repeat\":0"), Spec.class)).as("repeat 0").isEqualTo("READ-FAILED");
     }
