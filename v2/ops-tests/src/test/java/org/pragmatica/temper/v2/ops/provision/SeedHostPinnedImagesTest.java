@@ -54,6 +54,16 @@ class SeedHostPinnedImagesTest {
     }
 
     @Test
+    void aRerunWithTheImagesHeld_makesNoPullAndNoTag() throws Exception {
+        assertThat(fx.apply().rc()).isZero();
+
+        var drops = fx.dropLines().size();
+
+        assertThat(fx.apply().rc()).isZero();
+        assertThat(fx.dockerWrites(drops)).isEmpty();
+    }
+
+    @Test
     void aPullThatFails_failsTheApply_noHostComesUpWithoutTheImages() throws Exception {
         Files.writeString(work.resolve("pull.fail"), "");
 

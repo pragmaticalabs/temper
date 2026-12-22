@@ -94,7 +94,7 @@ class SeedHostWriteTableTest {
             paths.add(words[0].equals("ledger-append") ? words[1] : words[words.length - 1]);
         }
 
-        assertThat(fx.dropLines().stream().filter(l -> !SeedHostFixture.READ_ONLY_DROPS.contains(SeedHostFixture.dropVerb(l))).map(SeedHostFixture::dropVerb)).containsOnly("mkdir");
+        assertThat(fx.dropLines().stream().filter(l -> !SeedHostFixture.READ_ONLY_DROPS.contains(SeedHostFixture.dropVerb(l)) && !SeedHostFixture.isDocker(l)).map(SeedHostFixture::dropVerb)).containsOnly("mkdir");
 
         for (var drop : fx.writingDrops(0)) {
             var words = drop.split(" ");

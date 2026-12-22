@@ -550,7 +550,19 @@ final class SeedHostFixture {
     List<String> writingDrops(int from) throws IOException {
         var lines = dropLines();
 
-        return lines.subList(from, lines.size()).stream().filter(l -> !READ_ONLY_DROPS.contains(dropVerb(l))).toList();
+        return lines.subList(from, lines.size()).stream().filter(l -> !READ_ONLY_DROPS.contains(dropVerb(l)) && !isDocker(l)).toList();
+    }
+
+    /// a drop that runs temper's docker: its reads (`info`, `image inspect`) and its writes (`pull`, `tag`, into the table's `<docker-root>`) are asserted by `SeedHostPinnedImagesTest`, not by the file-write table
+    static boolean isDocker(String line) {
+        return dropVerb(line).equals("docker");
+    }
+
+    /// the `pull` and `tag` calls of temper's docker from drop line `from` on
+    List<String> dockerWrites(int from) throws IOException {
+        var lines = dropLines();
+
+        return lines.subList(from, lines.size()).stream().filter(l -> isDocker(l) && (l.contains(" pull ") || l.contains(" tag "))).toList();
     }
 
     List<String> dropLines() throws IOException {

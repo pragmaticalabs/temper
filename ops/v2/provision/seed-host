@@ -739,7 +739,8 @@ def ensure_images(ctx):
         if docker_as_temper(ctx, "image", "inspect", ref, ok=(0, 1)).returncode != 0:
             docker_as_temper(ctx, "pull", ref)
             print("act  pull %s" % ref)
-        docker_as_temper(ctx, "tag", ref, "%s:%s" % (repository, tag))
+        if docker_as_temper(ctx, "image", "inspect", "%s:%s" % (repository, tag), ok=(0, 1)).returncode != 0:
+            docker_as_temper(ctx, "tag", ref, "%s:%s" % (repository, tag))
         held = docker_as_temper(ctx, "image", "inspect", "--format", "{{.RepoDigests}}", ref).stdout
         if ref not in held:
             raise Failed("the pinned image %s is not held by digest after the pull: %s" % (ref, held.strip()[:200]))
