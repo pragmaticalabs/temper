@@ -79,6 +79,10 @@ public sealed interface SubmitVerbs {
         return submit("exec", args, env);
     }
 
+    static Cli.Answer script(List<String> args, Env env) {
+        return submit("script", args, env);
+    }
+
     static Cli.Answer mutate(List<String> args, Env env) {
         return submit("mutate", args, env);
     }
