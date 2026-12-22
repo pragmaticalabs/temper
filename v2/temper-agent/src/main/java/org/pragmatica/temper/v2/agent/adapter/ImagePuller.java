@@ -56,14 +56,6 @@ public record ImagePuller(CommandRunner runner,
                                           String uid,
                                           List<PinnedImage> images,
                                           Consumer<TicketAlarm> raise,
-                                          Consumer<String> clear) {
-        return new ImagePuller(runner, uid, images, raise, clear, ImageGate.unguarded());
-    }
-
-    public static ImagePuller imagePuller(CommandRunner runner,
-                                          String uid,
-                                          List<PinnedImage> images,
-                                          Consumer<TicketAlarm> raise,
                                           Consumer<String> clear,
                                           ImageGate gate) {
         return new ImagePuller(runner, uid, images, raise, clear, gate);

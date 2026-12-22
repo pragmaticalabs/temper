@@ -89,33 +89,6 @@ public record HostPollSource(HostFiles files,
         Components.nonNull(this);
     }
 
-    public static HostPollSource hostPollSource(HostFiles files,
-                                                TicketStore tickets,
-                                                TicketBytes bytes,
-                                                AgentCgroup agentCgroup,
-                                                DiskProbe disk,
-                                                TermsSource terms,
-                                                Refusals refusals,
-                                                Unknowns unknowns,
-                                                Failures failures,
-                                                Restarts restarts,
-                                                DriftSource drift,
-                                                Consumer<Alarm> alarms) {
-        return hostPollSource(files,
-                              tickets,
-                              bytes,
-                              agentCgroup,
-                              disk,
-                              terms,
-                              refusals,
-                              unknowns,
-                              failures,
-                              restarts,
-                              drift,
-                              alarms,
-                              ImageGate.unguarded());
-    }
-
     /// The source of a host that keeps the pinned images: `H=0` is reported while `images` is closed (C-T513 condition 3, `ImageGate`).
     public static HostPollSource hostPollSource(HostFiles files,
                                                 TicketStore tickets,

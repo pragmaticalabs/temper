@@ -66,27 +66,6 @@ public record HostBook(HostFiles files,
         Components.nonNull(this);
     }
 
-    public static HostBook hostBook(HostFiles files,
-                                    TicketStore tickets,
-                                    AgentCgroup agentCgroup,
-                                    DiskProbe disk,
-                                    TermsSource terms,
-                                    BookWriter writer,
-                                    Refusals refusals,
-                                    Unknowns unknowns,
-                                    Consumer<TicketAlarm> alarms) {
-        return new HostBook(files,
-                            tickets,
-                            agentCgroup,
-                            disk,
-                            terms,
-                            writer,
-                            refusals,
-                            unknowns,
-                            alarms,
-                            ImageGate.unguarded());
-    }
-
     /// The book of a host that keeps the pinned images: an offer is refused while `images` is closed (C-T513 condition 3, `ImageGate`).
     public static HostBook hostBook(HostFiles files,
                                     TicketStore tickets,
