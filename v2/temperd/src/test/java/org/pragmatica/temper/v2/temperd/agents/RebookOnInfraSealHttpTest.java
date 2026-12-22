@@ -24,11 +24,15 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
     private static final String ORIGINAL = "held00000000";
 
     private String sealedWith(String id, Exit exit, Option<Long> diskFreeEnd) {
+        return sealedWith(id, exit, diskFreeEnd, Option.none());
+    }
+
+    private String sealedWith(String id, Exit exit, Option<Long> diskFreeEnd, Option<String> cause) {
         var at = UtcInstant.fromWire("2026-12-03T10:00:00Z");
         var record = TicketRecord.ticketRecord(TicketId.fromWire(id), Option.none(), HOST_A, 1, "v1", at, Option.some(at), Option.some(at), Option.some(at),
                                                diskFreeEnd, exit, exit instanceof Exit.Exited ? Option.some(1) : Option.none(), false, WindowKills.NONE,
                                                WindowDeltas.quiet(), Counts.none(), ManifestResult.unspecified(), Summary.empty(), Option.none(),
-                                               Option.none(), Option.none(), Option.none(), Option.none(), Option.none(), Option.none(), Option.none(),
+                                               Option.none(), Option.none(), cause, Option.none(), Option.none(), Option.none(), Option.none(),
                                                Option.none())
                                   .unwrap();
         var json = Wire.MAPPER.writeAsString(record).unwrap();
@@ -157,5 +161,71 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
 
         assertThat(query("SELECT state FROM tickets WHERE id = '" + ORIGINAL + "'")).startsWith("SEALED");
         assertThat(rebooksOf(ORIGINAL)).isEqualTo("1");
+    }
+
+    private void uploaded(String id, String record) throws Exception {
+        post(HOST_A, sealedPoll(1, id, hashOf(record)));
+    }
+
+    @Test
+    void aTrueConcurrentDoubleUpload_makesExactlyOneRebook() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+        var record = sealedWith(ORIGINAL, Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.none());
+        var start = new java.util.concurrent.CountDownLatch(1);
+        uploaded(ORIGINAL, record);
+
+        var first = java.util.concurrent.CompletableFuture.supplyAsync(() -> afterStart(start, record));
+        var second = java.util.concurrent.CompletableFuture.supplyAsync(() -> afterStart(start, record));
+        start.countDown();
+        first.join();
+        second.join();
+
+        assertThat(rebooksOf(ORIGINAL)).isEqualTo("1");
+        assertThat(query("SELECT count(*) FROM tickets WHERE rebooked_as IS NOT NULL")).isEqualTo("1");
+    }
+
+    private Object afterStart(java.util.concurrent.CountDownLatch start, String record) {
+        try {
+            start.await();
+            return uploadRecord(keyOf(HOST_A), ORIGINAL, record);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    void depsUnresolvedThroughAnUpload_neverRebooks() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.some(1L << 40), Option.some("deps-unresolved; Could not resolve dependencies")));
+
+        assertThat(rebooksOf(ORIGINAL)).isEqualTo("0");
+    }
+
+    @Test
+    void depsTransferThroughAnUpload_rebooksExactlyOnce() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.some(1L << 40), Option.some("deps-transfer; Could not transfer artifact")));
+
+        assertThat(rebooksOf(ORIGINAL)).isEqualTo("1");
+    }
+
+    @Test
+    void aLaneSeesOneResult_showFollowsTheRebookWithTheOriginalAttached_andListHidesTheReplacedOriginal() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.none()));
+        var booked = query("SELECT rebooked_as FROM tickets WHERE id = '" + ORIGINAL + "'");
+
+        var shown = get(SUBMIT_KEY, "/api/v1/tickets/" + ORIGINAL).body();
+        var listed = get(SUBMIT_KEY, "/api/v1/tickets").body();
+
+        assertThat(shown).contains("\"id\":\"" + booked + "\"").contains("\"original\":\"" + ORIGINAL + "\"").contains("\"rebookedAs\":\"" + booked + "\"");
+        assertThat(listed).contains("\"id\":\"" + booked + "\"").doesNotContain("\"id\":\"" + ORIGINAL + "\"");
+        assertThat(get(SUBMIT_KEY, "/api/v1/tickets/" + booked).body()).contains("\"original\":\"" + ORIGINAL + "\"");
     }
 }
