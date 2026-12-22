@@ -259,7 +259,7 @@ final class SeedHostFixture {
                 case "$1" in
                   info) [ -e "$WORK/docker.down" ] && exit 1; exit 0;;
                   pull) [ -e "$WORK/pull.fail" ] && { echo "pull failed" >&2; exit 1; }; echo "$2" >> "$WORK/images.present"; exit 0;;
-                  tag) exit 0;;
+                  tag) echo "$3" >> "$WORK/images.present"; exit 0;;
                   image) ref=${!#}
                     grep -qx -- "$ref" "$WORK/images.present" 2>/dev/null || { echo "Error: No such image: $ref" >&2; exit 1; }
                     case "$*" in *--format*) echo "[$ref]";; *) echo "[]";; esac

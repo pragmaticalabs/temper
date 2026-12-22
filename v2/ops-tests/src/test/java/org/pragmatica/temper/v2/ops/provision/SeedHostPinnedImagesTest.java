@@ -40,14 +40,14 @@ class SeedHostPinnedImagesTest {
         var run = fx.apply();
 
         assertThat(run.rc()).isZero();
-        assertThat(Files.readAllLines(work.resolve("images.present"))).containsExactlyInAnyOrder(POSTGRES, RYUK);
+        assertThat(Files.readAllLines(work.resolve("images.present"))).contains(POSTGRES, RYUK, "postgres:16-alpine", "testcontainers/ryuk:0.12.0");
         assertThat(fx.trace()).contains("pull " + POSTGRES, "pull " + RYUK, "tag " + POSTGRES + " postgres:16-alpine", "tag " + RYUK + " testcontainers/ryuk:0.12.0");
         assertThat(run.out()).contains("2 pinned images present by digest");
     }
 
     @Test
     void imagesAlreadyHeld_areNotPulledAgain() throws Exception {
-        Files.writeString(work.resolve("images.present"), POSTGRES + "\n" + RYUK + "\n");
+        Files.writeString(work.resolve("images.present"), POSTGRES + "\n" + RYUK + "\npostgres:16-alpine\ntestcontainers/ryuk:0.12.0\n");
 
         assertThat(fx.apply().rc()).isZero();
         assertThat(fx.trace()).doesNotContain(" pull ");
