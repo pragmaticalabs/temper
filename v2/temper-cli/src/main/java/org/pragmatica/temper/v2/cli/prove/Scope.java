@@ -17,7 +17,7 @@ import org.pragmatica.lang.Result;
 /// and why, the paths no module owns, and what became of every changed path. Modules are directories, the root pom's is "".
 /// Pure: the poms and the paths are the whole input, and nothing here knows a target repository.
 /// Doubt selects more, never less; a pom that cannot be read or a module that is not there is a refusal, never a smaller scope.
-/// MARKED GUESS: a module newly added to a `<modules>` list whose own files did not change is not selected (a list change selects nothing).
+/// A module that is in the reactor now and was not at the branch point is changed, whatever became of its files: nothing built it before.
 public record Scope(List<String> changed,
                     List<String> dependents,
                     Option<String> everything,
@@ -52,7 +52,8 @@ public record Scope(List<String> changed,
                                           .findFirst());
         var changed = everything.isPresent()
                       ? new TreeSet<>(after.modules().keySet())
-                      : fates.values().stream().flatMap(Scope::selected).collect(Collectors.toCollection(TreeSet::new));
+                      : Stream.concat(fates.values().stream().flatMap(Scope::selected),
+                                      added(before, after)).collect(Collectors.toCollection(TreeSet::new));
         var others = fates.entrySet()
                           .stream()
                           .filter(entry -> entry.getValue() instanceof Fate.Other)
@@ -60,6 +61,14 @@ public record Scope(List<String> changed,
                           .toList();
 
         return scope(List.copyOf(changed), dependents(before, after, paths, changed), everything, others, fates);
+    }
+
+    private static Stream<String> added(Reactor before, Reactor after) {
+        return after.modules()
+                    .keySet()
+                    .stream()
+                    .filter(directory -> !before.modules()
+                                                .containsKey(directory));
     }
 
     private static Stream<String> selected(Fate fate) {

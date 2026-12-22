@@ -26,7 +26,7 @@ public sealed interface Fate {
         }
     }
 
-    /// A pom whose change is only comments, layout or the `<modules>` list.
+    /// A pom whose change is only comments, layout or the `<modules>` list; a module that such a list adds is selected on its own.
     record NoEffect() implements Fate {
         public static NoEffect noEffect() {
             return new NoEffect();
