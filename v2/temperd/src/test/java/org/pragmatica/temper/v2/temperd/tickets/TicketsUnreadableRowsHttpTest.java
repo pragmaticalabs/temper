@@ -138,6 +138,26 @@ class TicketsUnreadableRowsHttpTest {
         assertThat(harness.get("/api/v1/alarms", SUBMIT_KEY).body()).doesNotContain("ticket-unreadable(tdbad0000000)");
     }
 
+    /// The log and the read of the alarms decode the row's columns only: neither says anything about the record chain.
+    @Test
+    void alarm_ofABrokenRecordChain_staysWhenTheRowIsReadWithoutItsChain() throws Exception {
+        harness.insertTicket("tibad0000000", "lane-a", ago(60), ingested());
+        harness.insertRecord("tibad0000000", "hash-i", record("tibad0000000", Exit.Exited.exited(0), Option.some(0), Option.none()));
+        var sealed = harness.queryString("SELECT sealed_hash FROM tickets WHERE id = 'tibad0000000'");
+        harness.executeInSchema("UPDATE tickets SET sealed_hash = 'broken' WHERE id = 'tibad0000000'");
+        harness.get("/api/v1/tickets", SUBMIT_KEY);
+        assertThat(harness.get("/api/v1/alarms", SUBMIT_KEY).body()).contains("ticket-unreadable(tibad0000000)");
+
+        assertThat(harness.get("/api/v1/tickets/tibad0000000/log", SUBMIT_KEY).statusCode()).isEqualTo(500);
+
+        assertThat(harness.get("/api/v1/alarms", SUBMIT_KEY).body()).contains("ticket-unreadable(tibad0000000)");
+
+        harness.executeInSchema("UPDATE tickets SET sealed_hash = '" + sealed + "' WHERE id = 'tibad0000000'");
+        harness.get("/api/v1/tickets/tibad0000000", SUBMIT_KEY);
+
+        assertThat(harness.get("/api/v1/alarms", SUBMIT_KEY).body()).doesNotContain("ticket-unreadable(tibad0000000)");
+    }
+
     @Test
     void alarm_goesWhenTheRowIsGone() throws Exception {
         harness.insertTicket("thbad0000000", "lane-a", ago(60), Waiting.waiting());
