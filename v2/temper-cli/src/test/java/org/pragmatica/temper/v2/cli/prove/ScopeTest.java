@@ -394,6 +394,25 @@ class ScopeTest {
         assertThat(scope.doubts().toString()).contains("shared.dir").contains("other.dir");
     }
 
+    static Stream<Arguments> rootPaths() {
+        return Stream.of(Arguments.of("${maven.multiModuleProjectDirectory}"),
+                         Arguments.of("${project.basedir}/.."),
+                         Arguments.of("${project.parent.basedir}"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("rootPaths")
+    void aModuleThatNamesTheRepositoryRoot_isListedOnce_andSelectedByNothingItReadsThere(String root) {
+        var body = plugin("maven-surefire-plugin", "<configuration><a>" + root + "</a><b>" + root + "/</b></configuration>");
+        var files = with(repository(), "alone/pom.xml", child("alone", "root", body));
+
+        var scope = touching(files, INVENTORY, "README.md");
+
+        assertThat(scope.changed()).containsExactly("lib");
+        assertThat(scope.otherFiles()).containsExactly("README.md");
+        assertThat(scope.doubts()).isEmpty();
+    }
+
     @Test
     void pathsOutOfTheRepository_areListedWhenTheyHoldAProperty_andParentAndModuleEntriesAreNoPaths() {
         var files = with(repository(), "alone/pom.xml", "<project><parent>" + coordinates("root") + "<relativePath>../pom.xml</relativePath></parent>"
