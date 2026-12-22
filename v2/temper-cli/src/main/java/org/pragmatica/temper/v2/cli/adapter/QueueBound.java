@@ -17,9 +17,11 @@ import tools.jackson.databind.JsonNode;
 /// printed as the controller served them (the same objects, only fewer); a body that is not a JSON array is a protocol failure (32).
 public sealed interface QueueBound {
     static Result<Bounded> bounded(List<String> live, String sealed, int keep) {
-        return Result.all(rowsOf(live),
-                          rowsOf(List.of(sealed)))
-                     .map((liveRows, sealedRows) -> assemble(liveRows, sealedRows, keep));
+        return rowsOf(live).flatMap(liveRows -> withSealed(liveRows, sealed, keep));
+    }
+
+    private static Result<Bounded> withSealed(List<JsonNode> live, String sealed, int keep) {
+        return rowsOf(List.of(sealed)).map(sealedRows -> assemble(live, sealedRows, keep));
     }
 
     private static Bounded assemble(List<JsonNode> live, List<JsonNode> sealed, int keep) {

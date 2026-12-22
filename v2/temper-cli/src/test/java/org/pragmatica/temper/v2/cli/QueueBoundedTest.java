@@ -90,6 +90,8 @@ class QueueBoundedTest {
 
     @Test
     void aControllerFailureOnTheFirstRead_keepsItsOwnExitCodeAndStopsTheReads() {
+        CALLS.clear();
+
         var answer = Cli.run(List.of("queue"), Result.success(env(new Serving(null, true))));
 
         assertThat(answer.code()).isEqualTo(31);
