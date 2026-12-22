@@ -57,6 +57,8 @@ TABLES = {
     "admin_acts": "no decoder: the audit trail, written and never read back",
     "retention_runs": "no decoder: two plain columns of the retention counter",
     "aether_schema_history": "no decoder: Terra's migration ledger, read by the controller's start",
+    "aether_schema_history_meta": "no decoder: Terra's migration ledger, its format version",
+    "aether_schema_owner": "no decoder: Terra's migration ledger, who holds the schema",
 }
 
 
