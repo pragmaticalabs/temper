@@ -100,6 +100,48 @@ class PlanTest {
     }
 
     @Test
+    void buildsASelectedModule_withoutTests_inTheGroup_butNotInTheInstallStep() {
+        var planned = plan(input(noFile(), without("app"), lists(), Map.of(), "lib/src/L.java"));
+
+        assertThat(planned.noTestClasses()).containsExactly("app");
+        assertThat(planned.nothingSelected()).isEqualTo(Option.none());
+        assertThat(planned.jobs()).containsExactly(
+            Job.job(List.of("app", "lib", "split"), Option.none(), 4, 30,
+                    words("--bootstrap lib,split -- -pl app,lib,split -fae verify")));
+    }
+
+    @Test
+    void installsWhatAModuleWithoutTests_dependsOn() {
+        var planned = plan(input(noFile(), without("app", "top"), lists(), Map.of(), "app/src/A.java"));
+
+        assertThat(planned.jobs()).containsExactly(
+            Job.job(List.of("app", "top"), Option.none(), 4, 30, words("--bootstrap lib -- -pl app,top -fae verify")));
+    }
+
+    @Test
+    void saysNothingSelected_whenNoSelectedModuleHasATest_thoughItIsBuilt() {
+        var planned = plan(input(noFile(), without("app", "top"), lists(), Map.of(), "app/src/A.java"));
+
+        assertThat(planned.jobs()).isNotEmpty();
+        assertThat(planned.nothingSelected()).isEqualTo(Option.some("no test is selected"));
+    }
+
+    @Test
+    void leavesADependentOnlyModule_withoutTests_toCi() {
+        var planned = plan(input(file(FILE), without("split"), lists(), Map.of(), "lib/src/L.java"));
+
+        assertThat(planned.leftToCi()).containsOnlyKeys("split");
+        assertThat(planned.noTestClasses()).isEmpty();
+        assertThat(modulesOf(planned)).containsExactly(List.of("app", "lib"));
+    }
+
+    private static Map<String, List<String>> without(String... modules) {
+        var own = classes();
+        List.of(modules).forEach(own::remove);
+        return own;
+    }
+
+    @Test
     void reportsAnOtherFile_noRuleCovers() {
         var planned = plan(input(noFile(), "bin/run.sh"));
 
@@ -252,8 +294,7 @@ class PlanTest {
                          Arguments.of("nothing", input(noFile(), "bin/run.sh"), Set.of()));
     }
 
-    /// ENFORCER: nothing selected is lost. Every selected module ends in exactly one of: a job (with all its shards), left to CI,
-    /// no test class.
+    /// ENFORCER: nothing selected is lost. Every selected module ends in exactly one of: a job (with all its shards) or left to CI.
     @ParameterizedTest(name = "{0}")
     @MethodSource("everyFixture")
     void putsEverySelectedModule_inExactlyOnePlace(String name, PlanInput given, Set<String> selected) {
@@ -265,13 +306,11 @@ class PlanTest {
                                   .forEach(module -> places.computeIfAbsent(module, _ -> new ArrayList<>())
                                                            .add(job.shard().map(n -> "shard " + n).or("job"))));
         planned.leftToCi().keySet().forEach(module -> places.computeIfAbsent(module, _ -> new ArrayList<>()).add("left"));
-        planned.noTestClasses().forEach(module -> places.computeIfAbsent(module, _ -> new ArrayList<>()).add("no tests"));
 
         assertThat(places.keySet()).isEqualTo(selected);
         places.values()
               .forEach(found -> assertThat(found).isIn(List.of("job"),
                                                        List.of("left"),
-                                                       List.of("no tests"),
                                                        List.of("shard 1", "shard 2")));
     }
 }
