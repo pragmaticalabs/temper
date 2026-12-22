@@ -1,0 +1,158 @@
+package org.pragmatica.temper.v2.temperd.agents;
+
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.protocol.record.Counts;
+import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.record.ManifestResult;
+import org.pragmatica.temper.v2.protocol.record.Summary;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
+import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// #538 (C-T538): a ticket that seals with an infrastructure cause is re-booked once, in the transaction of the seal; the classes the addendum names re-book,
+/// `oom` and `killed` never do, a re-book that seals infra again is final with the alarm, and a re-book with no host to go to waits and never makes one.
+class RebookOnInfraSealHttpTest extends AgentsTestBase {
+    private static final String ORIGINAL = "held00000000";
+
+    private String sealedWith(String id, Exit exit, Option<Long> diskFreeEnd) {
+        var at = UtcInstant.fromWire("2026-12-03T10:00:00Z");
+        var record = TicketRecord.ticketRecord(TicketId.fromWire(id), Option.none(), HOST_A, 1, "v1", at, Option.some(at), Option.some(at), Option.some(at),
+                                               diskFreeEnd, exit, exit instanceof Exit.Exited ? Option.some(1) : Option.none(), false, WindowKills.NONE,
+                                               WindowDeltas.quiet(), Counts.none(), ManifestResult.unspecified(), Summary.empty(), Option.none(),
+                                               Option.none(), Option.none(), Option.none(), Option.none(), Option.none(), Option.none(), Option.none(),
+                                               Option.none())
+                                  .unwrap();
+        var json = Wire.MAPPER.writeAsString(record).unwrap();
+        var archive = archive();
+
+        return json.substring(0, json.length() - 1) + ",\"archive\":{\"sha256\":\"" + sha256(archive) + "\",\"size\":" + archive.length + "}}";
+    }
+
+    private void upload(String id, String record) throws Exception {
+        post(HOST_A, sealedPoll(1, id, hashOf(record)));
+        assertThat(uploadRecord(keyOf(HOST_A), id, record).statusCode()).isEqualTo(201);
+    }
+
+    private void running(String id) throws Exception {
+        insertTicket(id, "RUNNING", running(HOST_A, 1), 1);
+    }
+
+    private String rebooksOf(String id) throws Exception {
+        return query("SELECT count(*) FROM tickets WHERE rebook_of = '" + id + "'");
+    }
+
+    @Test
+    void orphaned_rebooksOnce_linkedBothWays_withTheSameSpecAndLane() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+        sql("UPDATE tickets SET lane = 'lane-x' WHERE id = '" + ORIGINAL + "'");
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.none()));
+
+        assertThat(rebooksOf(ORIGINAL)).isEqualTo("1");
+        var booked = query("SELECT rebooked_as FROM tickets WHERE id = '" + ORIGINAL + "'");
+        assertThat(booked).isNotEmpty();
+        assertThat(query("SELECT state || '/' || lane || '/' || rebook_avoid || '/' || rebook_hard FROM tickets WHERE id = '" + booked + "'"))
+                .isEqualTo("WAITING/lane-x/" + HOST_A + "/false");
+        assertThat(query("SELECT (SELECT spec FROM tickets WHERE id = '" + booked + "') = (SELECT spec FROM tickets WHERE id = '" + ORIGINAL + "')")).isEqualTo("true");
+    }
+
+    @Test
+    void anUploadRepeated_stillMakesOneRebook() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+        var record = sealedWith(ORIGINAL, Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.none());
+
+        upload(ORIGINAL, record);
+        uploadRecord(keyOf(HOST_A), ORIGINAL, record);
+        var late = uploadLater(keyOf(HOST_A), ORIGINAL, envelope(record));
+        late.join();
+
+        assertThat(rebooksOf(ORIGINAL)).isEqualTo("1");
+    }
+
+    @Test
+    void disk_rebooksWithTheHostExcluded_andWithNoOtherHostWaitsAlarmedAndMakesNoHost() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.some(0L)));
+
+        var booked = query("SELECT rebooked_as FROM tickets WHERE id = '" + ORIGINAL + "'");
+        assertThat(query("SELECT rebook_hard || '/' || state FROM tickets WHERE id = '" + booked + "'")).isEqualTo("true/WAITING");
+        assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).contains("budget-exceeds-fleet(" + booked + ")");
+        assertThat(query("SELECT count(*) FROM hosts")).as("a re-book never creates a host").isEqualTo("1");
+    }
+
+    @Test
+    void dockerRestart_rebooksOnce() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Lost.lost(LostReason.DOCKER_RESTART), Option.none()));
+
+        assertThat(rebooksOf(ORIGINAL)).isEqualTo("1");
+    }
+
+    @Test
+    void oom_neverRebooks() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Lost.lost(LostReason.HOST_OOM), Option.none()));
+
+        assertThat(rebooksOf(ORIGINAL)).isEqualTo("0");
+    }
+
+    @Test
+    void killed_neverRebooks_issue541() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Lost.lost(LostReason.SIGNAL), Option.none()));
+
+        assertThat(rebooksOf(ORIGINAL)).isEqualTo("0");
+    }
+
+    @Test
+    void aProductRed_neverRebooks() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.some(1L << 40)));
+
+        assertThat(rebooksOf(ORIGINAL)).isEqualTo("0");
+    }
+
+    @Test
+    void aSecondInfraSeal_isFinal_noThirdTicket_andAlarmsNamingBoth() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.none()));
+        var booked = query("SELECT rebooked_as FROM tickets WHERE id = '" + ORIGINAL + "'");
+        sql("UPDATE tickets SET state = 'RUNNING', state_detail = '" + running(HOST_A, 1) + "'::jsonb, last_seq = 1 WHERE id = '" + booked + "'");
+
+        upload(booked, sealedWith(booked, Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.none()));
+
+        assertThat(query("SELECT count(*) FROM tickets")).isEqualTo("2");
+        assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).contains("rebook-exhausted(" + ORIGINAL + "," + booked + ")");
+    }
+
+    @Test
+    void aTicketTheControllerSealsAsAgentUnknown_isRebookedOnce() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+
+        post(HOST_A, poll(1, List.of()));
+
+        assertThat(query("SELECT state FROM tickets WHERE id = '" + ORIGINAL + "'")).startsWith("SEALED");
+        assertThat(rebooksOf(ORIGINAL)).isEqualTo("1");
+    }
+}

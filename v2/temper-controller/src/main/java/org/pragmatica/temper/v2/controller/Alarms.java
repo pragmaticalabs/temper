@@ -48,6 +48,8 @@ public sealed interface Alarms {
     /// RP-B (delta-log-laneclose 1.1): a later `sealed[]` named a hash other than the ticket's `sealed_hash`; the first one stays.
     String SEALED_HASH_CONFLICT = "sealed-hash-conflict";
     String SIDE_BY_SIDE_OVERDUE = "side-by-side-overdue";
+    /// #538 (C-T538): a re-book sealed with an infrastructure cause again: final, no third try. The subject names both tickets, `<original>,<re-book>`.
+    String REBOOK_EXHAUSTED = "rebook-exhausted";
     /// C-QUEUE-CONVOY (v2), lead call: a free slot and an eligible waiter that the polls have not joined for more than the bound. The slot's age is a stored
     /// time, `Report.releasedAt` (the controller's time of the poll that first showed `free` above the report before it); a ticket that returned to `WAITING`
     /// is eligible from its return (`Ticket.eligibleSince`), and tickets behind a reservation from its lift (`Report.reservedAt`), so neither flashes the alarm.
@@ -82,6 +84,21 @@ public sealed interface Alarms {
                       .map(id -> Alarm.about(UPLOAD_REFUSED,
                                              id.text()))
                       .toList();
+    }
+
+    /// `exhausted` are the re-books that sealed with a re-bookable cause (the slice reads them), each as the pair of its original and itself.
+    static List<Alarm> rebookExhausted(List<RebookPair> exhausted) {
+        return exhausted.stream()
+                        .map(pair -> Alarm.about(REBOOK_EXHAUSTED,
+                                                 pair.of().text() + "," + pair.rebook().text()))
+                        .toList();
+    }
+
+    /// A re-book and the ticket it replaced.
+    record RebookPair(TicketId of, TicketId rebook) {
+        public static RebookPair rebookPair(TicketId of, TicketId rebook) {
+            return new RebookPair(of, rebook);
+        }
     }
 
     /// `conflicted` are the tickets with a recorded conflicting statement (the slice reads them).
