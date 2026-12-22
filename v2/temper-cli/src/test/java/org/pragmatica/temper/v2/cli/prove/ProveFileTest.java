@@ -1,0 +1,70 @@
+package org.pragmatica.temper.v2.cli.prove;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.cli.prove.adapter.ProveJson;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// `prove.json` as a value (temper#553): each refusal names the field.
+class ProveFileTest {
+    private static String refusal(String text) {
+        return ProveJson.proveJson()
+                        .read(Option.some(text))
+                        .fold(cause -> cause.message(), value -> "accepted: " + value);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', textBlock = """
+        unknown field                | {"extra": 1}                                                        | extra: unknown field
+        unknown memory field         | {"memoryGiB": {"biggest": 1}}                                       | memoryGiB.biggest: unknown field
+        using without a module       | {"memoryGiB": {"using:": 1}}                                        | memoryGiB.using:: unknown field
+        unknown module field         | {"modules": {"m": {"shard": 2}}}                                    | modules.m.shard: unknown field
+        list that is a string        | {"buildFirst": "tool"}                                              | buildFirst: expected a list
+        number in a list             | {"arguments": [1]}                                                  | arguments[0]: expected a text
+        empty text in a list         | {"skippedTags": [""]}                                               | skippedTags[0]: expected a text
+        object that is a list        | {"modules": []}                                                     | modules: expected an object
+        size as text                 | {"memoryGiB": {"default": "4"}}                                     | memoryGiB.default: expected a positive whole number
+        fractional size              | {"memoryGiB": {"default": 4.5}}                                     | memoryGiB.default: expected a positive whole number
+        zero size                    | {"memoryGiB": {"severalModules": 0}}                                | memoryGiB.severalModules: expected a positive whole number
+        negative size                | {"modules": {"m": {"memoryGiB": -1}}}                               | modules.m.memoryGiB: expected a positive whole number
+        null value                   | {"arguments": null}                                                 | arguments: expected a list
+        flag as text                 | {"modules": {"m": {"ownJob": "true"}}}                              | modules.m.ownJob: expected true or false
+        one shard                    | {"modules": {"m": {"shards": 1, "splitter": "s"}}}                  | modules.m.shards: expected at least 2
+        shards without splitter      | {"modules": {"m": {"shards": 2}}}                                   | modules.m.splitter: required with shards
+        splitter without shards      | {"modules": {"m": {"splitter": "s"}}}                               | modules.m.shards: required with splitter
+        unknown dependent rule       | {"modules": {"m": {"ifOnlyDependent": "skip"}}}                     | modules.m.ifOnlyDependent: expected "leave to CI"
+        unknown install rule         | {"modules": {"m": {"ownJob": true, "installFirst": "some"}}}        | modules.m.installFirst: expected "everything"
+        goal of a grouped module     | {"modules": {"m": {"goal": "test"}}}                                | modules.m.goal: needs ownJob or shards
+        arguments of a grouped module| {"modules": {"m": {"arguments": []}}}                               | modules.m.arguments: needs ownJob or shards
+        install of a grouped module  | {"modules": {"m": {"installFirst": "everything"}}}                  | modules.m.installFirst: needs ownJob or shards
+        left classes of a group      | {"modules": {"m": {"leaveToCI": {"A": "r"}}}}                       | modules.m.leaveToCI: needs ownJob and no shards
+        left class without a reason  | {"modules": {"m": {"ownJob": true, "leaveToCI": {"A": ""}}}}        | modules.m.leaveToCI.A: expected a text
+        rule target that is a number | {"otherFiles": {"*": 1}}                                            | otherFiles.*: expected a text
+        reader target that is a list | {"readBy": {"*": []}}                                               | readBy.*: expected a text
+        same field twice             | {"arguments": [], "arguments": []}                                  | not JSON
+        text after the value         | {} {}                                                               | not JSON
+        not an object                | []                                                                  | prove.json: expected an object
+        """)
+    void refuses_namingTheField(String name, String text, String expected) {
+        assertThat(refusal(text)).startsWith("prove.json").contains(expected);
+    }
+
+    @Test
+    void reads_noFile_asTheEmptyValue() {
+        assertThat(ProveJson.proveJson().read(Option.none()).unwrap()).isEqualTo(ProveFile.empty());
+        assertThat(ProveJson.proveJson().read(Option.some("{}")).unwrap()).isEqualTo(ProveFile.empty());
+    }
+
+    @Test
+    void reads_theRulesInFileOrder_andTheTagsOfAModule() {
+        var file = ProveFixtures.file(ProveFixtures.FILE);
+
+        assertThat(file.otherFiles()).extracting(ProveFile.Rule::glob).containsExactly("site/**", "*");
+        assertThat(file.skippedTagsOf("e2e")).containsExactly("Slow", "Heavy");
+        assertThat(file.skippedTagsOf("lib")).containsExactly("Slow");
+        assertThat(file.rule("split").flatMap(ProveFile.ModuleRule::splitter)).isEqualTo(Option.some("bin/split.py"));
+    }
+}

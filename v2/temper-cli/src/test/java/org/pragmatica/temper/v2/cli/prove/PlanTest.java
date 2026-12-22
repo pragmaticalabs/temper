@@ -1,0 +1,277 @@
+package org.pragmatica.temper.v2.cli.prove;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.cli.prove.Plan.Job;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.pragmatica.temper.v2.cli.prove.ProveFixtures.FILE;
+import static org.pragmatica.temper.v2.cli.prove.ProveFixtures.classes;
+import static org.pragmatica.temper.v2.cli.prove.ProveFixtures.file;
+import static org.pragmatica.temper.v2.cli.prove.ProveFixtures.input;
+import static org.pragmatica.temper.v2.cli.prove.ProveFixtures.lists;
+import static org.pragmatica.temper.v2.cli.prove.ProveFixtures.noFile;
+import static org.pragmatica.temper.v2.cli.prove.ProveFixtures.plan;
+import static org.pragmatica.temper.v2.cli.prove.ProveFixtures.refusal;
+
+/// The job rules of `temper prove` (temper#553 slice 3a).
+class PlanTest {
+    private static List<String> words(String line) {
+        return List.of(line.split(" "));
+    }
+
+    private static List<List<String>> modulesOf(Plan plan) {
+        return plan.jobs().stream().map(Job::modules).toList();
+    }
+
+    static Stream<Arguments> badSplits() {
+        return Stream.of(Arguments.of("drops a class", List.of(List.of("ATest"), List.of("CTest")), "missing [BTest]"),
+                         Arguments.of("lists twice", List.of(List.of("ATest", "BTest"), List.of("BTest", "CTest")), "listed twice [BTest]"),
+                         Arguments.of("unknown class", List.of(List.of("ATest", "BTest"), List.of("CTest", "ZTest")), "unknown [ZTest]"),
+                         Arguments.of("empty shard", List.of(List.of("ATest", "BTest", "CTest"), List.<String>of()), "empty shard 2"),
+                         Arguments.of("too few lists", List.of(List.of("ATest", "BTest", "CTest")), "1 shard lists, 2 shards"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("badSplits")
+    void refuses_aSplit_thatIsNotTheModulesTestClasses(String name, List<List<String>> split, String expected) {
+        var given = input(file(FILE), classes(), Map.of("split", split), Map.of(), "split/src/A.java");
+
+        assertThat(refusal(given)).contains("split").contains(expected);
+    }
+
+    @Test
+    void refuses_aShardedModule_withoutShardLists() {
+        var given = input(file(FILE), classes(), Map.of(), Map.of(), "split/src/A.java");
+
+        assertThat(refusal(given)).contains("split").contains("no shard lists");
+    }
+
+    @Test
+    void namesUpToFive_ofTheClassesASplitDrops() {
+        var own = classes();
+        own.put("split", List.of("A1", "A2", "A3", "A4", "A5", "A6", "A7"));
+        var given = input(file(FILE), own, Map.of("split", List.of(List.of("A1"), List.of("A2"))), Map.of(), "split/src/A.java");
+
+        assertThat(refusal(given)).contains("missing [A3, A4, A5, A6, A7]").doesNotContain("A8");
+    }
+
+    @Test
+    void testsAChangedModule_markedLeaveToCi_inAllItsShards() {
+        var planned = plan(input(file(FILE), "split/src/A.java"));
+
+        assertThat(planned.leftToCi()).isEmpty();
+        assertThat(planned.jobs()).containsExactly(
+            Job.job(List.of("split"), Option.some(1), 5, 30, words("--bootstrap split,tool --tests ATest,BTest -- -pl split test")),
+            Job.job(List.of("split"), Option.some(2), 5, 30, words("--bootstrap split,tool --tests CTest -- -pl split test")));
+    }
+
+    @Test
+    void leavesADependentOnlyModule_toCi_withItsReason() {
+        var planned = plan(input(file(FILE), "lib/src/L.java"));
+
+        assertThat(planned.leftToCi()).containsOnlyKeys("split");
+        assertThat(planned.leftToCi().get("split")).contains("only depends on a change");
+        assertThat(planned.jobs()).containsExactly(
+            Job.job(List.of("app", "lib"), Option.none(), 8, 30, words("--bootstrap app,lib,tool -- -pl app,lib -fae verify -Dx=1")));
+    }
+
+    @Test
+    void leavesNothingOut_withoutAFile() {
+        var planned = plan(input(noFile(), "lib/src/L.java"));
+
+        assertThat(planned.leftToCi()).isEmpty();
+        assertThat(planned.jobs()).containsExactly(
+            Job.job(List.of("app", "lib", "split"), Option.none(), 4, 30,
+                    words("--bootstrap app,lib,split -- -pl app,lib,split -fae verify")));
+    }
+
+    @Test
+    void reportsAnOtherFile_noRuleCovers() {
+        var planned = plan(input(noFile(), "bin/run.sh"));
+
+        assertThat(planned.uncovered()).containsExactly("bin/run.sh");
+        assertThat(planned.jobs()).isEmpty();
+        assertThat(planned.nothingSelected()).isEqualTo(Option.some("no test is selected"));
+    }
+
+    @Test
+    void saysNothingSelected_onlyWhenNoJobIs() {
+        assertThat(plan(input(noFile(), "lib/src/L.java")).nothingSelected()).isEqualTo(Option.none());
+    }
+
+    @Test
+    void takesTheFirstRule_thatMatchesAnOtherFile() {
+        assertThat(modulesOf(plan(input(file(FILE), "site/a/page.css")))).containsExactly(List.of("app"));
+        assertThat(modulesOf(plan(input(file(FILE), "bin/run.sh")))).containsExactly(List.of("checks"));
+    }
+
+    @Test
+    void addsTheReader_ofAFileAModuleOwns_orNot() {
+        assertThat(modulesOf(plan(input(file(FILE), "lib/README.md")))).containsExactly(List.of("app", "checks", "lib"));
+        assertThat(modulesOf(plan(input(file(FILE), "site/data/x.json")))).containsExactly(List.of("app"), List.of("e2e"));
+    }
+
+    @Test
+    void doesNotRedirectAPom_underAGlob() {
+        var planned = plan(input(file("""
+            {"otherFiles": {"*.xml": "checks"}, "readBy": {"*.xml": "top"}}"""), "bin/fixture/pom.xml"));
+
+        assertThat(planned.jobs()).isEmpty();
+        assertThat(planned.uncovered()).containsExactly("bin/fixture/pom.xml");
+    }
+
+    @Test
+    void skipsARule_forAModuleNotInTheReactor_andListsIt() {
+        var planned = plan(input(file("""
+            {"buildFirst": ["gone"], "memoryGiB": {"using:away": 9}, "modules": {"ghost": {"ownJob": true}},
+             "otherFiles": {"bin/**": "nowhere", "*": "checks"}}"""), "bin/run.sh"));
+
+        assertThat(planned.unusedEntries()).containsExactly("buildFirst: gone",
+                                                            "memoryGiB.using:away",
+                                                            "modules.ghost",
+                                                            "otherFiles.bin/**: nowhere");
+        assertThat(modulesOf(planned)).containsExactly(List.of("checks"));
+    }
+
+    @Test
+    void givesAProfileModule_itsOwnJob_withTheProfile() {
+        var planned = plan(input(noFile(), "e2e/src/E.java", "lib/src/L.java"));
+
+        assertThat(modulesOf(planned)).containsExactly(List.of("app", "lib", "split"), List.of("e2e"));
+        assertThat(planned.jobs().get(1).arguments()).isEqualTo(words("--bootstrap app,lib -- -f e2e/pom.xml -Pextra verify"));
+    }
+
+    @Test
+    void namesTheIts_ofAModuleThatLeavesClassesToCi_andInstallsEverythingFirst() {
+        var planned = plan(input(file(FILE), "e2e/src/E.java"));
+
+        assertThat(planned.jobs()).containsExactly(
+            Job.job(List.of("e2e"), Option.none(), 8, 30,
+                    words("--bootstrap app,checks,lib,split,tool,top --its ViewIT -- -f e2e/pom.xml -Pextra verify -De=1")));
+        assertThat(planned.classesLeftToCi().get("e2e")).containsExactly(Map.entry("BlueIT", "needs a blueprint"));
+    }
+
+    @Test
+    void leavesAModule_toCi_whenEveryClassOfItIs() {
+        var own = classes();
+        own.put("e2e", List.of("BlueIT"));
+        var planned = plan(input(file(FILE), own, lists(), Map.of(), "e2e/src/E.java"));
+
+        assertThat(planned.jobs()).isEmpty();
+        assertThat(planned.leftToCi()).containsOnlyKeys("e2e");
+    }
+
+    @Test
+    void givesMemory_byTheModuleTheJobUses() {
+        assertThat(plan(input(file(FILE), "app/src/A.java")).jobs().getFirst().memoryGiB()).isEqualTo(8);
+        assertThat(plan(input(file(FILE), "bin/run.sh")).jobs().getFirst().memoryGiB()).isEqualTo(4);
+        assertThat(plan(input(file(FILE), "bin/run.sh", "tool/src/T.java", "site/x")).jobs().getFirst().memoryGiB()).isEqualTo(8);
+        assertThat(plan(input(file("""
+            {"memoryGiB": {"default": 3, "severalModules": 7}}"""), "checks/src/C.java", "tool/src/T.java", "top/src/T.java"))
+                       .jobs().getFirst().memoryGiB()).isEqualTo(7);
+    }
+
+    @Test
+    void puts_longModules_intoJobsOfTheirOwn() {
+        var seconds = Map.of("lib", 1000.0, "app", 700.0, "split", 500.0);
+        var planned = plan(input(noFile(), classes(), lists(), seconds, "lib/src/L.java"));
+
+        assertThat(modulesOf(planned)).containsExactly(List.of("lib"), List.of("app"), List.of("split"));
+        assertThat(planned.jobs().getFirst().limitMinutes()).isEqualTo(49);
+    }
+
+    @Test
+    void putsAShortRest_withTheLastLongModule() {
+        var seconds = Map.of("lib", 1000.0, "app", 700.0, "split", 100.0);
+
+        assertThat(modulesOf(plan(input(noFile(), classes(), lists(), seconds, "lib/src/L.java"))))
+            .containsExactly(List.of("lib"), List.of("app", "split"));
+    }
+
+    @Test
+    void limitsTheTime_between30And240Minutes() {
+        var planned = plan(input(noFile(), classes(), lists(), Map.of("lib", 90000.0), "lib/src/L.java"));
+
+        assertThat(planned.jobs().getFirst().limitMinutes()).isEqualTo(240);
+    }
+
+    @Test
+    void givesEqualJobs_forShuffledInputs() {
+        var changed = new ArrayList<>(List.of("lib/src/L.java", "e2e/src/E.java", "bin/run.sh", "split/src/S.java", "lib/README.md"));
+        var expected = plan(input(file(FILE), changed.toArray(String[]::new)));
+        var random = new Random(7);
+
+        for (var round = 0; round < 10; round++) {
+            var own = new LinkedHashMap<String, List<String>>();
+            var keys = new ArrayList<>(classes().keySet());
+            Collections.shuffle(keys, random);
+            keys.forEach(key -> own.put(key, shuffled(classes().get(key), random)));
+            var split = Map.of("split", lists().get("split").stream().map(list -> shuffled(list, random)).toList());
+
+            Collections.shuffle(changed, random);
+
+            assertThat(plan(input(file(FILE), own, split, Map.of(), changed.toArray(String[]::new)))).isEqualTo(expected);
+        }
+        assertThat(expected.jobs()).hasSize(4);
+    }
+
+    private static List<String> shuffled(List<String> list, Random random) {
+        var copy = new ArrayList<>(list);
+        Collections.shuffle(copy, random);
+        return copy;
+    }
+
+    static Stream<Arguments> everyFixture() {
+        var noAppTests = classes();
+        noAppTests.remove("app");
+        var onlyLeft = classes();
+        onlyLeft.put("e2e", List.of("BlueIT"));
+        return Stream.of(Arguments.of("lib with the file", input(file(FILE), "lib/src/L.java"), Set.of("app", "lib", "split")),
+                         Arguments.of("lib without", input(noFile(), "lib/src/L.java"), Set.of("app", "lib", "split")),
+                         Arguments.of("shards", input(file(FILE), "split/src/S.java"), Set.of("split")),
+                         Arguments.of("no tests", input(file(FILE), noAppTests, lists(), Map.of(), "lib/src/L.java"), Set.of("app", "lib", "split")),
+                         Arguments.of("all left", input(file(FILE), onlyLeft, lists(), Map.of(), "e2e/src/E.java"), Set.of("e2e")),
+                         Arguments.of("profile", input(noFile(), "e2e/src/E.java", "lib/src/L.java"), Set.of("app", "lib", "split", "e2e")),
+                         Arguments.of("globs", input(file(FILE), "site/data/x", "bin/run.sh"), Set.of("app", "e2e", "checks")),
+                         Arguments.of("everything", input(file(FILE), ".mvn/maven.config"),
+                                      Set.of("", "tool", "lib", "app", "top", "split", "checks", "e2e")),
+                         Arguments.of("nothing", input(noFile(), "bin/run.sh"), Set.of()));
+    }
+
+    /// ENFORCER: nothing selected is lost. Every selected module ends in exactly one of: a job (with all its shards), left to CI,
+    /// no test class.
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("everyFixture")
+    void putsEverySelectedModule_inExactlyOnePlace(String name, PlanInput given, Set<String> selected) {
+        var planned = plan(given);
+        var places = new HashMap<String, List<String>>();
+
+        planned.jobs()
+               .forEach(job -> job.modules()
+                                  .forEach(module -> places.computeIfAbsent(module, _ -> new ArrayList<>())
+                                                           .add(job.shard().map(n -> "shard " + n).or("job"))));
+        planned.leftToCi().keySet().forEach(module -> places.computeIfAbsent(module, _ -> new ArrayList<>()).add("left"));
+        planned.noTestClasses().forEach(module -> places.computeIfAbsent(module, _ -> new ArrayList<>()).add("no tests"));
+
+        assertThat(places.keySet()).isEqualTo(selected);
+        places.values()
+              .forEach(found -> assertThat(found).isIn(List.of("job"),
+                                                       List.of("left"),
+                                                       List.of("no tests"),
+                                                       List.of("shard 1", "shard 2")));
+    }
+}

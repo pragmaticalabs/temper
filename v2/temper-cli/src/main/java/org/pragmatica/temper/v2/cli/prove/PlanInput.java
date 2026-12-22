@@ -1,0 +1,29 @@
+package org.pragmatica.temper.v2.cli.prove;
+
+import java.util.List;
+import java.util.Map;
+
+
+/// What the plan is computed from: the scope, the XML files of the head commit, the repository's file, the test classes of each module
+/// (module directory -> classes with a test in them, those of skipped tags left out), the lists the splitter gave for each sharded
+/// module, and the known test seconds of a module (by directory) or a class (by name).
+public record PlanInput(Scope scope,
+                        Map<String, String> head,
+                        ProveFile file,
+                        Map<String, List<String>> testClasses,
+                        Map<String, List<List<String>>> shardLists,
+                        Map<String, Double> seconds) {
+    public static PlanInput planInput(Scope scope,
+                                      Map<String, String> head,
+                                      ProveFile file,
+                                      Map<String, List<String>> testClasses,
+                                      Map<String, List<List<String>>> shardLists,
+                                      Map<String, Double> seconds) {
+        return new PlanInput(scope,
+                             Map.copyOf(head),
+                             file,
+                             Map.copyOf(testClasses),
+                             Map.copyOf(shardLists),
+                             Map.copyOf(seconds));
+    }
+}
