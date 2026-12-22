@@ -113,17 +113,15 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                          .or(() -> fleetAdmissible(submission, fleet));
     }
 
-    /// `budget-exceeds-fleet` (AD4, §9): no ACTIVE host (the pinned one, when pinned) that runs the ticket's kind has `H_nominal >= b`. MARKED GUESS (#550): the kind counts
-    /// here too, since a ticket that fits only a host that cannot run it would wait to its deadline with no alarm.
+    /// `budget-exceeds-fleet` (AD4, §9): no ACTIVE host (the pinned one, when pinned) that runs the ticket's kind has `H_nominal >= b`. #550: the kind counts here too,
+    /// since a ticket that fits only a host that cannot run it would wait to its deadline with no alarm.
     public static boolean exceedsFleet(Ticket ticket, Fleet fleet) {
         return fleet.hosts()
                     .stream()
                     .filter(host -> host.state() == HostState.ACTIVE)
                     .filter(host -> !ticket.submission()
                                            .pinnedElsewhere(host.name()))
-                    .filter(host -> host.runs(ticket.submission()
-                                                    .spec()
-                                                    .kind()))
+                    .filter(host -> host.runs(ticket.submission().spec().kind()))
                     .noneMatch(host -> host.hNominal() >= ticket.submission()
                                                                 .budget());
     }
@@ -133,7 +131,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                     .toResult(PinnedHostUnknown.pinnedHostUnknown(pin))
                     .filter(HostCannotRunKind.hostCannotRunKind(pin,
                                                                 submission.spec().kind()),
-                            _ -> true)
+                            host -> host.runs(submission.spec().kind()))
                     .filter(BudgetExceedsHost.budgetExceedsHost(pin,
                                                                 submission.budget()),
                             host -> host.hNominal() >= submission.budget())
@@ -141,16 +139,21 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     }
 
     private static Result<Submission> fleetAdmissible(Submission submission, Fleet fleet) {
-        return Result.success(submission).filter(NoHostRunsKind.noHostRunsKind(submission.spec().kind()),
-                                                 _ -> someHostRuns(submission.spec().kind(),
-                                                                   fleet))
+        return Result.success(submission)
+                     .filter(NoHostRunsKind.noHostRunsKind(submission.spec().kind()),
+                             _ -> someHostRuns(submission.spec().kind(),
+                                               fleet))
                      .filter(BudgetExceedsFleet.budgetExceedsFleet(submission.budget()),
-                             _ -> !exceedsFleet(Ticket.waiting(submission), fleet));
+                             _ -> !exceedsFleet(Ticket.waiting(submission),
+                                                fleet));
     }
 
     /// Whether an ACTIVE host runs `kind` (#550). A kind that is not announced needs no host here, so a submit to a fleet with no ACTIVE host is refused as it was.
     private static boolean someHostRuns(JobKind kind, Fleet fleet) {
-        return true;
+        return ! kind.announced() || fleet.hosts()
+                                          .stream()
+                                          .filter(host -> host.state() == HostState.ACTIVE)
+                                          .anyMatch(host -> host.runs(kind));
     }
 
     private static Walk walked(List<Ticket> lapsed, Field field) {

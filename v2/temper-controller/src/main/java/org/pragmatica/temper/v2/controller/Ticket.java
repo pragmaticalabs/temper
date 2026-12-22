@@ -162,8 +162,7 @@ public record Ticket(Submission submission,
     /// Whether the offer walk may place this ticket on `host`: its agent runs the ticket's kind (#550) and no refusal of the ticket stands there. The one question every
     /// placement and reservation of the walk asks, so a kind an agent has not reported is never offered to it and never holds it.
     public boolean runnableOn(Host host) {
-        return host.runs(submission.spec()
-                                   .kind()) && !refusedAt(host);
+        return host.runs(submission.spec().kind()) && !refusedAt(host);
     }
 
     /// `REFUSED(<detail>)`, the detail naming every standing refusal; the verdict's reason is that of the first refusal in the detail's order, so it too is independent of arrival order.

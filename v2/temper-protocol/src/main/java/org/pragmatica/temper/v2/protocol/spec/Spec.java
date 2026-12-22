@@ -387,7 +387,9 @@ public record Spec(String repo,
     }
 
     private static Result<RawSpec> scriptFits(JobKind kind, RawSpec raw) {
-        return success(raw);
+        return kind == JobKind.SCRIPT
+               ? scriptShape(raw)
+               : success(raw);
     }
 
     /// #550: a script names its file first and runs it once, with a budget and a run deadline of its own; it runs no Maven, so it has no test selection.
@@ -396,13 +398,18 @@ public record Spec(String repo,
         return ScriptFile.arguments(raw.args())
                          .map(_ -> raw)
                          .filter(malformed("tests", "a script has no test selection"),
-                                 r -> r.tests().isEmpty() && r.its().isEmpty())
-                         .filter(malformed("repeat", "a script runs once, so --repeat is refused on it; only a build repeats"),
+                                 r -> r.tests()
+                                       .isEmpty() && r.its()
+                                                      .isEmpty())
+                         .filter(malformed("repeat",
+                                           "a script runs once, so --repeat is refused on it; only a build repeats"),
                                  r -> r.repeat() == 1)
                          .filter(malformed("mem", "a script names its memory"),
-                                 r -> r.memGiB().isPresent())
+                                 r -> r.memGiB()
+                                       .isPresent())
                          .filter(malformed("runDeadlineSeconds", "a script names its run deadline"),
-                                 r -> r.runDeadlineSeconds().isPresent());
+                                 r -> r.runDeadlineSeconds()
+                                       .isPresent());
     }
 
     /// #524: a mutate builds the control and each mutant once, so a repeat above one would claim evidence the run does not hold; refused by name

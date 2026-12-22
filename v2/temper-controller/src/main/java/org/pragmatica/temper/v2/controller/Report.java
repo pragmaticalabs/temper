@@ -83,7 +83,15 @@ public record Report(long h,
     /// The poll at `at` found no reservation holding the host: if the poll before was held, this poll observes the lift.
     public Report unreserved(UtcInstant at) {
         return reserving()
-               ? new Report(h, free, localAlarms, revokedHeld, releasedAt, Option.some(at), Option.none(), agentVersion, kinds)
+               ? new Report(h,
+                            free,
+                            localAlarms,
+                            revokedHeld,
+                            releasedAt,
+                            Option.some(at),
+                            Option.none(),
+                            agentVersion,
+                            kinds)
                : this;
     }
 

@@ -56,7 +56,9 @@ public sealed interface ScriptFile {
 
     /// The arguments of a `script` spec: the path of its file, then its argv, none of them with a control character (MARKED GUESS: a NUL ends an argv token early and no store takes it).
     static Result<List<String>> arguments(List<String> args) {
-        return Verify.ensure(args, listed -> !listed.isEmpty(), malformed("a script names the file it runs"))
+        return Verify.ensure(args,
+                             listed -> !listed.isEmpty(),
+                             malformed("a script names the file it runs"))
                      .flatMap(listed -> path(listed.getFirst()))
                      .map(_ -> args)
                      .filter(malformed("a script argument has no control character"),
@@ -66,7 +68,10 @@ public sealed interface ScriptFile {
 
     /// A path from the repository's root, written one way only: relative, no empty, `.` or `..` segment, no leading `-`, no whitespace or control character (MARKED GUESS: `./x` is refused, not read as `x`).
     static Result<String> path(String raw) {
-        return Result.success(raw);
+        return Verify.ensure(raw,
+                             ScriptFile::plainPath,
+                             malformed("script path '" + raw
+                                      + "' is not a relative path in the commit (no absolute path, '.', '..' or empty segment, leading '-', whitespace or control character)"));
     }
 
     /// The arguments of `git` that print the entry of `sha` at `path`, the path read literally, from the root whatever the working directory.
@@ -77,7 +82,16 @@ public sealed interface ScriptFile {
     /// `path`, when `printed` (the output of `listingCommand`) holds exactly its entry and that is a regular file. A path that runs through a symlink or a submodule
     /// lists nothing, so it is absent.
     static Result<String> listing(String path, String printed) {
-        return Result.success(path);
+        var entries = Stream.of(printed.split("\0"))
+                            .map(ENTRY::matcher)
+                            .filter(entry -> entry.matches() && entry.group(2)
+                                                                     .equals(path))
+                            .map(entry -> entry.group(1))
+                            .toList();
+
+        return entries.size() == 1
+               ? regular(path, entries.getFirst())
+               : Unusable.unusable(Problem.ABSENT, path).result();
     }
 
     /// Every mode git gives a regular file starts with `100` (`100644`, `100755`, and `100664` of old commits).
@@ -92,9 +106,10 @@ public sealed interface ScriptFile {
     }
 
     private static boolean plainPath(String raw) {
-        return ! raw.startsWith("-") && raw.chars()
-                                           .noneMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c)) && Stream.of(raw.split("/", -1))
-                                                                                        .noneMatch(segment -> segment.isEmpty() || segment.equals(".") || segment.equals(".."));
+        return ! raw.startsWith("-")
+               && raw.chars()
+                     .noneMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c))
+               && Stream.of(raw.split("/", -1)).noneMatch(segment -> segment.isEmpty() || segment.equals(".") || segment.equals(".."));
     }
 
     private static boolean hasControl(String text) {

@@ -84,7 +84,8 @@ public record Host(HostName name,
 
     /// Whether the host's agent runs `kind` (#550): an announced kind only when the host's latest poll named it, any other always, so a host whose agent names no kinds keeps every kind it had.
     public boolean runs(JobKind kind) {
-        return true;
+        return ! kind.announced() || report.filter(last -> last.names(kind))
+                                           .isPresent();
     }
 
     /// This host as a poll that names `version` leaves it: the version a refusal in that same poll is judged at.
