@@ -53,4 +53,19 @@ public sealed interface AdminError extends HttpError {
             return HttpStatus.NOT_FOUND;
         }
     }
+
+    /// The 409 of an act that would have to write a `tickets` row this release cannot decode (#556).
+    record UnreadableTicket(String ids, String message) implements AdminError {
+        static final Fn1<UnreadableTicket, String> FACTORY = Causes.forOneValue("Unreadable ticket row, not changed: %s",
+                                                                                UnreadableTicket::new);
+
+        public static UnreadableTicket unreadableTicket(String ids) {
+            return FACTORY.apply(ids);
+        }
+
+        @Override
+        public HttpStatus status() {
+            return HttpStatus.CONFLICT;
+        }
+    }
 }

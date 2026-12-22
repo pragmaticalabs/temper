@@ -5,6 +5,9 @@ import java.time.OffsetDateTime;
 import org.pragmatica.aether.resource.db.RowMapper.RowAccessor;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.controller.HostName;
+import org.pragmatica.temper.v2.controller.Ticket;
+import org.pragmatica.temper.v2.controller.TicketState.Offered;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 
@@ -20,6 +23,26 @@ public record UnreadableRow(String id,
                             Option<String> pin,
                             String source,
                             long lastSeq) {
+    /// The budget this row still keeps from `host` as an open offer: its `budget` while `OFFERED` there for less than [Ticket#OFFER_LIFETIME]
+    /// before `now`, else 0. The state decodes apart from the spec; a state that does not decode counts as a fresh offer (the caller selected
+    /// the row by that host or by a reported id, and keeping memory back is the safe side).
+    public long offeredBudget(HostName host, UtcInstant now) {
+        return "OFFERED".equals(state) && freshOffer(host, now)
+               ? budget
+               : 0;
+    }
+
+    private boolean freshOffer(HostName host, UtcInstant now) {
+        return StateCodec.decode(state,
+                                 stateDetail.or("{}"))
+                         .map(decoded -> decoded instanceof Offered offered
+                                         && offered.host()
+                                                   .equals(host)
+                                         && now.value()
+                                               .isBefore(offered.at().value().plus(Ticket.OFFER_LIFETIME)))
+                         .or(true);
+    }
+
     static Result<UnreadableRow> fromColumns(RowAccessor row) {
         return Result.all(row.getString("id"),
                           row.getString("lane"),
