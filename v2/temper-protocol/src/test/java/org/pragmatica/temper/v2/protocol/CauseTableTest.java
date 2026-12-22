@@ -161,4 +161,15 @@ class CauseTableTest {
         assertThat(CauseTable.cause(Rec.rec().cause("deps-unresolved-x").build(), Verdict.Failed.failed(FailureKind.RC))).isEqualTo(TicketCause.PRODUCT);
         assertThat(CauseTable.cause(Rec.rec().cause("Maven exited non-zero; FAILURE modules: a").build(), Verdict.Failed.failed(FailureKind.RC))).as("no resolution line: product").isEqualTo(TicketCause.PRODUCT);
     }
+
+    @Test
+    void row14_aRedSealedWithTheLeadingReasonDepsTransfer_isDepsTransfer_notProduct() {
+        var sealed = Rec.rec().cause("deps-transfer; org.testcontainers:testcontainers:jar:1.21.4; a download was cut short in transit").build();
+
+        assertThat(CauseTable.cause(sealed, Verdict.Failed.failed(FailureKind.RC))).as("build rc 6/9").isEqualTo(TicketCause.DEPS_TRANSFER);
+        assertThat(CauseTable.cause(sealed, Verdict.Failed.failed(FailureKind.CONTROL_RED))).as("mutate rc 16").isEqualTo(TicketCause.DEPS_TRANSFER);
+        assertThat(CauseTable.cause(sealed, Verdict.Passed.passed())).as("a pass has no cause").isEqualTo(TicketCause.NONE);
+        assertThat(CauseTable.cause(Rec.rec().cause("rc 6; deps-transfer").build(), Verdict.Failed.failed(FailureKind.RC))).as("leading reason only").isEqualTo(TicketCause.PRODUCT);
+        assertThat(CauseTable.cause(Rec.rec().cause("deps-unresolved; x").build(), Verdict.Failed.failed(FailureKind.RC))).as("unresolved stays unresolved").isEqualTo(TicketCause.DEPS_UNRESOLVED);
+    }
 }

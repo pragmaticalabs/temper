@@ -44,6 +44,7 @@ public sealed interface CauseTable {
                              Row.row(8, CauseTable::disk),
                              Row.row(11, CauseTable::bootstrap),
                              Row.row(12, CauseTable::depsUnresolved),
+                             Row.row(14, CauseTable::depsTransfer),
                              Row.row(13, CauseTable::dockerUnavailable),
                              Row.row(9, CauseTable::product),
                              Row.row(10, CauseTable::passedRow));
@@ -159,6 +160,12 @@ public sealed interface CauseTable {
     /// #438 (C-438-1): a red build or control whose seal leads with `deps-unresolved` (job.sh wrote it for exit 6/9, the agent read it from `mutate.log` for exit 16) is `deps-unresolved`, never `product`. Same shape as `bootstrap`; the verdict and its exit stay as they were.
     private static Option<TicketCause> depsUnresolved(TicketRecord record, Verdict verdict) {
         return leadingReasonRow(record, verdict, TicketCause.DEPS_UNRESOLVED);
+    }
+
+    /// #538 (C-T538, MARKED GUESS: the name): a red build or control whose seal leads with `deps-transfer` (the agent read a Maven `Could not transfer artifact` line with a transport signature: a truncated body, a reset, a timeout, a failed checksum) is `deps-transfer`,
+    /// never `product`. Infrastructure, like `disk`: the verdict stays `FAILED(rc)` (the run is red, and no rule changes, so `VERDICT_RULES_VERSION` and its digest stand); the cause is what tells a reader, and a re-book (part 2), that the host's network failed and not the change. Row 14, the next free label, placed beside `deps-unresolved`.
+    private static Option<TicketCause> depsTransfer(TicketRecord record, Verdict verdict) {
+        return leadingReasonRow(record, verdict, TicketCause.DEPS_TRANSFER);
     }
 
     private static Option<TicketCause> leadingReasonRow(TicketRecord record, Verdict verdict, TicketCause named) {
