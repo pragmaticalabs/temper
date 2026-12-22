@@ -9,6 +9,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -76,7 +77,7 @@ class JobShScriptTest {
         var seen = root.resolve("args.seen");
         var words = new String[]{"a b", "", "$HOME", "${HOME}", "$(touch x)", "`touch x`", ";", "*", "--", "--script", "--phase", "-x", "it's", "\"q\"", "back\\slash", "two\nlines", " edge ", ""};
         var done = ran("printf '%s\\0' \"$#\" \"$0\" \"$@\" > \"$SEEN\"\n", Map.of("SEEN", seen.toString()), words);
-        var expected = new ArrayList<>(List.of(Integer.toString(words.length), FILE));
+        var expected = new ArrayList<>(List.of(Integer.toString(words.length), "./" + FILE));
 
         expected.addAll(Arrays.asList(words));
 
@@ -152,6 +153,54 @@ class JobShScriptTest {
         prepared(Map.of(FILE, "echo ran\n"));
 
         var done = fx.phase("run", fx.sha, Map.of(), Arrays.stream(new String[][]{{"--ws", root.resolve("absent").toString()}, flags()}).flatMap(Arrays::stream).toArray(String[]::new));
+
+        assertThat(done.exit()).as(done.output()).isEqualTo(4);
+        assertThat(fx.out.resolve("script.log")).doesNotExist();
+    }
+
+    /// Bash reads a first word that begins with `+` or `-` as its own option, so a committed file named `+x` would turn the argument `-c` into bash's and run the next word as text.
+    @Test
+    void aFileNamedLikeAShellOptionIsStillTheFileThatRuns() throws Exception {
+        prepared(Map.of("+x", "printf 'file %s\\n' \"$*\"\nexit 5\n"));
+
+        var done = fx.phase("run", fx.sha, Map.of(), "--runs", "1", "--script", "--", "+x", "-c", "echo${IFS}inline");
+
+        assertThat(fx.file("script.log")).as(done.output()).isEqualTo("file -c echo${IFS}inline\n");
+        assertThat(done.exit()).isEqualTo(5);
+    }
+
+    @Test
+    void aFileNamedLikeAProgramIsTheCommitsFile() throws Exception {
+        prepared(Map.of("ls", "echo \"mine $0\"\n"));
+
+        var done = fx.phase("run", fx.sha, Map.of(), "--runs", "1", "--script", "--", "ls");
+
+        assertThat(done.exit()).as(done.output()).isZero();
+        assertThat(fx.file("script.log")).isEqualTo("mine ./ls\n");
+    }
+
+    /// Without the file in the workspace bash would look the bare name up on PATH.
+    @Test
+    void aFileGoneFromTheWorkspaceIsNotLookedUpOnThePathAndIsNotAStart() throws Exception {
+        prepared(Map.of("ls", "echo mine\n"));
+        Files.delete(fx.ws.resolve("ls"));
+
+        var done = fx.phase("run", fx.sha, Map.of(), "--runs", "1", "--script", "--", "ls");
+
+        assertThat(done.exit()).as(done.output()).isEqualTo(4);
+        assertThat(fx.out.resolve("script.log")).doesNotExist();
+    }
+
+    @Test
+    void aFileThatCannotBeReadIsNotAStart() throws Exception {
+        prepared(Map.of(FILE, "echo ran\n"));
+
+        var file = fx.ws.resolve(FILE);
+
+        assertThat(file.toFile().setReadable(false, false)).isTrue();
+        Assumptions.assumeFalse(Files.isReadable(file), "root reads every file");
+
+        var done = fx.phase("run", fx.sha, Map.of(), flags());
 
         assertThat(done.exit()).as(done.output()).isEqualTo(4);
         assertThat(fx.out.resolve("script.log")).doesNotExist();

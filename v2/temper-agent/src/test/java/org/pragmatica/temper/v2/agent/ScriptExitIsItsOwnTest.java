@@ -132,6 +132,13 @@ class ScriptExitIsItsOwnTest {
         assertThat(sealed(failed(3), Map.of("refused", "repo-local-in-config\n")).cause()).isEqualTo(Option.some("repo-local-in-config"));
     }
 
+    /// The controller never re-books the result of a script that started, so a job that ended before the start must say so: these exits leave no file that names them.
+    @ParameterizedTest(name = "exit {0}")
+    @ValueSource(ints = {2, 4})
+    void anExitBeforeTheScriptStartedThatNothingNamesSaysTheScriptNeverStarted(int rc) throws IOException {
+        assertThat(sealed(failed(rc), Map.of()).cause()).isEqualTo(Option.some("script-not-started"));
+    }
+
     @Test
     void theScriptsLogIsTheArchivesLog() throws IOException {
         sealed(failed(1), Map.of("script.log", LOG));

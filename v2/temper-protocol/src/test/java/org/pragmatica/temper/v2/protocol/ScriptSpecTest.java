@@ -67,6 +67,20 @@ class ScriptSpecTest {
         refused(parsed(ARGS, List.of(), List.of(), MEM, 1, Option.none()), "runDeadlineSeconds");
     }
 
+    /// #556: a stored script is read whatever it says, and no command is made of one the submit rules refuse.
+    @Test
+    void aStoredScriptTheSubmitRulesRefuse_isRead_butRunsNoCommand() {
+        var json = ProtocolJson.mapper().writeAsString(parsed(ARGS).unwrap()).unwrap();
+
+        for (var change : List.of(List.of("\"ops/check.sh\"", "\"../check.sh\""), List.of("\"tests\":[]", "\"tests\":[\"A\"]"), List.of("\"run_deadline_seconds\":600", "\"run_deadline_seconds\":null"))) {
+            var changed = json.replace(change.getFirst(), change.getLast());
+
+            assertThat(changed).as("the wire text holds " + change.getFirst()).isNotEqualTo(json);
+            assertThat(ProtocolJson.mapper().readString(changed, Spec.class).unwrap().commandChecked().isFailure()).as(change.getLast()).isTrue();
+        }
+        assertThat(ProtocolJson.mapper().readString(json, Spec.class).unwrap().commandChecked().isSuccess()).as("control").isTrue();
+    }
+
     @Test
     void aWhitespaceArgument_isRefusedAsForEveryKind() {
         parsed(List.of("ops/check.sh", "a b")).onSuccess(spec -> Assertions.fail("accepted " + spec))

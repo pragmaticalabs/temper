@@ -1,7 +1,9 @@
 package org.pragmatica.temper.v2.controller;
 
+import java.util.List;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.pragmatica.lang.Option;
@@ -14,6 +16,8 @@ import org.pragmatica.temper.v2.protocol.record.Summary;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.spec.RawSpec;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.verdict.Rebook;
 import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 
@@ -80,6 +84,47 @@ class RebookFailedTestCoreTest {
     @MethodSource("rebookable")
     void aRebookThatFailsATest_isNotExhausted(TicketCause cause) {
         assertThat(exhausted(cause, Counts.counts(ONE_FAILED, GREEN))).isFalse();
+    }
+
+    private static final long LOW = 0L;
+
+    private static Ticket script(Ticket ticket) {
+        var from = ticket.submission();
+        var spec = Spec.parse(RawSpec.rawSpec("pragmaticalabs/temper", from.spec().sha(), "script", List.of("ops/check.sh"), List.of(), List.of(), Option.some(1), 1, false, List.of(), false, "host", Option.some(600)),
+                              64L << 30)
+                       .unwrap();
+
+        return Ticket.waiting(Submission.submission(from.id(), spec, from.priority(), from.submittedAt(), from.deadline(), from.budget(), from.pin(), from.source(), from.dedupKey(), from.rebook()));
+    }
+
+    private static boolean rebooked(Ticket ticket, TicketRecord record) {
+        return Rebooks.replacing(ticket, Rebooks.causeOf(ticket, record).unwrap(), Option.some(host("h1")), at(4)).isPresent();
+    }
+
+    private static TicketRecord exitedOne(Option<String> cause) {
+        return record(Exit.Exited.exited(1), Option.some(1), Option.some(LOW), cause, Counts.none());
+    }
+
+    /// #550: a script has no testcases; its exit is its whole result, so a red one on a full disk stands as a failed test does.
+    @Test
+    void aScriptThatStartedAndExitedNonZero_isNeverRebooked_norExhausted_andKeepsItsCause() {
+        var seal = Rebooks.causeOf(script(original()), exitedOne(Option.none())).unwrap();
+
+        assertThat(seal.cause()).isEqualTo(TicketCause.DISK);
+        assertThat(rebooked(script(original()), exitedOne(Option.none()))).isFalse();
+        assertThat(Rebooks.exhausted(script(rebook()), Rebooks.causeOf(script(rebook()), exitedOne(Option.none())).unwrap())).isFalse();
+        assertThat(rebooked(original(), exitedOne(Option.none()))).as("control: a build with the same record").isTrue();
+    }
+
+    @Test
+    void aScriptThatNeverStarted_orWasLost_rebooksAndExhaustsAsBefore() {
+        var unstarted = exitedOne(Option.some("script-not-started"));
+        var lost = sealedAs(TicketCause.ORPHANED, Counts.none());
+
+        assertThat(rebooked(script(original()), unstarted)).isTrue();
+        assertThat(rebooked(script(original()), lost)).isTrue();
+        assertThat(Rebooks.exhausted(script(rebook()), Rebooks.causeOf(script(rebook()), unstarted).unwrap())).isTrue();
+        assertThat(Rebooks.exhausted(script(rebook()), Rebooks.causeOf(script(rebook()), lost).unwrap())).isTrue();
     }
 
     @ParameterizedTest

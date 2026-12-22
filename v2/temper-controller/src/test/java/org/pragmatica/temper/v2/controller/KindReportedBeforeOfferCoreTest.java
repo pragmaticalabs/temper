@@ -169,6 +169,22 @@ class KindReportedBeforeOfferCoreTest {
         assertThat(Admission.exceedsFleet(script(10), fleet)).as("control: it fits the host that runs it").isFalse();
     }
 
+    private static List<String> alarms(Ticket ticket, Host... hosts) {
+        return Alarms.list(List.of(ticket), Fleet.fleet(List.of(hosts)), Option.none(), List.of(), clock(0, 10)).stream().map(Alarm::text).toList();
+    }
+
+    /// The memory is not what the ticket lacks, so the alarm must not send the operator to look for a bigger host.
+    @Test
+    void aWaitingScriptNoActiveHostRuns_isAlarmedByThatName_notByItsBudget() {
+        var able = naming(active("h2", 10, 1, 0), ALL);
+
+        assertThat(alarms(script(1), active("h1", 10, 1, 0))).containsExactly("no-host-runs-kind(script000000: script)");
+        assertThat(alarms(script(1), active("h1", 10, 1, 0), inState(able, HostState.DRAINING))).containsExactly("no-host-runs-kind(script000000: script)");
+        assertThat(alarms(Ticket.waiting(of("script", "script000000", 1, Option.some(host("h1")))), active("h1", 10, 1, 0), able)).as("pinned").containsExactly("no-host-runs-kind(script000000: script)");
+        assertThat(alarms(script(50), able)).as("control: a host runs it and is too small").containsExactly("budget-exceeds-fleet(script000000)");
+        assertThat(alarms(Ticket.waiting(of("build", "build0000000", 50, Option.none())), active("h1", 10, 1, 0))).as("control: a build").containsExactly("budget-exceeds-fleet(build0000000)");
+    }
+
     @Test
     void aHostThatDoesNotRunTheKind_hasNotRefusedTheTicket() {
         var ticket = script(1);

@@ -174,6 +174,34 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
         assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).doesNotContain("rebook-");
     }
 
+    private void runningScript(String id) throws Exception {
+        running(id);
+        sql("UPDATE tickets SET spec = spec || '{\"kind\":\"script\",\"args\":[\"ops/check.sh\"],\"tests\":[],\"its\":[],\"mem_gi_b\":1,\"repeat\":1,\"run_deadline_seconds\":600}'::jsonb WHERE id = '" + id + "'");
+    }
+
+    /// #550: a script counts no testcases, so its exit is the result a later green must not stand for.
+    @Test
+    void disk_onAScriptThatExitedNonZero_neverRebooks_andTheOriginalStaysListedAsFailed() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        insertHost(HOST_B, "ACTIVE", 1);
+        runningScript(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.some(0L)));
+
+        assertStandsAlone("FAILED(rc)", "disk");
+    }
+
+    @Test
+    void disk_onAScriptThatNeverStarted_rebooks() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        insertHost(HOST_B, "ACTIVE", 1);
+        runningScript(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(4), Option.some(0L), Option.some("script-not-started")));
+
+        assertThat(rebooksOf(ORIGINAL)).isEqualTo("1");
+    }
+
     @Test
     void dockerRestart_rebooksOnce() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
