@@ -1,12 +1,14 @@
 package org.pragmatica.temper.v2.cli.prove;
 
 import java.util.ArrayDeque;
+import java.util.Collection;
+import java.util.List;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -190,6 +192,93 @@ record Reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
                                                     parentGroup)),
                              imported)
                      .collect(Collectors.toSet());
+    }
+
+    /// The modules `roots` and everything of the reactor they depend on, directly or not.
+    Set<String> closure(Collection<String> roots) {
+        var found = new TreeSet<>(roots);
+        var pending = new ArrayDeque<>(found);
+
+        while (!pending.isEmpty()) {
+            Option.option(modules.get(pending.poll()))
+                  .map(this::dependenciesOf)
+                  .map(declared -> dependencies(declared).filter(found::add)
+                                               .toList())
+                  .onPresent(pending::addAll);
+        }
+
+        return found;
+    }
+
+    private Stream<String> dependencies(Set<Coordinate> declared) {
+        return modules.values()
+                      .stream()
+                      .filter(module -> declared.stream()
+                                                .anyMatch(name -> name.mayName(module.coordinate())))
+                      .map(Pom::directory);
+    }
+
+    /// The profiles that have to be active for the reactor to hold a module (directory -> profile ids, none for a module of the
+    /// default build). A module listed both ways needs none.
+    Map<String, List<String>> profiles() {
+        var found = new TreeMap<String, List<String>>();
+        var plain = new ArrayDeque<Listed>();
+        var profiled = new ArrayDeque<Listed>();
+
+        plain.add(Listed.listed("", List.of()));
+        while (!plain.isEmpty() || !profiled.isEmpty()) {
+            var next = plain.isEmpty()
+                       ? profiled.poll()
+                       : plain.poll();
+            var pom = Option.option(modules.get(next.directory())).filter(_ -> !found.containsKey(next.directory()));
+
+            pom.onPresent(_ -> found.put(next.directory(), next.profiles()));
+            pom.onPresent(module -> listed(module, "modules", next.profiles()).forEach(plain::add));
+            pom.onPresent(module -> module.project()
+                                          .path("profiles", "profile")
+                                          .forEach(profile -> listed(module,
+                                                                     profile,
+                                                                     with(next.profiles(),
+                                                                          profile.textOf("id"))).forEach(profiled::add)));
+        }
+
+        return found;
+    }
+
+    private Stream<Listed> listed(Pom module, String element, List<String> profiles) {
+        return module.project()
+                     .children(element)
+                     .flatMap(list -> list.children("module"))
+                     .flatMap(entry -> directoryOf(module,
+                                                   entry.text()).stream())
+                     .map(directory -> Listed.listed(directory, profiles));
+    }
+
+    private Stream<Listed> listed(Pom module, XmlNode profile, List<String> profiles) {
+        return profile.path("modules", "module")
+                      .flatMap(entry -> directoryOf(module,
+                                                    entry.text()).stream())
+                      .map(directory -> Listed.listed(directory, profiles));
+    }
+
+    private Option<String> directoryOf(Pom module, String entry) {
+        return RepoPaths.resolve(module.directory(),
+                                 entry)
+                        .map(path -> modules.containsKey(path)
+                                     ? path
+                                     : RepoPaths.directory(path));
+    }
+
+    private static List<String> with(List<String> profiles, String added) {
+        return Stream.concat(profiles.stream(),
+                             Stream.of(added))
+                     .toList();
+    }
+
+    private record Listed(String directory, List<String> profiles) {
+        static Listed listed(String directory, List<String> profiles) {
+            return new Listed(directory, profiles);
+        }
     }
 
     private Stream<Coordinate> boms(Coordinate imported, Set<String> seen) {

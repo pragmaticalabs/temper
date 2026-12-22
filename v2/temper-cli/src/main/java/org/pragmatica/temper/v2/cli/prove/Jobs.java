@@ -1,0 +1,281 @@
+package org.pragmatica.temper.v2.cli.prove;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.SortedMap;
+import java.util.SortedSet;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
+
+import org.pragmatica.lang.Option;
+
+
+/// The job rules: which modules run alone, how the others are grouped, and the build of each. The order and the arguments depend on
+/// the input's content only, never on the order it came in: runs are found again by comparing them.
+///
+/// Every number here is a guess taken from the prototype, not a measurement of this code.
+record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles) {
+    private static final int MAX_JOBS = 4;
+    private static final double ONE_JOB_SECONDS = 900;
+    private static final double LONG_MODULE_SECONDS = 600;
+    private static final double SMALL_REST_SECONDS = 300;
+    private static final double UNKNOWN_MODULE_SECONDS = 20;
+    private static final double UNKNOWN_SHARD_SECONDS = 1500;
+    private static final double BUILD_MINUTES = 8;
+    private static final int LIMIT_FACTOR = 2;
+    private static final int MIN_LIMIT_MINUTES = 30;
+    private static final int MAX_LIMIT_MINUTES = 240;
+    private static final int DEFAULT_MEMORY_GIB = 4;
+    private static final int MANY_MODULES = 40;
+
+    private static Jobs jobs(PlanInput input, Reactor reactor) {
+        return new Jobs(input, reactor, reactor.profiles());
+    }
+
+    static List<Plan.Job> jobs(PlanInput input,
+                               Reactor reactor,
+                               SortedSet<String> tested,
+                               SortedMap<String, List<List<String>>> shards) {
+        return jobs(input, reactor).all(tested, shards);
+    }
+
+    private List<Plan.Job> all(SortedSet<String> tested, SortedMap<String, List<List<String>>> shards) {
+        var whole = tested.stream().filter(module -> !shards.containsKey(module)).toList();
+        var own = whole.stream()
+                       .filter(module -> input.file()
+                                              .rule(module)
+                                              .map(ProveFile.ModuleRule::ownJob)
+                                              .or(false))
+                       .toList();
+        var alone = whole.stream().filter(module -> !own.contains(module) && !profilesOf(module).isEmpty()).toList();
+        var plain = whole.stream().filter(module -> !own.contains(module) && !alone.contains(module)).toList();
+        var groups = Stream.concat(grouped(plain,
+                                           Math.max(1, MAX_JOBS - own.size())).stream(),
+                                   Stream.concat(alone.stream(), own.stream()).map(List::of));
+        var together = groups.map(modules -> job(modules, Option.none(), List.of(), seconds(modules)));
+        var split = shards.entrySet().stream().flatMap(entry -> shardJobs(entry.getKey(), entry.getValue()));
+
+        return Stream.concat(together, split).toList();
+    }
+
+    private Stream<Plan.Job> shardJobs(String module, List<List<String>> lists) {
+        return IntStream.range(0,
+                               lists.size())
+                        .mapToObj(index -> job(List.of(module),
+                                               Option.some(index + 1),
+                                               lists.get(index),
+                                               shardSeconds(module,
+                                                            lists.get(index),
+                                                            lists.size())));
+    }
+
+    private double weight(String module) {
+        return input.seconds()
+                    .getOrDefault(module, UNKNOWN_MODULE_SECONDS);
+    }
+
+    private double seconds(Collection<String> modules) {
+        return modules.stream()
+                      .mapToDouble(this::weight)
+                      .sum();
+    }
+
+    private double shardSeconds(String module, List<String> classes, int shards) {
+        if (classes.stream().anyMatch(input.seconds()::containsKey)) {
+            return seconds(classes);
+        }
+
+        return Option.option(input.seconds().get(module))
+                     .map(total -> total / shards)
+                     .or(UNKNOWN_SHARD_SECONDS);
+    }
+
+    /// One group when the modules are short together; else each long one alone and the rest spread over the groups that are left.
+    private List<List<String>> grouped(List<String> modules, int room) {
+        if (seconds(modules) <= ONE_JOB_SECONDS) {
+            return modules.isEmpty()
+                   ? List.of()
+                   : List.of(modules);
+        }
+
+        var longest = Comparator.comparingDouble(this::weight).reversed();
+        var heavy = modules.stream()
+                           .filter(module -> weight(module) >= LONG_MODULE_SECONDS)
+                           .sorted(longest)
+                           .limit(room - 1)
+                           .toList();
+        var rest = modules.stream().filter(module -> !heavy.contains(module)).sorted(longest).toList();
+        var groups = heavy.stream().map(List::of).collect(Collectors.toCollection(ArrayList<List<String>>::new));
+
+        if (!heavy.isEmpty() && seconds(rest) <= SMALL_REST_SECONDS) {
+            // a job of its own would cost more in building what comes first than the tests it runs
+            groups.set(groups.size() - 1,
+                       Stream.concat(groups.getLast().stream(),
+                                     rest.stream()).sorted().toList());
+
+            return groups;
+        }
+
+        spread(rest,
+               seconds(rest) <= ONE_JOB_SECONDS
+               ? 1
+               : Math.max(1,
+                          room - heavy.size())).stream()
+              .filter(group -> !group.isEmpty())
+              .map(group -> group.stream()
+                                 .sorted()
+                                 .toList())
+              .forEach(groups::add);
+
+        return groups;
+    }
+
+    /// Each module, longest first, into the group with the least so far.
+    private List<List<String>> spread(List<String> modules, int count) {
+        var groups = Stream.generate(() -> (List<String>) new ArrayList<String>()).limit(count).toList();
+
+        modules.forEach(module -> groups.stream()
+                                        .min(Comparator.comparingDouble(this::seconds))
+                                        .ifPresent(group -> group.add(module)));
+
+        return groups;
+    }
+
+    private List<String> profilesOf(String module) {
+        return profiles.getOrDefault(module, List.of());
+    }
+
+    private Plan.Job job(List<String> modules, Option<Integer> shard, List<String> tests, double seconds) {
+        var single = modules.size() == 1
+                     ? input.file().rule(modules.getFirst())
+                     : Option.<ProveFile.ModuleRule> none();
+        var active = modules.stream().flatMap(module -> profilesOf(module).stream()).distinct().sorted().toList();
+        var everything = single.map(ProveFile.ModuleRule::installsEverything).or(false);
+        var closure = everything
+                      ? reactor.modules().keySet()
+                      : reactor.closure(modules);
+        var limit = LIMIT_FACTOR * (BUILD_MINUTES + seconds / 60);
+
+        return Plan.Job.job(modules,
+                            shard,
+                            memory(modules, single, closure),
+                            (int) Math.min(MAX_LIMIT_MINUTES, Math.max(MIN_LIMIT_MINUTES, limit)),
+                            arguments(modules, single, tests, active, everything, closure));
+    }
+
+    private int memory(List<String> modules, Option<ProveFile.ModuleRule> single, Collection<String> closure) {
+        var sizes = input.file().memory();
+        var standard = sizes.standard().or(DEFAULT_MEMORY_GIB);
+        var several = sizes.severalModules().or(standard);
+
+        if (modules.size() > MANY_MODULES) {
+            return sizes.manyModules()
+                        .or(several);
+        }
+
+        var base = modules.size() > 1
+                   ? several
+                   : standard;
+        var used = sizes.using()
+                        .entrySet()
+                        .stream()
+                        .filter(entry -> closure.contains(entry.getKey()))
+                        .map(Map.Entry::getValue);
+        var own = modules.stream()
+                         .flatMap(module -> input.file()
+                                                 .rule(module)
+                                                 .flatMap(ProveFile.ModuleRule::memoryGiB)
+                                                 .stream());
+
+        return single.flatMap(ProveFile.ModuleRule::memoryGiB)
+                     .or(() -> Stream.of(Stream.of(base),
+                                         used,
+                                         own)
+                                     .flatMap(sized -> sized)
+                                     .reduce(base, Math::max));
+    }
+
+    private List<String> arguments(List<String> modules,
+                                   Option<ProveFile.ModuleRule> single,
+                                   List<String> tests,
+                                   List<String> active,
+                                   boolean everything,
+                                   Collection<String> closure) {
+        var first = modules.getFirst();
+        var its = single.map(rule -> its(first, rule)).or(List.of());
+        var selected = active.isEmpty()
+                       ? selectedByList(modules)
+                       : Stream.of("-f",
+                                   reactor.modules().get(first).file());
+        var goal = single.flatMap(ProveFile.ModuleRule::goal).or("verify");
+        var passed = single.flatMap(ProveFile.ModuleRule::arguments).or(input.file().arguments());
+
+        return Stream.of(option("--bootstrap",
+                                bootstrap(modules, active, everything, closure)),
+                         option("--tests", tests),
+                         option("--its", its),
+                         Stream.of("--"),
+                         selected,
+                         active.stream().map(profile -> "-P" + profile),
+                         Stream.of(goal),
+                         passed.stream())
+                     .flatMap(words -> words)
+                     .toList();
+    }
+
+    /// The classes of a module to run by name, when `prove.json` leaves some of them to CI; none otherwise, which runs all.
+    private List<String> its(String module, ProveFile.ModuleRule rule) {
+        if (rule.leftToCi().isEmpty()) {
+            return List.of();
+        }
+
+        return Selection.classesOf(input, module)
+                        .stream()
+                        .filter(name -> !rule.leftToCi()
+                                             .containsKey(name))
+                        .toList();
+    }
+
+    private static Stream<String> option(String name, List<String> values) {
+        return values.isEmpty()
+               ? Stream.empty()
+               : Stream.of(name, String.join(",", values));
+    }
+
+    private static Stream<String> selectedByList(List<String> modules) {
+        var list = Stream.of("-pl",
+                             modules.stream().map(Jobs::named).collect(Collectors.joining(",")));
+
+        return modules.size() > 1
+               ? Stream.concat(list, Stream.of("-fae"))
+               : list;
+    }
+
+    /// What `temper build` installs without tests before the run: a profile module cannot be named there, so its job names what it
+    /// depends on.
+    private List<String> bootstrap(List<String> modules,
+                                   List<String> active,
+                                   boolean everything,
+                                   Collection<String> closure) {
+        var needed = everything || !active.isEmpty()
+                     ? closure.stream().filter(module -> !module.isEmpty() && profilesOf(module).isEmpty())
+                     : modules.stream();
+        var first = input.file().buildFirst().stream().filter(reactor.modules()::containsKey);
+
+        return Stream.concat(first, needed)
+                     .map(Jobs::named)
+                     .distinct()
+                     .sorted()
+                     .toList();
+    }
+
+    private static String named(String module) {
+        return module.isEmpty()
+               ? "."
+               : module;
+    }
+}

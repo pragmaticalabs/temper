@@ -63,7 +63,7 @@ class PlanTest {
     @Test
     void namesUpToFive_ofTheClassesASplitDrops() {
         var own = classes();
-        own.put("split", List.of("A1", "A2", "A3", "A4", "A5", "A6", "A7"));
+        own.put("split", List.of("A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"));
         var given = input(file(FILE), own, Map.of("split", List.of(List.of("A1"), List.of("A2"))), Map.of(), "split/src/A.java");
 
         assertThat(refusal(given)).contains("missing [A3, A4, A5, A6, A7]").doesNotContain("A8");
@@ -75,8 +75,8 @@ class PlanTest {
 
         assertThat(planned.leftToCi()).isEmpty();
         assertThat(planned.jobs()).containsExactly(
-            Job.job(List.of("split"), Option.some(1), 5, 30, words("--bootstrap split,tool --tests ATest,BTest -- -pl split test")),
-            Job.job(List.of("split"), Option.some(2), 5, 30, words("--bootstrap split,tool --tests CTest -- -pl split test")));
+            Job.job(List.of("split"), Option.some(1), 5, 66, words("--bootstrap split,tool --tests ATest,BTest -- -pl split test")),
+            Job.job(List.of("split"), Option.some(2), 5, 66, words("--bootstrap split,tool --tests CTest -- -pl split test")));
     }
 
     @Test

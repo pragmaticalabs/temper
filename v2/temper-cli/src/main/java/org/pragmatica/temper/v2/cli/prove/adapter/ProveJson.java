@@ -1,13 +1,340 @@
 package org.pragmatica.temper.v2.cli.prove.adapter;
 
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.TreeMap;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+
+import org.pragmatica.json.JsonMapper;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.cli.Refusal;
 import org.pragmatica.temper.v2.cli.prove.ProveFile;
 import org.pragmatica.temper.v2.cli.prove.ProveFileReader;
 
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
 
+
+/// `prove.json` read strictly: a field that is not known, a value of the wrong type, a size that is not a positive whole number, a
+/// field written twice and text after the value are refusals naming the field.
 public sealed interface ProveJson {
     static ProveFileReader proveJson() {
-        return _ -> Result.success(ProveFile.empty());
+        return text -> text.map(ProveJson::read)
+                           .or(() -> Result.success(ProveFile.empty()));
+    }
+
+    private static Result<ProveFile> read(String text) {
+        return JsonMapper.jsonMapper()
+                         .configure(builder -> builder.enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                                                      .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS))
+                         .build()
+                         .readString(text, JsonNode.class)
+                         .mapError(cause -> Refusal.usage("prove.json: not JSON: " + cause.message()))
+                         .flatMap(root -> file(Field.field("", root)));
+    }
+
+    private static Result<ProveFile> file(Field root) {
+        return root.object(Set.of("buildFirst",
+                                  "arguments",
+                                  "skippedTags",
+                                  "memoryGiB",
+                                  "modules",
+                                  "otherFiles",
+                                  "readBy"))
+                   .flatMap(object -> Result.all(object.texts("buildFirst"),
+                                                 object.texts("arguments"),
+                                                 object.texts("skippedTags"),
+                                                 object.optional("memoryGiB", ProveJson::memory),
+                                                 object.optional("modules", ProveJson::modules),
+                                                 object.optional("otherFiles", ProveJson::rules),
+                                                 object.optional("readBy", ProveJson::rules))
+                                            .map((first, arguments, tags, memory, modules, others, readers) -> assembled(first,
+                                                                                                                         arguments,
+                                                                                                                         tags,
+                                                                                                                         memory,
+                                                                                                                         modules,
+                                                                                                                         others,
+                                                                                                                         readers)));
+    }
+
+    private static ProveFile assembled(List<String> first,
+                                       List<String> arguments,
+                                       List<String> tags,
+                                       Option<ProveFile.Memory> memory,
+                                       Option<SortedMap<String, ProveFile.ModuleRule>> modules,
+                                       Option<List<ProveFile.Rule>> others,
+                                       Option<List<ProveFile.Rule>> readers) {
+        return ProveFile.proveFile(first,
+                                   arguments,
+                                   tags,
+                                   memory.or(ProveFile.empty().memory()),
+                                   modules.or(new TreeMap<>()),
+                                   others.or(List.of()),
+                                   readers.or(List.of()));
+    }
+
+    private static Result<ProveFile.Memory> memory(Field field) {
+        return field.members()
+                    .flatMap(members -> Result.allOf(members.entrySet()
+                                                            .stream()
+                                                            .map(entry -> known(entry.getKey(),
+                                                                                entry.getValue()))
+                                                            .toList()).flatMap(_ -> sizes(Members.members(field.name(),
+                                                                                                          members))));
+    }
+
+    private static Result<Field> known(String key, Field value) {
+        var named = Set.of("default", "severalModules", "manyModules").contains(key);
+
+        return named || key.startsWith("using:") && key.length() >"using:".length()
+               ? Result.success(value)
+               : value.unknown();
+    }
+
+    private static Result<ProveFile.Memory> sizes(Members object) {
+        var using = object.fields()
+                          .entrySet()
+                          .stream()
+                          .filter(entry -> entry.getKey()
+                                                .startsWith("using:"))
+                          .map(entry -> entry.getValue()
+                                             .size()
+                                             .map(size -> Map.entry(entry.getKey().substring("using:".length()),
+                                                                    size)))
+                          .toList();
+
+        return Result.all(object.optional("default", Field::size),
+                          object.optional("severalModules", Field::size),
+                          object.optional("manyModules", Field::size),
+                          Result.allOf(using))
+                     .map((standard, several, many, entries) -> ProveFile.Memory.memory(standard,
+                                                                                        several,
+                                                                                        many,
+                                                                                        sorted(entries)));
+    }
+
+    private static <T> SortedMap<String, T> sorted(List<Map.Entry<String, T>> entries) {
+        return entries.stream()
+                      .collect(Collectors.toMap(Map.Entry::getKey,
+                                                Map.Entry::getValue,
+                                                (first, _) -> first,
+                                                TreeMap::new));
+    }
+
+    private static Result<SortedMap<String, ProveFile.ModuleRule>> modules(Field field) {
+        return field.members()
+                    .flatMap(members -> Result.allOf(members.entrySet()
+                                                            .stream()
+                                                            .map(entry -> module(entry.getValue()).map(rule -> Map.entry(entry.getKey(),
+                                                                                                                         rule)))
+                                                            .toList()))
+                    .map(ProveJson::sorted);
+    }
+
+    private static Result<ProveFile.ModuleRule> module(Field field) {
+        return field.object(Set.of("shards",
+                                   "splitter",
+                                   "goal",
+                                   "arguments",
+                                   "memoryGiB",
+                                   "ifOnlyDependent",
+                                   "ownJob",
+                                   "installFirst",
+                                   "skippedTags",
+                                   "leaveToCI"))
+                    .flatMap(object -> combined(object).flatMap(rule -> consistent(object, rule)));
+    }
+
+    private static Result<ProveFile.ModuleRule> combined(Members object) {
+        return Result.all(object.optional("shards", Field::size),
+                          object.optional("splitter", Field::text),
+                          object.optional("goal", Field::text),
+                          object.optional("arguments", Field::texts),
+                          object.optional("memoryGiB", Field::size),
+                          object.optional("ifOnlyDependent",
+                                          value -> value.only("leave to CI")),
+                          object.optional("ownJob", Field::flag),
+                          object.optional("installFirst",
+                                          value -> value.only("everything")),
+                          object.texts("skippedTags"),
+                          object.optional("leaveToCI", ProveJson::reasons))
+                     .map((shards, splitter, goal, arguments, memory, dependent, own, install, tags, left) -> ProveFile.ModuleRule.moduleRule(shards,
+                                                                                                                                              splitter,
+                                                                                                                                              goal,
+                                                                                                                                              arguments,
+                                                                                                                                              memory,
+                                                                                                                                              dependent.isPresent(),
+                                                                                                                                              own.or(false),
+                                                                                                                                              install.isPresent(),
+                                                                                                                                              tags,
+                                                                                                                                              left.or(new TreeMap<>())));
+    }
+
+    private static Result<ProveFile.ModuleRule> consistent(Members object, ProveFile.ModuleRule rule) {
+        var sharded = rule.shards().isPresent();
+        var apart = sharded || rule.ownJob();
+
+        return object.require(rule.shards().map(count -> count >= 2).or(true),
+                              "shards",
+                              "expected at least 2")
+                     .flatMap(_ -> object.require(!sharded || rule.splitter().isPresent(),
+                                                  "splitter",
+                                                  "required with shards"))
+                     .flatMap(_ -> object.require(sharded || rule.splitter().isEmpty(),
+                                                  "shards",
+                                                  "required with splitter"))
+                     .flatMap(_ -> object.require(apart || rule.goal().isEmpty(),
+                                                  "goal",
+                                                  "needs ownJob or shards"))
+                     .flatMap(_ -> object.require(apart || rule.arguments().isEmpty(),
+                                                  "arguments",
+                                                  "needs ownJob or shards"))
+                     .flatMap(_ -> object.require(apart || !rule.installsEverything(),
+                                                  "installFirst",
+                                                  "needs ownJob or shards"))
+                     .flatMap(_ -> object.require(rule.leftToCi().isEmpty() || rule.ownJob() && !sharded,
+                                                  "leaveToCI",
+                                                  "needs ownJob and no shards"))
+                     .map(_ -> rule);
+    }
+
+    private static Result<SortedMap<String, String>> reasons(Field field) {
+        return field.members()
+                    .flatMap(members -> Result.allOf(members.entrySet()
+                                                            .stream()
+                                                            .map(entry -> entry.getValue()
+                                                                               .text()
+                                                                               .map(why -> Map.entry(entry.getKey(),
+                                                                                                     why)))
+                                                            .toList()))
+                    .map(ProveJson::sorted);
+    }
+
+    /// The rules in file order: the first that matches wins.
+    private static Result<List<ProveFile.Rule>> rules(Field field) {
+        return field.members()
+                    .flatMap(members -> Result.allOf(members.entrySet()
+                                                            .stream()
+                                                            .map(entry -> entry.getValue()
+                                                                               .text()
+                                                                               .map(module -> ProveFile.Rule.rule(entry.getKey(),
+                                                                                                                  module)))
+                                                            .toList()));
+    }
+
+    /// A value and the name a refusal gives it.
+    record Field(String name, JsonNode node) {
+        static Field field(String name, JsonNode node) {
+            return new Field(name, node);
+        }
+
+        <T> Result<T> refused(String what) {
+            var where = name.isEmpty()
+                        ? ""
+                        : name + ": ";
+
+            return Refusal.usage("prove.json: " + where + what).result();
+        }
+
+        <T> Result<T> unknown() {
+            return refused("unknown field");
+        }
+
+        private String child(String key) {
+            return name.isEmpty()
+                   ? key
+                   : name + "." + key;
+        }
+
+        /// The members of an object in file order.
+        Result<Map<String, Field>> members() {
+            if (!node.isObject()) {
+                return refused("expected an object");
+            }
+
+            return Result.success(node.properties()
+                                      .stream()
+                                      .collect(Collectors.toMap(Map.Entry::getKey,
+                                                                entry -> field(child(entry.getKey()),
+                                                                               entry.getValue()),
+                                                                (first, _) -> first,
+                                                                LinkedHashMap::new)));
+        }
+
+        Result<Members> object(Set<String> known) {
+            return members().flatMap(members -> Result.allOf(members.entrySet()
+                                                                    .stream()
+                                                                    .filter(entry -> !known.contains(entry.getKey()))
+                                                                    .map(entry -> entry.getValue()
+                                                                                       .<Field> unknown())
+                                                                    .toList()).map(_ -> Members.members(name, members)));
+        }
+
+        Result<String> text() {
+            return node.isString() && !node.asString()
+                                           .isEmpty()
+                   ? Result.success(node.asString())
+                   : refused("expected a text");
+        }
+
+        Result<String> only(String allowed) {
+            return text().flatMap(found -> found.equals(allowed)
+                                           ? Result.success(found)
+                                           : refused("expected \"" + allowed + "\""));
+        }
+
+        Result<Integer> size() {
+            return node.isInt() && node.intValue() > 0
+                   ? Result.success(node.intValue())
+                   : refused("expected a positive whole number");
+        }
+
+        Result<Boolean> flag() {
+            return node.isBoolean()
+                   ? Result.success(node.booleanValue())
+                   : refused("expected true or false");
+        }
+
+        Result<List<String>> texts() {
+            if (!node.isArray()) {
+                return refused("expected a list");
+            }
+
+            return Result.allOf(IntStream.range(0,
+                                                node.size())
+                                         .mapToObj(index -> field(name + "[" + index + "]",
+                                                                  node.get(index)).text())
+                                         .toList());
+        }
+    }
+
+    record Members(String name, Map<String, Field> fields) {
+        static Members members(String name, Map<String, Field> fields) {
+            return new Members(name, fields);
+        }
+
+        <T> Result<Option<T>> optional(String key, Function<Field, Result<T>> read) {
+            return Option.option(fields.get(key))
+                         .map(field -> read.apply(field)
+                                           .map(Option::some))
+                         .or(() -> Result.success(Option.none()));
+        }
+
+        Result<List<String>> texts(String key) {
+            return optional(key, Field::texts).map(found -> found.or(List.of()));
+        }
+
+        Result<Members> require(boolean holds, String key, String what) {
+            return holds
+                   ? Result.success(this)
+                   : Refusal.usage("prove.json: " + name + "." + key + ": " + what).result();
+        }
     }
 
     record unused() implements ProveJson {}
