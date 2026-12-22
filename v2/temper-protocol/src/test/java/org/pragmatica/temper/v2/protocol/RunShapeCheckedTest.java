@@ -108,11 +108,13 @@ class RunShapeCheckedTest {
         assertThat(Spec.parse(raw(false, "host", null), 64 * Raw.GIB).isFailure()).isTrue();
     }
 
+    /// #556: the deadline rule is a submit rule (`parse`, `spec`); the constructor, which every read of a stored spec goes through,
+    /// asks only for the parts the type needs to exist.
     @Test
-    void theCanonicalConstructor_refusesWhatParseRefuses() {
+    void theCanonicalConstructor_refusesAMissingPart_notADeadline() {
         var sample = spec(true, "isolated", some(900));
-        assertThat(built(rebuilt(sample, "runDeadlineSeconds", some(0)))).as("deadline 0").isFalse();
-        assertThat(built(rebuilt(sample, "runDeadlineSeconds", some(-5)))).as("deadline -5").isFalse();
+        assertThat(built(rebuilt(sample, "runDeadlineSeconds", some(0)))).as("deadline 0").isTrue();
+        assertThat(built(rebuilt(sample, "runDeadlineSeconds", some(-5)))).as("deadline -5").isTrue();
         assertThat(built(rebuilt(sample, "net", null))).as("null net").isFalse();
         assertThat(built(rebuilt(sample, "runDeadlineSeconds", null))).as("null deadline").isFalse();
         assertThat(built(rebuilt(sample, "runDeadlineSeconds", some(60)))).as("control").isTrue();
@@ -127,13 +129,18 @@ class RunShapeCheckedTest {
     }
 
     @Test
-    void theJsonRead_refusesWhatParseRefuses() {
+    void theJsonRead_refusesAnUnknownNet_notADeadline() {
         var valid = MAPPER.writeAsString(spec(true, "isolated", some(900))).unwrap();
         assertThat(read(valid)).as("control").isEqualTo(spec(true, "isolated", some(900)));
         assertThat(read(valid.replace("\"net\":\"isolated\"", "\"net\":\"bridge\""))).as("unknown net").isEqualTo("READ-FAILED");
         assertThat(read(valid.replace("\"net\":\"isolated\"", "\"net\":\"Host\""))).as("net case").isEqualTo("READ-FAILED");
-        assertThat(read(valid.replace("\"run_deadline_seconds\":900", "\"run_deadline_seconds\":0"))).as("deadline 0").isEqualTo("READ-FAILED");
-        assertThat(read(valid.replace("\"run_deadline_seconds\":900", "\"run_deadline_seconds\":-3"))).as("deadline -3").isEqualTo("READ-FAILED");
+        for (var seconds : List.of(0, -3)) {
+            assertThat(read(valid.replace("\"run_deadline_seconds\":900", "\"run_deadline_seconds\":" + seconds))).as("deadline " + seconds)
+                      .isInstanceOfSatisfying(Spec.class, stored -> {
+                          assertThat(stored.runDeadlineSeconds()).isEqualTo(some(seconds));
+                          assertThat(stored.commandChecked().isFailure()).as("no command is made of it").isTrue();
+                      });
+        }
         assertThat(read(valid.replace("\"net\":\"isolated\"", "\"net\":null"))).as("null net").isEqualTo("READ-FAILED");
     }
 
