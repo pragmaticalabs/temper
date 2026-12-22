@@ -42,7 +42,8 @@ public sealed interface Reading {
     /// `record` is the row's stored record, when the `records` table holds one.
     static Result<Served> served(Ticket ticket, Option<TicketRecord> record, Fleet fleet, ReadClock clock) {
         return switch (ticket.state()) {
-            case Ingested ingested -> record.toResult(RecordMissing.recordMissing(ticket.id())).flatMap(found -> ofIngested(ingested, found));
+            case Ingested ingested -> record.toResult(RecordMissing.recordMissing(ticket.id())).flatMap(found -> ofIngested(ingested,
+                                                                                                                            found));
             case Sealed sealed -> Result.success(ofVerdict(ticket, sealed.verdict()));
             case Running _ when ticket.overdue(clock) -> Result.success(ofVerdict(ticket, Verdict.Overdue.overdue()));
             case Running _ -> Result.success(HostSilence.ticketSilence(ticket, fleet, clock).map(cause -> ofVerdict(ticket,
@@ -61,7 +62,8 @@ public sealed interface Reading {
     private static Result<Served> ofIngested(Ingested ingested, TicketRecord record) {
         return ingested.stored()
                        .map(stored -> Result.success(Served.served(stored.verdict(),
-                                                                   CauseTable.cause(record, stored.verdict()))))
+                                                                   CauseTable.cause(record,
+                                                                                    stored.verdict()))))
                        .or(() -> ofRecord(record));
     }
 

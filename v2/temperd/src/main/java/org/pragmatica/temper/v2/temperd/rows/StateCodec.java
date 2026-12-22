@@ -97,7 +97,8 @@ public sealed interface StateCodec {
                               none(),
                               some(ingested.at().text()),
                               none(),
-                              ingested.stored().map(stored -> stored.verdict().text()),
+                              ingested.stored().map(stored -> stored.verdict()
+                                                                    .text()),
                               some(ingested.hash()),
                               none(),
                               ingested.stored().map(StoredVerdict::verdictRulesVersion));
@@ -280,18 +281,22 @@ public sealed interface StateCodec {
     /// The seal stored with an ingest (#445): both fields or neither; a verdict without its rules version, or the reverse, is a corrupt row, never a guessed one.
     private static Result<Option<StoredVerdict>> storedVerdict(Detail fields) {
         return fields.verdict()
-                     .flatMap(text -> fields.rulesVersion().map(version -> sealedAs(text, version)))
+                     .flatMap(text -> fields.rulesVersion()
+                                            .map(version -> sealedAs(text, version)))
                      .or(() -> storedAbsent(fields));
     }
 
     private static Result<Option<StoredVerdict>> sealedAs(String text, int version) {
-        return Verdict.verdict(text)
-                      .map(verdict -> Option.some(StoredVerdict.storedVerdict(verdict, version)));
+        return Verdict.verdict(text).map(verdict -> Option.some(StoredVerdict.storedVerdict(verdict, version)));
     }
 
     private static Result<Option<StoredVerdict>> storedAbsent(Detail fields) {
-        return fields.verdict().isPresent() || fields.rulesVersion().isPresent()
-               ? LACKS.apply(fields.verdict().isPresent() ? "rules_version" : "verdict").result()
+        return fields.verdict()
+                     .isPresent() || fields.rulesVersion()
+                                           .isPresent()
+               ? LACKS.apply(fields.verdict().isPresent()
+                             ? "rules_version"
+                             : "verdict").result()
                : success(Option.none());
     }
 
