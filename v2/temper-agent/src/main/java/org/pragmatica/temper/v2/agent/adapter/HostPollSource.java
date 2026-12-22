@@ -2,10 +2,12 @@ package org.pragmatica.temper.v2.agent.adapter;
 
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.book.Admission;
 import org.pragmatica.temper.v2.agent.book.BookEntry;
 import org.pragmatica.temper.v2.agent.book.Capacity;
@@ -29,6 +31,9 @@ import org.pragmatica.temper.v2.protocol.poll.PollBody.Partitions;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Sealed;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.wire.WireName;
+
+import static org.pragmatica.lang.Result.success;
+import static org.pragmatica.lang.Unit.unit;
 
 
 /// The production poll source: the agent's state as the host and the book say it now. `H = Q - A - pinned_residue` (a negative `H`
@@ -145,15 +150,25 @@ public record HostPollSource(HostFiles files,
                                    agentCgroup,
                                    read.a())
                         .flatMap(admission -> Result.all(JobBook.jobBook(tickets),
-                                                         SealedHashes.sealedHashes(bytes))
-                                                    .map((book, sealed) -> body(epoch,
-                                                                                read,
-                                                                                guards,
-                                                                                drifted,
-                                                                                Capacity.read(admission,
-                                                                                              Cgroups.cgroups(files)),
-                                                                                book,
-                                                                                sealed)));
+                                                         SealedHashes.sealedHashes(bytes),
+                                                         retired())
+                                                    .map((book, sealed, _) -> body(epoch,
+                                                                                   read,
+                                                                                   guards,
+                                                                                   drifted,
+                                                                                   Capacity.read(admission,
+                                                                                                 Cgroups.cgroups(files)),
+                                                                                   book,
+                                                                                   sealed)));
+    }
+
+    /// #505: the local alarms of a ticket whose directory is gone leave the list before it is read (the ticket was collected). A listing that fails retires nothing: the sweep raises its own alarm for it.
+    private Result<Unit> retired() {
+        return tickets.tickets()
+                      .fold(cause -> success(unit()),
+                            ids -> success(failures.retireAbsent(ids.stream()
+                                                                    .map(TicketId::value)
+                                                                    .collect(Collectors.toSet()))));
     }
 
     /// Capacity that cannot be read still sends the poll (liveness is not capacity): `h = 0`, `free = 0`, no residue and empty partitions, and the
