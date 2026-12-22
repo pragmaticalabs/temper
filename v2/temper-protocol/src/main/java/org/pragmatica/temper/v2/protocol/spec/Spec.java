@@ -75,20 +75,20 @@ public record Spec(String repo,
                 NetMode net,
                 Option<Integer> runDeadlineSeconds,
                 Option<List<String>> bootstrap) {
-        admissible(raw(repo,
-                       sha,
-                       kind,
-                       args,
-                       tests,
-                       its,
-                       memGiB,
-                       repeat,
-                       fresh,
-                       mutantIds,
-                       exclusive,
-                       net,
-                       runDeadlineSeconds,
-                       bootstrap)).unwrap();
+        readable(raw(repo,
+                     sha,
+                     kind,
+                     args,
+                     tests,
+                     its,
+                     memGiB,
+                     repeat,
+                     fresh,
+                     mutantIds,
+                     exclusive,
+                     net,
+                     runDeadlineSeconds,
+                     bootstrap)).unwrap();
         args = List.copyOf(args);
         tests = List.copyOf(tests);
         its = List.copyOf(its);
@@ -198,6 +198,29 @@ public record Spec(String repo,
     public static boolean expectsFindings(Option<Spec> spec) {
         return spec.map(known -> known.kind == JobKind.MUTATE || Arguments.arguments(known.args).runsTests())
                    .or(true);
+    }
+
+    /// This spec, if a command line may still be made of it (#556): the argument, selection, bootstrap and run-deadline refusals.
+    /// A stored spec is read without them, so the reader that runs one asks here. The mutant-id and repeat rules are not part of
+    /// it: neither reaches a command line.
+    public Result<Spec> commandChecked() {
+        return hostFree(raw(repo,
+                            sha,
+                            kind,
+                            args,
+                            tests,
+                            its,
+                            memGiB,
+                            repeat,
+                            fresh,
+                            mutantIds,
+                            exclusive,
+                            net,
+                            runDeadlineSeconds,
+                            bootstrap)).flatMap(found -> Result.all(selectionList("tests", tests),
+                                                                    selectionList("its", its),
+                                                                    bootstrapModules(found),
+                                                                    runDeadline(runDeadlineSeconds)).map((_, _, _, _) -> this));
     }
 
     public Selection selection() {
@@ -328,10 +351,25 @@ public record Spec(String repo,
                                                 raw.bootstrap()));
     }
 
-    /// Everything `parse` checks but the budget, on the raw parts: what the constructor and `spec` ask of every way in.
+    /// Everything `parse` checks but the budget, on the raw parts: what `spec` asks.
     private static Result<JobKind> admissible(RawSpec raw) {
         return complete(raw).flatMap(Spec::hostFree)
                        .flatMap(Spec::wellFormed);
+    }
+
+    /// #556: all the type needs to exist, so all the constructor and the JSON read ask: no missing part, the repo and sha patterns and a
+    /// positive repeat. Every other refusal is made at submit only (`parse`, `spec`), so a rule a later release adds there never
+    /// makes a stored spec unreadable.
+    private static Result<RawSpec> readable(RawSpec raw) {
+        return complete(raw).flatMap(found -> Result.all(matching("repo",
+                                                                  found.repo(),
+                                                                  REPO),
+                                                         matching("sha",
+                                                                  found.sha(),
+                                                                  SHA),
+                                                         positive("repeat",
+                                                                  found.repeat()))
+                                                    .map((_, _, _) -> found));
     }
 
     private static Result<JobKind> wellFormed(RawSpec raw) {
