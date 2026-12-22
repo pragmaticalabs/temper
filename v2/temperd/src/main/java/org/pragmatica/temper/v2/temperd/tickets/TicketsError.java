@@ -2,8 +2,10 @@ package org.pragmatica.temper.v2.temperd.tickets;
 
 import org.pragmatica.http.HttpError;
 import org.pragmatica.http.HttpStatus;
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.Fn2;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
@@ -22,6 +24,27 @@ public sealed interface TicketsError extends HttpError {
         @Override
         public HttpStatus status() {
             return HttpStatus.NOT_FOUND;
+        }
+    }
+
+    /// The 409 of a cancel that would have to write a `tickets` row this release cannot decode (#556).
+    record UnreadableTicket(String id, String message) implements TicketsError {
+        static final Fn1<UnreadableTicket, String> FACTORY = Causes.forOneValue("Unreadable ticket row, not changed: %s",
+                                                                                UnreadableTicket::new);
+
+        public static UnreadableTicket unreadableTicket(String id) {
+            return FACTORY.apply(id);
+        }
+
+        @Override
+        public HttpStatus status() {
+            return HttpStatus.CONFLICT;
+        }
+
+        /// The router renders only an error's origin as the problem detail, so the text that names the ticket travels as the origin.
+        @Override
+        public Option<Cause> source() {
+            return Option.some(Causes.cause(message));
         }
     }
 

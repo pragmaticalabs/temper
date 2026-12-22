@@ -7,6 +7,7 @@ import org.pragmatica.temper.v2.agent.book.TicketStore;
 import org.pragmatica.temper.v2.agent.book.UnitIdentities;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 
 import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
@@ -108,11 +109,20 @@ public record JobStart(TicketStore tickets,
 
     private Result<Unit> sourced(TicketId id, AcceptRecord accept) {
         return accept.spec()
-                     .map(spec -> preparations.begin(id,
-                                                     spec,
-                                                     accept.source()))
+                     .map(spec -> preparationOf(id, spec, accept))
                      .or(() -> rejected(id,
                                         UnitError.NoSpec.noSpec(id.value())));
+    }
+
+    /// #556: a stored spec is read whatever submit refuses, so it is checked here before anything is made of it.
+    private Result<Unit> preparationOf(TicketId id, Spec spec, AcceptRecord accept) {
+        return spec.commandChecked()
+                   .fold(cause -> rejected(id,
+                                           UnitError.CommandRefused.commandRefused(id.value(),
+                                                                                   cause.message())),
+                         checked -> preparations.begin(id,
+                                                       checked,
+                                                       accept.source()));
     }
 
     private Result<Unit> launched(TicketId id) {
@@ -123,11 +133,19 @@ public record JobStart(TicketStore tickets,
 
     private Result<Unit> specified(AcceptRecord accept) {
         return accept.spec()
-                     .map(spec -> starter.start(accept.id(),
-                                                accept.b(),
-                                                spec,
-                                                accept.source())
-                                         .mapToUnit())
+                     .map(spec -> started(accept, spec))
                      .or(() -> UnitError.NoSpec.noSpec(accept.id().value()).result());
+    }
+
+    /// The workspace may have been made before this agent knew a refusal (#556), so the launch checks too. A refused spec starts no
+    /// unit and reports success, so the preparation is forgotten and the next poll records the refusal in `sourced`.
+    private Result<Unit> started(AcceptRecord accept, Spec spec) {
+        return spec.commandChecked()
+                   .fold(_ -> success(unit()),
+                         checked -> starter.start(accept.id(),
+                                                  accept.b(),
+                                                  checked,
+                                                  accept.source())
+                                           .mapToUnit());
     }
 }

@@ -58,6 +58,23 @@ public sealed interface UnitError extends Cause {
         }
     }
 
+    /// A stored spec whose command line this agent refuses (#556): no try changes the accept, so the ticket ends refused and is not run again.
+    record CommandRefused(String ticket, String reason, String message) implements UnitError {
+        public CommandRefused(String ticket, String reason, String message) {
+            this.ticket = ticket;
+            this.reason = reason;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<CommandRefused, String, String> FACTORY = Causes.forTwoValues("The stored spec of ticket %s makes no command: %s",
+                                                                                       CommandRefused::new);
+
+        public static CommandRefused commandRefused(String ticket, String reason) {
+            return FACTORY.apply(ticket, reason);
+        }
+    }
+
     /// The preparation of a ticket's workspace outlasted its deadline: the agent gives it up (what the host or the controller did meanwhile is not known).
     record PrepareExpired(String ticket, String message) implements UnitError {
         public PrepareExpired(String ticket, String message) {

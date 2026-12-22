@@ -21,6 +21,7 @@ import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.spec.SpecError.Refused;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
+import org.pragmatica.temper.v2.temperd.rows.UnreadableRows;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.ListQuery;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.SubmitAnswer;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.SubmitCommand;
@@ -132,19 +133,42 @@ sealed interface Refusals {
 
     /// The refusals the list asks for (lane, state and `since` as for a ticket; a refusal has no host), merged oldest first.
     static Promise<List<TicketServed>> listed(SqlConnector connector, ListQuery query, List<TicketServed> tickets) {
-        return connector.queryList(SELECT, Refusals::row)
-                        .flatMap(rows -> matching(query, rows).async())
+        return connector.queryList(SELECT, Refusals::columns)
+                        .map(rows -> matching(query, rows))
                         .map(refused -> Stream.concat(tickets.stream(),
                                                       refused.stream())
                                               .sorted(ORDER)
                                               .toList());
     }
 
-    private static Result<List<TicketServed>> matching(ListQuery query, List<RefusedRow> rows) {
-        return Result.allOf(rows.stream().filter(row -> matches(query, row)).map(TicketServed::refused).toList());
+    private static List<TicketServed> matching(ListQuery query, List<RefusalColumns> rows) {
+        return rows.stream()
+                   .filter(row -> matches(query, row))
+                   .map(Refusals::listedRow)
+                   .toList();
     }
 
-    private static boolean matches(ListQuery query, RefusedRow row) {
+    /// FER (#556): a refusal that cannot be decoded or served is listed `UNREADABLE` with its plain columns and the others are
+    /// listed; its id raises `ticket-unreadable`. The columns a refusal has no value for read as in [TicketServed#refused].
+    private static TicketServed listedRow(RefusalColumns row) {
+        var id = row.id().text();
+
+        return row.decoded()
+                  .flatMap(TicketServed::refused)
+                  .onSuccess(_ -> UnreadableRows.served(id))
+                  .onFailure(cause -> UnreadableRows.unserved(id, cause))
+                  .or(() -> TicketServed.unreadable(id,
+                                                    row.lane(),
+                                                    0,
+                                                    0,
+                                                    row.at(),
+                                                    row.at(),
+                                                    0,
+                                                    Option.none(),
+                                                    row.source()));
+    }
+
+    private static boolean matches(ListQuery query, RefusalColumns row) {
         return query.lane()
                     .map(row.lane()::equals)
                     .or(true)
@@ -161,13 +185,28 @@ sealed interface Refusals {
     }
 
     private static Result<RefusedRow> row(RowAccessor row) {
+        return columns(row).flatMap(RefusalColumns::decoded);
+    }
+
+    private static Result<RefusalColumns> columns(RowAccessor row) {
         return Result.all(row.getString("id").flatMap(TicketId::ticketId),
                           row.getString("lane"),
                           row.getString("source"),
-                          row.getString("reason").flatMap(RefusalReason::refusalReason),
+                          row.getString("reason"),
                           row.getObject("refused_at", OffsetDateTime.class)
                              .flatMap(at -> UtcInstant.utcInstant(at.toInstant())))
-                     .map(RefusedRow::refusedRow);
+                     .map(RefusalColumns::refusalColumns);
+    }
+
+    /// The columns of a `refusals` row, the reason not yet parsed.
+    record RefusalColumns(TicketId id, String lane, String source, String reason, UtcInstant at) {
+        static RefusalColumns refusalColumns(TicketId id, String lane, String source, String reason, UtcInstant at) {
+            return new RefusalColumns(id, lane, source, reason, at);
+        }
+
+        Result<RefusedRow> decoded() {
+            return RefusalReason.refusalReason(reason).map(parsed -> RefusedRow.refusedRow(id, lane, source, parsed, at));
+        }
     }
 
     /// The 422 of a submit the controller refused and sealed (design 3.1, `SEALED(REFUSED)`): the refusal's own message, then the id of
