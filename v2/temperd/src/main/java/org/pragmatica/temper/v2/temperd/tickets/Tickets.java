@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.temperd.tickets;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -528,30 +529,33 @@ public interface Tickets {
 
         private Promise<TicketServed> shown(RowRead<Stored> read) {
             return switch (read) {
-                case Decoded<Stored>(var stored) -> following(stored);
-                case Unreadable<Stored>(var row) -> Promise.success(TicketServed.unreadable(row));
+                case Decoded<Stored>(var stored) -> following(stored.ticket().id().text(),
+                                                              () -> serve(connector, stored));
+                case Unreadable<Stored>(var row) -> following(row.id(),
+                                                              () -> Promise.success(TicketServed.unreadable(row)));
             };
         }
 
-        private Promise<TicketServed> following(Stored stored) {
+        /// The answer of the re-book of `originalId` when there is one (#538), else `own`; an unreadable original has one just as well (#556).
+        private Promise<TicketServed> following(String originalId, Supplier<Promise<TicketServed>> own) {
             return connector.queryOptional(REBOOKED_AS,
                                            row -> row.getString("rebooked_as"),
-                                           stored.ticket().id().text())
-                            .flatMap(rebook -> rebook.fold(() -> serve(connector, stored),
-                                                           id -> replacement(stored, id)));
+                                           originalId)
+                            .flatMap(rebook -> rebook.fold(own,
+                                                           id -> replacement(originalId, id, own)));
         }
 
-        private Promise<TicketServed> replacement(Stored original, String rebookId) {
+        private Promise<TicketServed> replacement(String originalId,
+                                                  String rebookId,
+                                                  Supplier<Promise<TicketServed>> own) {
             return connector.queryOptional(BY_ID,
                                            RowRead.readingWithChain(TicketRows::stored),
                                            rebookId)
-                            .flatMap(found -> found.fold(() -> serve(connector, original),
-                                                         rebook -> answering(original, rebook)));
+                            .flatMap(found -> found.fold(own,
+                                                         rebook -> answering(originalId, rebook)));
         }
 
-        private Promise<TicketServed> answering(Stored original, RowRead<Stored> rebook) {
-            var originalId = original.ticket().id().text();
-
+        private Promise<TicketServed> answering(String originalId, RowRead<Stored> rebook) {
             return switch (rebook) {
                 case Decoded<Stored>(var stored) -> serve(connector, stored).map(served -> served.answeringFor(originalId));
                 case Unreadable<Stored>(var row) -> Promise.success(TicketServed.unreadable(row).answeringFor(originalId));
