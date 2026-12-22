@@ -261,6 +261,18 @@ class ScopeTest {
     }
 
     @Test
+    void aRemovedParentPom_stillSelectsItsFormerChildren() {
+        var after = repository();
+        after = with(after, "lib/pom.xml", pom("lib", "<parent>" + coordinates("base") + "<relativePath>../build/pom.xml</relativePath></parent>"));
+        var before = with(after, "build/pom.xml", pom("base", ""));
+
+        var scope = scopeOf(before, after, "build/pom.xml");
+
+        assertThat(scope.changed()).containsExactly("lib");
+        assertThat(scope.dependents()).containsExactly("app");
+    }
+
+    @Test
     void brokenPom_refusesNamingTheFile() {
         var files = with(repository(), "app/pom.xml", "<project><artifactId>app</project>");
 
