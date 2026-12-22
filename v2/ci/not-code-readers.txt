@@ -9,7 +9,8 @@
 # readers
 ops/v2/provision/terms/*.toml CommittedTermsFlooredTest
 ops/v2/provision/terms/*.toml CommittedTermsPassCheckTest
-ops/v2/provision/terms/cloudbb-16.toml ProvisionTargetTermsCheckTest
+ops/v2/provision/terms/*.toml CommittedTermsKeepIdleHostOpenTest
+ops/v2/provision/terms/cloudbb-18.toml ProvisionTargetTermsCheckTest
 ops/v2/provision/REHEARSAL.md OomdEffectiveValueTest
 ops/v2/* NoQ0TokenTest
 ops/v2/provision/* RootIoGateTest
