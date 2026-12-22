@@ -36,7 +36,8 @@ public sealed interface ProveJson {
                          .build()
                          .readString(text, JsonNode.class)
                          .mapError(cause -> Refusal.usage("prove.json: not JSON: " + cause.message()))
-                         .flatMap(root -> file(Field.field("", root)));
+                         .flatMap(root -> file(Field.field("", root)))
+                         .mapError(Refusal::together);
     }
 
     private static Result<ProveFile> file(Field root) {

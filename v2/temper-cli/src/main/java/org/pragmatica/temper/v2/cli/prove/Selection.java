@@ -12,6 +12,7 @@ import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.cli.Refusal;
 
 
 /// Which modules the change selects, and where each of them ends: tested, left to CI, or without a test class.
@@ -129,7 +130,9 @@ record Selection(SortedSet<String> tested,
                                                          .flatMap(ProveFile.ModuleRule::shards)
                                                          .isPresent())
                                   .map(module -> split(input, module))
-                                  .toList()).map(lists -> assembled(input, reactor, lists));
+                                  .toList())
+                     .mapError(Refusal::together)
+                     .map(lists -> assembled(input, reactor, lists));
     }
 
     private Plan assembled(PlanInput input, Reactor reactor, List<Split> splits) {

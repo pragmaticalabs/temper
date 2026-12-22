@@ -53,6 +53,11 @@ class ProveFileTest {
     }
 
     @Test
+    void refuses_twoFaults_asOneRefusalWithALineEach() {
+        assertThat(refusal("{\"extra\": 1, \"other\": 2}")).isEqualTo("prove.json: extra: unknown field\nprove.json: other: unknown field");
+    }
+
+    @Test
     void reads_noFile_asTheEmptyValue() {
         assertThat(ProveJson.proveJson().read(Option.none()).unwrap()).isEqualTo(ProveFile.empty());
         assertThat(ProveJson.proveJson().read(Option.some("{}")).unwrap()).isEqualTo(ProveFile.empty());
