@@ -163,7 +163,7 @@ class TicketsUnreadableRowsHttpTest {
 
         var response = harness.postJson("/api/v1/tickets", SUBMIT_KEY, SubmitTestBase.body(raw, sha256, Option.none()));
 
-        assertThat(response.statusCode()).isEqualTo(422);
+        assertThat(response.statusCode()).isEqualTo(400);
         assertThat(response.body()).contains("repeat");
     }
 
