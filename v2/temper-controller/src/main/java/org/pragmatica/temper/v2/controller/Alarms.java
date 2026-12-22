@@ -52,6 +52,8 @@ public sealed interface Alarms {
     String REBOOK_EXHAUSTED = "rebook-exhausted";
     /// #538 (C-T538 ruling 2026-12-22): a disk seal with no other ACTIVE host: no re-book is made and the seal is final. The subject is the ticket.
     String REBOOK_NO_HOST = "rebook-no-host";
+    /// #556: a ticket row this release cannot decode. The subject is the ticket; the alarm goes when a read decodes the row again.
+    String TICKET_UNREADABLE = "ticket-unreadable";
     /// C-QUEUE-CONVOY (v2), lead call: a free slot and an eligible waiter that the polls have not joined for more than the bound. The slot's age is a stored
     /// time, `Report.releasedAt` (the controller's time of the poll that first showed `free` above the report before it); a ticket that returned to `WAITING`
     /// is eligible from its return (`Ticket.eligibleSince`), and tickets behind a reservation from its lift (`Report.reservedAt`), so neither flashes the alarm.
@@ -102,6 +104,13 @@ public sealed interface Alarms {
                        .map(id -> Alarm.about(REBOOK_NO_HOST,
                                               id.text()))
                        .toList();
+    }
+
+    /// `ids` are the ticket rows the reading slice met and could not decode. Plain text: an unreadable row's id is not parsed.
+    static List<Alarm> ticketUnreadable(List<String> ids) {
+        return ids.stream()
+                  .map(id -> Alarm.about(TICKET_UNREADABLE, id))
+                  .toList();
     }
 
     /// A re-book and the ticket it replaced.

@@ -24,7 +24,9 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.temperd.fault.FaultLog;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
+import org.pragmatica.temper.v2.temperd.rows.RowRead;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
+import org.pragmatica.temper.v2.temperd.rows.UnreadableRows;
 
 
 /// The read half of the Fleet slice (design 11.1: `GET /api/v1/hosts`, `GET /api/v1/alarms`). A slice reads rows and calls the
@@ -133,7 +135,8 @@ public interface FleetReads {
         public Promise<List<AlarmServed>> alarms() {
             return Promise.all(ControllerClock.read().async(),
                                HostRows.fleet(connector),
-                               connector.queryList(OPEN_TICKETS, TicketRows::ticket),
+                               connector.queryList(OPEN_TICKETS,
+                                                   RowRead.reading(TicketRows::ticket)),
                                connector.queryList(REFUSED_UPLOADS,
                                                    row -> row.getString("id")
                                                              .flatMap(TicketId::ticketId)),
@@ -160,12 +163,17 @@ public interface FleetReads {
 
         private static List<AlarmServed> alarmsServed(ReadClock clock,
                                                       Fleet fleet,
-                                                      List<Ticket> open,
+                                                      List<RowRead<Ticket>> open,
                                                       List<TicketId> refused,
                                                       List<TicketId> conflicted,
                                                       List<Alarms.RebookPair> exhausted,
                                                       List<TicketId> stranded) {
-            return FaultLog.alarms(raised(clock, fleet, open, refused, conflicted, exhausted, stranded))
+            var decoded = open.stream().flatMap(RowRead::decodedOnly).toList();
+            var raised = Stream.concat(raised(clock, fleet, decoded, refused, conflicted, exhausted, stranded).stream(),
+                                       Alarms.ticketUnreadable(UnreadableRows.ids()).stream())
+                               .toList();
+
+            return FaultLog.alarms(raised)
                            .stream()
                            .map(AlarmServed::served)
                            .toList();
