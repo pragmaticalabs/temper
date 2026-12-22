@@ -6,6 +6,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Partitions;
 import org.pragmatica.temper.v2.protocol.record.Counts;
+import org.pragmatica.temper.v2.protocol.record.Counts.PluginCount;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
@@ -28,10 +29,18 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
     }
 
     private String sealedWith(String id, Exit exit, Option<Long> diskFreeEnd, Option<String> cause) {
+        return sealedWith(id, exit, diskFreeEnd, cause, Counts.none());
+    }
+
+    private String withOneFailedTest(String id, Exit exit, Option<Long> diskFreeEnd) {
+        return sealedWith(id, exit, diskFreeEnd, Option.none(), Counts.counts(PluginCount.pluginCount(3, 1), PluginCount.pluginCount(0, 0)));
+    }
+
+    private String sealedWith(String id, Exit exit, Option<Long> diskFreeEnd, Option<String> cause, Counts counts) {
         var at = UtcInstant.fromWire("2026-12-03T10:00:00Z");
         var record = TicketRecord.ticketRecord(TicketId.fromWire(id), Option.none(), HOST_A, 1, "v1", at, Option.some(at), Option.some(at), Option.some(at),
                                                diskFreeEnd, exit, exit instanceof Exit.Exited ? Option.some(1) : Option.none(), false, WindowKills.NONE,
-                                               WindowDeltas.quiet(), Counts.none(), ManifestResult.unspecified(), Summary.empty(), Option.none(),
+                                               WindowDeltas.quiet(), counts, ManifestResult.unspecified(), Summary.empty(), Option.none(),
                                                Option.none(), Option.none(), cause, Option.none(), Option.none(), Option.none(), Option.none(),
                                                Option.none())
                                   .unwrap();
@@ -108,6 +117,61 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
 
         var booked = query("SELECT rebooked_as FROM tickets WHERE id = '" + ORIGINAL + "'");
         assertThat(query("SELECT rebook_hard || '/' || rebook_avoid FROM tickets WHERE id = '" + booked + "'")).isEqualTo("true/" + HOST_A);
+    }
+
+    private void assertStandsAlone(String verdict, String cause) throws Exception {
+        assertThat(query("SELECT count(*) FROM tickets")).as("no second ticket").isEqualTo("1");
+        assertThat(query("SELECT count(*) FROM tickets WHERE rebooked_as IS NOT NULL OR rebook_final")).as("neither replaced nor final").isEqualTo("0");
+        assertThat(get(SUBMIT_KEY, "/api/v1/tickets").body()).contains("\"id\":\"" + ORIGINAL + "\"").contains("\"verdict\":\"" + verdict + "\"").contains("\"cause\":\"" + cause + "\"");
+        assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).doesNotContain("rebook-");
+    }
+
+    /// #553: the disk was full and a test failed; the red stays the lane's one result.
+    @Test
+    void disk_withAFailedTest_andAnotherActiveHost_neverRebooks_andTheOriginalStaysListedAsFailed() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        insertHost(HOST_B, "ACTIVE", 1);
+        running(ORIGINAL);
+
+        upload(ORIGINAL, withOneFailedTest(ORIGINAL, Exit.Exited.exited(1), Option.some(0L)));
+
+        assertStandsAlone("FAILED(tests)", "disk");
+    }
+
+    @Test
+    void disk_withAFailedTest_andNoOtherHost_raisesNoRebookNoHostAlarm() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+
+        upload(ORIGINAL, withOneFailedTest(ORIGINAL, Exit.Exited.exited(1), Option.some(0L)));
+
+        assertStandsAlone("FAILED(tests)", "disk");
+    }
+
+    @Test
+    void dockerRestart_withAFailedTest_neverRebooks_andTheOriginalStaysListed() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        insertHost(HOST_B, "ACTIVE", 1);
+        running(ORIGINAL);
+
+        upload(ORIGINAL, withOneFailedTest(ORIGINAL, Exit.Lost.lost(LostReason.DOCKER_RESTART), Option.none()));
+
+        assertStandsAlone("LOST(docker-restart)", "docker-restart");
+    }
+
+    @Test
+    void aRebookThatFailsATestOnAFullDisk_isNotFinal_andRaisesNoRebookAlarm() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.none()));
+        var booked = query("SELECT rebooked_as FROM tickets WHERE id = '" + ORIGINAL + "'");
+        sql("UPDATE tickets SET state = 'RUNNING', state_detail = '" + running(HOST_A, 1) + "'::jsonb, last_seq = 1 WHERE id = '" + booked + "'");
+
+        upload(booked, withOneFailedTest(booked, Exit.Exited.exited(1), Option.some(0L)));
+
+        assertThat(query("SELECT count(*) FROM tickets")).isEqualTo("2");
+        assertThat(query("SELECT rebook_final::text FROM tickets WHERE id = '" + booked + "'")).isEqualTo("false");
+        assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).doesNotContain("rebook-");
     }
 
     @Test
