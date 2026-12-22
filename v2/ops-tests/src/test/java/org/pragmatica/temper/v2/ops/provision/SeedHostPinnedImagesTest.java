@@ -50,7 +50,7 @@ class SeedHostPinnedImagesTest {
         Files.writeString(work.resolve("images.present"), POSTGRES + "\n" + RYUK + "\n");
 
         assertThat(fx.apply().rc()).isZero();
-        assertThat(fx.trace()).doesNotContain("docker -H unix:///run/user/1001/docker.sock pull");
+        assertThat(fx.trace()).doesNotContain(" pull ");
     }
 
     @Test
