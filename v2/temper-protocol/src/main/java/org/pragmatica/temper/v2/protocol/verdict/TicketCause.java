@@ -39,6 +39,18 @@ public enum TicketCause implements WireName {
     public String text() {
         return text;
     }
+    /// C-T538 and its addendum: `deps-transfer`, `docker-restart` and `orphaned` re-book once; `disk` once and only onto another host; `oom` never (the lane raises `--mem`).
+    /// `killed` never re-books: its record cannot tell a platform kill (drain, reaper) from an operator's stop, so the split is #541.
+    /// Every other cause is a result of the ticket itself or not a seal.
+    public Rebook rebook() {
+        return switch (this) {
+            case DEPS_TRANSFER, DOCKER_RESTART, ORPHANED -> Rebook.ONCE;
+            case DISK -> Rebook.OTHER_HOST;
+            case HOST_SILENT, REFUSED, CANCELLED, EXPIRED, OOM, ARCHIVE_FAILED, KILLED, TIMEOUT, OOM_OWN, OOM_JVM, BOOTSTRAP, DOCKER_UNAVAILABLE,
+                 DOCKER_PROBE_INFRA, DEPS_UNRESOLVED, PRODUCT, NONE -> Rebook.NO;
+        };
+    }
+
     public static Result<TicketCause> ticketCause(String text) {
         return WireName.parse(values(), text, UNKNOWN);
     }
