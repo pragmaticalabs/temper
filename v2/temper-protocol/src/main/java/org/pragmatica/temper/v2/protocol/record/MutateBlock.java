@@ -32,7 +32,7 @@ public record MutateBlock(Map<String, MutantOutcome> rows, Option<Map<String, Li
 
     private static final Fn1<Cause, Spec> NOT_A_MUTATE_SPEC = Causes.forOneValue("Completeness is defined for a mutate spec only: %s");
 
-    public MutateBlock(Map<String, MutantOutcome> rows, Map<String, List<String>> killers) {
+    public MutateBlock(Map<String, MutantOutcome> rows, Option<Map<String, List<String>>> killers) {
         this.rows = Map.copyOf(rows);
         this.killers = killers;
         Components.nonNull(this);
