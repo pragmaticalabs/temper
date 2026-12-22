@@ -116,8 +116,8 @@ class CauseTableTest {
     }
 
     @Test
-    void rowLabels_keepTheirCitedNumbers_andBootstrapDepsUnresolvedAndDockerAndDepsTransferAreRows11To14BeforeProduct() {
-        assertThat(CauseTable.ROWS.stream().map(CauseTable.Row::number).toList()).containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 9, 10);
+    void rowLabels_keepTheirCitedNumbers_andBootstrapDepsUnresolvedAndDockerAreRows11To13UndecidedIs14AndDepsTransferIs15BeforeProduct() {
+        assertThat(CauseTable.ROWS.stream().map(CauseTable.Row::number).toList()).containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, 9, 10);
     }
 
     /// #414: the docker rows' place in the table cannot change a verdict: for every lost reason at most one row matches, so the order of rows 5 and 13 does not decide anything.
@@ -163,7 +163,7 @@ class CauseTableTest {
     }
 
     @Test
-    void row14_aRedSealedWithTheLeadingReasonDepsTransfer_isDepsTransfer_notProduct() {
+    void row15_aRedSealedWithTheLeadingReasonDepsTransfer_isDepsTransfer_notProduct() {
         var sealed = Rec.rec().cause("deps-transfer; org.testcontainers:testcontainers:jar:1.21.4; a download was cut short in transit").build();
 
         assertThat(CauseTable.cause(sealed, Verdict.Failed.failed(FailureKind.RC))).as("build rc 6/9").isEqualTo(TicketCause.DEPS_TRANSFER);

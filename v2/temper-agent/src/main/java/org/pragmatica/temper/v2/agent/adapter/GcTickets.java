@@ -44,12 +44,15 @@ public sealed interface GcTickets {
                                                     .map(id -> settled(known, id).or(() -> ticket(tickets,
                                                                                                   files,
                                                                                                   id.value())))
-                                                    .toList()));
+                                                    .toList()))
+                    .map(found -> found.stream()
+                                       .flatMap(Option::stream)
+                                       .toList());
     }
 
-    private static Option<Result<GcTicket>> settled(TicketFiles known, TicketId id) {
+    private static Option<Result<Option<GcTicket>>> settled(TicketFiles known, TicketId id) {
         return known.settled(id)
-               ? gcTicket(known, id).map(found -> success(found))
+               ? gcTicket(known, id).map(found -> success(some(found)))
                : none();
     }
 
@@ -88,7 +91,15 @@ public sealed interface GcTickets {
                                                                .toList()));
     }
 
-    private static Result<GcTicket> ticket(Path tickets, HostFiles files, String id) {
+    /// #516 item 4: a listed ticket whose directory vanished before it was read (collected or revoked meanwhile) is gone, `none`, and never fails the whole collection (design-out: nothing of it is left to collect); any other read failure still fails it (C-S2-HOSTREAD).
+    private static Result<Option<GcTicket>> ticket(Path tickets, HostFiles files, String id) {
+        return present(tickets, files, id).fold(cause -> cause instanceof HostError.Absent
+                                                         ? success(Option.<GcTicket> none())
+                                                         : cause.<Option<GcTicket>> result(),
+                                                found -> success(some(found)));
+    }
+
+    private static Result<GcTicket> present(Path tickets, HostFiles files, String id) {
         var directory = tickets.resolve(id);
 
         return Result.allOf(AckHandler.DELETE_ORDER.stream().map(name -> files.present(inside(id, name))).toList()).flatMap(found -> found.contains(true)

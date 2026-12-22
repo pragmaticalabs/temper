@@ -21,7 +21,7 @@ class DedupIsLoudCoreTest {
     private final ReadClock clock = clock(0, 10);
 
     static Ticket ingested(String id) {
-        return running(id, "h1", 1).uploaded(host("h1"), 1, "hash-" + id, at(5)).unwrap().ticket();
+        return running(id, "h1", 1).uploaded(host("h1"), 1, "hash-" + id, Fixtures.sealedPassed(), at(5)).unwrap().ticket();
     }
 
     @Test

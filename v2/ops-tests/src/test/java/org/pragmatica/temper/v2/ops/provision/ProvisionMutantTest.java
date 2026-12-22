@@ -10,6 +10,8 @@ import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -20,6 +22,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// The instrument check: each mutant is a copy of `temper-provision` with one change, and the scenario that pins that behaviour must go red on it.
 /// One ordering mutant per step (the step and its first `BEFORE` partner swap places), then the guards and the idempotence and ledger lines.
+/// Mutants run side by side (`@Execution(CONCURRENT)`): each one owns its @TempDir, its fixture and its copy of the script, and the class shares only read-only inputs and the
+/// synchronized ci-ok server.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionMutantTest {
     @TempDir
     Path work;

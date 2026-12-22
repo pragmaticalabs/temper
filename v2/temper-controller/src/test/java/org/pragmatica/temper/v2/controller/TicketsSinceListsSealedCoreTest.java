@@ -18,7 +18,7 @@ class TicketsSinceListsSealedCoreTest {
     @Test
     void sealedAndIngestedTickets_areListed_withTheLiveOnes_oldestFirst() {
         var sealed = at("sealed000000", 20).cancelledByRole(Fixtures.at(25)).unwrap();
-        var ingested = running("ingested0000", "h1", 1).uploaded(host("h1"), 1, "hash", Fixtures.at(9)).unwrap().ticket();
+        var ingested = running("ingested0000", "h1", 1).uploaded(host("h1"), 1, "hash", Fixtures.sealedPassed(), Fixtures.at(9)).unwrap().ticket();
         var live = at("live00000000", 30);
         var old = at("old000000000", -5);
 

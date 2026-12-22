@@ -25,6 +25,7 @@ import org.pragmatica.temper.v2.protocol.record.ConflictReason;
 import org.pragmatica.temper.v2.protocol.record.RecordBound;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.temperd.agents.Agents.RecordReply;
 import org.pragmatica.temper.v2.temperd.agents.Agents.RecordRequest;
@@ -173,6 +174,7 @@ sealed interface RecordTransaction {
         return ticket.uploaded(parsed.host(),
                                parsed.content().epoch(),
                                parsed.hash(),
+                               VerdictRules.sealed(parsed.content()),
                                at)
                      .fold(cause -> Promise.success(conflicted(cause)),
                            upload -> accepted(tx, parsed, upload));

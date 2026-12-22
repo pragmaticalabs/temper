@@ -24,7 +24,7 @@ class SpecImmutableCoreTest {
                                   running.unknownTo(host("h1"), 1, at(5)),
                                   running.retiredFrom(host("h1"), at(5)),
                                   running.cancelledByRole(at(5)).unwrap(),
-                                  running.uploaded(host("h1"), 1, "hash", at(6)).unwrap().ticket(),
+                                  running.uploaded(host("h1"), 1, "hash", Fixtures.sealedPassed(), at(6)).unwrap().ticket(),
                                   offered.cancelledByRole(at(5)).unwrap());
 
         assertThat(transitions).allSatisfy(row -> assertThat(row.submission()).isEqualTo(fresh.submission()));
