@@ -30,3 +30,4 @@ ops/v2/provision/* RootIoGateTest
 - UpdateFixture lists its temp work directory
 - ReleaseFixture walks the temp remote's work/release
 - OomdHost walks the temp host root
+- ScopeTest names docs/ and .md paths as strings of a made change list; it opens no file
