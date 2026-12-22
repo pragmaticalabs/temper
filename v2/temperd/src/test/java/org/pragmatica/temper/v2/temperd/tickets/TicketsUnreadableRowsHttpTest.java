@@ -186,6 +186,26 @@ class TicketsUnreadableRowsHttpTest {
         assertThat(absent(json(response.body()), "verdict")).isTrue();
     }
 
+    /// Breaking input: the ORIGINAL cannot be read and its re-book passed; a wait on the original must end with the re-book's answer (#538).
+    @Test
+    void single_originalThatCannotBeRead_answersWithItsReplacement() throws Exception {
+        harness.insertTicket("tgorig000000", "lane-a", ago(60), Waiting.waiting());
+        harness.insertTicket("tgrebook0000", "lane-a", ago(30), ingested());
+        harness.insertRecord("tgrebook0000", "hash-i", record("tgrebook0000", Exit.Exited.exited(0), Option.some(0), Option.none()));
+        harness.executeInSchema("UPDATE tickets SET rebooked_as = 'tgrebook0000' WHERE id = 'tgorig000000'");
+        breakSpec("tgorig000000");
+
+        var response = harness.get("/api/v1/tickets/tgorig000000", SUBMIT_KEY);
+
+        assertThat(response.statusCode()).isEqualTo(200);
+
+        var served = json(response.body());
+
+        assertThat(served.get("id").asString()).isEqualTo("tgrebook0000");
+        assertThat(served.get("state").asString()).isEqualTo("INGESTED");
+        assertThat(served.get("verdict").toString()).contains("PASSED");
+    }
+
     @Test
     void submit_mutateRepeatedFiveTimes_isStillRefused() throws Exception {
         var sha256 = "b".repeat(64);
