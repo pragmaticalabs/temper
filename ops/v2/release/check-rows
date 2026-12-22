@@ -8,7 +8,8 @@ so the release's migrations run on the real rows too, and every row is read back
 Before that, the release in --agents (the one the agents run now) reads every OPEN ticket of the same copy: an open ticket's spec travels to an
 agent, and one spec an agent cannot decode loses it the whole poll answer. That release's own controller is the test, because it holds the same
 decoder. A ticket submitted after the copy was taken is not covered here; the submit rules are.
-CONTAINER is only ever read (`pg_dump` inside it). Run it as a user who may use docker.
+CONTAINER is only ever read (`pg_dump` inside it; a dump this run no longer needs has its session ended). Run it as a user who may use docker.
+A run that was killed (SIGKILL) leaves its containers, with live rows, and its work dir, with its keys, until the next run removes them.
 
 Exit: 0 `CHECK-ROWS OK <sha>`; 3 `CHECK-ROWS REFUSED <n>` (a row the release, or the agents, cannot read); 4 `CHECK-ROWS NOT RUN <why>` (the check itself
 could not be done, never 0).
@@ -39,12 +40,15 @@ XMX = "1536m"
 PORT = 8443  # terra.toml's [http] port, inside the throwaway network namespace
 READERS = 8
 SHOWN = 50
+SOURCE_DB = '-U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-${POSTGRES_USER:-postgres}}"'
 AGENTS = "agents-ctl"  # the two controllers of a run
 NEW = "ctl"
 PG_READY_S = 120
 READY_S = 180
 COPY_S = 1800
 REQUEST_S = 60
+LABEL = "org.pragmatica.temper.check-rows"
+GIB = 1024 ** 3
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 
 # Every table this script knows. A table with rows that is not here makes the run NOT RUN: add it with its route, or with why it has no decoder.
@@ -85,12 +89,42 @@ def printable(text, limit=200):
     return "".join(c if c.isprintable() else "?" for c in str(text))[:limit]
 
 
+def process_start(pid):
+    """the start time of a live process, else None: with the pid it names one process, since pids are used again"""
+    try:
+        with open("/proc/%d/stat" % pid, encoding="utf-8", errors="replace") as stat:
+            return stat.read().rpartition(")")[2].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def pid_space():
+    """the boot and the pid namespace a pid is meant in"""
+    try:
+        with open("/proc/sys/kernel/random/boot_id", encoding="utf-8") as boot:
+            return boot.read().strip(), os.readlink("/proc/self/ns/pid")
+    except OSError:
+        return None
+
+
+def owner_is_gone(owner):
+    """whether the run that wrote this label is PROVEN over: another boot, or its process is gone in the pid namespace both share"""
+    space = pid_space()
+    parts = owner.split(",")
+    if space is None or len(parts) != 4 or not parts[2].isdecimal():
+        return False
+    if parts[0] != space[0]:
+        return True
+    return parts[1] == space[1] and process_start(int(parts[2])) != parts[3]
+
+
 class Run:
     def __init__(self, keep):
         self.keep = keep
         self.tag = "check-rows-%s" % secrets.token_hex(6)
         self.containers = []  # only the names THIS run made: nothing else is ever removed
         self.work = None
+        self.dumping = None  # the source container while a dump of it may still run
         self.secrets = []
 
     def secret(self):
@@ -127,7 +161,27 @@ class Run:
 
     def start(self, name, *args):
         self.containers.append(name)  # before the run: a container that was created but did not start is removed too
-        self.docker("run", "-d", "--name", name, "--label", "org.pragmatica.temper.check-rows=" + self.tag, *args, what="starting " + name)
+        self.docker("run", "-d", "--name", name, "--label", LABEL + "=" + self.tag, *self.owner_labels(), *args, what="starting " + name)
+
+    def owner_labels(self):
+        """who this run is, so that a later run can remove what a killed one left; a --keep run is never a leftover"""
+        space = pid_space()
+        if self.keep or space is None:
+            return []
+        owner = ",".join((*space, str(os.getpid()), str(process_start(os.getpid()))))
+        return ["--label", LABEL + ".owner=" + owner, "--label", LABEL + ".work=" + self.work]
+
+    def remove_leftovers(self):
+        """the containers and the work dir of a run that was killed. One that may still run, or was kept, is left alone"""
+        form = '{{.ID}}\t{{.Label "%s.owner"}}\t{{.Label "%s.work"}}' % (LABEL, LABEL)
+        for line in self.docker("ps", "-a", "--filter", "label=" + LABEL + ".owner", "--format", form, what="listing leftovers").splitlines():
+            ident, owner, work = line.split("\t")
+            if not owner_is_gone(owner):
+                continue
+            self.docker("rm", "-f", "-v", ident, what="removing the leftover container " + ident)
+            if os.path.basename(work).startswith("check-rows-") and not os.path.islink(work):
+                shutil.rmtree(work, ignore_errors=True)
+            print("removed the leftover container %s of a killed run" % ident)
 
     def running(self, name):
         return self.docker("inspect", "--format", "{{.State.Running}}", name).strip() == "true"
@@ -136,7 +190,23 @@ class Run:
         done = subprocess.run(["docker", "logs", "--tail", "15", name], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
         return self.tail(done.stdout + done.stderr, 15)
 
+    def end_dump(self):
+        """pg_dump runs inside the source and outlives its docker client: its session, and so its locks, end here"""
+        if self.dumping is None:
+            return
+        source, self.dumping = self.dumping, None
+        sql = "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE application_name = '%s'" % self.tag
+        try:
+            done = subprocess.run(["docker", "exec", source, "sh", "-c", 'exec psql -X -At %s -c "$1"' % SOURCE_DB, "sh", sql],
+                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            why = self.tail(done.stderr) if done.returncode != 0 else None
+        except (OSError, subprocess.TimeoutExpired) as e:
+            why = printable(e)
+        if why is not None:
+            print("check-rows: could not end the pg_dump session %s in %s: %s" % (self.tag, source, why), file=sys.stderr)
+
     def cleanup(self):
+        self.end_dump()
         if self.keep:
             for name in self.containers:
                 print("KEPT container %s" % name)
@@ -206,15 +276,36 @@ def restore_command(pg):
     return ["exec", "-i", pg, "pg_restore", "--no-owner", "--no-privileges", "--exit-on-error", "-U", DB, "-d", DB]
 
 
+def require_space(run, pg, size):
+    """the copy may share its disk with the live database, whose writes stop when that disk is full. Twice the size and 1 GiB: the rows and their WAL"""
+    lines = run.docker("exec", pg, "df", "-Pk", "/var/lib/postgresql/data", what="df on the copy").splitlines()
+    try:
+        free = int(lines[-1].split()[3]) * 1024
+    except (IndexError, ValueError):
+        raise NotRun("cannot read the free space of the copy: %s" % run.tail("\n".join(lines)))
+    need = 2 * size + GIB
+    if free < need:
+        raise NotRun("not enough free space for the copy: %d MiB free, %d MiB needed" % (free // 1024 ** 2, need // 1024 ** 2))
+
+
+def source_size(run, source):
+    out = run.docker("exec", source, "sh", "-c", 'exec psql -X -At %s -c "SELECT pg_database_size(current_database())"' % SOURCE_DB,
+                     what="the size of the database in " + source).strip()
+    if not out.isdecimal():
+        raise NotRun("the size of the database in %s is not a number: %s" % (source, printable(out)))
+    return int(out)
+
+
 def copy_from(run, source, pg):
     """pg_dump inside the source piped into pg_restore of the copy: no dump file on disk, and both exit codes count"""
+    require_space(run, pg, source_size(run, source))
     dump_err = os.path.join(run.work, "dump.err")
     dump = None
     try:
         with open(dump_err, "wb") as err:
+            run.dumping = source
             dump = subprocess.Popen(
-                ["docker", "exec", source, "sh", "-c",
-                 'exec pg_dump -Fc -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-${POSTGRES_USER:-postgres}}"'],
+                ["docker", "exec", "-e", "PGAPPNAME=" + run.tag, source, "sh", "-c", "exec pg_dump -Fc " + SOURCE_DB],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err)
             try:
                 run.docker(*restore_command(pg), stdin=dump.stdout, timeout=COPY_S, what="restoring into the copy")
@@ -222,6 +313,8 @@ def copy_from(run, source, pg):
             except NotRun as e:
                 failure = e
             dump.stdout.close()
+            if failure:
+                run.end_dump()
             rc = dump.wait(timeout=120)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise NotRun("copying %s: %s" % (source, printable(e)))
@@ -229,11 +322,13 @@ def copy_from(run, source, pg):
         if dump and dump.poll() is None:
             dump.kill()
             dump.wait()
-    if rc != 0:
+    if rc == 0:
+        run.dumping = None
+    if rc != 0 or failure:
         with open(dump_err, "rb") as err:
-            raise NotRun("pg_dump in %s failed (rc %d): %s" % (source, rc, run.tail(err.read())))
-    if failure:
-        raise failure
+            dumped = "pg_dump in %s ended with rc %d: %s" % (source, rc, run.tail(err.read()))
+        # either can be the cause of the other, so both are named
+        raise NotRun("%s; %s" % (failure, dumped) if failure else dumped)
 
 
 def copy_dump(run, path, pg):
@@ -243,6 +338,7 @@ def copy_dump(run, path, pg):
             if dump.read(5) != b"PGDMP":
                 raise NotRun("%s is not a pg_dump -Fc file" % path)
             dump.seek(0)
+            require_space(run, pg, os.path.getsize(path))  # a lower bound: the dump is compressed
             run.docker(*restore_command(pg), stdin=dump, timeout=COPY_S, what="restoring into the copy")
     except OSError as e:
         raise NotRun("cannot read the dump: %s" % printable(e))
@@ -358,11 +454,18 @@ class Reading:
             self.refuse(kind, ident, "not-json")
             return None
 
+    def listing(self, kind, path):
+        """a list, or None when it was refused; a 200 that holds no list is no answer"""
+        served = self.json(kind, "-", path)
+        if not isinstance(served, list) and not any(refused[:2] == (kind, "-") for refused in self.refused):
+            raise NotRun("GET %s answered 200 without a list" % path)
+        return served
+
     def each(self, items, one):
         return list(self.pool.map(one, items))
 
     def hosts(self, names):
-        served = self.json("hosts", "-", "/api/v1/hosts")
+        served = self.listing("hosts", "/api/v1/hosts")
         read = 0
         if served is not None:
             listed = {host["name"] for host in served}
@@ -386,11 +489,11 @@ class Reading:
         self.count("open-for-agents", sum(self.each(ids, lambda ident: self.one_ticket("agents", ident))), len(ids))
 
     def tickets(self, tickets, refusals, replaced):
-        served = self.json("tickets-list", "-", "/api/v1/tickets")
+        served = self.listing("tickets-list", "/api/v1/tickets")
         listed = {entry["id"]: entry for entry in served or []}
         unreadable = {ident for ident, entry in listed.items() if entry.get("state") == "UNREADABLE"}
         for ident in sorted(unreadable):
-            self.refuse("tickets", ident, "UNREADABLE")
+            self.refuse("tickets" if ident not in refusals else "refusals", ident, "UNREADABLE")
         known = set(tickets) | set(refusals)
         for kind, ids in (("tickets", tickets), ("refusals", refusals)):
             by_id, read = [], 0
@@ -436,7 +539,7 @@ class Reading:
         self.count("accepts", sum(self.each(keys, one)), len(keys))
 
     def alarms(self):
-        for alarm in self.json("alarms", "-", "/api/v1/alarms") or []:
+        for alarm in self.listing("alarms", "/api/v1/alarms") or []:
             if alarm.get("name") == "ticket-unreadable":
                 self.refuse("alarms", alarm.get("subject", "-"), "ticket-unreadable")
 
@@ -445,6 +548,8 @@ def check(run, args):
     sha, zip_path = release_of(args.release)
     agents_sha, agents_zip = release_of(args.agents)
     java_home = java_home_of(args.java_home)
+    print("release %s, agents' release %s" % (sha, agents_sha))
+    run.remove_leftovers()
     run.work = tempfile.mkdtemp(prefix=run.tag + "-")
     image = args.image or run.docker("inspect", "--format", "{{.Image}}", args.source).strip()
     password = run.secret()
@@ -489,6 +594,9 @@ def read_all(run, image, pg, password, java_home, new, agents, pool):
     for kind, read, of in reading.counts:
         print("rows %s read %d of %d" % (kind, read, of))
     if not reading.refused:
+        short = ["%s %d of %d" % counted for counted in reading.counts if counted[1] != counted[2]]
+        if short:
+            raise NotRun("rows neither read nor refused: %s" % ", ".join(short))
         print("CHECK-ROWS OK %s" % sha)
         return 0
     refused = sorted(reading.refused, key=lambda r: (r[0], str(r[1]), str(r[2])))
