@@ -35,7 +35,8 @@ public sealed interface TicketRows {
 
     String COLUMNS = "t.id, t.spec::text AS spec, t.priority, t.submitted_at, t.deadline, t.budget, t.pin, t.pin IS NOT NULL AS pin_set, t.source,"
                    + " t.dedup_key, t.dedup_key IS NOT NULL AS dedup_key_set, t.last_seq, t.state, t.state_detail::text AS state_detail,"
-                   + " t.state_detail IS NOT NULL AS state_detail_set, t.lane, t.rebook_of, t.rebook_avoid, t.rebook_hard, t.rebook_final,"
+                   + " t.state_detail IS NOT NULL AS state_detail_set, t.lane, t.rebook_of, t.rebook_of IS NOT NULL AS rebook_of_set, t.rebook_avoid,"
+                   + " t.rebook_avoid IS NOT NULL AS rebook_avoid_set, t.rebook_hard, t.rebook_final,"
                    + " t.sealed_hash IS NOT NULL AS sealed_hash_set";
 
     String SELECT_ROWS = "SELECT " + COLUMNS + " FROM tickets t";
