@@ -11,6 +11,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.cli.adapter.ProtocolSubmitCodec;
+import org.pragmatica.temper.v2.cli.wait.ReadFailure;
 import org.pragmatica.temper.v2.cli.wait.Reads;
 import org.pragmatica.temper.v2.cli.wait.TicketReading;
 
@@ -82,9 +83,17 @@ class QueueBoundedTest {
 
     @Test
     void aBodyThatIsNotAnArray_isAProtocolFailure() {
-        var answer = Cli.run(List.of("queue"), Result.success(env(new Serving("{\"x\":1}"))));
+        var answer = Cli.run(List.of("queue"), Result.success(env(new Serving("{\"x\":1}", false))));
 
         assertThat(answer.code()).isEqualTo(32);
+    }
+
+    @Test
+    void aControllerFailureOnTheFirstRead_keepsItsOwnExitCodeAndStopsTheReads() {
+        var answer = Cli.run(List.of("queue"), Result.success(env(new Serving(null, true))));
+
+        assertThat(answer.code()).isEqualTo(31);
+        assertThat(CALLS).containsExactly("- WAITING -");
     }
 
     private static final List<String> CALLS = new ArrayList<>();
@@ -92,7 +101,7 @@ class QueueBoundedTest {
     private static Cli.Answer run(String... args) {
         CALLS.clear();
 
-        return Cli.run(List.of(args), Result.success(env(new Serving(null))));
+        return Cli.run(List.of(args), Result.success(env(new Serving(null, false))));
     }
 
     private static Env env(Wire wire) {
@@ -119,10 +128,14 @@ class QueueBoundedTest {
     }
 
     /// The controller's list: one RUNNING ticket among many sealed ones, filtered by the state asked; `fixed` replaces the body.
-    private record Serving(String fixed) implements Wire {
+    private record Serving(String fixed, boolean refuse) implements Wire {
         @Override
         public Result<String> queue(Option<String> host, Option<String> state, Option<String> since) {
             CALLS.add(host.or("-") + " " + state.or("-") + " " + since.or("-"));
+
+            if (refuse) {
+                return ReadFailure.Auth.auth(401, "no").result();
+            }
 
             return Result.success(fixed != null
                                   ? fixed

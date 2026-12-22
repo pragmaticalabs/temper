@@ -40,10 +40,22 @@ public sealed interface QueueBound {
                   .asString("");
     }
 
+    /// The rows of every body in order; the first body that is not an array ends it (a composite of several causes would lose the exit code, 32).
     private static Result<List<JsonNode>> rowsOf(List<String> bodies) {
-        return Result.allOf(bodies.stream().map(QueueBound::rows).toList()).map(lists -> lists.stream()
-                                                                                              .flatMap(List::stream)
-                                                                                              .toList());
+        return bodies.stream()
+                     .map(QueueBound::rows)
+                     .reduce(Result.success(List.of()),
+                             QueueBound::join);
+    }
+
+    private static Result<List<JsonNode>> join(Result<List<JsonNode>> soFar, Result<List<JsonNode>> next) {
+        return soFar.flatMap(rows -> append(rows, next));
+    }
+
+    private static Result<List<JsonNode>> append(List<JsonNode> rows, Result<List<JsonNode>> next) {
+        return next.map(more -> Stream.concat(rows.stream(),
+                                              more.stream())
+                                      .toList());
     }
 
     private static Result<List<JsonNode>> rows(String body) {

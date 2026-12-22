@@ -17,6 +17,7 @@ import org.pragmatica.lang.Result;
 public sealed interface PlainVerbs {
     int SEALED_KEPT = 20;
     Duration SEALED_WINDOW = Duration.ofHours(24);
+    List<String> LIVE_STATES = List.of("WAITING", "OFFERED", "RUNNING");
 
     static Cli.Answer show(List<String> args, Env env) {
         return Flags.parse(args,
@@ -64,23 +65,38 @@ public sealed interface PlainVerbs {
     }
 
     private static Result<Bounded> bounded(Option<String> host, Env env) {
-        var wire = env.wire();
         var since = env.clock().instant().minus(SEALED_WINDOW).truncatedTo(ChronoUnit.SECONDS).toString();
 
-        return Result.all(live(host, wire),
-                          wire.queue(host,
-                                     Option.some("SEALED"),
-                                     Option.some(since)))
-                     .flatMap((live, sealed) -> env.codec()
-                                                   .bounded(live, sealed, SEALED_KEPT));
+        return live(host, env.wire(), LIVE_STATES).flatMap(live -> sealedOnTop(live, host, since, env));
     }
 
-    private static Result<List<String>> live(Option<String> host, Wire wire) {
-        return Result.allOf(Stream.of("WAITING", "OFFERED", "RUNNING")
-                                  .map(state -> wire.queue(host,
-                                                           Option.some(state),
-                                                           Option.none()))
-                                  .toList());
+    private static Result<Bounded> sealedOnTop(List<String> live, Option<String> host, String since, Env env) {
+        return env.wire()
+                  .queue(host,
+                         Option.some("SEALED"),
+                         Option.some(since))
+                  .flatMap(sealed -> env.codec()
+                                        .bounded(live, sealed, SEALED_KEPT));
+    }
+
+    /// One read per state, in order, the first failure ends it (an auth or reach failure keeps its own exit code, which a composite of the four would lose).
+    private static Result<List<String>> live(Option<String> host, Wire wire, List<String> states) {
+        return states.isEmpty()
+               ? Result.success(List.of())
+               : wire.queue(host,
+                            Option.some(states.getFirst()),
+                            Option.none())
+                     .flatMap(body -> liveAfter(body,
+                                                host,
+                                                wire,
+                                                states.subList(1,
+                                                               states.size())));
+    }
+
+    private static Result<List<String>> liveAfter(String body, Option<String> host, Wire wire, List<String> rest) {
+        return live(host, wire, rest).map(later -> Stream.concat(Stream.of(body),
+                                                                 later.stream())
+                                                         .toList());
     }
 
     static Cli.Answer hosts(List<String> args, Env env) {
