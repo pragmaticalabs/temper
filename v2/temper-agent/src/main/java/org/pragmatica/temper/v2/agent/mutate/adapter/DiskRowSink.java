@@ -57,7 +57,7 @@ public record DiskRowSink(Path rows) implements RowSink {
                                                                                                                      text)));
     }
 
-    /// #497: the red control's evidence is `control.json` beside the `rows` directory (`<out>/<id>/control.json`), written the way a row is (temp file, fsync, rename), before the driver ends with exit 16.
+    /// #497, #481: the control's evidence (red or green) is `control.json` beside the `rows` directory (`<out>/<id>/control.json`), written the way a row is (temp file, fsync, rename), before the first mutant is built or the driver ends with exit 16.
     @Override
     public Result<Unit> control(OwnRun control) {
         var target = rows.resolveSibling(CONTROL_FILE);
@@ -65,7 +65,7 @@ public record DiskRowSink(Path rows) implements RowSink {
         return MAPPER.writeAsString(ControlFile.controlFile(control)).flatMap(text -> durable(target, text));
     }
 
-    /// The control evidence sealed beside `rows`: none when the control file is not there (every run whose control was green), a failure when it is there and cannot be read. The three-way read of the one host-read seam (`HostAdapters.findIn`): only a missing file is `none`.
+    /// The control evidence sealed beside `rows`: none when the control file is not there (a record of an older agent, or a seal that failed), a failure when it is there and cannot be read. The three-way read of the one host-read seam (`HostAdapters.findIn`): only a missing file is `none`.
     public static Result<Option<ControlFile>> readControl(Path run) {
         return HostAdapters.findIn(run, "/" + CONTROL_FILE).flatMap(found -> found.map(text -> MAPPER.readString(text,
                                                                                                                  ControlFile.class).map(Option::some))
@@ -173,7 +173,7 @@ public record DiskRowSink(Path rows) implements RowSink {
                                                                        _ -> outcome);
     }
 
-    /// The red control's file shape (#497): the testcases its build ran, over every class, and its failing `<classname>#<name>`. Marked guess: no per-plugin split, `OwnRun` has none.
+    /// The control's file shape (#497, #481): the testcases its build ran, over every class, and its failing `<classname>#<name>`. Marked guess: no per-plugin split, `OwnRun` has none.
     public record ControlFile(int testcases, List<String> failures) {
         public ControlFile(int testcases, List<String> failures) {
             this.testcases = testcases;

@@ -46,10 +46,18 @@ public record MutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes 
 
         return switch (verdict) {
             case CONTROL_RED -> sealed(control.run());
-            case GREEN -> Bound.bound(control.cpuUsec(), control.wallMillis()).flatMap(bound -> mutants(job,
-                                                                                                        verdict,
-                                                                                                        bound));
+            case GREEN -> Bound.bound(control.cpuUsec(), control.wallMillis()).flatMap(bound -> baselineSealed(control.run()).flatMap(_ -> mutants(job,
+                                                                                                                                                   verdict,
+                                                                                                                                                   bound)));
         };
+    }
+
+    /// #481: a green control's counts are the ticket's counts (rule: counts = the baseline pass's counts; mutant passes stay in the per-mutant rows), sealed before the first mutant because the reports
+    /// are deleted once read (MU3) and the seal would find none. FER (degrade forward): a seal that fails leaves the record without counts, today's record; verdict, rows and exit code do not depend on it.
+    /// Pinned by `GreenControlSealsItsCountsTest`.
+    private Result<Unit> baselineSealed(OwnRun control) {
+        return rows.control(control)
+                   .recover(_ -> Unit.unit());
     }
 
     /// #497: the red control's evidence is sealed before the exit-16 end. FER (degrade forward): a seal that fails leaves the record without counts and failing tests, today's record; the verdict, the exit code and the empty rows are the same, so the failure is not worth a `LOST` (`ControlRedSealsItsEvidenceTest` pins an unreadable file; the failed write is the same record).
