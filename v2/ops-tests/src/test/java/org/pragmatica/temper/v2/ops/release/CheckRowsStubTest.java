@@ -80,11 +80,12 @@ class CheckRowsStubTest {
 
         for (var args : List.of(List.<String> of(),
                                 List.of("--release", rel),
-                                List.of("--release", rel, "--from", "pg", "--dump", "f", "--image", "i"),
-                                List.of("--release", rel, "--dump", "f"),
-                                List.of("--release", rel, "--from", "pg", "--image", "i"),
-                                List.of("--release", rel, "--from", "-rf"),
-                                List.of("--release", rel, "--from", "a b"))) {
+                                List.of("--release", rel, "--from", "pg"),
+                                List.of("--release", rel, "--agents", rel, "--from", "pg", "--dump", "f", "--image", "i"),
+                                List.of("--release", rel, "--agents", rel, "--dump", "f"),
+                                List.of("--release", rel, "--agents", rel, "--from", "pg", "--image", "i"),
+                                List.of("--release", rel, "--agents", rel, "--from", "-rf"),
+                                List.of("--release", rel, "--agents", rel, "--from", "a b"))) {
             var ran = check(args);
 
             assertThat(ran.out()).as("%s", args).contains("CHECK-ROWS NOT RUN usage");
@@ -105,6 +106,15 @@ class CheckRowsStubTest {
     }
 
     @Test
+    void anAgentsReleaseWithoutARecord_isNotRun_beforeAnyContainer() throws Exception {
+        var ran = check(List.of("--release", release.toString(), "--agents", tmp.toString(), "--from", "pg", "--java-home", javaHome.toString()));
+
+        assertThat(ran.out()).startsWith("CHECK-ROWS NOT RUN cannot read the release").contains("RELEASE-RECORD");
+        assertThat(ran.rc()).isEqualTo(4);
+        assertThat(stub.resolve("argv")).doesNotExist();
+    }
+
+    @Test
     void noDocker_isNotRun() throws Exception {
         Files.delete(stub.resolve("docker"));
 
@@ -119,7 +129,7 @@ class CheckRowsStubTest {
     void aControllerThatStops_isNotRun_removesExactlyItsOwnContainers_andShowsNoKey() throws Exception {
         var ran = check(from("live-pg"));
 
-        assertThat(ran.out()).startsWith("CHECK-ROWS NOT RUN the controller did not start").contains("<secret>");
+        assertThat(ran.out()).startsWith("CHECK-ROWS NOT RUN the controller of " + SHA + " did not start").contains("<secret>");
         assertThat(ran.rc()).isEqualTo(4);
         assertRemovedWhatItMade(2);
         assertNoSecret(ran.out());
@@ -138,7 +148,7 @@ class CheckRowsStubTest {
         var ran = check(args);
 
         assertThat(ran.rc()).isEqualTo(4);
-        assertThat(ran.out()).containsPattern("KEPT container check-rows-[0-9a-f]{12}-ctl\n").containsPattern("KEPT container check-rows-[0-9a-f]{12}-pg\n");
+        assertThat(ran.out()).containsPattern("KEPT container check-rows-[0-9a-f]{12}-agents-ctl\n").containsPattern("KEPT container check-rows-[0-9a-f]{12}-pg\n");
         assertThat(Files.readString(stub.resolve("argv"))).doesNotContain("rm -f");
     }
 
@@ -191,7 +201,7 @@ class CheckRowsStubTest {
     }
 
     private List<String> from(String container) {
-        return List.of("--release", release.toString(), "--from", container, "--java-home", javaHome.toString());
+        return List.of("--release", release.toString(), "--agents", release.toString(), "--from", container, "--java-home", javaHome.toString());
     }
 
     private ProcessBuilder builder(List<String> args, String path) {

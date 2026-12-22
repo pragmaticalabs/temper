@@ -29,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// made is left and the source holds the rows it held, and (h): no key or password in argv or output.
 class CheckRowsEndToEndTest {
     private static final String SHA = "0123456789abcdef0123456789abcdef01234567";
+    private static final String AGENTS_SHA = "89abcdef0123456789abcdef0123456789abcdef";
     private static final String PLAIN = "aaaaaaaaaaa1";
     private static final String ORIGINAL = "aaaaaaaaaaa2";
     private static final String REBOOK = "aaaaaaaaaaa3";
@@ -75,6 +76,7 @@ class CheckRowsEndToEndTest {
     @Test
     void goodRowsOfEveryKind_areAllRead_fromTheContainerAndFromADump() throws Exception {
         var expected = """
+                rows open-for-agents read 0 of 0
                 rows hosts read 1 of 1
                 rows tickets read 3 of 3
                 rows refusals read 1 of 1
@@ -108,8 +110,36 @@ class CheckRowsEndToEndTest {
 
         var ran = check(release(builtArchive()), "--from", source.getContainerId());
 
-        assertThat(ran.out()).contains("UNREADABLE tickets " + PLAIN + " ").contains("CHECK-ROWS REFUSED ").doesNotContain("CHECK-ROWS OK");
+        assertThat(ran.out()).contains("UNREADABLE tickets " + PLAIN + " ").contains("CHECK-ROWS REFUSED ").doesNotContain("CHECK-ROWS OK").doesNotContain("UNREADABLE agents");
         assertThat(ran.rc()).isEqualTo(3);
+    }
+
+    /// An open ticket travels to an agent, which still runs the release of `--agents`: one spec that release cannot decode loses the whole poll
+    /// answer. A closed one never travels, so only the new release reads it.
+    @Test
+    void anOpenTicketTheAgentsReleaseCannotRead_isRefusedByName_andAClosedOneIsNotAskedFor() throws Exception {
+        sql("UPDATE tickets SET spec = '{\"not\":\"a spec\"}'::jsonb WHERE id IN ('" + PLAIN + "', '" + REBOOK + "')");
+        sql("UPDATE tickets SET state = 'WAITING', state_detail = '{}'::jsonb, sealed_hash = NULL WHERE id = '" + PLAIN + "'");
+        sql("DELETE FROM archives WHERE id = '" + PLAIN + "'");
+        sql("DELETE FROM records WHERE id = '" + PLAIN + "'");
+
+        var ran = check(release(builtArchive()), "--from", source.getContainerId());
+
+        assertThat(ran.out()).contains("rows open-for-agents read 0 of 1\n").contains("UNREADABLE agents " + PLAIN + " ")
+                             .contains("UNREADABLE tickets " + REBOOK + " ").doesNotContain("UNREADABLE agents " + REBOOK);
+        assertThat(ran.rc()).isEqualTo(3);
+    }
+
+    @Test
+    void anOpenTicketTheAgentsReleaseReads_isCounted() throws Exception {
+        sql("UPDATE tickets SET state = 'WAITING', state_detail = '{}'::jsonb, sealed_hash = NULL WHERE id = '" + PLAIN + "'");
+        sql("DELETE FROM archives WHERE id = '" + PLAIN + "'");
+        sql("DELETE FROM records WHERE id = '" + PLAIN + "'");
+
+        var ran = check(release(builtArchive()), "--from", source.getContainerId());
+
+        assertThat(ran.out()).startsWith("rows open-for-agents read 1 of 1\n").endsWith("CHECK-ROWS OK " + SHA + "\n");
+        assertThat(ran.rc()).isZero();
     }
 
     @Test
@@ -157,7 +187,7 @@ class CheckRowsEndToEndTest {
 
         var ran = check(release(zip), "--from", source.getContainerId());
 
-        assertThat(ran.out()).startsWith("CHECK-ROWS NOT RUN the controller did not start").doesNotContain("CHECK-ROWS OK");
+        assertThat(ran.out()).startsWith("CHECK-ROWS NOT RUN the controller of " + SHA + " did not start").doesNotContain("CHECK-ROWS OK");
         assertThat(ran.rc()).isEqualTo(4);
     }
 
@@ -171,10 +201,14 @@ class CheckRowsEndToEndTest {
     }
 
     private Path release(Path zip) throws Exception {
-        var release = Files.createDirectories(dir.resolve("release"));
+        return release("release", SHA, zip);
+    }
+
+    private Path release(String name, String sha, Path zip) throws Exception {
+        var release = Files.createDirectories(dir.resolve(name));
         Files.copy(zip, release.resolve("temperd-terra.zip"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         Files.writeString(release.resolve("RELEASE-RECORD"),
-                          "checkout head " + SHA + " clean\nartifact " + sha256(Files.readAllBytes(zip)) + "  temperd-terra.zip\n");
+                          "checkout head " + sha + " clean\nartifact " + sha256(Files.readAllBytes(zip)) + "  temperd-terra.zip\n");
         return release;
     }
 
@@ -198,7 +232,8 @@ class CheckRowsEndToEndTest {
         var before = rows();
 
         var command = new ArrayList<>(List.of("python3", Path.of("..", "..", "ops", "v2", "release", "check-rows").toString(), "--release",
-                                              release.toString(), "--java-home", System.getProperty("java.home")));
+                                              release.toString(), "--agents",
+                                              release("agents", AGENTS_SHA, builtArchive()).toString(), "--java-home", System.getProperty("java.home")));
         command.addAll(List.of(origin));
         var builder = new ProcessBuilder(command).redirectErrorStream(true);
         builder.environment().put("PATH", shim + ":" + System.getenv("PATH"));
@@ -210,7 +245,7 @@ class CheckRowsEndToEndTest {
 
         var calls = Files.readString(argv);
         var made = calls.lines().filter(line -> line.startsWith("run -d --name ")).map(line -> line.split(" ")[3]).toList();
-        assertThat(made).as("<<the database and the controller>> %s", ran.out()).hasSize(2);
+        assertThat(made).as("<<the database, the controller of the agents' release and the new one>> %s", ran.out()).hasSize(3);
         for (var name : made) {
             assertThat(new ProcessBuilder("docker", "inspect", name).redirectOutput(ProcessBuilder.Redirect.DISCARD)
                                                                     .redirectError(ProcessBuilder.Redirect.DISCARD).start().waitFor())
@@ -221,7 +256,7 @@ class CheckRowsEndToEndTest {
                            .filter(line -> line.matches("(TERRA_API_KEYS__.*__KEY|POSTGRES_PASSWORD)=.*"))
                            .map(line -> line.substring(line.indexOf('=') + 1))
                            .toList();
-        assertThat(secrets).hasSize(4);
+        assertThat(secrets).hasSize(7);
         for (var secret : secrets) {
             assertThat(calls).doesNotContain(secret);
             assertThat(ran.out()).doesNotContain(secret);
