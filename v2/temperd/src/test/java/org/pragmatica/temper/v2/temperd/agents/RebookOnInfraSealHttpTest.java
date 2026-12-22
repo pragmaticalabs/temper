@@ -85,16 +85,29 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
     }
 
     @Test
-    void disk_rebooksWithTheHostExcluded_andWithNoOtherHostWaitsAlarmedAndMakesNoHost() throws Exception {
+    void disk_withNoOtherHost_sealsFinal_alarmsRebookNoHost_makesNoSecondTicketAndNoHost() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         running(ORIGINAL);
 
         upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.some(0L)));
 
-        var booked = query("SELECT rebooked_as FROM tickets WHERE id = '" + ORIGINAL + "'");
-        assertThat(query("SELECT rebook_hard || '/' || state FROM tickets WHERE id = '" + booked + "'")).isEqualTo("true/WAITING");
-        assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).contains("budget-exceeds-fleet(" + booked + ")");
+        assertThat(rebooksOf(ORIGINAL)).isEqualTo("0");
+        assertThat(query("SELECT count(*) FROM tickets")).as("no second ticket").isEqualTo("1");
+        assertThat(query("SELECT state FROM tickets WHERE id = '" + ORIGINAL + "'")).isEqualTo("SEALED");
+        assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).contains("rebook-no-host").contains(ORIGINAL).doesNotContain("budget-exceeds-fleet");
         assertThat(query("SELECT count(*) FROM hosts")).as("a re-book never creates a host").isEqualTo("1");
+    }
+
+    @Test
+    void disk_withAnotherActiveHost_rebooksWithTheHostExcluded() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        insertHost(HOST_B, "ACTIVE", 1);
+        running(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.some(0L)));
+
+        var booked = query("SELECT rebooked_as FROM tickets WHERE id = '" + ORIGINAL + "'");
+        assertThat(query("SELECT rebook_hard || '/' || rebook_avoid FROM tickets WHERE id = '" + booked + "'")).isEqualTo("true/" + HOST_A);
     }
 
     @Test
