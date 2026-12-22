@@ -141,6 +141,17 @@ class MutateVerbTest {
         assertThat(calls).isEmpty();
     }
 
+    /// #524: a mutate builds each phase once, so `--repeat` is refused by name before any upload or ticket (exit 30), not accepted and ignored.
+    @Test
+    void repeatOnAMutate_isRefusedNamingTheFlag_andAsksNothing() {
+        var answer = run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--repeat", "5", "--", "verify");
+
+        assertThat(answer.code()).as(answer.err()).isEqualTo(30);
+        assertThat(answer.err()).contains("--repeat");
+        assertThat(calls).isEmpty();
+        assertThat(submitted).isEmpty();
+    }
+
     @Test
     void aMissingFlagOrCommand_isUsageNamingIt_andAsksNothing() {
         assertThat(run("mutate", "--src", src, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "verify").err()).contains("--spec");
