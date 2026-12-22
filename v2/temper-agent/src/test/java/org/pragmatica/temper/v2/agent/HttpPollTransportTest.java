@@ -25,6 +25,7 @@ import org.pragmatica.temper.v2.agent.entry.PollReply;
 import org.pragmatica.temper.v2.agent.entry.PollTransport;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -153,6 +154,24 @@ class HttpPollTransportTest {
         reply = "{\"answer_seq\": \"nine\"}";
 
         assertThat(transport(FaultHook.none()).exchange(poll(5)).isFailure()).isTrue();
+    }
+
+    /// #550, why the controller offers a new kind only to an agent that named it: this is what an agent does with ONE offer of a kind it does not know. The answer is decoded at once, so the whole poll is
+    /// lost with it: the offer it could run beside it, `running` and `revoked` too.
+    @Test
+    void oneOfferOfAnUnknownKind_losesTheWholeAnswer() {
+        var known = ProtocolJson.mapper()
+                                .writeAsString(answer(some(5L), List.of(EntryFixtures.offer(ID, 1), EntryFixtures.offer(TicketId.fromWire("t00000000002"), 2)), List.of(ID), List.of()))
+                                .unwrap();
+
+        reply = known;
+        assertThat(transport(FaultHook.none()).exchange(poll(5)).unwrap()).as("the same answer with kinds it knows").isInstanceOf(PollReply.Answered.class);
+
+        reply = known.replaceFirst("\"kind\":\"build\"", "\"kind\":\"later\"");
+        assertThat(reply).as("one offer of the two is of an unknown kind").contains("\"kind\":\"later\"").contains("\"kind\":\"build\"");
+        transport(FaultHook.none()).exchange(poll(5))
+                                   .onSuccess(value -> org.junit.jupiter.api.Assertions.fail())
+                                   .onFailure(cause -> assertThat(cause).isInstanceOf(AgentError.BadAnswer.class));
     }
 
     @Test

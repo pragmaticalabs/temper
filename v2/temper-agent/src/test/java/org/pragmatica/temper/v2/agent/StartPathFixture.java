@@ -75,6 +75,8 @@ final class StartPathFixture implements AutoCloseable {
     private volatile int verifyMisses;
     /// `git cat-file` answers that the commit is not in the mirror (a sha source must then fetch it).
     private volatile boolean commitAbsent;
+    /// What `git ls-tree` prints for the file of a script ticket (#550): nothing, unless a test says so.
+    private volatile String listed = "";
     private volatile byte[] served = BUNDLE;
     private volatile int status = 200;
     private final HttpServer controller;
@@ -129,6 +131,12 @@ final class StartPathFixture implements AutoCloseable {
     /// The mirror does not hold the commit the spec names: `git cat-file -e` exits 1.
     StartPathFixture withoutTheCommit() {
         commitAbsent = true;
+        return this;
+    }
+
+    /// The commit's entry at the script's path is `entry` (the words of `git ls-tree -z`).
+    StartPathFixture listing(String entry) {
+        listed = entry;
         return this;
     }
 
@@ -266,6 +274,7 @@ final class StartPathFixture implements AutoCloseable {
         return switch (call.split(" ")[0]) {
             case "bundle" -> bundle(call);
             case "rev-parse" -> CommandOutput.commandOutput(0, HEAD + "\n");
+            case "--literal-pathspecs" -> CommandOutput.commandOutput(0, listed);
             case "cat-file" -> CommandOutput.commandOutput(commitAbsent ? 1 : 0, "");
             default -> CommandOutput.commandOutput(0, "");
         };
