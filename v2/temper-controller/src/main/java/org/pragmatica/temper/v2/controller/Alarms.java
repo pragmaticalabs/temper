@@ -50,6 +50,8 @@ public sealed interface Alarms {
     String SIDE_BY_SIDE_OVERDUE = "side-by-side-overdue";
     /// #538 (C-T538): a re-book sealed with an infrastructure cause again: final, no third try. The subject names both tickets, `<original>,<re-book>`.
     String REBOOK_EXHAUSTED = "rebook-exhausted";
+    /// #538 (C-T538 ruling 2026-12-22): a disk seal with no other ACTIVE host: no re-book is made and the seal is final. The subject is the ticket.
+    String REBOOK_NO_HOST = "rebook-no-host";
     /// C-QUEUE-CONVOY (v2), lead call: a free slot and an eligible waiter that the polls have not joined for more than the bound. The slot's age is a stored
     /// time, `Report.releasedAt` (the controller's time of the poll that first showed `free` above the report before it); a ticket that returned to `WAITING`
     /// is eligible from its return (`Ticket.eligibleSince`), and tickets behind a reservation from its lift (`Report.reservedAt`), so neither flashes the alarm.
@@ -92,6 +94,14 @@ public sealed interface Alarms {
                         .map(pair -> Alarm.about(REBOOK_EXHAUSTED,
                                                  pair.of().text() + "," + pair.rebook().text()))
                         .toList();
+    }
+
+    /// `stranded` are the tickets that sealed on a full disk with no other host to go to (the slice reads them).
+    static List<Alarm> rebookNoHost(List<TicketId> stranded) {
+        return stranded.stream()
+                       .map(id -> Alarm.about(REBOOK_NO_HOST,
+                                              id.text()))
+                       .toList();
     }
 
     /// A re-book and the ticket it replaced.

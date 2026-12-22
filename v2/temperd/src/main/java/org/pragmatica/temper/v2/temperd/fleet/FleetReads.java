@@ -112,8 +112,12 @@ public interface FleetReads {
 
         /// RP-B: the tickets a later `sealed[]` contradicted (`sealed-hash-conflict(<id>)`).
         private static final String CONFLICTED = "SELECT id FROM sealed_hash_conflicts ORDER BY id";
+
         /// #538: the re-books that sealed with a re-bookable cause again (`rebook-exhausted(<original>,<id>)`).
-        private static final String EXHAUSTED = "SELECT rebook_of, id FROM tickets WHERE rebook_final ORDER BY id";
+        private static final String EXHAUSTED = "SELECT rebook_of, id FROM tickets WHERE rebook_final AND rebook_of IS NOT NULL ORDER BY id";
+
+        /// #538: the originals that sealed on a full disk with no other host (`rebook-no-host(<id>)`).
+        private static final String NO_HOST = "SELECT id FROM tickets WHERE rebook_final AND rebook_of IS NULL ORDER BY id";
 
         private static final String OPEN_TICKETS = TicketRows.SELECT_ROWS
                                                  + " WHERE t.state IN ('WAITING', 'OFFERED') ORDER BY t.id";
@@ -140,7 +144,10 @@ public interface FleetReads {
                                                    row -> Result.all(row.getString("rebook_of")
                                                                         .flatMap(TicketId::ticketId),
                                                                      row.getString("id").flatMap(TicketId::ticketId))
-                                                                .map(Alarms.RebookPair::rebookPair)))
+                                                                .map(Alarms.RebookPair::rebookPair)),
+                               connector.queryList(NO_HOST,
+                                                   row -> row.getString("id")
+                                                             .flatMap(TicketId::ticketId)))
                           .map(fleetReads::alarmsServed);
         }
 
@@ -156,8 +163,9 @@ public interface FleetReads {
                                                       List<Ticket> open,
                                                       List<TicketId> refused,
                                                       List<TicketId> conflicted,
-                                                      List<Alarms.RebookPair> exhausted) {
-            return FaultLog.alarms(raised(clock, fleet, open, refused, conflicted, exhausted))
+                                                      List<Alarms.RebookPair> exhausted,
+                                                      List<TicketId> stranded) {
+            return FaultLog.alarms(raised(clock, fleet, open, refused, conflicted, exhausted, stranded))
                            .stream()
                            .map(AlarmServed::served)
                            .toList();
@@ -168,7 +176,8 @@ public interface FleetReads {
                                           List<Ticket> open,
                                           List<TicketId> refused,
                                           List<TicketId> conflicted,
-                                          List<Alarms.RebookPair> exhausted) {
+                                          List<Alarms.RebookPair> exhausted,
+                                          List<TicketId> stranded) {
             return Stream.concat(Alarms.list(open,
                                              fleet,
                                              Option.none(),
@@ -176,7 +185,8 @@ public interface FleetReads {
                                              clock).stream(),
                                  Stream.concat(Alarms.uploadRefused(refused).stream(),
                                                Stream.concat(Alarms.sealedHashConflict(conflicted).stream(),
-                                                             Alarms.rebookExhausted(exhausted).stream())))
+                                                             Stream.concat(Alarms.rebookExhausted(exhausted).stream(),
+                                                                           Alarms.rebookNoHost(stranded).stream()))))
                          .toList();
         }
     }

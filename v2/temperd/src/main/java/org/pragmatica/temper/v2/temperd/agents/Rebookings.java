@@ -16,6 +16,7 @@ import org.pragmatica.temper.v2.controller.TicketState.Sealed;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.Rebook;
 import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.temperd.rows.StateCodec;
 
@@ -31,6 +32,8 @@ sealed interface Rebookings {
                   + " rebook_of, rebook_avoid, rebook_hard)"
                   + " SELECT ?, spec, priority, ?, ?, budget, pin, source, NULL, 0, ?, ?::jsonb, lane, id, NULLIF(?, ''), ? FROM tickets WHERE id = ?";
 
+    /// ACTIVE hosts other than the one the original ran on (all of them when it kept no host); a disk re-book needs one (C-T538 ruling 2026-12-22).
+    String OTHER_HOSTS = "SELECT count(*) AS n FROM hosts WHERE state = 'ACTIVE' AND name <> ?";
     String FINAL = "UPDATE tickets SET rebook_final = TRUE WHERE id = ?";
 
     /// The host seal: `ticket` was ingested from `record`, which ran on `host`.
@@ -72,9 +75,30 @@ sealed interface Rebookings {
                    .map(_ -> Unit.unit())
                : Rebooks.replacing(ticket, cause, ranOn, now).fold(() -> Promise.success(Unit.unit()),
                                                                    booked -> booked.async()
-                                                                                   .flatMap(submission -> claimed(tx,
-                                                                                                                  ticket,
-                                                                                                                  submission)));
+                                                                                   .flatMap(submission -> placed(tx,
+                                                                                                                 ticket,
+                                                                                                                 submission,
+                                                                                                                 cause,
+                                                                                                                 ranOn)));
+    }
+
+    /// A disk re-book (never onto the host it ran on) needs another ACTIVE host: with none no second ticket is made, the original seals final and
+    /// `rebook-no-host(<id>)` opens (`rebook_final` on a row that is not a re-book). Every other class is placed by Admission, which prefers another host.
+    private static Promise<Unit> placed(SqlConnector tx,
+                                        Ticket ticket,
+                                        Submission submission,
+                                        TicketCause cause,
+                                        Option<HostName> ranOn) {
+        return cause.rebook() == Rebook.OTHER_HOST
+               ? tx.queryList(OTHER_HOSTS,
+                              row -> row.getLong("n"),
+                              ranOn.map(HostName::text).or(""))
+                   .flatMap(counts -> counts.getFirst() > 0
+                                      ? claimed(tx, ticket, submission)
+                                      : tx.update(FINAL,
+                                                  ticket.id().text())
+                                          .map(_ -> Unit.unit()))
+               : claimed(tx, ticket, submission);
     }
 
     private static Promise<Unit> claimed(SqlConnector tx, Ticket ticket, Submission submission) {
