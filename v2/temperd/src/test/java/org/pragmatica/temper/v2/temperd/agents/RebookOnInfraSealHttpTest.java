@@ -39,7 +39,7 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
     private String sealedWith(String id, Exit exit, Option<Long> diskFreeEnd, Option<String> cause, Counts counts) {
         var at = UtcInstant.fromWire("2026-12-03T10:00:00Z");
         var record = TicketRecord.ticketRecord(TicketId.fromWire(id), Option.none(), HOST_A, 1, "v1", at, Option.some(at), Option.some(at), Option.some(at),
-                                               diskFreeEnd, exit, exit instanceof Exit.Exited ? Option.some(1) : Option.none(), false, WindowKills.NONE,
+                                               diskFreeEnd, exit, exit instanceof Exit.Exited exited ? Option.some(exited.rc()) : Option.none(), false, WindowKills.NONE,
                                                WindowDeltas.quiet(), counts, ManifestResult.unspecified(), Summary.empty(), Option.none(),
                                                Option.none(), Option.none(), cause, Option.none(), Option.none(), Option.none(), Option.none(),
                                                Option.none())
