@@ -519,7 +519,7 @@ public interface Tickets {
         @Override
         public Promise<Option<TicketServed>> ticket(TicketQuery query) {
             return connector.queryOptional(BY_ID,
-                                           RowRead.reading(TicketRows::stored),
+                                           RowRead.readingWithChain(TicketRows::stored),
                                            query.id().text())
                             .flatMap(found -> found.fold(() -> Refusals.served(connector,
                                                                                query.id()),
@@ -543,7 +543,7 @@ public interface Tickets {
 
         private Promise<TicketServed> replacement(Stored original, String rebookId) {
             return connector.queryOptional(BY_ID,
-                                           RowRead.reading(TicketRows::stored),
+                                           RowRead.readingWithChain(TicketRows::stored),
                                            rebookId)
                             .flatMap(found -> found.fold(() -> serve(connector, original),
                                                          rebook -> answering(original, rebook)));
@@ -597,7 +597,7 @@ public interface Tickets {
         @Override
         public Promise<TicketServed> cancel(CancelCommand command) {
             return connector.transactional(transaction -> transaction.queryOptional(LOCKED_BY_ID,
-                                                                                    RowRead.reading(TicketRows::stored),
+                                                                                    RowRead.readingWithChain(TicketRows::stored),
                                                                                     command.id().text())
                                                                      .flatMap(found -> found.async(NoSuchTicket.noSuchTicket(command.id())))
                                                                      .flatMap(read -> read.decodedOr(UnreadableTicket::unreadableTicket)
@@ -674,7 +674,7 @@ public interface Tickets {
         /// An unreadable row is no dedup target (#556, FER): the submit books a new ticket, and reading it raised the alarm.
         private static Promise<List<Stored>> dedupRows(SqlConnector transaction, String key) {
             return transaction.queryList(BY_DEDUP_KEY,
-                                         RowRead.reading(TicketRows::stored),
+                                         RowRead.readingWithChain(TicketRows::stored),
                                          key)
                               .map(reads -> reads.stream()
                                                  .flatMap(RowRead::decodedOnly)
@@ -729,7 +729,7 @@ public interface Tickets {
             var where = query.sql();
 
             return connector.queryList(TicketRows.SELECT + where.text(),
-                                       RowRead.reading(TicketRows::stored),
+                                       RowRead.readingWithChain(TicketRows::stored),
                                        where.parameters().toArray());
         }
 

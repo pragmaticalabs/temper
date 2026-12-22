@@ -201,8 +201,8 @@ public record Spec(String repo,
     }
 
     /// This spec, if a command line may still be made of it (#556): the argument, selection, bootstrap and run-deadline refusals.
-    /// A stored spec is read without them, so the reader that runs one asks here. The mutant-id and repeat rules are not part of
-    /// it: neither reaches a command line.
+    /// A stored spec is read without them, so the reader that runs one asks here. Two submit rules are not
+    /// part of it: mutant ids reach no command line, and `repeat` reaches one (`--runs`) only as a positive number, which every spec holds.
     public Result<Spec> commandChecked() {
         return hostFree(raw(repo,
                             sha,

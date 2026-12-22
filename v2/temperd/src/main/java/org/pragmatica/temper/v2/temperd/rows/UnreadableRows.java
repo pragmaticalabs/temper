@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.temperd.rows;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
@@ -9,11 +10,12 @@ import org.pragmatica.aether.resource.db.SqlConnector;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Promise;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 import static org.pragmatica.lang.Unit.unit;
 
 
-/// The ids of the rows a read of this process could not decode and no later read has decoded: the alarm `ticket-unreadable(<id>)` lists them.
+/// The ids of the rows a read of this process could not decode and no later read that checks the record chain has decoded: the alarm `ticket-unreadable(<id>)` lists them.
 /// MARKED GUESS (#556): kept in the process, not in the table, because a decode of every row on each read of the alarms costs too much; after a
 /// restart an id is back at the first read that meets its row. An id whose row is gone is dropped at the next read of the alarms.
 public final class UnreadableRows {
@@ -22,6 +24,8 @@ public final class UnreadableRows {
     /// Rows that decode but cannot be served (a verdict that cannot be computed, a refusal that does not decode). Kept apart from
     /// `IDS`: a mapper that decodes such a row does not clear it, only serving it does.
     private static final Set<String> UNSERVED = ConcurrentHashMap.newKeySet();
+    /// The offered rows whose `state_detail` does not decode, with the time of the first poll that met each: they have no readable offer time.
+    private static final Map<String, UtcInstant> UNDATED_OFFERS = new ConcurrentHashMap<>();
 
     /// Of the ids in the one parameter (joined by commas, which no id holds), those that still have a row.
     private static final String STILL_STORED = "WITH ids AS (SELECT unnest(string_to_array(?, ',')) AS id)"
@@ -42,6 +46,7 @@ public final class UnreadableRows {
 
     static Unit read(String id) {
         IDS.remove(id);
+        UNDATED_OFFERS.remove(id);
 
         return unit();
     }
@@ -59,6 +64,12 @@ public final class UnreadableRows {
         UNSERVED.remove(id);
 
         return unit();
+    }
+
+    /// When a poll of this process first met `id` as an offer with no readable time: `now` at the first call, the same instant after it. The offer
+    /// was made before that, so it has lapsed one offer lifetime later at the latest (counted anew after a restart).
+    static UtcInstant undatedOfferSince(String id, UtcInstant now) {
+        return UNDATED_OFFERS.computeIfAbsent(id, _ -> now);
     }
 
     /// The ids to raise an alarm for: every one met and not read since, whose row is still there.
@@ -82,6 +93,7 @@ public final class UnreadableRows {
     private static Unit drop(String id) {
         IDS.remove(id);
         UNSERVED.remove(id);
+        UNDATED_OFFERS.remove(id);
 
         return unit();
     }
