@@ -18,6 +18,9 @@ class MavenLogReaderTest {
     private static final String SERVED = "artifact unresolved: missing host seed OR the change names an artifact that does not exist";
     private static final String COORDINATE = "org.pragmatica-lite:terra-maven-plugin:jar:1.0.0-rc5";
     private static final String LEAD = "deps-unresolved; " + COORDINATE + "; " + SERVED;
+    private static final String TRANSFER_COORDINATE = "org.testcontainers:testcontainers:jar:1.21.4";
+    private static final String TRANSFER_LEAD = "deps-transfer; " + TRANSFER_COORDINATE + "; Premature end of Content-Length delimited message body; "
+                                                + "a download failed in transit (a transport fault of the host's network or the repository, not the change)";
     private static final String MODULES = "Maven exited non-zero; FAILURE modules: app";
 
     /// The tail of ticket flc15dwh4jwm's log (pragmatica e91c46ed1a, `-pl aether/aether-deployment,aether/node -am test`), trimmed: the compiler's own block before the reactor summary, then the summary, then Maven's failure report.
@@ -49,6 +52,16 @@ class MavenLogReaderTest {
         [ERROR] Plugin org.pragmatica-lite:terra-maven-plugin:1.0.0-rc5 or one of its dependencies could not be resolved:
         [ERROR] Could not find artifact org.pragmatica-lite:terra-maven-plugin:jar:1.0.0-rc5 in central
         """;
+
+    /// Ticket ulrm8tdklua2's line shape (testcontainers 1.21.4, Maven Central cut the body short; sealed `FAILED(rc)` with no infra cause before #538): the failed goal's line names the transfer.
+    private static String transferLog(String reason) {
+        return """
+            [INFO] Reactor Summary for parent 1.0:
+            [INFO] testing ............................................ FAILURE [  2.0 s]
+            [INFO] BUILD FAILURE
+            [ERROR] Failed to execute goal on project testing: Could not resolve dependencies for project org.pragmatica-lite:testing:jar:1.0: Failed to collect dependencies at org.testcontainers:testcontainers:jar:1.21.4: Failed to read artifact descriptor for org.testcontainers:testcontainers:jar:1.21.4: Could not transfer artifact org.testcontainers:testcontainers:jar:1.21.4 from/to central (https://repo.maven.apache.org/maven2): %s -> [Help 1]
+            """.formatted(reason);
+    }
 
     private static final String SAME_WITHOUT = """
         [INFO] Reactor Summary for parent 1.0:
@@ -223,5 +236,50 @@ class MavenLogReaderTest {
         assertThat(fx.findings().unwrap().summary().firstError()).isEmpty();
         assertThat(cause(fx, root, 6)).isEqualTo(Option.none());
         assertThat(cause(fx, root, 9).or("")).doesNotContain("deps-unresolved");
+    }
+
+    @Test
+    void aTransferLineWithATransportSignatureLeadsWithDepsTransfer() {
+        var fx = buildLog(fx(), 1, transferLog("Premature end of Content-Length delimited message body (expected: 2411012; received: 1048576)"));
+
+        assertThat(cause(fx, root, 6)).isEqualTo(Option.some(TRANSFER_LEAD));
+    }
+
+    @Test
+    void everyTransportSignatureReadsDepsTransfer() {
+        for (var reason : new String[] {"Connection reset", "Read timed out", "Checksum validation failed, expected abc but is def"}) {
+            assertThat(cause(buildLog(fx(), 1, transferLog(reason)), root, 6).or("")).as(reason).startsWith("deps-transfer; " + TRANSFER_COORDINATE + "; ");
+        }
+    }
+
+    @Test
+    void aTransferLineWithNoTransportSignatureIsNotDepsTransfer() {
+        var fx = buildLog(fx(), 1, transferLog("status code: 403, reason phrase: Forbidden (403)"));
+
+        assertThat(cause(fx, root, 6)).isEqualTo(Option.none());
+    }
+
+    @Test
+    void couldNotFindArtifactStaysDepsUnresolved() {
+        var fx = buildLog(fx(), 1, PLUGIN_LOG);
+
+        assertThat(cause(fx, root, 6)).isEqualTo(Option.some(LEAD));
+    }
+
+    @Test
+    void aTransferFailureInThePluginResolutionLineIsDepsTransferNotUnresolved() {
+        var log = transferLog("Connection reset").replace("Failed to execute goal on project testing: Could not resolve dependencies",
+                                                            "Plugin org.example:p:1.0 or one of its dependencies could not be resolved");
+
+        assertThat(cause(buildLog(fx(), 1, log), root, 6).or("")).startsWith("deps-transfer; ");
+    }
+
+    @Test
+    void exit16ReadsATransferFailureFromTheMutateLog() {
+        var fx = fx();
+
+        ReportFixture.text(fx.out.resolve("mutate.log"), transferLog("Read timed out"));
+
+        assertThat(cause(fx, root, 16).or("")).startsWith("deps-transfer; ");
     }
 }

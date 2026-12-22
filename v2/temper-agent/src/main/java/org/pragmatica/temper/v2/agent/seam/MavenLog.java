@@ -51,12 +51,26 @@ public sealed interface MavenLog {
     /// The leading reason a build or control that ended on a JVM `OutOfMemoryError` carries (`TicketCause.OOM_JVM`), and what follows it.
     String OOM_JVM_SERVED = "a JVM ran out of memory: OutOfMemoryError in the build log (a heap or metaspace limit of the JVM, not a test result)";
 
+    /// #538 (C-T538, MARKED GUESS: the cause name `deps-transfer`): Maven's `Could not transfer artifact <coordinate> from/to <repo> (<url>): <reason>` whose reason holds a transport signature: a body cut short, a reset, a timeout, a checksum that failed. Any other transfer reason
+    /// (a 403, a 404) has no signature and stays as it was; "Could not find artifact" is not a transfer line and stays `deps-unresolved`.
+    Pattern TRANSFER = Pattern.compile("Could not transfer artifact (\\S+) from/to .*?(Premature end of Content-Length delimited message body|Connection reset|Read timed out|Checksum validation failed)");
+
+    /// The text served after the coordinate and the signature: infrastructure, retryable, not a statement about the change.
+    String TRANSFER_SERVED = "a download failed in transit (a transport fault of the host's network or the repository, not the change)";
+
     Pattern PLUGIN = Pattern.compile("Plugin (\\S+) or one of its dependencies could not be resolved");
 
     /// What a log says. `failure` is the failed goal's report line with the goal and the module it names; `compiler` is the first compiler error line; `coordinate` is the first unresolved coordinate.
-    record Reading(Option<Failure> failure, Option<String> compiler, Option<String> coordinate) {
-        public static Reading reading(Option<Failure> failure, Option<String> compiler, Option<String> coordinate) {
-            return new Reading(failure, compiler, coordinate);
+    /// `transfer` is the first transfer failure with a transport signature, as `<coordinate>; <signature>`.
+    record Reading(Option<Failure> failure,
+                   Option<String> compiler,
+                   Option<String> coordinate,
+                   Option<String> transfer) {
+        public static Reading reading(Option<Failure> failure,
+                                      Option<String> compiler,
+                                      Option<String> coordinate,
+                                      Option<String> transfer) {
+            return new Reading(failure, compiler, coordinate, transfer);
         }
 
         /// What a summary quotes as its first error: the failed goal's line, then the first compiler error line when there is one; none when no goal failed.
@@ -71,8 +85,12 @@ public sealed interface MavenLog {
         }
 
         /// The cause `deps-unresolved; <first coordinate>; <served text>`, none when the log names no resolution failure. It never says infra: the log cannot tell a missing host seed from a change that names an artifact that does not exist.
+        /// #538: a transfer failure with a transport signature leads instead, `deps-transfer; <coordinate>; <signature>; <served text>`: Maven prints a plugin or dependency that could not be fetched as "could not be resolved" too, and the signature says it was the transport.
         public Option<String> depsCause() {
-            return coordinate.map(found -> TicketCause.DEPS_UNRESOLVED.text() + "; " + found + "; " + SERVED);
+            return transfer.map(found -> TicketCause.DEPS_TRANSFER.text() + "; " + found + "; " + TRANSFER_SERVED)
+                           .orElse(() -> coordinate.map(found -> TicketCause.DEPS_UNRESOLVED.text()
+                                                                + "; " + found
+                                                                + "; " + SERVED));
         }
     }
 
@@ -94,7 +112,10 @@ public sealed interface MavenLog {
         var before = lines.subList(0, start);
         var tail = lines.subList(start, lines.size());
 
-        return Reading.reading(failure(tail), first(tail, COMPILER), coordinate(resolutionLines(before, tail)));
+        return Reading.reading(failure(tail),
+                               first(tail, COMPILER),
+                               coordinate(resolutionLines(before, tail)),
+                               transfer(errorLines(before, tail)));
     }
 
     private static int tailStart(List<String> lines) {
@@ -123,14 +144,27 @@ public sealed interface MavenLog {
                                 .findFirst());
     }
 
-    private static List<String> resolutionLines(List<String> before, List<String> tail) {
+    private static List<String> errorLines(List<String> before, List<String> tail) {
         return Stream.concat(before.stream().filter(line -> GOAL_LINE.matcher(line).find()),
                              tail.stream())
                      .map(ERROR_LINE::matcher)
                      .filter(Matcher::find)
                      .map(found -> found.group(1))
-                     .filter(line -> HIT.matcher(line).find())
                      .toList();
+    }
+
+    private static List<String> resolutionLines(List<String> before, List<String> tail) {
+        return errorLines(before, tail).stream()
+                         .filter(line -> HIT.matcher(line).find())
+                         .toList();
+    }
+
+    private static Option<String> transfer(List<String> errors) {
+        return Option.from(errors.stream()
+                                 .map(TRANSFER::matcher)
+                                 .filter(Matcher::find)
+                                 .map(found -> found.group(1) + "; " + found.group(2))
+                                 .findFirst());
     }
 
     private static Option<String> coordinate(List<String> hits) {
