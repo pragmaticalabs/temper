@@ -177,8 +177,7 @@ public interface FleetReads {
 
         private static List<AlarmServed> served(List<Alarm> raised, List<String> unreadable) {
             return FaultLog.alarms(Stream.concat(raised.stream(),
-                                                 Alarms.ticketUnreadable(unreadable).stream())
-                                         .toList())
+                                                 Alarms.ticketUnreadable(unreadable).stream()).toList())
                            .stream()
                            .map(AlarmServed::served)
                            .toList();

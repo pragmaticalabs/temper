@@ -118,8 +118,8 @@ public record JobStart(TicketStore tickets,
     private Result<Unit> preparationOf(TicketId id, Spec spec, AcceptRecord accept) {
         return spec.commandChecked()
                    .fold(cause -> rejected(id,
-                                            UnitError.CommandRefused.commandRefused(id.value(),
-                                                                                    cause.message())),
+                                           UnitError.CommandRefused.commandRefused(id.value(),
+                                                                                   cause.message())),
                          checked -> preparations.begin(id,
                                                        checked,
                                                        accept.source()));

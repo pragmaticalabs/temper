@@ -14,6 +14,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.wait.WaitEnd;
 import org.pragmatica.temper.v2.protocol.wait.WaitOutcome;
 import org.pragmatica.temper.v2.protocol.wait.WaitResult;
+import org.pragmatica.temper.v2.protocol.wait.WaitSubject;
 
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;

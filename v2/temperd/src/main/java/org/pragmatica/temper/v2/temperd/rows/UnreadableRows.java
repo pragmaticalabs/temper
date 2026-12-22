@@ -36,11 +36,13 @@ public final class UnreadableRows {
             LOG.log(System.Logger.Level.WARNING,
                     "ticket " + row.id() + " is unreadable: " + cause.message());
         }
+
         return unit();
     }
 
     static Unit read(String id) {
         IDS.remove(id);
+
         return unit();
     }
 
@@ -49,11 +51,13 @@ public final class UnreadableRows {
         if (UNSERVED.add(id)) {
             LOG.log(System.Logger.Level.WARNING, "ticket " + id + " cannot be served: " + cause.message());
         }
+
         return unit();
     }
 
     public static Unit served(String id) {
         UNSERVED.remove(id);
+
         return unit();
     }
 
@@ -71,12 +75,14 @@ public final class UnreadableRows {
 
     private static List<String> dropped(List<String> known, List<String> stored) {
         known.stream().filter(id -> !stored.contains(id)).forEach(UnreadableRows::drop);
+
         return stored;
     }
 
     private static Unit drop(String id) {
         IDS.remove(id);
         UNSERVED.remove(id);
+
         return unit();
     }
 
