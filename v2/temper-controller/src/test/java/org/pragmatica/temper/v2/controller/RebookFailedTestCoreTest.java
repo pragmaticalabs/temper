@@ -45,8 +45,12 @@ class RebookFailedTestCoreTest {
     }
 
     private static TicketRecord record(Exit exit, Option<Integer> rc, Option<Long> diskFreeEnd, Option<String> cause, Counts counts) {
+        return record(exit, rc, diskFreeEnd, WindowKills.NONE, cause, counts);
+    }
+
+    private static TicketRecord record(Exit exit, Option<Integer> rc, Option<Long> diskFreeEnd, WindowKills kills, Option<String> cause, Counts counts) {
         return TicketRecord.ticketRecord(id("t00000000001"), Option.none(), "h1", 1, "v1", at(0), Option.some(at(1)), Option.some(at(2)), Option.some(at(3)),
-                                         diskFreeEnd, exit, rc, false, WindowKills.NONE, WindowDeltas.quiet(), counts, ManifestResult.unspecified(),
+                                         diskFreeEnd, exit, rc, false, kills, WindowDeltas.quiet(), counts, ManifestResult.unspecified(),
                                          Summary.empty(), Option.none(), Option.none(), Option.none(), cause, Option.none(), Option.none(), Option.none(),
                                          Option.none(), Option.none())
                            .unwrap();
@@ -114,6 +118,30 @@ class RebookFailedTestCoreTest {
         assertThat(rebooked(script(original()), exitedOne(Option.none()))).isFalse();
         assertThat(Rebooks.exhausted(script(rebook()), Rebooks.causeOf(script(rebook()), exitedOne(Option.none())).unwrap())).isFalse();
         assertThat(rebooked(original(), exitedOne(Option.none()))).as("control: a build with the same record").isTrue();
+    }
+
+    /// The agent puts the script's own exit in the cause when it could not read the window's end; that names no reason the script did not run.
+    @Test
+    void aScriptsOwnExit_isNeverRebooked_whenTheWindowsEndWasUnreadable() {
+        var red = exitedOne(Option.some("job exited rc 1; window unreadable: no copy"));
+        var unstarted = exitedOne(Option.some("script-not-started; window unreadable: no copy"));
+
+        assertThat(Rebooks.causeOf(script(original()), red).unwrap().cause()).isEqualTo(TicketCause.DISK);
+        assertThat(rebooked(script(original()), red)).isFalse();
+        assertThat(rebooked(script(original()), unstarted)).as("control: it never started").isTrue();
+        assertThat(rebooked(original(), red)).as("control: a build with the same record").isTrue();
+    }
+
+    /// C-T552-R2: the verdict stays LOST(docker-restart), and the exit is still the script's own result, so no green re-book may stand for it.
+    @Test
+    void aScriptThatExitedNonZeroWhileDockerRestarted_isNotRebooked() {
+        var red = record(Exit.Exited.exited(1), Option.some(1), Option.none(), WindowKills.DOCKER_RESTART, Option.none(), Counts.none());
+        var lost = record(Exit.Lost.lost(LostReason.DOCKER_RESTART), Option.none(), Option.none(), Option.none(), Counts.none());
+
+        assertThat(Rebooks.causeOf(script(original()), red).unwrap().cause()).isEqualTo(TicketCause.DOCKER_RESTART);
+        assertThat(rebooked(script(original()), red)).isFalse();
+        assertThat(rebooked(script(original()), lost)).as("control: the script itself was lost").isTrue();
+        assertThat(rebooked(original(), red)).as("control: a build with the same record").isTrue();
     }
 
     @Test

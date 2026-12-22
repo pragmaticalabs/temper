@@ -193,4 +193,16 @@ class KindReportedBeforeOfferCoreTest {
         assertThat(ticket.runnableOn(active("h1", 10, 1, 0))).isFalse();
         assertThat(ticket.sealedWhenRefusedByAll(fleet, at(1))).as("nothing refused it, so nothing seals it").isEqualTo(ticket);
     }
+
+    /// Agents are updated one by one: the one host that runs the kind refused it, and the host that does not is never asked, so waiting for its answer would hold the ticket to its deadline.
+    @Test
+    void theOnlyHostThatRunsTheKind_refusedTheTicket_soItSeals_thoughAnotherHostIsActive() {
+        var able = naming(running(active("h2", 10, 1, 0), "v1"), ALL);
+        var refused = script(1).offeredTo(able.name(), 1, at(1)).refusedBy(able.name(), 1, "net-isolated-unsupported", "v1", at(2));
+        var alsoAble = naming(active("h1", 10, 1, 0), ALL);
+
+        assertThat(refused.refusedAt(able)).as("the refusal stands").isTrue();
+        assertThat(refused.sealedWhenRefusedByAll(Fleet.fleet(List.of(active("h1", 10, 1, 0), able)), at(3)).state()).isInstanceOf(TicketState.Sealed.class);
+        assertThat(refused.sealedWhenRefusedByAll(Fleet.fleet(List.of(alsoAble, able)), at(3))).as("control: another host that runs it was not asked yet").isEqualTo(refused);
+    }
 }
