@@ -24,8 +24,8 @@ public record UnreadableRow(String id,
                             String source,
                             long lastSeq) {
     /// The budget this row still keeps from `host` as an open offer: its `budget` while `OFFERED` there for less than [Ticket#OFFER_LIFETIME]
-    /// before `now`, else 0. The state decodes apart from the spec; a state that does not decode counts as a fresh offer (the caller selected
-    /// the row by that host or by a reported id, and keeping memory back is the safe side).
+    /// before `now`, else 0. The state decodes apart from the spec; a state that does not decode has no readable offer time,
+    /// so its lifetime runs from the first poll of this process that met it (the caller selected the row by that host or by a reported id).
     public long offeredBudget(HostName host, UtcInstant now) {
         return "OFFERED".equals(state) && freshOffer(host, now)
                ? budget
@@ -38,9 +38,15 @@ public record UnreadableRow(String id,
                          .map(decoded -> decoded instanceof Offered offered
                                          && offered.host()
                                                    .equals(host)
-                                         && now.value()
-                                               .isBefore(offered.at().value().plus(Ticket.OFFER_LIFETIME)))
-                         .or(true);
+                                         && withinLifetime(offered.at(),
+                                                           now))
+                         .or(() -> withinLifetime(UnreadableRows.undatedOfferSince(id, now),
+                                                  now));
+    }
+
+    private static boolean withinLifetime(UtcInstant since, UtcInstant now) {
+        return now.value()
+                  .isBefore(since.value().plus(Ticket.OFFER_LIFETIME));
     }
 
     static Result<UnreadableRow> fromColumns(RowAccessor row) {

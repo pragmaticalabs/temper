@@ -138,6 +138,26 @@ class TicketsUnreadableRowsHttpTest {
         assertThat(harness.get("/api/v1/alarms", SUBMIT_KEY).body()).doesNotContain("ticket-unreadable(tdbad0000000)");
     }
 
+    /// The log and the read of the alarms decode the row's columns only: neither says anything about the record chain.
+    @Test
+    void alarm_ofABrokenRecordChain_staysWhenTheRowIsReadWithoutItsChain() throws Exception {
+        harness.insertTicket("tibad0000000", "lane-a", ago(60), ingested());
+        harness.insertRecord("tibad0000000", "hash-i", record("tibad0000000", Exit.Exited.exited(0), Option.some(0), Option.none()));
+        var sealed = harness.queryString("SELECT sealed_hash FROM tickets WHERE id = 'tibad0000000'");
+        harness.executeInSchema("UPDATE tickets SET sealed_hash = 'broken' WHERE id = 'tibad0000000'");
+        harness.get("/api/v1/tickets", SUBMIT_KEY);
+        assertThat(harness.get("/api/v1/alarms", SUBMIT_KEY).body()).contains("ticket-unreadable(tibad0000000)");
+
+        assertThat(harness.get("/api/v1/tickets/tibad0000000/log", SUBMIT_KEY).statusCode()).isEqualTo(500);
+
+        assertThat(harness.get("/api/v1/alarms", SUBMIT_KEY).body()).contains("ticket-unreadable(tibad0000000)");
+
+        harness.executeInSchema("UPDATE tickets SET sealed_hash = '" + sealed + "' WHERE id = 'tibad0000000'");
+        harness.get("/api/v1/tickets/tibad0000000", SUBMIT_KEY);
+
+        assertThat(harness.get("/api/v1/alarms", SUBMIT_KEY).body()).doesNotContain("ticket-unreadable(tibad0000000)");
+    }
+
     @Test
     void alarm_goesWhenTheRowIsGone() throws Exception {
         harness.insertTicket("thbad0000000", "lane-a", ago(60), Waiting.waiting());
@@ -164,6 +184,26 @@ class TicketsUnreadableRowsHttpTest {
         assertThat(json(response.body()).get("id").asString()).isEqualTo("tfrebook0000");
         assertThat(json(response.body()).get("original").asString()).isEqualTo("tforig000000");
         assertThat(absent(json(response.body()), "verdict")).isTrue();
+    }
+
+    /// Breaking input: the ORIGINAL cannot be read and its re-book passed; a wait on the original must end with the re-book's answer (#538).
+    @Test
+    void single_originalThatCannotBeRead_answersWithItsReplacement() throws Exception {
+        harness.insertTicket("tgorig000000", "lane-a", ago(60), Waiting.waiting());
+        harness.insertTicket("tgrebook0000", "lane-a", ago(30), ingested());
+        harness.insertRecord("tgrebook0000", "hash-i", record("tgrebook0000", Exit.Exited.exited(0), Option.some(0), Option.none()));
+        harness.executeInSchema("UPDATE tickets SET rebooked_as = 'tgrebook0000' WHERE id = 'tgorig000000'");
+        breakSpec("tgorig000000");
+
+        var response = harness.get("/api/v1/tickets/tgorig000000", SUBMIT_KEY);
+
+        assertThat(response.statusCode()).isEqualTo(200);
+
+        var served = json(response.body());
+
+        assertThat(served.get("id").asString()).isEqualTo("tgrebook0000");
+        assertThat(served.get("state").asString()).isEqualTo("INGESTED");
+        assertThat(served.get("verdict").toString()).contains("PASSED");
     }
 
     @Test
