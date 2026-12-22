@@ -112,15 +112,17 @@ class PlanTest {
 
     @Test
     void installsWhatAModuleWithoutTests_dependsOn() {
-        var planned = plan(input(noFile(), without("app", "top"), lists(), Map.of(), "app/src/A.java"));
+        var planned = plan(input(noFile(), without("app", "top", "e2e"), lists(), Map.of(), "app/src/A.java"));
 
         assertThat(planned.jobs()).containsExactly(
-            Job.job(List.of("app", "top"), Option.none(), 4, 30, words("--bootstrap lib -- -pl app,top -fae verify")));
+            Job.job(List.of("app", "top"), Option.none(), 4, 30, words("--bootstrap lib -- -pl app,top -fae verify")),
+            // the profile's module cannot be named in the install step, so what it depends on is, tests or not
+            Job.job(List.of("e2e"), Option.none(), 4, 30, words("--bootstrap app,lib -- -f e2e/pom.xml -Pextra verify")));
     }
 
     @Test
     void saysNothingSelected_whenNoSelectedModuleHasATest_thoughItIsBuilt() {
-        var planned = plan(input(noFile(), without("app", "top"), lists(), Map.of(), "app/src/A.java"));
+        var planned = plan(input(noFile(), without("app", "top", "e2e"), lists(), Map.of(), "app/src/A.java"));
 
         assertThat(planned.jobs()).isNotEmpty();
         assertThat(planned.nothingSelected()).isEqualTo(Option.some("no test is selected"));
