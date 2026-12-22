@@ -179,8 +179,23 @@ public sealed interface BriefLine {
                      .entrySet()
                      .stream()
                      .sorted(Map.Entry.comparingByKey())
-                     .map(row -> row.getKey() + "=" + row.getValue())
+                     .map(row -> row.getKey() + "=" + row.getValue() + killersOf(served,
+                                                                                 row.getKey()))
                      .toList();
+    }
+
+    /// #539: a row's killers as `[A#t,B#u]` right after its outcome, nothing when it has none (a survivor, a no-verdict row, an older record).
+    private static String killersOf(Served served, String id) {
+        var killers = served.record()
+                            .flatMap(Stored::mutate)
+                            .flatMap(Mutate::killers)
+                            .or(Map.of())
+                            .getOrDefault(id,
+                                          List.of());
+
+        return killers.isEmpty()
+               ? ""
+               : "[" + String.join(",", killers) + "]";
     }
 
     private static String rowSegment(List<String> rows, int shown) {
@@ -213,7 +228,7 @@ public sealed interface BriefLine {
 
     record Failure(Option<String> className, Option<String> method, Option<String> message) {}
 
-    record Mutate(Option<Map<String, String>> rows) {}
+    record Mutate(Option<Map<String, String>> rows, Option<Map<String, List<String>>> killers) {}
 
     record unused() implements BriefLine {}
 }

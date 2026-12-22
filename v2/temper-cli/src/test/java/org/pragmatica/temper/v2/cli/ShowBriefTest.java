@@ -84,6 +84,17 @@ class ShowBriefTest {
                                            + " | mut m1=RED m2=SURVIVED m3=RED m4=SURVIVED m5=RED m6=SURVIVED m7=RED m8=SURVIVED m9=RED\n");
     }
 
+    /// #539: `temper show` lists a killed mutant's killers right after its outcome; a survivor and a record without `killers` show none.
+    @Test
+    void mutateKillers_areShownAfterTheirRow_andARecordWithoutThemIsUnchanged() {
+        var rows = "\"m1\":\"RED\",\"m2\":\"SURVIVED\"";
+        var with = brief(sealed("PASSED", "none", record(0, "", 0, ",\"mutate\":{\"rows\":{" + rows + "},\"killers\":{\"m1\":[\"a.A#t\",\"b.B#u\"],\"m2\":[]}}")));
+        var without = brief(sealed("PASSED", "none", record(0, "", 0, ",\"mutate\":{\"rows\":{" + rows + "}}")));
+
+        assertThat(with.out()).endsWith(" | mut m1=RED[a.A#t,b.B#u] m2=SURVIVED\n");
+        assertThat(without.out()).endsWith(" | mut m1=RED m2=SURVIVED\n");
+    }
+
     @Test
     void fiftyFailuresOfOneKiB_stayWithin600CharsAndKeepIdVerdictAndCounts() {
         var message = "x".repeat(1000);

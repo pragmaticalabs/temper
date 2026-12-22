@@ -15,6 +15,7 @@ import org.pragmatica.temper.v2.agent.unit.RecordFindings;
 import org.pragmatica.temper.v2.agent.unit.SealFacts;
 import org.pragmatica.temper.v2.agent.window.JobMemory;
 import org.pragmatica.temper.v2.agent.window.Window;
+import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.FindingsAbsent;
 import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
@@ -79,6 +80,23 @@ class MutateRowsBecomeTheMutateBlockTest {
         assertThat(record.mutate().isPresent()).as("the mutate block; findings absent: " + record.findingsAbsent()).isTrue();
         assertThat(record.mutate().unwrap().rows()).containsExactlyInAnyOrderEntriesOf(Map.of("m1", MutantOutcome.RED, "m2", MutantOutcome.SURVIVED));
         assertThat(record.findingsAbsent().isPresent()).as("findings absent: " + record.findingsAbsent()).isFalse();
+    }
+
+    /// #539: the 2 MB log tail holds the last mutant only, but every sealed row carries its killers, so the record names each mutant's killing tests.
+    @Test
+    void everyMutantsKiller_reachesTheRecord_whenTheLogIsTruncatedToTheLastMutant(@TempDir Path out, @TempDir Path workspaces) throws IOException {
+        var run = run(out);
+        var rows = Files.createDirectories(run.resolve("rows"));
+
+        Files.writeString(run.resolve("log"), "...truncated\nmutant m2 RED: org.x.BTest#u\n");
+        Files.writeString(rows.resolve("m1.json"), "{\"id\":\"m1\",\"outcome\":\"RED\",\"killers\":[\"org.x.ATest#t\"]}");
+        Files.writeString(rows.resolve("m2.json"), "{\"id\":\"m2\",\"outcome\":\"RED\",\"killers\":[\"org.x.BTest#u\"]}");
+
+        var record = sealed(out, workspaces, Exit.Exited.exited(0));
+        var json = ProtocolJson.mapper().writeAsString(record).unwrap();
+
+        assertThat(json).contains("\"killers\":{").contains("\"m1\":[\"org.x.ATest#t\"]").contains("\"m2\":[\"org.x.BTest#u\"]");
+        assertThat(record.mutate().unwrap().killersOf("m1")).containsExactly("org.x.ATest#t");
     }
 
     @Test

@@ -123,8 +123,12 @@ public record MutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes 
     }
 
     private static MutantRow rowOf(MutantDef definition, Bound bound, Result<BuildEnd> ended) {
+        var outcome = ended.fold(_ -> MutantOutcome.NOT_RUN, end -> classified(definition, bound, end));
+
         return MutantRow.mutantRow(definition.id(),
-                                   ended.fold(_ -> MutantOutcome.NOT_RUN, end -> classified(definition, bound, end)));
+                                   outcome,
+                                   ended.fold(_ -> List.<String> of(),
+                                              end -> MutantOutcomes.killers(end.run(), outcome)));
     }
 
     private static MutantOutcome classified(MutantDef definition, Bound bound, BuildEnd end) {

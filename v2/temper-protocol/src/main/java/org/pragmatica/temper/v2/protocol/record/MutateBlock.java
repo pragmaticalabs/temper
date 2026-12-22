@@ -17,7 +17,13 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 
 /// The record's typed `mutate` block (§8): one outcome per mutant id, keyed by it (a second row for one id is refused, so a
 /// row cannot be counted twice). It is the only result of a mutate run: there is no status line to parse.
-public record MutateBlock(Map<String, MutantOutcome> rows) {
+///
+/// `killers` (#539) is additive evidence beside the rows: per mutant id, the failing `<classname>#<name>` of its own run, at most
+/// [#MAX_KILLERS], in lexicographic order, empty for every outcome that is not a kill. No verdict rule reads it (`VerdictRules`,
+/// `ExitCodes` read `rows` only). A record from an agent that wrote none reads as `none` (absence is an `Option`), and every `killersOf` is then empty.
+public record MutateBlock(Map<String, MutantOutcome> rows, Option<Map<String, List<String>>> killers) {
+    /// The most killers kept per mutant (#539).
+    public static final int MAX_KILLERS = 5;
     /// The exit code of a mutate unit whose control was red (G6): the CLI table's `control-red` code, which `ExitCodes` takes from here.
     public static final int CONTROL_RED_RC = 16;
     /// The exit code of a mutate unit that refused its job before the control (MU2 `REFUSED(preflight-undecided)`): the CLI table's `refused` code, which `ExitCodes` takes from here.
@@ -26,10 +32,21 @@ public record MutateBlock(Map<String, MutantOutcome> rows) {
 
     private static final Fn1<Cause, Spec> NOT_A_MUTATE_SPEC = Causes.forOneValue("Completeness is defined for a mutate spec only: %s");
 
-    public MutateBlock(Map<String, MutantOutcome> rows) {
-        rows = Map.copyOf(rows);
-        this.rows = rows;
+    public MutateBlock(Map<String, MutantOutcome> rows, Option<Map<String, List<String>>> killers) {
+        this.rows = Map.copyOf(rows);
+        this.killers = killers;
         Components.nonNull(this);
+    }
+
+    /// A block of rows with no killers (an older agent's, or a caller that has none).
+    public static MutateBlock mutateBlock(Map<String, MutantOutcome> rows) {
+        return new MutateBlock(rows, Option.none());
+    }
+
+    /// The killers of `mutantId`: empty for an id with none recorded.
+    public List<String> killersOf(String mutantId) {
+        return killers.flatMap(byId -> Option.option(byId.get(mutantId)))
+                      .or(List.of());
     }
 
     public static Result<MutateBlock> mutateBlock(List<MutantRow> rows) {
@@ -80,22 +97,33 @@ public record MutateBlock(Map<String, MutantOutcome> rows) {
 
     private static MutateBlock keyed(List<MutantRow> rows) {
         var keyed = new LinkedHashMap<String, MutantOutcome>();
+        var killers = new LinkedHashMap<String, List<String>>();
 
         rows.forEach(row -> keyed.put(row.id(), row.outcome()));
+        rows.forEach(row -> killers.put(row.id(), row.killers()));
 
-        return new MutateBlock(keyed);
+        return new MutateBlock(keyed,
+                               Option.some(Map.copyOf(killers)));
     }
 
-    /// One row of the block.
-    public record MutantRow(String id, MutantOutcome outcome) {
-        public MutantRow(String id, MutantOutcome outcome) {
+    /// One row of the block; `killers` is #539's evidence, ordered, distinct and capped by [#mutantRow].
+    public record MutantRow(String id, MutantOutcome outcome, List<String> killers) {
+        public MutantRow(String id, MutantOutcome outcome, List<String> killers) {
             this.id = id;
             this.outcome = outcome;
+            this.killers = List.copyOf(killers);
             Components.nonNull(this);
         }
 
         public static MutantRow mutantRow(String id, MutantOutcome outcome) {
-            return new MutantRow(id, outcome);
+            return new MutantRow(id, outcome, List.of());
+        }
+
+        /// Deterministic cap: the failures distinct, sorted lexicographically, the first [#MAX_KILLERS].
+        public static MutantRow mutantRow(String id, MutantOutcome outcome, List<String> failures) {
+            return new MutantRow(id,
+                                 outcome,
+                                 failures.stream().distinct().sorted().limit(MAX_KILLERS).toList());
         }
     }
 
