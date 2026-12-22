@@ -95,8 +95,14 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     /// `queue` is every `WAITING` and `OFFERED` row and the `RUNNING` rows of `polling` (the backfill's shadow); `polling` the host whose poll this is, already `reported` in `fleet`.
     /// `changed` are the rows this poll writes: the lapsed ones and the new offers.
     public static Admission offers(List<Ticket> queue, Fleet fleet, HostName polling, ReadClock clock) {
+        return offers(queue, fleet, polling, clock, 0);
+    }
+
+    /// [#offers] with `withheld` memory of `polling` that no row of `queue` shows (#556): the walk starts from that much less and, when it is
+    /// above 0, offers no `--exclusive` ticket there.
+    static Admission offers(List<Ticket> queue, Fleet fleet, HostName polling, ReadClock clock, long withheld) {
         var lapsed = queue.stream().map(ticket -> ticket.lapsed(clock)).toList();
-        var walk = walked(lapsed, Field.field(fleet, polling, lapsed, clock));
+        var walk = walked(lapsed, Field.field(fleet, polling, lapsed, clock), withheld);
         var after = lapsed.stream().map(ticket -> walk.offeredRow(ticket)).toList();
 
         return admission(changedRows(queue, after), walk.offers(), walk.reservation());
@@ -135,11 +141,11 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                                                  _ -> !exceedsFleet(Ticket.waiting(submission), fleet));
     }
 
-    private static Walk walked(List<Ticket> lapsed, Field field) {
+    private static Walk walked(List<Ticket> lapsed, Field field, long withheld) {
         return lapsed.stream()
                      .filter(Ticket::isWaiting)
                      .sorted(ORDER)
-                     .reduce(Walk.start(field),
+                     .reduce(Walk.start(field, withheld),
                              Walk::step,
                              (left, right) -> right);
     }
@@ -266,10 +272,10 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     /// The walk's accumulator: the polling host's `free` left after this poll's offers, whether this poll made an offer there
     /// (an `--exclusive` ticket needs an empty book), the reservation, and the offered rows.
     record Walk(Field field, long free, boolean offeredHere, Option<Reservation> reservation, List<Ticket> offered) {
-        static Walk start(Field field) {
+        static Walk start(Field field, long withheld) {
             return new Walk(field,
-                            field.polling().map(field::free).or(0L),
-                            false,
+                            field.polling().map(field::free).or(0L) - withheld,
+                            withheld > 0,
                             Option.none(),
                             List.of());
         }

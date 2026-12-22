@@ -10,11 +10,12 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 public record TicketReading(Option<Verdict> verdict,
                             Option<UtcInstant> endedAt,
                             Option<String> recordHash,
-                            Option<String> rebookedAs) {
+                            Option<String> rebookedAs,
+                            boolean unreadable) {
     public static TicketReading ticketReading(Option<Verdict> verdict,
                                               Option<UtcInstant> endedAt,
                                               Option<String> recordHash) {
-        return new TicketReading(verdict, endedAt, recordHash, Option.none());
+        return new TicketReading(verdict, endedAt, recordHash, Option.none(), false);
     }
 
     /// A reading served by a re-book (#538): `rebookedAs` is the re-book's id, the controller having followed the asked ticket to it.
@@ -22,6 +23,11 @@ public record TicketReading(Option<Verdict> verdict,
                                               Option<UtcInstant> endedAt,
                                               Option<String> recordHash,
                                               Option<String> rebookedAs) {
-        return new TicketReading(verdict, endedAt, recordHash, rebookedAs);
+        return new TicketReading(verdict, endedAt, recordHash, rebookedAs, false);
+    }
+
+    /// The controller cannot decode the ticket's row (#556): there is no verdict, and none will come from a later read.
+    public static TicketReading unreadableTicket() {
+        return new TicketReading(Option.none(), Option.none(), Option.none(), Option.none(), true);
     }
 }

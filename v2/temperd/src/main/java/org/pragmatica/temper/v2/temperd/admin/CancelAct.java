@@ -12,7 +12,9 @@ import org.pragmatica.temper.v2.temperd.admin.Admin.Acted;
 import org.pragmatica.temper.v2.temperd.admin.Admin.CancelCommand;
 import org.pragmatica.temper.v2.temperd.admin.AdminError.BadRequest;
 import org.pragmatica.temper.v2.temperd.admin.AdminError.NoSuchTicket;
+import org.pragmatica.temper.v2.temperd.admin.AdminError.UnreadableTicket;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
+import org.pragmatica.temper.v2.temperd.rows.RowRead;
 import org.pragmatica.temper.v2.temperd.rows.StateCodec;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 
@@ -44,9 +46,11 @@ sealed interface CancelAct {
 
     private static Promise<Acted> cancelled(SqlConnector transaction, AdminAct act) {
         return transaction.queryOptional(LOCKED,
-                                         TicketRows::ticket,
+                                         RowRead.reading(TicketRows::ticket),
                                          act.target())
                           .flatMap(found -> found.async(NoSuchTicket.noSuchTicket(act.target())))
+                          .flatMap(read -> read.decodedOr(UnreadableTicket::unreadableTicket)
+                                               .async())
                           .flatMap(row -> ControllerClock.read()
                                                          .async()
                                                          .flatMap(read -> effect(transaction, act, row, read)));

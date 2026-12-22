@@ -24,7 +24,9 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.temperd.fault.FaultLog;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
+import org.pragmatica.temper.v2.temperd.rows.RowRead;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
+import org.pragmatica.temper.v2.temperd.rows.UnreadableRows;
 
 
 /// The read half of the Fleet slice (design 11.1: `GET /api/v1/hosts`, `GET /api/v1/alarms`). A slice reads rows and calls the
@@ -133,7 +135,8 @@ public interface FleetReads {
         public Promise<List<AlarmServed>> alarms() {
             return Promise.all(ControllerClock.read().async(),
                                HostRows.fleet(connector),
-                               connector.queryList(OPEN_TICKETS, TicketRows::ticket),
+                               connector.queryList(OPEN_TICKETS,
+                                                   RowRead.reading(TicketRows::ticket)),
                                connector.queryList(REFUSED_UPLOADS,
                                                    row -> row.getString("id")
                                                              .flatMap(TicketId::ticketId)),
@@ -148,7 +151,7 @@ public interface FleetReads {
                                connector.queryList(NO_HOST,
                                                    row -> row.getString("id")
                                                              .flatMap(TicketId::ticketId)))
-                          .map(fleetReads::alarmsServed);
+                          .flatMap(this::alarmsServed);
         }
 
         private static List<HostServed> hostsServed(ReadClock clock, Fleet fleet) {
@@ -158,14 +161,23 @@ public interface FleetReads {
                         .toList();
         }
 
-        private static List<AlarmServed> alarmsServed(ReadClock clock,
-                                                      Fleet fleet,
-                                                      List<Ticket> open,
-                                                      List<TicketId> refused,
-                                                      List<TicketId> conflicted,
-                                                      List<Alarms.RebookPair> exhausted,
-                                                      List<TicketId> stranded) {
-            return FaultLog.alarms(raised(clock, fleet, open, refused, conflicted, exhausted, stranded))
+        /// The unreadable ids are asked for after the open rows were read, which may have met one.
+        private Promise<List<AlarmServed>> alarmsServed(ReadClock clock,
+                                                        Fleet fleet,
+                                                        List<RowRead<Ticket>> open,
+                                                        List<TicketId> refused,
+                                                        List<TicketId> conflicted,
+                                                        List<Alarms.RebookPair> exhausted,
+                                                        List<TicketId> stranded) {
+            var decoded = open.stream().flatMap(RowRead::decodedOnly).toList();
+            var raised = raised(clock, fleet, decoded, refused, conflicted, exhausted, stranded);
+
+            return UnreadableRows.open(connector).map(unreadable -> served(raised, unreadable));
+        }
+
+        private static List<AlarmServed> served(List<Alarm> raised, List<String> unreadable) {
+            return FaultLog.alarms(Stream.concat(raised.stream(),
+                                                 Alarms.ticketUnreadable(unreadable).stream()).toList())
                            .stream()
                            .map(AlarmServed::served)
                            .toList();

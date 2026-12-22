@@ -10,6 +10,7 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.controller.HostName;
 import org.pragmatica.temper.v2.controller.RebookLink;
 import org.pragmatica.temper.v2.controller.Rebooks;
+import org.pragmatica.temper.v2.controller.Rebooks.SealCause;
 import org.pragmatica.temper.v2.controller.Submission;
 import org.pragmatica.temper.v2.controller.Ticket;
 import org.pragmatica.temper.v2.controller.TicketState.Sealed;
@@ -17,7 +18,6 @@ import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.Rebook;
-import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.temperd.rows.StateCodec;
 
 
@@ -25,6 +25,7 @@ import org.pragmatica.temper.v2.temperd.rows.StateCodec;
 /// controller loses), so a seal and its one re-book commit together. The original is claimed with `rebooked_as` first; the partial unique index of V011 and
 /// the claim's `rebooked_as IS NULL` mean a second writer finds the claim taken and inserts nothing. The re-book copies the original's spec, lane and budget
 /// from its row; a re-book never re-books, its own re-bookable seal is marked `rebook_final` for the alarm.
+/// A seal whose record counts a failed testcase writes nothing here (#553, `SealCause.rebook`).
 sealed interface Rebookings {
     String CLAIM = "UPDATE tickets SET rebooked_as = ? WHERE id = ? AND rebooked_as IS NULL";
 
@@ -44,11 +45,11 @@ sealed interface Rebookings {
                                      UtcInstant now) {
         return Rebooks.causeOf(ticket, record)
                       .async()
-                      .flatMap(cause -> decided(tx,
-                                                ticket,
-                                                cause,
-                                                Option.some(host),
-                                                now));
+                      .flatMap(seal -> decided(tx,
+                                               ticket,
+                                               seal,
+                                               Option.some(host),
+                                               now));
     }
 
     /// The controller's own seals among `changed` (`LOST(agent-unknown | host-retired)`): the row keeps no host, so none is avoided.
@@ -66,20 +67,20 @@ sealed interface Rebookings {
 
     private static Promise<Unit> decided(SqlConnector tx,
                                          Ticket ticket,
-                                         TicketCause cause,
+                                         SealCause seal,
                                          Option<HostName> ranOn,
                                          UtcInstant now) {
-        return Rebooks.exhausted(ticket, cause)
+        return Rebooks.exhausted(ticket, seal)
                ? tx.update(FINAL,
                            ticket.id().text())
                    .map(_ -> Unit.unit())
-               : Rebooks.replacing(ticket, cause, ranOn, now).fold(() -> Promise.success(Unit.unit()),
-                                                                   booked -> booked.async()
-                                                                                   .flatMap(submission -> placed(tx,
-                                                                                                                 ticket,
-                                                                                                                 submission,
-                                                                                                                 cause,
-                                                                                                                 ranOn)));
+               : Rebooks.replacing(ticket, seal, ranOn, now).fold(() -> Promise.success(Unit.unit()),
+                                                                  booked -> booked.async()
+                                                                                  .flatMap(submission -> placed(tx,
+                                                                                                                ticket,
+                                                                                                                submission,
+                                                                                                                seal,
+                                                                                                                ranOn)));
     }
 
     /// A disk re-book (never onto the host it ran on) needs another ACTIVE host: with none no second ticket is made, the original seals final and
@@ -87,9 +88,9 @@ sealed interface Rebookings {
     private static Promise<Unit> placed(SqlConnector tx,
                                         Ticket ticket,
                                         Submission submission,
-                                        TicketCause cause,
+                                        SealCause seal,
                                         Option<HostName> ranOn) {
-        return cause.rebook() == Rebook.OTHER_HOST
+        return seal.rebook() == Rebook.OTHER_HOST
                ? diskPlaced(tx, ticket, submission, ranOn)
                : claimed(tx, ticket, submission);
     }

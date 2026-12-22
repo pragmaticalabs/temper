@@ -1,7 +1,9 @@
 package org.pragmatica.temper.v2.cli.adapter;
 
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -24,7 +26,10 @@ public sealed interface QueueBound {
         return rowsOf(List.of(sealed)).map(sealedRows -> assemble(live, sealedRows, keep));
     }
 
-    private static Bounded assemble(List<JsonNode> live, List<JsonNode> sealed, int keep) {
+    private static Bounded assemble(List<JsonNode> liveReads, List<JsonNode> sealedRead, int keep) {
+        var shown = new HashSet<String>();
+        var live = firstOfEachId(liveReads, shown);
+        var sealed = firstOfEachId(sealedRead, shown);
         var newest = sealed.stream()
                            .sorted(Comparator.comparing(QueueBound::submittedAt).reversed())
                            .limit(keep)
@@ -35,6 +40,13 @@ public sealed interface QueueBound {
                                      .map(JsonNode::toString)
                                      .collect(Collectors.joining(",", "[", "]")),
                                sealed.size() - newest.size());
+    }
+
+    /// An unreadable row is served in every state read it may belong to (#556), so its id comes back more than once; the first one stays.
+    private static List<JsonNode> firstOfEachId(List<JsonNode> rows, Set<String> shown) {
+        return rows.stream()
+                   .filter(row -> shown.add(row.path("id").asString("")))
+                   .toList();
     }
 
     private static String submittedAt(JsonNode row) {

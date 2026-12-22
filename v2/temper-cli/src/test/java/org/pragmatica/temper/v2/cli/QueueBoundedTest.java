@@ -81,6 +81,16 @@ class QueueBoundedTest {
         assertThat(CALLS).containsExactly("h1 SEALED 2026-12-01T00:00:00Z");
     }
 
+    /// #556: an unreadable row's shown state is unknown, so the controller serves it in every state read it may belong to.
+    @Test
+    void defaultQueue_printsARowServedInSeveralReadsOnce_andGivesItNoSealedPlace() {
+        var answer = Cli.run(List.of("queue"), Result.success(env(new Serving(null, false, row("u1", "UNREADABLE", 58)))));
+
+        assertThat(answer.out().split("\"id\":\"u1\"", -1)).hasSize(2);
+        assertThat(rows(answer.out())).isEqualTo(22);
+        assertThat(answer.err()).contains("10 older sealed rows cut");
+    }
+
     @Test
     void aBodyThatIsNotAnArray_isAProtocolFailure() {
         var answer = Cli.run(List.of("queue"), Result.success(env(new Serving("{\"x\":1}", false))));
@@ -130,7 +140,12 @@ class QueueBoundedTest {
     }
 
     /// The controller's list: one RUNNING ticket among many sealed ones, filtered by the state asked; `fixed` replaces the body.
-    private record Serving(String fixed, boolean refuse) implements Wire {
+    /// `everywhere` is a row served in every state read, or null.
+    private record Serving(String fixed, boolean refuse, String everywhere) implements Wire {
+        Serving(String fixed, boolean refuse) {
+            this(fixed, refuse, null);
+        }
+
         @Override
         public Result<String> queue(Option<String> host, Option<String> state, Option<String> since) {
             CALLS.add(host.or("-") + " " + state.or("-") + " " + since.or("-"));
@@ -141,7 +156,15 @@ class QueueBoundedTest {
 
             return Result.success(fixed != null
                                   ? fixed
-                                  : "[" + served(state) + "]");
+                                  : "[" + withEverywhere(served(state)) + "]");
+        }
+
+        private String withEverywhere(String rows) {
+            return everywhere == null
+                   ? rows
+                   : rows.isEmpty()
+                     ? everywhere
+                     : rows + "," + everywhere;
         }
 
         private static String served(Option<String> state) {
