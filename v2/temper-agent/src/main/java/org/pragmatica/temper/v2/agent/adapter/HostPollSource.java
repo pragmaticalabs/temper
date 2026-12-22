@@ -19,6 +19,7 @@ import org.pragmatica.temper.v2.agent.entry.PollSource;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
 import org.pragmatica.temper.v2.agent.guard.GuardReading;
 import org.pragmatica.temper.v2.agent.guard.Guards;
+import org.pragmatica.temper.v2.agent.guard.ImageGate;
 import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.memory.Headroom;
@@ -56,7 +57,8 @@ public record HostPollSource(HostFiles files,
                              Failures failures,
                              Restarts restarts,
                              DriftSource drift,
-                             Consumer<Alarm> alarms) implements PollSource {
+                             Consumer<Alarm> alarms,
+                             ImageGate images) implements PollSource {
     public static final String AGENT_VERSION = "v2-s2wp9";
 
     public HostPollSource(HostFiles files,
@@ -70,7 +72,8 @@ public record HostPollSource(HostFiles files,
                           Failures failures,
                           Restarts restarts,
                           DriftSource drift,
-                          Consumer<Alarm> alarms) {
+                          Consumer<Alarm> alarms,
+                          ImageGate images) {
         this.files = files;
         this.tickets = tickets;
         this.bytes = bytes;
@@ -83,6 +86,7 @@ public record HostPollSource(HostFiles files,
         this.restarts = restarts;
         this.drift = drift;
         this.alarms = alarms;
+        this.images = images;
         Components.nonNull(this);
     }
 
@@ -98,6 +102,35 @@ public record HostPollSource(HostFiles files,
                                                 Restarts restarts,
                                                 DriftSource drift,
                                                 Consumer<Alarm> alarms) {
+        return hostPollSource(files,
+                              tickets,
+                              bytes,
+                              agentCgroup,
+                              disk,
+                              terms,
+                              refusals,
+                              unknowns,
+                              failures,
+                              restarts,
+                              drift,
+                              alarms,
+                              ImageGate.unguarded());
+    }
+
+    /// The source of a host that keeps the pinned images: `H=0` is reported while `images` is closed (C-T513 condition 3, `ImageGate`).
+    public static HostPollSource hostPollSource(HostFiles files,
+                                                TicketStore tickets,
+                                                TicketBytes bytes,
+                                                AgentCgroup agentCgroup,
+                                                DiskProbe disk,
+                                                TermsSource terms,
+                                                Refusals refusals,
+                                                Unknowns unknowns,
+                                                Failures failures,
+                                                Restarts restarts,
+                                                DriftSource drift,
+                                                Consumer<Alarm> alarms,
+                                                ImageGate images) {
         return new HostPollSource(files,
                                   tickets,
                                   bytes,
@@ -109,7 +142,8 @@ public record HostPollSource(HostFiles files,
                                   failures,
                                   restarts,
                                   drift,
-                                  alarms);
+                                  alarms,
+                                  images);
     }
 
     @Override
@@ -119,6 +153,7 @@ public record HostPollSource(HostFiles files,
                     .flatMap(read -> Guards.read(files,
                                                  disk,
                                                  read.guard())
+                                           .map(images::applied)
                                            .map(this::raised)
                                            .flatMap(guards -> withDrift(epoch, read, guards)));
     }

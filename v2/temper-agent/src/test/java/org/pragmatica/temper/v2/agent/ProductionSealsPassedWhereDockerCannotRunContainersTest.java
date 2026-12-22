@@ -28,7 +28,7 @@ import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// #489 (C-T434-2, level A): in production no ticket's verdict depends on a docker probe outcome while #413 is open. Agent 7156 sealed every exit-0 ticket `LOST(docker-unavailable)` on hosts whose job uid
+/// #513 (C-T513, level A; was #489's C-T434-2 pin): production probes docker at every ticket's start, so a ticket's verdict depends on the probe outcome. Agent 7156 sealed (under C-T434-2 that was switched off; #413 is fixed by #520 and the probe is back, an image missing from the host is a host fault that refuses offers, `ImageGate`) every exit-0 ticket `LOST(docker-unavailable)` on hosts whose job uid
 /// cannot start a container (`docker run` fails with `Interactive authentication required`: runc's systemd driver asks polkit), tickets that never used docker included. This drives a ticket through the wiring
 /// `AgentMain.run` builds over the docker settings of `AgentSeams.production()`: its start, its unit (exit 0 over green counts) and its seal. The image commands succeed, `docker run` fails as on those hosts.
 class ProductionSealsPassedWhereDockerCannotRunContainersTest {
@@ -62,7 +62,7 @@ class ProductionSealsPassedWhereDockerCannotRunContainersTest {
     }
 
     @Test
-    void anExitZeroTicket_sealsPassed_onAHostWhoseDockerCannotRunAContainer(@TempDir Path root, @TempDir Path state) throws Exception {
+    void anExitZeroTicket_sealsLostDockerUnavailable_onAHostWhoseDockerCannotRunAContainer(@TempDir Path root, @TempDir Path state) throws Exception {
         var host = SealFixture.of(root, ENDED);
         var id = SealFixture.TICKET;
         var holder = new ProductionWiringFixture[1];
@@ -78,13 +78,13 @@ class ProductionSealsPassedWhereDockerCannotRunContainersTest {
         assertThat(StartPathFixture.pollsUntil(loop, () -> wiring.has(id, BookPaths.DURABLE), SECONDS)).as("the ticket seals").isTrue();
         var record = BookStores.MAPPER.readString(Files.readString(wiring.ticket(id).resolve(BookPaths.SEALED)), TicketRecord.class).unwrap();
 
-        assertThat(VerdictRules.verdict(record).unwrap().text()).as("exit 0 over green counts; the docker probe is not asked").isEqualTo("PASSED");
-        assertThat(containerRuns.get()).as("production never runs a container at a ticket's start while #413 is open (C-T434-2)").isZero();
+        assertThat(VerdictRules.verdict(record).unwrap().text()).as("exit 0 over green counts, but the probe's container did not start: never PASSED (C-T513, #413 fixed by #520)").startsWith("LOST(docker-unavailable");
+        assertThat(containerRuns.get()).as("production runs the probe's container at a ticket's start (C-T513)").isEqualTo(1);
     }
 
     /// The second input of #489, seen live: a ticket the agent did not start itself (one the pre-#434 agent started, adopted here) has no probe outcome file at all. No outcome, missing included, is a verdict input (C-T434-2): exit 0 over green counts seals `PASSED`, not `LOST(docker-probe-infra)`.
     @Test
-    void anAdoptedExitZeroTicket_withNoProbeOutcomeRecorded_sealsPassed(@TempDir Path root, @TempDir Path state) throws Exception {
+    void anAdoptedExitZeroTicket_withNoProbeOutcomeRecorded_sealsLostDockerProbeInfra(@TempDir Path root, @TempDir Path state) throws Exception {
         var host = SealFixture.of(root, ENDED);
         var id = SealFixture.TICKET;
         var holder = new ProductionWiringFixture[1];
@@ -101,8 +101,8 @@ class ProductionSealsPassedWhereDockerCannotRunContainersTest {
         assertThat(wiring.has(id, BookPaths.DOCKER_PROBE)).as("no probe outcome was ever recorded for it").isFalse();
         var record = BookStores.MAPPER.readString(Files.readString(wiring.ticket(id).resolve(BookPaths.SEALED)), TicketRecord.class).unwrap();
 
-        assertThat(VerdictRules.verdict(record).unwrap().text()).as("exit 0 over green counts; no probe outcome recorded is not a verdict input").isEqualTo("PASSED");
-        assertThat(containerRuns.get()).as("production never runs a container at a ticket's start while #413 is open (C-T434-2)").isZero();
+        assertThat(VerdictRules.verdict(record).unwrap().text()).as("exit 0 over green counts; PASSED needs a probe that passed, and none was recorded (C-414-1)").startsWith("LOST(docker-probe-infra");
+        assertThat(containerRuns.get()).as("an adopted ticket is not probed by this agent").isZero();
     }
 
     private static Result<CommandOutput> hostAnswer(SealFixture host, ProductionWiringFixture[] wiring, TicketId id, AtomicInteger containerRuns, List<String> argv) {
