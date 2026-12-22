@@ -16,7 +16,7 @@ class CancelUnreadableRowHttpTest extends AdminTestBase {
         var answer = admin("/api/v1/admin/tickets/cuadm0000000/cancel?cause=ours", OPS_KEY);
 
         assertThat(answer.statusCode()).as(answer.body()).isEqualTo(409);
-        assertThat(answer.body()).contains("cuadm0000000");
+        assertThat(answer.body()).contains("not changed: cuadm0000000");
         assertThat(tables()).isEqualTo(before);
         assertThat(actCount()).isEqualTo("0");
     }
@@ -29,7 +29,7 @@ class CancelUnreadableRowHttpTest extends AdminTestBase {
         var answer = admin("/api/v1/tickets/culan0000000/cancel?lane=lane-z", SUBMIT_KEY);
 
         assertThat(answer.statusCode()).as(answer.body()).isEqualTo(409);
-        assertThat(answer.body()).contains("culan0000000");
+        assertThat(answer.body()).contains("not changed: culan0000000");
         assertThat(tables()).isEqualTo(before);
     }
 

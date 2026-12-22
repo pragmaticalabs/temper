@@ -24,8 +24,8 @@ import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.*;
 
 /// #556: one row this release cannot decode must not stop the ticket list, and must be seen. Breaking input: one bad row among
 /// readable ones. The list and the single read serve it `UNREADABLE` with its plain columns, the alarm `ticket-unreadable(<id>)`
-/// names it once, a filter that excludes it never decodes it, and the alarm goes when the row reads again. The unreadable set is
-/// kept by the process, so every test uses its own ids.
+/// names it once, a filter that excludes it never decodes it, and the alarm goes when the row reads again or is gone. The unreadable
+/// set is kept by the process, so every test uses its own ids.
 class TicketsUnreadableRowsHttpTest {
     private static final Instant NOW = Instant.now().truncatedTo(ChronoUnit.SECONDS);
     private static final String SPEC_BROKEN = "{\"x\":1}";
@@ -100,13 +100,14 @@ class TicketsUnreadableRowsHttpTest {
     @Test
     void list_filterThatExcludesTheBadRow_neverDecodesIt() throws Exception {
         harness.insertTicket("tcgood000000", "lane-a", ago(30), Waiting.waiting());
-        harness.insertTicket("tcbad0000000", "lane-b", ago(600), Waiting.waiting());
+        // Ingested: the alarms read decodes the open rows itself, so only a closed row shows what the list decoded.
+        harness.insertTicket("tcbad0000000", "lane-b", ago(600), ingested());
         breakSpec("tcbad0000000");
 
         assertThat(ids(harness.get("/api/v1/tickets?lane=lane-a", SUBMIT_KEY).body())).containsExactly("tcgood000000");
         assertThat(ids(harness.get("/api/v1/tickets?since=" + ago(120), SUBMIT_KEY).body())).containsExactly("tcgood000000");
         assertThat(ids(harness.get("/api/v1/tickets?state=RUNNING", SUBMIT_KEY).body())).isEmpty();
-        assertThat(ids(harness.get("/api/v1/tickets?state=INGESTED", SUBMIT_KEY).body())).isEmpty();
+        assertThat(ids(harness.get("/api/v1/tickets?state=WAITING", SUBMIT_KEY).body())).containsExactly("tcgood000000");
         assertThat(harness.get("/api/v1/alarms", SUBMIT_KEY).body()).doesNotContain("tcbad0000000");
         assertThat(ids(harness.get("/api/v1/tickets?lane=lane-b", SUBMIT_KEY).body())).containsExactly("tcbad0000000");
     }
@@ -134,7 +135,19 @@ class TicketsUnreadableRowsHttpTest {
         var repaired = harness.get("/api/v1/tickets/tdbad0000000", SUBMIT_KEY);
 
         assertThat(json(repaired.body()).get("state").asString()).isEqualTo("WAITING");
-        assertThat(harness.get("/api/v1/alarms", SUBMIT_KEY).body()).doesNotContain("tdbad0000000");
+        assertThat(harness.get("/api/v1/alarms", SUBMIT_KEY).body()).doesNotContain("ticket-unreadable(tdbad0000000)");
+    }
+
+    @Test
+    void alarm_goesWhenTheRowIsGone() throws Exception {
+        harness.insertTicket("thbad0000000", "lane-a", ago(60), Waiting.waiting());
+        breakSpec("thbad0000000");
+        harness.get("/api/v1/tickets", SUBMIT_KEY);
+        assertThat(harness.get("/api/v1/alarms", SUBMIT_KEY).body()).contains("ticket-unreadable(thbad0000000)");
+
+        harness.executeInSchema("DELETE FROM tickets WHERE id = 'thbad0000000'");
+
+        assertThat(harness.get("/api/v1/alarms", SUBMIT_KEY).body()).doesNotContain("ticket-unreadable(");
     }
 
     @Test
