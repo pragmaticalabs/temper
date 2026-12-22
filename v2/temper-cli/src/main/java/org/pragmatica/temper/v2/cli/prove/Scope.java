@@ -14,31 +14,34 @@ import org.pragmatica.lang.Result;
 
 
 /// The scope of a change (temper#553): the changed modules, the modules that directly depend on one, whether everything is selected
-/// and why, the paths no module owns, what became of every changed path, where doubt selected more and why, and the paths of poms that
-/// leave the repository. Modules are directories, the root pom's is "".
+/// and why, the paths no module owns, what became of every changed path, where doubt selected more and why, and the modules that may
+/// read any file. Modules are directories, the root pom's is "".
 /// Pure: the poms and the paths are the whole input, and nothing here knows a target repository.
 /// Doubt selects more, never less; a pom that cannot be read or a module that is not there is a refusal, never a smaller scope.
 /// A module that is in the reactor now and was not at the branch point is changed, whatever became of its files: nothing built it before.
-/// A file belongs to the nearest module above it and to every module whose pom names a path that holds it.
+/// A file belongs to the nearest module above it and to every module whose pom names a path that holds it (`PomPaths`).
 ///
-/// Only the poms are read, so this cannot see: a file that a test or a build step reaches by a path no pom states (a test reading
-/// another module's resources, a path in a descriptor file), a symlink into another module, or a BOM that reaches a changed BOM outside
-/// the module lists only through a third one outside them.
+/// What this cannot see, so that a change selects too little:
+/// - a file a test or a build step reaches by a path no pom states, or through a symlink;
+/// - a module that names the repository root: it is in `readsAnything` and selected by nothing it reads there;
+/// - a path into another module that holds no `..` step where a pom writes it, such as one that starts with an unknown property;
+/// - a path inside a longer value: an option, a list, an address, or a pattern with `*`;
+/// - the importers of a changed pom that no module list or parent chain holds; that pom is always in `otherFiles`.
 public record Scope(List<String> changed,
                     List<String> dependents,
                     Option<String> everything,
                     List<String> otherFiles,
                     SortedMap<String, Fate> fates,
                     SortedMap<String, List<String>> doubts,
-                    List<String> outside) {
+                    List<String> readsAnything) {
     private static Scope scope(List<String> changed,
                                List<String> dependents,
                                Option<String> everything,
                                List<String> otherFiles,
                                SortedMap<String, Fate> fates,
                                SortedMap<String, List<String>> doubts,
-                               List<String> outside) {
-        return new Scope(changed, dependents, everything, otherFiles, fates, doubts, outside);
+                               List<String> readsAnything) {
+        return new Scope(changed, dependents, everything, otherFiles, fates, doubts, readsAnything);
     }
 
     public static Result<Scope> scope(ScopeInput input, XmlReader reader) {
@@ -46,11 +49,12 @@ public record Scope(List<String> changed,
                                        reader),
                           Reactor.load(input.head(),
                                        reader))
-                     .map((before, after) -> compute(before, after, input, reader));
+                     .map((before, after) -> compute(before,
+                                                     after,
+                                                     input.changed()));
     }
 
-    private static Scope compute(Reactor before, Reactor after, ScopeInput input, XmlReader reader) {
-        var paths = input.changed();
+    private static Scope compute(Reactor before, Reactor after, List<String> paths) {
         var reach = reach(after);
         var fates = new TreeMap<String, Fate>();
 
@@ -66,7 +70,7 @@ public record Scope(List<String> changed,
             reach.forEach((module, found) -> found.unresolved()
                                                   .forEach(value -> doubt(doubts,
                                                                           module,
-                                                                          "may read any file: unresolved property in the path " + value)));
+                                                                          "unresolved property in the path " + value)));
         }
 
         var changed = everything.isPresent()
@@ -77,7 +81,9 @@ public record Scope(List<String> changed,
                               .collect(Collectors.toCollection(TreeSet::new));
         var others = fates.entrySet()
                           .stream()
-                          .filter(entry -> entry.getValue() instanceof Fate.Other)
+                          .filter(entry -> entry.getValue() instanceof Fate.Other || outsidePom(before,
+                                                                                                after,
+                                                                                                entry.getKey()))
                           .map(Map.Entry::getKey)
                           .toList();
 
@@ -89,22 +95,20 @@ public record Scope(List<String> changed,
                                                                 "unresolved property in its own coordinate " + own.group()
                                                                + ":" + own.artifact()
                                                                + ": any declaration may name it")));
-        var boms = outsideBoms(before, after, input, reader, doubts);
-        var outside = reach.entrySet()
-                           .stream()
-                           .flatMap(entry -> entry.getValue()
-                                                  .outside()
-                                                  .stream()
-                                                  .map(value -> entry.getKey() + ": " + value))
-                           .toList();
+        var readsAnything = reach.entrySet()
+                                 .stream()
+                                 .filter(entry -> entry.getValue()
+                                                       .anything())
+                                 .map(Map.Entry::getKey)
+                                 .toList();
 
         return scope(List.copyOf(changed),
-                     dependents(before, after, paths, changed, boms),
+                     dependents(before, after, paths, changed),
                      everything,
                      others,
                      fates,
                      doubts,
-                     outside);
+                     readsAnything);
     }
 
     private static SortedMap<String, PomPaths> reach(Reactor after) {
@@ -143,52 +147,12 @@ public record Scope(List<String> changed,
         return reason;
     }
 
-    /// The coordinates of changed poms that no module list or parent chain holds: such a BOM is still imported by coordinate.
-    private static List<Coordinate> outsideBoms(Reactor before,
-                                                Reactor after,
-                                                ScopeInput input,
-                                                XmlReader reader,
-                                                SortedMap<String, List<String>> doubts) {
-        return input.changed()
-                    .stream()
-                    .filter(path -> path.endsWith(".xml")
-                                    && before.at(path)
-                                             .isEmpty()
-                                    && after.at(path)
-                                            .isEmpty())
-                    .flatMap(path -> outsideBom(input, reader, path, doubts).stream())
-                    .toList();
-    }
-
-    private static Option<Coordinate> outsideBom(ScopeInput input,
-                                                 XmlReader reader,
-                                                 String path,
-                                                 SortedMap<String, List<String>> doubts) {
-        var text = Option.option(input.head().get(path)).orElse(Option.option(input.branchPoint().get(path)));
-        var read = text.map(content -> reader.read(path, content));
-
-        if (read.map(Result::isFailure).or(false) && (path.equals("pom.xml") || path.endsWith("/pom.xml"))) {
-            doubt(doubts, path, "a pom outside the module lists that cannot be read: its importers are not known");
-        }
-
-        return read.flatMap(Result::option)
-                   .filter(project -> project.name()
-                                             .equals("project") && !project.textOf("artifactId")
-                                                                           .isEmpty())
-                   .map(project -> Pom.pom(path, project).ownCoordinate())
-                   .filter(own -> !named(doubts, path, own).doubtful());
-    }
-
-    private static Coordinate named(SortedMap<String, List<String>> doubts, String path, Coordinate own) {
-        doubt(doubts,
-              path,
-              own.doubtful()
-              ? "a pom outside the module lists with a property in its coordinate: its importers are not selected"
-              : "a pom outside the module lists: whoever imports " + own.group()
-               + ":" + own.artifact()
-               + " is a dependent");
-
-        return own;
+    private static boolean outsidePom(Reactor before, Reactor after, String path) {
+        return (path.equals("pom.xml") || path.endsWith("/pom.xml"))
+               && before.at(path)
+                        .isEmpty()
+               && after.at(path)
+                       .isEmpty();
     }
 
     private static Stream<String> added(Reactor before, Reactor after) {
@@ -265,11 +229,7 @@ public record Scope(List<String> changed,
     }
 
     /// The modules that declare a changed artifact under the name it has now or had at the branch point, a removed module included.
-    private static List<String> dependents(Reactor before,
-                                           Reactor after,
-                                           List<String> paths,
-                                           Set<String> changed,
-                                           List<Coordinate> boms) {
+    private static List<String> dependents(Reactor before, Reactor after, List<String> paths, Set<String> changed) {
         var removed = before.modules()
                             .entrySet()
                             .stream()
@@ -291,12 +251,7 @@ public record Scope(List<String> changed,
                                               .map(XmlNode::shape)
                                               .equals(after.at(pom.file()).map(Pom::project).map(XmlNode::shape)))
                         .map(Pom::ownCoordinate);
-        var targets = Stream.of(removed,
-                                now,
-                                poms,
-                                boms.stream())
-                            .flatMap(stream -> stream)
-                            .collect(Collectors.toSet());
+        var targets = Stream.of(removed, now, poms).flatMap(stream -> stream).collect(Collectors.toSet());
 
         return after.modules()
                     .values()

@@ -18,31 +18,6 @@ import org.pragmatica.temper.v2.cli.Refusal;
 /// The poms of one commit: the modules (every `<module>` reachable from the root pom, profile modules included, keyed by directory)
 /// and the parent poms of theirs that the repository holds outside the module lists.
 record Reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
-    private static final Set<String> BOUND_PLUGINS = Set.of("maven-clean-plugin",
-                                                            "maven-resources-plugin",
-                                                            "maven-compiler-plugin",
-                                                            "maven-surefire-plugin",
-                                                            "maven-failsafe-plugin",
-                                                            "maven-jar-plugin",
-                                                            "maven-install-plugin",
-                                                            "maven-deploy-plugin");
-
-    /// What a packaging binds beyond the plugins above; a packaging not listed here may bind anything.
-    private static final Map<String, Set<String>> PACKAGINGS = Map.of("jar",
-                                                                      Set.of(),
-                                                                      "pom",
-                                                                      Set.of(),
-                                                                      "war",
-                                                                      Set.of("maven-war-plugin"),
-                                                                      "ear",
-                                                                      Set.of("maven-ear-plugin"),
-                                                                      "ejb",
-                                                                      Set.of("maven-ejb-plugin"),
-                                                                      "rar",
-                                                                      Set.of("maven-rar-plugin"),
-                                                                      "maven-plugin",
-                                                                      Set.of("maven-plugin-plugin"));
-
     static Reactor reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
         return new Reactor(modules, parents);
     }
@@ -198,17 +173,9 @@ record Reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
     Set<Coordinate> dependenciesOf(Pom module) {
         var chain = lineage(module).toList();
         var parentGroup = module.parent().map(Coordinate::group).or("");
-        var used = chain.stream()
-                        .flatMap(pom -> pom.plugins()
-                                           .stream()
-                                           .filter(plugin -> pom == module || plugin.inherited()))
-                        .map(Pom.Plugin::coordinate)
-                        .collect(Collectors.toSet());
-        // Managed additions (dependencies, processor paths) reach a module that uses the plugin, declared or bound by its lifecycle.
-        var managed = chain.stream()
-                           .flatMap(pom -> pom.managedPlugins()
-                                              .stream())
-                           .filter(plugin -> used.contains(plugin.coordinate()) || bound(module, plugin));
+        // Whether a module uses a managed plugin depends on its packaging too: what is managed counts as used.
+        var managed = chain.stream().flatMap(pom -> pom.managedPlugins()
+                                                       .stream());
         var declared = Stream.concat(chain.stream().flatMap(pom -> pom.uses(pom == module)),
                                      managed.flatMap(plugin -> plugin.uses()
                                                                      .stream()));
@@ -223,19 +190,6 @@ record Reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
                                                     parentGroup)),
                              imported)
                      .collect(Collectors.toSet());
-    }
-
-    /// Whether the module's packaging binds the plugin, so that what is managed for it applies without a declaration.
-    private static boolean bound(Pom module, Pom.Plugin plugin) {
-        var declared = module.project().textOf("packaging");
-        var artifact = plugin.coordinate().artifact();
-
-        return Option.option(PACKAGINGS.get(declared.isEmpty()
-                                            ? "jar"
-                                            : declared))
-                     .map(more -> plugin.uses()
-                                        .size() > 1 && (BOUND_PLUGINS.contains(artifact) || more.contains(artifact)))
-                     .or(true);
     }
 
     private Stream<Coordinate> boms(Coordinate imported, Set<String> seen) {

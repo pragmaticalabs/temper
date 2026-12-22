@@ -53,43 +53,31 @@ record Coordinate(String group, String artifact) {
         return parts;
     }
 
-    /// Whether some name fits both. With a property on both sides only the fixed ends can contradict each other.
+    /// Whether some name fits both; with a property on both sides one always may.
     private static boolean overlap(List<String> left, List<String> right) {
-        if (left.size() == 1) {
-            return fits(right, left.getFirst());
-        }
-
-        if (right.size() == 1) {
-            return fits(left, right.getFirst());
-        }
-
-        return (left.getFirst()
-                    .startsWith(right.getFirst()) || right.getFirst()
-                                                          .startsWith(left.getFirst())) && (left.getLast()
-                                                                                                .endsWith(right.getLast()) || right.getLast()
-                                                                                                                                   .endsWith(left.getLast()));
+        return left.size() > 1 && right.size() > 1 || (left.size() == 1
+                                                       ? fits(right, left.getFirst())
+                                                       : fits(left, right.getFirst()));
     }
 
-    /// The literal parts found in `name` in order, the first at its start and the last at its end; linear in both.
+    /// The literal parts found in `name` in order, the first at its start and the last at its end.
     private static boolean fits(List<String> parts, String name) {
         if (parts.size() == 1) {
             return parts.getFirst()
                         .equals(name);
         }
 
-        var first = parts.getFirst();
-        var last = parts.getLast();
-        var end = name.length() - last.length();
-        var position = first.length();
+        var end = name.length() - parts.getLast().length();
+        var position = parts.getFirst().length();
 
-        if (position > end || !name.startsWith(first) || !name.endsWith(last)) {
+        if (position > end || !name.startsWith(parts.getFirst()) || !name.endsWith(parts.getLast())) {
             return false;
         }
 
         for (var part : parts.subList(1, parts.size() - 1)) {
-            var found = find(name, part, position, end);
+            var found = name.indexOf(part, position);
 
-            if (found < 0) {
+            if (found < 0 || found + part.length() > end) {
                 return false;
             }
 
@@ -97,50 +85,5 @@ record Coordinate(String group, String artifact) {
         }
 
         return true;
-    }
-
-    /// Where `part` first occurs in `name` between `from` and `end`, or -1 (Knuth-Morris-Pratt).
-    private static int find(String name, String part, int from, int end) {
-        if (part.isEmpty()) {
-            return from;
-        }
-
-        var border = borders(part);
-        var matched = 0;
-
-        for (var i = from; i < end; i++) {
-            while (matched > 0 && name.charAt(i) != part.charAt(matched)) {
-                matched = border[matched - 1];
-            }
-
-            if (name.charAt(i) == part.charAt(matched)) {
-                matched++;
-            }
-
-            if (matched == part.length()) {
-                return i - matched + 1;
-            }
-        }
-
-        return -1;
-    }
-
-    private static int[] borders(String part) {
-        var border = new int[part.length()];
-        var length = 0;
-
-        for (var i = 1; i < part.length(); i++) {
-            while (length > 0 && part.charAt(i) != part.charAt(length)) {
-                length = border[length - 1];
-            }
-
-            if (part.charAt(i) == part.charAt(length)) {
-                length++;
-            }
-
-            border[i] = length;
-        }
-
-        return border;
     }
 }

@@ -63,7 +63,9 @@ class ScopeTest {
     }
 
     private static void assertAccounted(Scope scope, String path, Fate fate) {
-        assertThat(scope.otherFiles().contains(path)).as(path + " listed as other").isEqualTo(fate instanceof Fate.Other);
+        if (fate instanceof Fate.Other) {
+            assertThat(scope.otherFiles()).as("listed as other").contains(path);
+        }
         if (fate instanceof Fate.Selects selects) {
             assertThat(selects.modules()).as(path).isNotEmpty();
             assertThat(scope.changed()).as(path).containsAll(selects.modules());
@@ -168,10 +170,9 @@ class ScopeTest {
     }
 
     @Test
-    void managedEntriesAlone_areNotDependencies() {
+    void managedDependenciesAlone_areNotDependencies() {
         var files = with(repository(), "alone/pom.xml", child("alone", "root",
-            "<dependencyManagement>" + deps("lib") + "</dependencyManagement>"
-            + "<build><pluginManagement><plugins><plugin>" + coordinates("lib") + "</plugin></plugins></pluginManagement></build>"));
+            "<dependencyManagement>" + deps("lib") + "</dependencyManagement>"));
 
         assertThat(touching(files, "lib/src/A.java").dependents()).containsExactly("app");
     }
@@ -341,12 +342,11 @@ class ScopeTest {
             Arguments.of("file entry", plugin("x", "<configuration><file>../" + INVENTORY + "</file></configuration>")),
             Arguments.of("filter entry", build("<filters><filter>../" + INVENTORY + "</filter></filters>")),
             Arguments.of("attribute", plugin("maven-antrun-plugin", "<configuration><target><copy file=\"../" + INVENTORY + "\"/></target></configuration>")),
-            Arguments.of("argument", plugin("x", "<configuration><arg>-Adir=${project.basedir}/../lib/src</arg></configuration>")),
             Arguments.of("basedir", helperSource("${basedir}/../lib/src")),
             Arguments.of("parent basedir", helperSource("${project.parent.basedir}/lib/src")),
-            Arguments.of("plain property", "<properties><shared>${project.basedir}/../lib</shared></properties>" + helperSource("${shared}/src")),
-            Arguments.of("profile property", "<profiles><profile><id>p</id><properties><shared>../lib</shared></properties></profile></profiles>" + helperSource("${shared}/src")),
-            Arguments.of("glob", plugin("x", "<configuration><include>../lib/**/*.java</include></configuration>")));
+            Arguments.of("root directory", helperSource("${maven.multiModuleProjectDirectory}/lib/src")),
+            Arguments.of("property", "<properties><shared>${project.basedir}/../lib</shared></properties>"),
+            Arguments.of("profile property", "<profiles><profile><id>p</id><properties><shared>../lib</shared></properties></profile></profiles>"));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -385,13 +385,23 @@ class ScopeTest {
 
     @Test
     void anUnresolvedPropertyInAPath_selectsTheModule_andSaysWhy() {
-        var files = with(repository(), "alone/pom.xml", child("alone", "root", helperSource("${shared.dir}/java")));
-        files = with(files, "top/pom.xml", child("top", "root", build("<sourceDirectory>${other.dir}</sourceDirectory>")));
+        var files = with(repository(), "alone/pom.xml", child("alone", "root", helperSource("${shared.dir}/../java")));
+        files = with(files, "top/pom.xml", child("top", "root", build("<sourceDirectory>../${other.dir}</sourceDirectory>")));
 
         var scope = touching(files, "lib/src/A.java");
 
         assertThat(scope.changed()).containsExactly("alone", "lib", "top");
         assertThat(scope.doubts().toString()).contains("shared.dir").contains("other.dir");
+    }
+
+    @Test
+    void aBasedirInsideALongerValue_selectsTheModule_andSaysWhy() {
+        var files = with(repository(), "alone/pom.xml", child("alone", "root", plugin("x", "<configuration><arg>-Adir=${project.basedir}/../lib/src</arg></configuration>")));
+
+        var scope = touching(files, "top/src/A.java");
+
+        assertThat(scope.changed()).containsExactly("alone", "top");
+        assertThat(scope.doubts()).containsOnlyKeys("alone");
     }
 
     static Stream<Arguments> rootPaths() {
@@ -410,18 +420,19 @@ class ScopeTest {
 
         assertThat(scope.changed()).containsExactly("lib");
         assertThat(scope.otherFiles()).containsExactly("README.md");
+        assertThat(scope.readsAnything()).containsExactly("alone");
         assertThat(scope.doubts()).isEmpty();
     }
 
     @Test
-    void pathsOutOfTheRepository_areListedWhenTheyHoldAProperty_andParentAndModuleEntriesAreNoPaths() {
+    void pathsOutOfTheRepository_andParentAndModuleEntries_selectNothing() {
         var files = with(repository(), "alone/pom.xml", "<project><parent>" + coordinates("root") + "<relativePath>../pom.xml</relativePath></parent>"
-            + coordinates("alone") + helperSource("${user.home}/x") + plugin("x", "<configuration><file>/etc/hosts</file><url>https://example.invalid/../x</url></configuration>") + "</project>");
+            + coordinates("alone") + helperSource("../../x") + plugin("x", "<configuration><file>/etc/hosts</file><url>https://example.invalid/../x</url></configuration>") + "</project>");
 
         var scope = touching(files, "lib/src/A.java", "README.md");
 
         assertThat(scope.changed()).containsExactly("lib");
-        assertThat(scope.outside()).containsExactly("alone: ${user.home}/x");
+        assertThat(scope.readsAnything()).isEmpty();
         assertThat(scope.doubts()).isEmpty();
     }
 
@@ -479,34 +490,28 @@ class ScopeTest {
     }
 
     @Test
-    void aBomOutsideTheModuleListsInsideAModule_selectsItsImporters() {
-        var importing = "<dependencyManagement><dependencies><dependency>" + coordinates("bom") + "<type>pom</type><scope>import</scope></dependency></dependencies></dependencyManagement>";
-        var before = with(with(repository(), "alone/pom.xml", child("alone", "root", importing)), "lib/bom/pom.xml", pom("bom", ""));
+    void aPomOutsideTheModuleListsInsideAModule_isListedAsOther_andStillSelectsThatModule() {
+        var before = with(repository(), "lib/bom/pom.xml", pom("bom", ""));
 
-        var scope = scopeOf(before, with(before, "lib/bom/pom.xml", pom("bom", "<name>x</name>")), "lib/bom/pom.xml");
+        var scope = scopeOf(before, with(before, "lib/bom/pom.xml", pom("bom", "<name>x</name>")), "lib/bom/pom.xml", "lib/src/pom.xml.txt");
 
-        assertThat(scope.dependents()).contains("alone");
+        assertThat(scope.otherFiles()).containsExactly("lib/bom/pom.xml");
+        assertThat(scope.changed()).containsExactly("lib");
     }
 
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("packagings")
-    void aManagedPluginBoundByThePackaging_countsItsDependencies(String packaging, String plugin) {
-        var files = with(repository(), "alone/pom.xml", child("alone", "root", "<packaging>" + packaging + "</packaging>"
-            + build("<pluginManagement><plugins><plugin><artifactId>" + plugin + "</artifactId>" + deps("lib") + "</plugin></plugins></pluginManagement>")));
+    @Test
+    void aManagedPluginThatNamesAModule_countsForWhoeverInheritsIt() {
+        var managed = build("<pluginManagement><plugins><plugin><artifactId>any-plugin</artifactId>" + deps("lib") + "</plugin></plugins></pluginManagement>");
+        var files = with(repository(), "pom.xml", pom("root", modules("lib", "app", "top", "alone", "par")));
+        files = with(files, "par/pom.xml", child("par", "root", modules("kid") + managed));
+        files = with(files, "par/kid/pom.xml", child("kid", "par", ""));
 
-        assertThat(touching(files, "lib/src/A.java").dependents()).contains("alone");
-    }
-
-    static Stream<Arguments> packagings() {
-        return Stream.of(Arguments.of("war", "maven-war-plugin"),
-                         Arguments.of("ear", "maven-ear-plugin"),
-                         Arguments.of("maven-plugin", "maven-plugin-plugin"),
-                         Arguments.of("unheard-of", "any-plugin"));
+        assertThat(touching(files, "lib/src/A.java").dependents()).containsExactly("app", "par", "par/kid");
     }
 
     @Test
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void manyPropertiesInAnArtifactId_areMatchedInLinearTime() {
+    void manyPropertiesInAnArtifactId_areMatchedInTime() {
         var files = with(repository(), "lib/pom.xml", child("a".repeat(60), "root", ""));
         files = with(files, "alone/pom.xml", child("alone", "root",
             "<dependencies><dependency><groupId>g</groupId><artifactId>" + "${x}a".repeat(14) + "b</artifactId></dependency></dependencies>"));
@@ -523,6 +528,5 @@ class ScopeTest {
         assertThat(Coordinate.coordinate("g", "${x}three${y}two").mayName(target)).isFalse();
         assertThat(Coordinate.coordinate("g", "one-two-three${x}three").mayName(target)).isFalse();
         assertThat(Coordinate.coordinate("g", "one-${x}").mayName(Coordinate.coordinate("g", "${y}-three"))).isTrue();
-        assertThat(Coordinate.coordinate("g", "one-${x}").mayName(Coordinate.coordinate("g", "two-${y}"))).isFalse();
     }
 }
