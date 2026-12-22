@@ -33,3 +33,4 @@ ops/v2/provision/* RootIoGateTest
 - OomdHost walks the temp host root
 - CheckRowsStubTest runs ops/v2/release/check-rows and lists its own temp dir
 - CheckRowsEndToEndTest runs ops/v2/release/check-rows and lists temperd/target
+- CheckRowsCopyTest runs ops/v2/release/check-rows and lists its own temp dir

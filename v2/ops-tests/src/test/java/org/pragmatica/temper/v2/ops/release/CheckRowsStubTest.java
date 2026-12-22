@@ -68,7 +68,7 @@ class CheckRowsStubTest {
                           *pg_terminate_backend*) ;;
                           *pg_database_size*) echo 1000000 ;;
                           *"df -Pk"*) echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
-                                      echo "/dev/x 99999999 1 $(cat "$S/free" 2>/dev/null || echo 90000000) 1% /var/lib/postgresql/data" ;;
+                                      echo "/dev/x 99999999 1 $(cat "$S/free" 2>/dev/null || echo 90000000) 1%% /var/lib/postgresql/data" ;;
                           *pg_dump*) if [ -e "$S/no-restore" ]; then exec head -c 50000000 /dev/zero; else printf PGDMP; fi ;;
                           *pg_restore*) [ -e "$S/no-restore" ] && { echo 'No space left on device' >&2; exit 1; }; cat > /dev/null ;;
                         esac ;;
