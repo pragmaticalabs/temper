@@ -15,40 +15,58 @@ import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 /// #538, C-T538: the controller re-books a ticket that sealed with an infrastructure cause, once, with the same spec. The decision is a pure function of the
 /// sealed row and its cause (`TicketCause.rebook`): the cause is computed when read, so it is computed here from the same record or verdict, in the
 /// transaction that writes the seal. A re-book is never re-booked: a second seal with a re-bookable cause is final and `exhausted`.
+/// #553: a run whose record counts a failed testcase is a result, whatever its cause: it is neither re-booked nor `exhausted`, so no later green hides it.
 public sealed interface Rebooks {
+    /// What a ticket sealed with, as far as a re-book reads it: the cause, unchanged for every reader, and whether the run's record counts a failed testcase.
+    /// `FAILED(tests)` is VR1 rule 6 over that same count, so the count covers it, and covers the `LOST` runs that failed a test before the host lost them.
+    record SealCause(TicketCause cause, boolean testFailed) {
+        static SealCause sealCause(TicketCause cause, boolean testFailed) {
+            return new SealCause(cause, testFailed);
+        }
+
+        /// The one check of #553, and the only way from a seal to a re-book: `replacing` and `exhausted` take a `SealCause`, never a bare cause.
+        public Rebook rebook() {
+            return testFailed
+                   ? Rebook.NO
+                   : cause.rebook();
+        }
+    }
+
     /// The cause a ticket sealed with through its record (a host seal).
-    static Result<TicketCause> causeOf(Ticket ticket, TicketRecord record) {
-        return Reading.ofRecord(record).map(served -> served.cause()
-                                                            .or(TicketCause.NONE));
+    static Result<SealCause> causeOf(Ticket ticket, TicketRecord record) {
+        return Reading.ofRecord(record).map(served -> SealCause.sealCause(served.cause().or(TicketCause.NONE),
+                                                                          record.counts().failed() > 0));
     }
 
-    /// The cause of a seal the controller wrote itself (`LOST(agent-unknown | host-retired)`); none for any other state.
-    static TicketCause causeOf(Ticket ticket) {
-        return ticket.state() instanceof Sealed sealed
-               ? Reading.ofVerdict(ticket,
-                                   sealed.verdict())
-                        .cause()
-                        .or(TicketCause.NONE)
-               : TicketCause.NONE;
+    /// The cause of a seal the controller wrote itself (`LOST(agent-unknown | host-retired)`); none for any other state. Such a ticket has no record, and a
+    /// late one is refused (`TicketAlreadySealed`), so it counts no failed testcase.
+    static SealCause causeOf(Ticket ticket) {
+        return SealCause.sealCause(ticket.state() instanceof Sealed sealed
+                                   ? Reading.ofVerdict(ticket,
+                                                       sealed.verdict())
+                                            .cause()
+                                            .or(TicketCause.NONE)
+                                   : TicketCause.NONE,
+                                   false);
     }
 
-    /// True when `ticket` is itself a re-book and sealed with a cause that would have re-booked: the seal is final and the operator is alarmed.
-    static boolean exhausted(Ticket ticket, TicketCause cause) {
+    /// True when `ticket` is itself a re-book and sealed in a way that would have re-booked: the seal is final and the operator is alarmed.
+    static boolean exhausted(Ticket ticket, SealCause seal) {
         return ticket.submission()
                      .rebook()
-                     .isPresent() && cause.rebook() != Rebook.NO;
+                     .isPresent() && seal.rebook() != Rebook.NO;
     }
 
-    /// The submission that replaces `original`, sealed with `cause` on `ranOn`, at `now`; none when the cause never re-books or `original` is a re-book.
+    /// The submission that replaces `original`, sealed with `seal` on `ranOn`, at `now`; none when the seal never re-books or `original` is a re-book.
     static Option<Result<Submission>> replacing(Ticket original,
-                                                TicketCause cause,
+                                                SealCause seal,
                                                 Option<HostName> ranOn,
                                                 UtcInstant now) {
-        return cause.rebook() == Rebook.NO || original.submission()
-                                                      .rebook()
-                                                      .isPresent()
+        return seal.rebook() == Rebook.NO || original.submission()
+                                                     .rebook()
+                                                     .isPresent()
                ? Option.none()
-               : Option.some(booked(original.submission(), cause.rebook() == Rebook.OTHER_HOST, ranOn, now));
+               : Option.some(booked(original.submission(), seal.rebook() == Rebook.OTHER_HOST, ranOn, now));
     }
 
     private static Result<Submission> booked(Submission original,
