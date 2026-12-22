@@ -11,6 +11,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.cli.prove.adapter.PomXml;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -53,7 +54,7 @@ class ScopeTest {
     }
 
     static Scope scopeOf(Map<String, String> before, Map<String, String> after, String... changed) {
-        var scope = Scope.scope(ScopeInput.scopeInput(before, after, List.of(changed))).unwrap();
+        var scope = Scope.scope(ScopeInput.scopeInput(before, after, List.of(changed)), PomXml.pomXml()).unwrap();
 
         assertThat(scope.fates().keySet()).as("every changed path is accounted for").containsExactlyInAnyOrder(changed);
         scope.fates().forEach((path, fate) -> assertAccounted(scope, path, fate));
@@ -76,7 +77,7 @@ class ScopeTest {
     }
 
     static String refusal(Map<String, String> before, Map<String, String> after, String... changed) {
-        return Scope.scope(ScopeInput.scopeInput(before, after, List.of(changed))).fold(cause -> cause.message(), scope -> "not refused: " + scope);
+        return Scope.scope(ScopeInput.scopeInput(before, after, List.of(changed)), PomXml.pomXml()).fold(cause -> cause.message(), scope -> "not refused: " + scope);
     }
 
     static Map<String, String> with(Map<String, String> files, String path, String text) {

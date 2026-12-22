@@ -1,6 +1,5 @@
-package org.pragmatica.temper.v2.cli.prove;
+package org.pragmatica.temper.v2.cli.prove.adapter;
 
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -10,9 +9,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.ThrowingFn0;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.cli.Refusal;
+import org.pragmatica.temper.v2.cli.prove.ScopeInput;
 
 
 /// Reads the scope input from git objects, never the working tree: the branch point of base and head, the paths changed between it and
@@ -41,9 +43,9 @@ public sealed interface GitScope {
         return git(directory, "merge-base", "--all", from, to).mapError(_ -> none)
                   .map(output -> new String(output, StandardCharsets.UTF_8).lines()
                                                                            .toList())
-                  .flatMap(points -> points.size() == 1
-                                     ? Result.success(points.getFirst())
-                                     : none.result());
+                  .flatMap(points -> Option.from(points.stream().findFirst())
+                                           .filter(_ -> points.size() == 1)
+                                           .toResult(none));
     }
 
     private static Result<ScopeInput> input(String directory, String point, String head) {
@@ -95,17 +97,17 @@ public sealed interface GitScope {
     }
 
     private static Result<Path> request(List<Blob> blobs) {
-        return Result.lift(failure -> Refusal.usage("cannot write the git request: " + failure.getMessage()),
-                           (ThrowingFn0<Path>)() -> written(blobs));
+        return Result.lift(GitScope::unwritten,
+                           () -> Files.createTempFile("temper-prove", ".ids"))
+                     .onSuccess(file -> file.toFile()
+                                            .deleteOnExit())
+                     .flatMap(file -> Result.lift(GitScope::unwritten,
+                                                  () -> Files.write(file,
+                                                                    blobs.stream().map(Blob::id).toList())));
     }
 
-    private static Path written(List<Blob> blobs) throws IOException {
-        var file = Files.createTempFile("temper-prove", ".ids");
-
-        file.toFile().deleteOnExit();
-
-        return Files.write(file,
-                           blobs.stream().map(Blob::id).toList());
+    private static Cause unwritten(Throwable failure) {
+        return Refusal.usage("cannot write the git request: " + failure.getMessage());
     }
 
     /// `<id> blob <size>\n<content>\n` per request, in order.
@@ -135,8 +137,9 @@ public sealed interface GitScope {
     }
 
     private static Result<byte[]> run(String directory, Path input, String... arguments) {
-        return Result.lift(failure -> Refusal.usage("git could not run: " + failure.getMessage()),
-                           (ThrowingFn0<Ran>)() -> finished(directory, input, arguments))
+        return Result.lift(GitScope::unrun,
+                           () -> builder(directory, input, arguments).start())
+                     .flatMap(GitScope::finished)
                      .flatMap(ran -> ran.exit() == 0
                                      ? Result.success(ran.output())
                                      : Refusal.usage("git " + String.join(" ", arguments) + ": " + ran.errors().strip()).<byte[]> result());
@@ -148,20 +151,34 @@ public sealed interface GitScope {
         }
     }
 
-    /// Standard error is read after standard output: git writes only a line or two to it.
-    private static Ran finished(String directory, Path input, String... arguments) throws IOException, InterruptedException {
+    private static ProcessBuilder builder(String directory, Path input, String... arguments) {
         var command = new ArrayList<String>(List.of("git", "--no-replace-objects", "-C", directory));
 
         command.addAll(List.of(arguments));
         var builder = new ProcessBuilder(command).redirectInput(input.toFile());
 
         builder.environment().keySet().removeIf(name -> name.startsWith("GIT_"));
-        var process = builder.start();
-        var output = process.getInputStream().readAllBytes();
-        var errors = new String(process.getErrorStream().readAllBytes(),
-                                StandardCharsets.UTF_8);
 
-        return Ran.ran(process.waitFor(), output, errors);
+        return builder;
+    }
+
+    /// Standard error is read after standard output: git writes only a line or two to it.
+    private static Result<Ran> finished(Process process) {
+        return Result.all(Result.lift(GitScope::unrun,
+                                      () -> process.getInputStream()
+                                                   .readAllBytes()),
+                          Result.lift(GitScope::unrun,
+                                      () -> process.getErrorStream()
+                                                   .readAllBytes()))
+                     .flatMap((output, errors) -> Result.lift(GitScope::unrun,
+                                                              () -> process.waitFor())
+                                                        .map(exit -> Ran.ran(exit,
+                                                                             output,
+                                                                             new String(errors, StandardCharsets.UTF_8))));
+    }
+
+    private static Cause unrun(Throwable failure) {
+        return Refusal.usage("git could not run: " + failure.getMessage());
     }
 
     record unused() implements GitScope {}

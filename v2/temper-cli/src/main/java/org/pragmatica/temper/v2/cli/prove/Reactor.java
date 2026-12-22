@@ -31,11 +31,12 @@ record Reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
         return new Reactor(modules, parents);
     }
 
-    static Result<Reactor> load(Map<String, String> files) {
-        return modules(files).flatMap(modules -> parents(files, modules).map(parents -> reactor(modules, parents)));
+    static Result<Reactor> load(Map<String, String> files, XmlReader reader) {
+        return modules(files, reader).flatMap(modules -> parents(files, modules, reader).map(parents -> reactor(modules,
+                                                                                                                parents)));
     }
 
-    private static Result<Map<String, Pom>> modules(Map<String, String> files) {
+    private static Result<Map<String, Pom>> modules(Map<String, String> files, XmlReader reader) {
         var found = new TreeMap<String, Pom>();
         var pending = new ArrayDeque<String>();
 
@@ -53,10 +54,10 @@ record Reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
                 return Refusal.usage("two module poms in one directory: " + known.map(Pom::file).or("") + " and " + file).result();
             }
 
-            var read = read(files, file).flatMap(pom -> entries(files, pom).map(entries -> add(found,
-                                                                                               pending,
-                                                                                               pom,
-                                                                                               entries)));
+            var read = read(files, file, reader).flatMap(pom -> entries(files, pom).map(entries -> add(found,
+                                                                                                       pending,
+                                                                                                       pom,
+                                                                                                       entries)));
 
             if (read.isFailure()) {
                 return read.map(_ -> found);
@@ -73,10 +74,10 @@ record Reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
         return pom;
     }
 
-    private static Result<Pom> read(Map<String, String> files, String file) {
+    private static Result<Pom> read(Map<String, String> files, String file, XmlReader reader) {
         return Option.option(files.get(file))
                      .toResult(Refusal.usage("there is no " + file + " for a module of the reactor"))
-                     .flatMap(text -> XmlNode.parse(file, text))
+                     .flatMap(text -> reader.read(file, text))
                      .map(project -> Pom.pom(file, project));
     }
 
@@ -94,7 +95,9 @@ record Reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
                         .toResult(Refusal.usage(pom.file() + ": module " + entry + " leaves the repository"));
     }
 
-    private static Result<Map<String, Pom>> parents(Map<String, String> files, Map<String, Pom> modules) {
+    private static Result<Map<String, Pom>> parents(Map<String, String> files,
+                                                    Map<String, Pom> modules,
+                                                    XmlReader reader) {
         var found = new TreeMap<String, Pom>();
         var pending = new ArrayDeque<Pom>(modules.values());
         var names = modules.values().stream().map(Pom::coordinate).collect(Collectors.toCollection(HashSet::new));
@@ -115,7 +118,7 @@ record Reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
                 continue;
             }
 
-            var read = read(files, candidate.or("")).map(pom -> adopt(found, pending, names, child, pom));
+            var read = read(files, candidate.or(""), reader).map(pom -> adopt(found, pending, names, child, pom));
 
             if (read.isFailure()) {
                 return read.map(_ -> found);

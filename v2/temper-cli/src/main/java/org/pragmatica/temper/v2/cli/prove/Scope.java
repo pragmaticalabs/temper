@@ -31,9 +31,11 @@ public record Scope(List<String> changed,
         return new Scope(changed, dependents, everything, otherFiles, fates);
     }
 
-    public static Result<Scope> scope(ScopeInput input) {
-        return Result.all(Reactor.load(input.branchPoint()),
-                          Reactor.load(input.head()))
+    public static Result<Scope> scope(ScopeInput input, XmlReader reader) {
+        return Result.all(Reactor.load(input.branchPoint(),
+                                       reader),
+                          Reactor.load(input.head(),
+                                       reader))
                      .map((before, after) -> compute(before,
                                                      after,
                                                      input.changed()));

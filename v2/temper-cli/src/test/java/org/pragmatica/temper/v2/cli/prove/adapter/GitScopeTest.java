@@ -1,4 +1,7 @@
-package org.pragmatica.temper.v2.cli.prove;
+package org.pragmatica.temper.v2.cli.prove.adapter;
+
+import org.pragmatica.temper.v2.cli.prove.Scope;
+import org.pragmatica.temper.v2.cli.prove.ScopeInput;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -75,7 +78,7 @@ class GitScopeTest {
         assertThat(input.changed()).containsExactlyInAnyOrder("a/src/Moved.java", "b/src/Moved.java", "b/src/my \u00fcber file.txt");
         assertThat(input.head()).containsOnlyKeys("pom.xml", "a/pom.xml", "b/pom.xml");
         assertThat(input.branchPoint().get("pom.xml")).isEqualTo(ROOT);
-        assertThat(Scope.scope(input).unwrap().changed()).containsExactly("a", "b");
+        assertThat(Scope.scope(input, PomXml.pomXml()).unwrap().changed()).containsExactly("a", "b");
         assertThat(base).isNotEqualTo(newer);
     }
 
