@@ -24,9 +24,10 @@ public record SubjectState(String ticketId,
                            Option<Verdict> verdict,
                            Option<String> recordHash,
                            Option<UtcInstant> observedAt,
-                           Option<UtcInstant> artifactEndedAt) {
+                           Option<UtcInstant> artifactEndedAt,
+                           Option<String> rebookedAs) {
     public static SubjectState subjectState(String ticketId, UtcInstant started) {
-        return new SubjectState(ticketId, 0, none(), started, none(), none(), none(), none());
+        return new SubjectState(ticketId, 0, none(), started, none(), none(), none(), none(), none());
     }
 
     public boolean terminal() {
@@ -41,7 +42,8 @@ public record SubjectState(String ticketId,
                                 verdict,
                                 recordHash,
                                 observedAt,
-                                artifactEndedAt);
+                                artifactEndedAt,
+                                rebookedAs);
     }
 
     /// The read of this subject failed in a way that cannot heal (an unknown verdict or version 32 (G11), a missing route 30, a
@@ -54,7 +56,8 @@ public record SubjectState(String ticketId,
                                 verdict,
                                 recordHash,
                                 observedAt,
-                                artifactEndedAt);
+                                artifactEndedAt,
+                                rebookedAs);
     }
 
     /// One successful read at `at`: the served verdict and record hash replace the old ones; the first terminal one fixes the
@@ -76,7 +79,10 @@ public record SubjectState(String ticketId,
                                 : none(),
                                 ended
                                 ? reading.endedAt()
-                                : none());
+                                : none(),
+                                reading.rebookedAs().isPresent()
+                                ? reading.rebookedAs()
+                                : rebookedAs);
     }
 
     public String subject() {
@@ -88,7 +94,14 @@ public record SubjectState(String ticketId,
     public WaitSubject subjectIn(WaitOutcome unfinished) {
         var outcome = verdict.filter(SubjectState::isTerminal).map(ExitCodes::outcomeOf).or(unfinished);
 
-        return WaitSubject.waitSubject(subject(), outcome, verdict, recordHash, lastReadAt, observedAt, artifactEndedAt);
+        return WaitSubject.waitSubject(subject(),
+                                       outcome,
+                                       verdict,
+                                       recordHash,
+                                       lastReadAt,
+                                       observedAt,
+                                       artifactEndedAt,
+                                       rebookedAs);
     }
 
     public boolean hostSilent() {
