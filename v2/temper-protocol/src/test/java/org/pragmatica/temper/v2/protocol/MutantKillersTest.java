@@ -6,6 +6,7 @@ import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.json.JsonMapper;
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
 import org.pragmatica.temper.v2.protocol.record.MutateBlock;
@@ -25,7 +26,7 @@ class MutantKillersTest {
         var block = MAPPER.readString("{\"rows\":{\"m1\":\"RED\",\"m2\":\"SURVIVED\"}}", MutateBlock.class).unwrap();
 
         assertThat(block.rows()).containsOnlyKeys("m1", "m2");
-        assertThat(block.killers()).isEmpty();
+        assertThat(block.killers().isPresent()).isFalse();
         assertThat(block.killersOf("m1")).isEmpty();
     }
 
@@ -54,7 +55,7 @@ class MutantKillersTest {
     void noVerdictOrExitCode_dependsOnKillers() {
         var rows = Map.of("m1", MutantOutcome.RED, "m2", MutantOutcome.SURVIVED);
         var bare = MutateBlock.mutateBlock(rows);
-        var loaded = new MutateBlock(rows, Map.of("m1", List.of("a.A#t"), "m2", List.of("b.B#u")));
+        var loaded = new MutateBlock(rows, Option.some(Map.of("m1", List.of("a.A#t"), "m2", List.of("b.B#u"))));
 
         for (var exit : List.of(0, 12, 16)) {
             var plain = VerdictRules.verdict(Rec.rec().spec(Specs.mutate()).exited(exit).mutate(bare).build()).unwrap();

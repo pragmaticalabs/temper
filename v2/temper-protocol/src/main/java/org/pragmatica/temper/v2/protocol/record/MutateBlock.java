@@ -20,8 +20,8 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 ///
 /// `killers` (#539) is additive evidence beside the rows: per mutant id, the failing `<classname>#<name>` of its own run, at most
 /// [#MAX_KILLERS], in lexicographic order, empty for every outcome that is not a kill. No verdict rule reads it (`VerdictRules`,
-/// `ExitCodes` read `rows` only). A record from an agent that wrote none reads as empty.
-public record MutateBlock(Map<String, MutantOutcome> rows, Map<String, List<String>> killers) {
+/// `ExitCodes` read `rows` only). A record from an agent that wrote none reads as `none` (absence is an `Option`), and every `killersOf` is then empty.
+public record MutateBlock(Map<String, MutantOutcome> rows, Option<Map<String, List<String>>> killers) {
     /// The most killers kept per mutant (#539).
     public static final int MAX_KILLERS = 5;
     /// The exit code of a mutate unit whose control was red (G6): the CLI table's `control-red` code, which `ExitCodes` takes from here.
@@ -34,20 +34,19 @@ public record MutateBlock(Map<String, MutantOutcome> rows, Map<String, List<Stri
 
     public MutateBlock(Map<String, MutantOutcome> rows, Map<String, List<String>> killers) {
         this.rows = Map.copyOf(rows);
-        this.killers = killers == null
-                       ? Map.of()
-                       : Map.copyOf(killers);
+        this.killers = killers;
         Components.nonNull(this);
     }
 
     /// A block of rows with no killers (an older agent's, or a caller that has none).
     public static MutateBlock mutateBlock(Map<String, MutantOutcome> rows) {
-        return new MutateBlock(rows, Map.of());
+        return new MutateBlock(rows, Option.none());
     }
 
     /// The killers of `mutantId`: empty for an id with none recorded.
     public List<String> killersOf(String mutantId) {
-        return Option.option(killers.get(mutantId)).or(List.of());
+        return killers.flatMap(byId -> Option.option(byId.get(mutantId)))
+                      .or(List.of());
     }
 
     public static Result<MutateBlock> mutateBlock(List<MutantRow> rows) {
@@ -103,7 +102,8 @@ public record MutateBlock(Map<String, MutantOutcome> rows, Map<String, List<Stri
         rows.forEach(row -> keyed.put(row.id(), row.outcome()));
         rows.forEach(row -> killers.put(row.id(), row.killers()));
 
-        return new MutateBlock(keyed, killers);
+        return new MutateBlock(keyed,
+                               Option.some(Map.copyOf(killers)));
     }
 
     /// One row of the block; `killers` is #539's evidence, ordered, distinct and capped by [#mutantRow].

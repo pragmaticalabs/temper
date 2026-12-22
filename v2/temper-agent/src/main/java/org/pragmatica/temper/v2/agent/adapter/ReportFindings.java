@@ -140,10 +140,10 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
 
         return new MutateBlock(kept,
                                block.killers()
-                                    .entrySet()
-                                    .stream()
-                                    .filter(row -> kept.containsKey(row.getKey()))
-                                    .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)));
+                                    .map(all -> all.entrySet()
+                                                   .stream()
+                                                   .filter(row -> kept.containsKey(row.getKey()))
+                                                   .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue))));
     }
 
     /// A mutate ticket's result is its driver's rows (C-MUTATE-WIRE-2, `<out>/<id>/rows`, MU1): its manifest is not planned, because the builds are the driver's and the unit runs no effective-POM step.
