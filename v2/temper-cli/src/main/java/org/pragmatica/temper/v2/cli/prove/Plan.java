@@ -32,9 +32,12 @@ public record Plan(List<Job> jobs,
                       .flatMap(reactor -> Selection.selection(input, reactor).planned(input, reactor));
     }
 
-    /// Why nothing runs, when no job is selected.
+    /// Why no test runs, when no selected module that is built has one; there may still be jobs that only build.
     public Option<String> nothingSelected() {
-        return jobs.isEmpty()
+        return jobs.stream()
+                   .flatMap(job -> job.modules()
+                                      .stream())
+                   .allMatch(noTestClasses::contains)
                ? Option.some("no test is selected")
                : Option.none();
     }

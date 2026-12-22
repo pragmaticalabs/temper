@@ -18,7 +18,7 @@ import org.pragmatica.lang.Option;
 /// the input's content only, never on the order it came in: runs are found again by comparing them.
 ///
 /// Every number here is a guess taken from the prototype, not a measurement of this code.
-record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles) {
+record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles, List<String> untested) {
     private static final int MAX_JOBS = 4;
     private static final double ONE_JOB_SECONDS = 900;
     private static final double LONG_MODULE_SECONDS = 600;
@@ -32,15 +32,16 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
     private static final int DEFAULT_MEMORY_GIB = 4;
     private static final int MANY_MODULES = 40;
 
-    private static Jobs jobs(PlanInput input, Reactor reactor) {
-        return new Jobs(input, reactor, reactor.profiles());
+    private static Jobs jobs(PlanInput input, Reactor reactor, List<String> untested) {
+        return new Jobs(input, reactor, reactor.profiles(), untested);
     }
 
     static List<Plan.Job> jobs(PlanInput input,
                                Reactor reactor,
                                SortedSet<String> tested,
+                               List<String> untested,
                                SortedMap<String, List<List<String>>> shards) {
-        return jobs(input, reactor).all(tested, shards);
+        return jobs(input, reactor, untested).all(tested, shards);
     }
 
     private List<Plan.Job> all(SortedSet<String> tested, SortedMap<String, List<List<String>>> shards) {
@@ -52,10 +53,17 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                                               .or(false))
                        .toList();
         var alone = whole.stream().filter(module -> !own.contains(module) && !profilesOf(module).isEmpty()).toList();
-        var plain = whole.stream().filter(module -> !own.contains(module) && !alone.contains(module)).toList();
+        // a module without tests is grouped like any other, whatever `prove.json` says about how its tests run
+        var plain = Stream.concat(whole.stream().filter(module -> !own.contains(module) && !alone.contains(module)),
+                                  untested.stream().filter(module -> profilesOf(module).isEmpty()))
+                          .sorted()
+                          .toList();
+        var profiled = Stream.concat(alone.stream(),
+                                     untested.stream().filter(module -> !profilesOf(module).isEmpty()))
+                             .sorted();
         var groups = Stream.concat(grouped(plain,
                                            Math.max(1, MAX_JOBS - own.size())).stream(),
-                                   Stream.concat(alone.stream(), own.stream()).map(List::of));
+                                   Stream.concat(profiled, own.stream()).map(List::of));
         var together = groups.map(modules -> job(modules, Option.none(), List.of(), seconds(modules)));
         var split = shards.entrySet().stream().flatMap(entry -> shardJobs(entry.getKey(), entry.getValue()));
 
@@ -74,8 +82,10 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
     }
 
     private double weight(String module) {
-        return input.seconds()
-                    .getOrDefault(module, UNKNOWN_MODULE_SECONDS);
+        return untested.contains(module)
+               ? UNKNOWN_MODULE_SECONDS
+               : input.seconds()
+                      .getOrDefault(module, UNKNOWN_MODULE_SECONDS);
     }
 
     private double seconds(Collection<String> modules) {
@@ -150,7 +160,7 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
     }
 
     private Plan.Job job(List<String> modules, Option<Integer> shard, List<String> tests, double seconds) {
-        var single = modules.size() == 1
+        var single = modules.size() == 1 && !untested.contains(modules.getFirst())
                      ? input.file().rule(modules.getFirst())
                      : Option.<ProveFile.ModuleRule> none();
         var active = modules.stream().flatMap(module -> profilesOf(module).stream()).distinct().sorted().toList();
@@ -263,7 +273,7 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                                    Collection<String> closure) {
         var needed = everything || !active.isEmpty()
                      ? closure.stream().filter(module -> !module.isEmpty() && profilesOf(module).isEmpty())
-                     : modules.stream();
+                     : installed(modules);
         var first = input.file().buildFirst().stream().filter(reactor.modules()::containsKey);
 
         return Stream.concat(first, needed)
@@ -271,6 +281,20 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                      .distinct()
                      .sorted()
                      .toList();
+    }
+
+    /// The modules with tests, and what those without depend on. A module without tests is left out: a break in it would stop the
+    /// job in the install step, before any test ran.
+    private Stream<String> installed(List<String> modules) {
+        var apart = modules.stream().filter(untested::contains).toList();
+        var below = reactor.closure(apart)
+                           .stream()
+                           .filter(module -> !module.isEmpty()
+                                             && !apart.contains(module)
+                                             && profilesOf(module).isEmpty());
+
+        return Stream.concat(modules.stream().filter(module -> !apart.contains(module)),
+                             below);
     }
 
     private static String named(String module) {

@@ -15,7 +15,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.cli.Refusal;
 
 
-/// Which modules the change selects, and where each of them ends: tested, left to CI, or without a test class.
+/// Which modules the change selects, and where each of them ends: built and tested, built without a test class (`noTestClasses`), or left to CI.
 record Selection(SortedSet<String> tested,
                  SortedMap<String, String> leftToCi,
                  List<String> noTestClasses,
@@ -60,15 +60,15 @@ record Selection(SortedSet<String> tested,
                              .filter(present::contains)
                              .collect(Collectors.toCollection(TreeSet::new));
         var noTests = selected.stream().filter(module -> classesOf(input, module).isEmpty()).toList();
-        var withTests = selected.stream().filter(module -> !noTests.contains(module)).toList();
         var left = new TreeMap<String, String>();
 
-        withTests.forEach(module -> reason(input, module, targets).onPresent(why -> left.put(module, why)));
-        var tested = withTests.stream()
-                              .filter(module -> !left.containsKey(module))
-                              .collect(Collectors.toCollection(TreeSet::new));
+        selected.forEach(module -> reason(input, module, targets).onPresent(why -> left.put(module, why)));
+        var tested = selected.stream()
+                             .filter(module -> !noTests.contains(module) && !left.containsKey(module))
+                             .collect(Collectors.toCollection(TreeSet::new));
+        var built = noTests.stream().filter(module -> !left.containsKey(module)).toList();
 
-        return selection(tested, left, noTests, uncovered);
+        return selection(tested, left, built, uncovered);
     }
 
     private static boolean buildFile(String path, Reactor reactor) {
@@ -117,9 +117,11 @@ record Selection(SortedSet<String> tested,
             return Option.some(DEPENDENT_ONLY);
         }
 
+        var classes = classesOf(input, module);
+
         return rule.map(ProveFile.ModuleRule::leftToCi)
-                   .filter(left -> left.keySet()
-                                       .containsAll(classesOf(input, module)))
+                   .filter(left -> !classes.isEmpty() && left.keySet()
+                                                             .containsAll(classes))
                    .map(_ -> ALL_CLASSES);
     }
 
@@ -142,7 +144,7 @@ record Selection(SortedSet<String> tested,
                                                     (first, _) -> first,
                                                     TreeMap::new));
 
-        return Plan.plan(Jobs.jobs(input, reactor, tested, lists),
+        return Plan.plan(Jobs.jobs(input, reactor, tested, noTestClasses, lists),
                          Collections.unmodifiableSortedMap(leftToCi),
                          classesLeft(input),
                          noTestClasses,
