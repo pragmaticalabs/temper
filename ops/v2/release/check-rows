@@ -1,0 +1,533 @@
+#!/usr/bin/env python3
+"""check-rows: before an update, the new release reads EVERY row of a copy of the live database (temper#556 rule 3).
+
+check-rows --release DIR (--from CONTAINER | --dump FILE --image REF) [--java-home DIR] [--keep]
+
+The PUBLISHED controller of the release (DIR/temperd-terra.zip, checked against DIR/RELEASE-RECORD) starts on a throwaway copy of the database,
+so the release's migrations run on the real rows too, and every row is read back over the controller's own GET routes. Nothing is POSTed.
+CONTAINER is only ever read (`pg_dump` inside it). Run it as a user who may use docker.
+
+Exit: 0 `CHECK-ROWS OK <sha>`; 3 `CHECK-ROWS REFUSED <n>` (a row the release cannot read); 4 `CHECK-ROWS NOT RUN <why>` (the check itself
+could not be done, never 0).
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+
+ZIP = "temperd-terra.zip"
+DB = "temper"  # database and user of the copy
+PG_MEMORY = "2g"
+CONTROLLER_MEMORY = "2560m"
+XMX = "1536m"
+PORT = 8443  # terra.toml's [http] port, inside the throwaway network namespace
+READERS = 8
+SHOWN = 50
+PG_READY_S = 120
+READY_S = 180
+COPY_S = 1800
+REQUEST_S = 60
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
+
+# Every table this script knows. A table with rows that is not here makes the run NOT RUN: add it with its route, or with why it has no decoder.
+TABLES = {
+    "tickets": "read: GET /api/v1/tickets and /api/v1/tickets/{id}",
+    "refusals": "read: GET /api/v1/tickets and /api/v1/tickets/{id}",
+    "records": "read: GET /api/v1/records/{id}",
+    "archives": "read: GET /api/v1/tickets/{id}/log",
+    "hosts": "read: GET /api/v1/hosts",
+    "accepts": "read: GET /api/v1/accepts",
+    "sealed_hash_conflicts": "read: GET /api/v1/alarms",
+    "upload_refusals": "read: GET /api/v1/alarms",
+    "lane_prio": "no decoder: one integer per lane, used by submit only",
+    "blobs": "no decoder: opaque source bytes handed to an agent",
+    "admin_acts": "no decoder: the audit trail, written and never read back",
+    "retention_runs": "no decoder: two plain columns of the retention counter",
+    "aether_schema_history": "no decoder: Terra's migration ledger, read by the controller's start",
+}
+
+
+class NotRun(Exception):
+    pass
+
+
+class Interrupted(BaseException):
+    pass
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise NotRun("usage: %s" % message)
+
+
+def printable(text, limit=200):
+    """one line, whatever a row holds"""
+    return "".join(c if c.isprintable() else "?" for c in str(text))[:limit]
+
+
+class Run:
+    def __init__(self, keep):
+        self.keep = keep
+        self.tag = "check-rows-%s" % secrets.token_hex(6)
+        self.containers = []  # only the names THIS run made: nothing else is ever removed
+        self.work = None
+        self.secrets = []
+
+    def secret(self):
+        value = secrets.token_hex(24)
+        self.secrets.append(value)
+        return value
+
+    def scrub(self, text):
+        for value in self.secrets:
+            text = text.replace(value, "<secret>")
+        return text
+
+    def docker(self, *args, stdin=None, timeout=120, what=None):
+        what = what or "docker %s" % args[0]
+        try:
+            done = subprocess.run(["docker", *args], stdin=stdin or subprocess.DEVNULL, capture_output=True, timeout=timeout)
+        except FileNotFoundError:
+            raise NotRun("no docker")
+        except subprocess.TimeoutExpired:
+            raise NotRun("%s did not finish within %ss" % (what, timeout))
+        if done.returncode != 0:
+            raise NotRun("%s failed (rc %d): %s" % (what, done.returncode, self.tail(done.stderr)))
+        return done.stdout.decode("utf-8", "replace")
+
+    def tail(self, raw, lines=5):
+        text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+        return printable(self.scrub(" | ".join(text.strip().splitlines()[-lines:])), 600)
+
+    def env_file(self, name, entries):
+        path = os.path.join(self.work, name)
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
+            out.write("".join("%s=%s\n" % entry for entry in entries))
+        return path
+
+    def start(self, name, *args):
+        self.containers.append(name)  # before the run: a container that was created but did not start is removed too
+        self.docker("run", "-d", "--name", name, "--label", "org.pragmatica.temper.check-rows=" + self.tag, *args, what="starting " + name)
+
+    def running(self, name):
+        return self.docker("inspect", "--format", "{{.State.Running}}", name).strip() == "true"
+
+    def logs(self, name):
+        done = subprocess.run(["docker", "logs", "--tail", "15", name], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        return self.tail(done.stdout + done.stderr, 15)
+
+    def cleanup(self):
+        if self.keep:
+            for name in self.containers:
+                print("KEPT container %s" % name)
+            if self.work:
+                print("KEPT work dir %s (holds this run's keys)" % self.work)
+            return
+        for name in reversed(self.containers):
+            try:
+                done = subprocess.run(["docker", "rm", "-f", "-v", name], stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+                if done.returncode != 0 and b"No such container" not in done.stderr:
+                    print("check-rows: could not remove container %s: %s" % (name, self.tail(done.stderr)), file=sys.stderr)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                print("check-rows: could not remove container %s: %s" % (name, printable(e)), file=sys.stderr)
+        if self.work:
+            shutil.rmtree(self.work, ignore_errors=True)
+
+
+def release_of(directory):
+    """(sha, zip path) of a published release, the zip held against its RELEASE-RECORD"""
+    try:
+        with open(os.path.join(directory, "RELEASE-RECORD"), encoding="utf-8") as record:
+            text = record.read()
+        sha = re.search(r"^checkout head ([0-9a-f]{40}) clean$", text, re.M)
+        want = re.search(r"^artifact ([0-9a-f]{64})  %s$" % re.escape(ZIP), text, re.M)
+        if not sha or not want:
+            raise NotRun("%s/RELEASE-RECORD has no `checkout head` or no `artifact` line for %s" % (directory, ZIP))
+        path = os.path.join(directory, ZIP)
+        with open(path, "rb") as stream:
+            actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError as e:
+        raise NotRun("cannot read the release: %s" % printable(e))
+    if actual != want.group(1):
+        raise NotRun("%s is not the bytes its RELEASE-RECORD states" % path)
+    return sha.group(1), path
+
+
+def java_home_of(given):
+    home = given or os.environ.get("JAVA_HOME")
+    if not home:
+        java = shutil.which("java")
+        home = os.path.dirname(os.path.dirname(os.path.realpath(java))) if java else None
+    if not home or not os.path.isfile(os.path.join(home, "bin", "java")):
+        raise NotRun("no JDK: give --java-home or set JAVA_HOME")
+    return os.path.realpath(home)
+
+
+def start_database(run, image, password):
+    name = run.tag + "-pg"
+    env = run.env_file("pg.env", [("POSTGRES_USER", DB), ("POSTGRES_DB", DB), ("POSTGRES_PASSWORD", password)])
+    # The controller joins this container's network, so ITS port is published here, on the loopback only; postgres is reached with docker exec.
+    run.start(name, "--memory", PG_MEMORY, "--env-file", env, "-p", "127.0.0.1::%d" % PORT, image)
+    deadline = time.monotonic() + PG_READY_S
+    while True:
+        # -h 127.0.0.1: the server the image runs during initdb listens on the unix socket only
+        done = subprocess.run(["docker", "exec", name, "pg_isready", "-q", "-h", "127.0.0.1", "-U", DB, "-d", DB],
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        if done.returncode == 0:
+            return name
+        if not run.running(name):
+            raise NotRun("the copy database stopped: %s" % run.logs(name))
+        if time.monotonic() > deadline:
+            raise NotRun("the copy database was not ready within %ss" % PG_READY_S)
+        time.sleep(1)
+
+
+def restore_command(pg):
+    return ["exec", "-i", pg, "pg_restore", "--no-owner", "--no-privileges", "--exit-on-error", "-U", DB, "-d", DB]
+
+
+def copy_from(run, source, pg):
+    """pg_dump inside the source piped into pg_restore of the copy: no dump file on disk, and both exit codes count"""
+    dump_err = os.path.join(run.work, "dump.err")
+    dump = None
+    try:
+        with open(dump_err, "wb") as err:
+            dump = subprocess.Popen(
+                ["docker", "exec", source, "sh", "-c",
+                 'exec pg_dump -Fc -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-${POSTGRES_USER:-postgres}}"'],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err)
+            try:
+                run.docker(*restore_command(pg), stdin=dump.stdout, timeout=COPY_S, what="restoring into the copy")
+                failure = None
+            except NotRun as e:
+                failure = e
+            dump.stdout.close()
+            rc = dump.wait(timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise NotRun("copying %s: %s" % (source, printable(e)))
+    finally:
+        if dump and dump.poll() is None:
+            dump.kill()
+            dump.wait()
+    if rc != 0:
+        with open(dump_err, "rb") as err:
+            raise NotRun("pg_dump in %s failed (rc %d): %s" % (source, rc, run.tail(err.read())))
+    if failure:
+        raise failure
+
+
+def copy_dump(run, path, pg):
+    try:
+        with open(path, "rb") as dump:
+            if dump.read(5) != b"PGDMP":
+                raise NotRun("%s is not a pg_dump -Fc file" % path)
+            dump.seek(0)
+            run.docker(*restore_command(pg), stdin=dump, timeout=COPY_S, what="restoring into the copy")
+    except OSError as e:
+        raise NotRun("cannot read the dump: %s" % printable(e))
+
+
+def query(run, pg, sql):
+    """one SQL value of the copy, as JSON"""
+    out = run.docker("exec", pg, "psql", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-U", DB, "-d", DB, "-c", sql, what="psql on the copy")
+    return json.loads(out)
+
+
+def column(run, pg, expression, rest):
+    return query(run, pg, "SELECT COALESCE(json_agg(%s), '[]') FROM %s" % (expression, rest))
+
+
+def unknown_tables(run, pg):
+    tables = column(run, pg, "json_build_array(schemaname, tablename) ORDER BY schemaname, tablename",
+                    "pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')")
+    found = []
+    for schema, table in tables:
+        if schema == "public" and table in TABLES:
+            continue
+        quoted = ".".join('"%s"' % part.replace('"', '""') for part in (schema, table))
+        if query(run, pg, "SELECT to_json(EXISTS (SELECT 1 FROM %s))" % quoted):
+            found.append("%s.%s" % (schema, table))
+    return found
+
+
+class Controller:
+    def __init__(self, base, key):
+        self.base = base
+        self.key = key
+        self.client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def get(self, path):
+        """(status, body); a request that gets no answer stops the check"""
+        request = urllib.request.Request(self.base + path, headers={"X-API-Key": self.key})
+        try:
+            with self.client.open(request, timeout=REQUEST_S) as answer:
+                status, body = answer.status, answer.read()
+        except urllib.error.HTTPError as e:
+            status, body = e.code, b""
+        except Exception as e:
+            raise NotRun("GET %s got no answer: %s" % (printable(path), printable(e)))
+        if status in (401, 403):
+            raise NotRun("the controller refused this run's key (%d) on GET %s" % (status, printable(path)))
+        return status, body
+
+
+def start_controller(run, image, pg, password, java_home, zip_path):
+    app = os.path.join(run.work, "app")
+    try:
+        with zipfile.ZipFile(zip_path) as archive:
+            archive.extractall(app)
+    except (OSError, zipfile.BadZipFile) as e:
+        raise NotRun("cannot unzip %s: %s" % (zip_path, printable(e)))
+    key = run.secret()
+    env = run.env_file("temperd.env", [
+        ("TERRA_API_KEYS__TUNNEL__KEY", run.secret()),
+        ("TERRA_API_KEYS__SUBMIT__KEY", key),
+        ("TERRA_API_KEYS__ADMIN__KEY", run.secret()),
+        ("TERRA_DATABASE__JDBC_URL", "jdbc:postgresql://127.0.0.1:5432/%s?user=%s&password=%s" % (DB, DB, password)),
+        ("JAVA_HOME", "/opt/java"),
+        ("JAVA_OPTS", "-XX:+UseCompactObjectHeaders -Xmx" + XMX),
+        ("HOME", "/tmp"),
+    ])
+    name = run.tag + "-ctl"
+    run.start(name, "--network", "container:" + pg, "--memory", CONTROLLER_MEMORY, "--env-file", env,
+              "--user", "%d:%d" % (os.getuid(), os.getgid()), "-v", java_home + ":/opt/java:ro", "-v", app + ":/app:ro",
+              "-w", "/app", "--entrypoint", "sh", image, "/app/bin/terra")
+    published = run.docker("port", pg, "%d/tcp" % PORT).split()
+    if not published or not published[0].startswith("127.0.0.1:"):
+        raise NotRun("the controller's port is not published on 127.0.0.1")
+    controller = Controller("http://" + published[0], key)
+    deadline = time.monotonic() + READY_S
+    while True:
+        if not run.running(name):
+            raise NotRun("the controller did not start: %s" % run.logs(name))
+        try:
+            with controller.client.open(controller.base + "/__terra/health/ready", timeout=5) as answer:
+                if answer.status == 200:
+                    return controller
+        except Exception:
+            pass
+        if time.monotonic() > deadline:
+            raise NotRun("the controller was not ready within %ss: %s" % (READY_S, run.logs(name)))
+        time.sleep(1)
+
+
+class Reading:
+    def __init__(self, controller, pool):
+        self.controller = controller
+        self.pool = pool
+        self.refused = []  # (kind, id, status or cause)
+        self.counts = []  # (kind, read, of)
+
+    def refuse(self, kind, ident, cause):
+        self.refused.append((kind, ident, cause))
+
+    def count(self, kind, read, of):
+        self.counts.append((kind, read, of))
+
+    def json(self, kind, ident, path):
+        """the decoded body of a 200, else a refusal and None"""
+        status, body = self.controller.get(path)
+        if status != 200:
+            self.refuse(kind, ident, status)
+            return None
+        try:
+            return json.loads(body)
+        except ValueError:
+            self.refuse(kind, ident, "not-json")
+            return None
+
+    def each(self, items, one):
+        return list(self.pool.map(one, items))
+
+    def hosts(self, names):
+        served = self.json("hosts", "-", "/api/v1/hosts")
+        read = 0
+        if served is not None:
+            listed = {host["name"] for host in served}
+            for name in names:
+                if name in listed:
+                    read += 1
+                else:
+                    self.refuse("hosts", name, "missing-from-list")
+        self.count("hosts", read, len(names))
+
+    def one_ticket(self, kind, ident):
+        served = self.json(kind, ident, "/api/v1/tickets/" + urllib.parse.quote(ident, safe=""))
+        if served is None:
+            return False
+        if served.get("state") == "UNREADABLE":
+            self.refuse(kind, ident, "UNREADABLE")
+            return False
+        return True
+
+    def tickets(self, tickets, refusals, replaced):
+        served = self.json("tickets-list", "-", "/api/v1/tickets")
+        listed = {entry["id"]: entry for entry in served or []}
+        unreadable = {ident for ident, entry in listed.items() if entry.get("state") == "UNREADABLE"}
+        for ident in sorted(unreadable):
+            self.refuse("tickets", ident, "UNREADABLE")
+        known = set(tickets) | set(refusals)
+        for kind, ids in (("tickets", tickets), ("refusals", refusals)):
+            by_id, read = [], 0
+            for ident in ids:
+                if ident in unreadable:
+                    continue
+                if ident in listed:
+                    read += 1
+                elif served is None or ident in replaced:
+                    by_id.append(ident)  # a list that failed names no row, so each is asked for; a re-booked original is never listed
+                else:
+                    self.refuse(kind, ident, "missing-from-list")
+            read += sum(self.each(by_id, lambda ident: self.one_ticket(kind, ident)))
+            self.count(kind, read, len(ids))
+        for ident in sorted(unreadable - known):
+            self.refuse("tickets-list", ident, "not-a-row")
+
+    def records(self, ids):
+        def one(ident):
+            return self.json("records", ident, "/api/v1/records/" + urllib.parse.quote(ident, safe="")) is not None
+        self.count("records", sum(self.each(ids, one)), len(ids))
+
+    def logs(self, archives):
+        """`archives` is (id, expired): a pruned archive answers 410, and is counted apart"""
+        def one(row):
+            ident, expired = row
+            status, _ = self.controller.get("/api/v1/tickets/%s/log" % urllib.parse.quote(ident, safe=""))
+            if status == (410 if expired else 200):
+                return True
+            self.refuse("logs", ident, status)
+            return False
+        for kind, pruned in (("logs", False), ("logs-expired", True)):
+            rows = [row for row in archives if row[1] is pruned]
+            self.count(kind, sum(self.each(rows, one)), len(rows))
+
+    def accepts(self, keys):
+        def one(key):
+            ident = "%s@%s" % (key[0], key[1])
+            served = self.json("accepts", ident, "/api/v1/accepts?" + urllib.parse.urlencode({"pr": key[0], "sha": key[1]}))
+            if served == []:
+                self.refuse("accepts", ident, "empty")
+            return bool(served)
+        self.count("accepts", sum(self.each(keys, one)), len(keys))
+
+    def alarms(self):
+        for alarm in self.json("alarms", "-", "/api/v1/alarms") or []:
+            if alarm.get("name") == "ticket-unreadable":
+                self.refuse("alarms", alarm.get("subject", "-"), "ticket-unreadable")
+
+
+def check(run, args):
+    sha, zip_path = release_of(args.release)
+    java_home = java_home_of(args.java_home)
+    run.work = tempfile.mkdtemp(prefix=run.tag + "-")
+    image = args.image or run.docker("inspect", "--format", "{{.Image}}", args.source).strip()
+    password = run.secret()
+    pg = start_database(run, image, password)
+    if args.source:
+        copy_from(run, args.source, pg)
+    else:
+        copy_dump(run, args.dump, pg)
+    controller = start_controller(run, image, pg, password, java_home, zip_path)
+    # everything below is counted AFTER the start: the release's migrations have run on the rows
+    unknown = unknown_tables(run, pg)
+    if unknown:
+        raise NotRun("tables with rows that check-rows does not know: %s" % printable(", ".join(unknown)))
+    hosts = column(run, pg, "name ORDER BY name", "hosts")
+    tickets = column(run, pg, "id ORDER BY id", "tickets")
+    refusals = column(run, pg, "id ORDER BY id", "refusals")
+    replaced = set(column(run, pg, "id", "tickets WHERE rebooked_as IS NOT NULL"))
+    records = column(run, pg, "id ORDER BY id", "records")
+    archives = column(run, pg, "json_build_array(id, tar IS NULL) ORDER BY id", "archives")
+    accepts = column(run, pg, "json_build_array(pr, sha)", "(SELECT DISTINCT pr, sha FROM accepts ORDER BY pr, sha) AS keys")
+    pool = ThreadPoolExecutor(max_workers=READERS)
+    try:
+        reading = Reading(controller, pool)
+        reading.hosts(hosts)
+        reading.tickets(tickets, refusals, replaced)
+        reading.records(records)
+        reading.logs(archives)
+        reading.accepts(accepts)
+        reading.alarms()
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    if not controller_alive(run):
+        raise NotRun("the controller stopped during the reads: %s" % run.logs(run.tag + "-ctl"))
+    for kind, read, of in reading.counts:
+        print("rows %s read %d of %d" % (kind, read, of))
+    if not reading.refused:
+        print("CHECK-ROWS OK %s" % sha)
+        return 0
+    refused = sorted(reading.refused, key=lambda r: (r[0], str(r[1]), str(r[2])))
+    for kind, ident, cause in refused[:SHOWN]:
+        print("UNREADABLE %s %s %s" % (kind, printable(ident), printable(cause)))
+    if len(refused) > SHOWN:
+        print("UNREADABLE total %d, the first %d shown" % (len(refused), SHOWN))
+    print("CHECK-ROWS REFUSED %d" % len(refused))
+    return 3
+
+
+def controller_alive(run):
+    return run.running(run.tag + "-ctl")
+
+
+def parse(argv):
+    parser = Parser(prog="check-rows", description="The new release reads every real row, on a throwaway copy of the database.")
+    parser.add_argument("--release", required=True, metavar="DIR")
+    origin = parser.add_mutually_exclusive_group(required=True)
+    origin.add_argument("--from", dest="source", metavar="CONTAINER")
+    origin.add_argument("--dump", metavar="FILE")
+    parser.add_argument("--image", metavar="REF", help="with --dump: the postgres image of the copy")
+    parser.add_argument("--java-home", metavar="DIR")
+    parser.add_argument("--keep", action="store_true")
+    args = parser.parse_args(argv)
+    if bool(args.dump) != bool(args.image):
+        parser.error("--image goes with --dump, and --dump needs it")
+    if args.source is not None and not NAME.match(args.source):
+        parser.error("not a container name: %s" % printable(args.source))
+    if args.image is not None and args.image.startswith("-"):
+        parser.error("not an image name: %s" % printable(args.image))
+    return args
+
+
+def main(argv):
+    def interrupt(number, _frame):
+        raise Interrupted(signal.Signals(number).name)
+
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    run = None
+    try:
+        for number in signals:
+            signal.signal(number, interrupt)
+        args = parse(argv)
+        run = Run(args.keep)
+        try:
+            return check(run, args)
+        finally:
+            for number in signals:
+                signal.signal(number, signal.SIG_IGN)
+            run.cleanup()
+    except NotRun as e:
+        why = str(e)
+    except Interrupted as e:
+        why = "stopped by %s" % e
+    except Exception as e:  # a defect or a surprise of this script is never a pass and never a refusal
+        why = "%s: %s" % (type(e).__name__, e)
+    print("CHECK-ROWS NOT RUN %s" % printable(run.scrub(why) if run else why, 900))
+    return 4
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
