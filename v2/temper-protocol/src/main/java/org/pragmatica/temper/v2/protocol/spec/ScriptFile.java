@@ -6,6 +6,7 @@ import java.util.stream.Stream;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn2;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
@@ -56,10 +57,9 @@ public sealed interface ScriptFile {
 
     /// The arguments of a `script` spec: the path of its file, then its argv, none of them with a control character (MARKED GUESS: a NUL ends an argv token early and no store takes it).
     static Result<List<String>> arguments(List<String> args) {
-        return Verify.ensure(args,
-                             listed -> !listed.isEmpty(),
-                             malformed("a script names the file it runs"))
-                     .flatMap(listed -> path(listed.getFirst()))
+        return Option.from(args.stream().findFirst())
+                     .toResult(malformed("a script names the file it runs"))
+                     .flatMap(ScriptFile::path)
                      .map(_ -> args)
                      .filter(malformed("a script argument has no control character"),
                              listed -> listed.stream()
