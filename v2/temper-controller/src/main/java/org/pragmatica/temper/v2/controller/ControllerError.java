@@ -6,6 +6,7 @@ import org.pragmatica.lang.Functions.Fn2;
 import org.pragmatica.lang.Functions.Fn3;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
 
 
 /// The controller core's refusals. Each is a positive answer of the controller's own state, never a guess about a host.
@@ -106,6 +107,26 @@ public sealed interface ControllerError extends Cause {
 
         public static PinnedHostUnknown pinnedHostUnknown(HostName host) {
             return FACTORY.apply(host);
+        }
+    }
+
+    /// #550: no ACTIVE host has reported that its agent runs `kind`, so the ticket could be offered to none.
+    record NoHostRunsKind(JobKind kind, String message) implements ControllerError {
+        static final Fn1<NoHostRunsKind, JobKind> FACTORY = Causes.forOneValue("No ACTIVE host has reported that it runs a ticket of kind %s",
+                                                                               NoHostRunsKind::new);
+
+        public static NoHostRunsKind noHostRunsKind(JobKind kind) {
+            return FACTORY.apply(kind);
+        }
+    }
+
+    /// #550 for a pinned ticket: the pinned host has not reported that its agent runs `kind`.
+    record HostCannotRunKind(HostName host, JobKind kind, String message) implements ControllerError {
+        static final Fn2<HostCannotRunKind, HostName, JobKind> FACTORY = Causes.forTwoValues("Host %s has not reported that it runs a ticket of kind %s",
+                                                                                             HostCannotRunKind::new);
+
+        public static HostCannotRunKind hostCannotRunKind(HostName host, JobKind kind) {
+            return FACTORY.apply(host, kind);
         }
     }
 

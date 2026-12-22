@@ -30,7 +30,7 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 /// `lastSeq` is the seq of the latest offer: each offer takes the next one, so a late `accepted[]` for an older offer of the
 /// same ticket fails the CAS even on the same host and epoch.
 /// `refusals` are the version-bound refusals the ticket holds while it is `WAITING` or `OFFERED` (one per host, `VersionRefusal`): the controller's per-ticket record of who refused it at which agent version,
-/// which the seal decision (`sealedWhenRefusedByAll`) and the offer walk (`refusedAt`) read. It is stored in the row's `state_detail`, so a controller restart keeps it.
+/// which the seal decision (`sealedWhenRefusedByAll`) and the offer walk (`runnableOn`) read. It is stored in the row's `state_detail`, so a controller restart keeps it.
 public record Ticket(Submission submission,
                      long lastSeq,
                      TicketState state,
@@ -157,6 +157,13 @@ public record Ticket(Submission submission,
     public boolean refusedAt(Host host) {
         return refusals.stream()
                        .anyMatch(refusal -> refusal.standsAt(host));
+    }
+
+    /// Whether the offer walk may place this ticket on `host`: its agent runs the ticket's kind (#550) and no refusal of the ticket stands there. The one question every
+    /// placement and reservation of the walk asks, so a kind an agent has not reported is never offered to it and never holds it.
+    public boolean runnableOn(Host host) {
+        return host.runs(submission.spec()
+                                   .kind()) && !refusedAt(host);
     }
 
     /// `REFUSED(<detail>)`, the detail naming every standing refusal; the verdict's reason is that of the first refusal in the detail's order, so it too is independent of arrival order.

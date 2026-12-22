@@ -3,16 +3,20 @@ package org.pragmatica.temper.v2.protocol.poll;
 import java.util.List;
 
 import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.check.Components;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
 
 
 /// `POST /agent/v1/poll` (§5.1): the agent's whole state, every 5 s, so nothing is replayed. Unknown fields are ignored on
 /// read (§5.1 versioning). The design names the fields, not their types: the types are marked guesses (`h`, `free`,
 /// `diskFree`, `reserveUsed` and `partitions` in bytes or slots as the agent counts them). `pinnedResidue` is a byte count, never
 /// below zero: D762 reads "free = H - book and pinned_residue in every poll" and no path list is in the design (S1.1, G3).
+/// `kinds` (#550) names the job kinds this agent runs, by wire name: absent from an agent built before the field existed. They are texts and not `JobKind`s, so a
+/// kind this controller does not know never fails the read of the whole poll (`Host.runs` reads them).
 public record PollBody(long epoch,
                        String agentVersion,
                        String termsSha256,
@@ -27,7 +31,8 @@ public record PollBody(long epoch,
                        List<Refused> refused,
                        List<TicketId> unknown,
                        List<Sealed> sealed,
-                       List<String> localAlarms) {
+                       List<String> localAlarms,
+                       Option<List<String>> kinds) {
     private static final Cause NEGATIVE_RESIDUE = Causes.cause("pinned_residue is a byte count and cannot be negative");
 
     public PollBody(long epoch,
@@ -44,7 +49,8 @@ public record PollBody(long epoch,
                     List<Refused> refused,
                     List<TicketId> unknown,
                     List<Sealed> sealed,
-                    List<String> localAlarms) {
+                    List<String> localAlarms,
+                    Option<List<String>> kinds) {
         Verify.ensure(pinnedResidue, Verify.Is::nonNegative, NEGATIVE_RESIDUE).unwrap();
         accepted = List.copyOf(accepted);
         held = List.copyOf(held);
@@ -52,6 +58,7 @@ public record PollBody(long epoch,
         unknown = List.copyOf(unknown);
         sealed = List.copyOf(sealed);
         localAlarms = List.copyOf(localAlarms);
+        kinds = kinds.map(List::copyOf);
         this.epoch = epoch;
         this.agentVersion = agentVersion;
         this.termsSha256 = termsSha256;
@@ -67,7 +74,62 @@ public record PollBody(long epoch,
         this.unknown = unknown;
         this.sealed = sealed;
         this.localAlarms = localAlarms;
+        this.kinds = kinds;
         Components.nonNull(this);
+    }
+
+    /// The poll of an agent that names no kinds: the shape every poll had before `kinds` (#550).
+    public PollBody(long epoch,
+                    String agentVersion,
+                    String termsSha256,
+                    long h,
+                    long free,
+                    long pinnedResidue,
+                    long diskFree,
+                    long reserveUsed,
+                    Partitions partitions,
+                    List<Accepted> accepted,
+                    List<TicketId> held,
+                    List<Refused> refused,
+                    List<TicketId> unknown,
+                    List<Sealed> sealed,
+                    List<String> localAlarms) {
+        this(epoch,
+             agentVersion,
+             termsSha256,
+             h,
+             free,
+             pinnedResidue,
+             diskFree,
+             reserveUsed,
+             partitions,
+             accepted,
+             held,
+             refused,
+             unknown,
+             sealed,
+             localAlarms,
+             Option.none());
+    }
+
+    /// This poll naming `running` as the kinds its agent runs.
+    public PollBody withKinds(List<JobKind> running) {
+        return new PollBody(epoch,
+                            agentVersion,
+                            termsSha256,
+                            h,
+                            free,
+                            pinnedResidue,
+                            diskFree,
+                            reserveUsed,
+                            partitions,
+                            accepted,
+                            held,
+                            refused,
+                            unknown,
+                            sealed,
+                            localAlarms,
+                            Option.some(running.stream().map(JobKind::text).toList()));
     }
 
     public record Partitions(long queue, long login, long standing) {

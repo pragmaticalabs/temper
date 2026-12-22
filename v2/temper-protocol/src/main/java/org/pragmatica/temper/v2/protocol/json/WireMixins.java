@@ -82,6 +82,10 @@ sealed interface WireMixins {
     abstract class PollBodyMixin {
         @JsonProperty("H")
         abstract long h();
+
+        /// #550: a poll that names no kinds writes the wire shape it had before the field existed.
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        abstract Option<List<String>> kinds();
     }
 
     /// The design's key is `H_ctl_override` (design-v2-r13.md section 5.1).
