@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """check-rows: before an update, the new release reads EVERY row of a copy of the live database (temper#556 rule 3).
 
-check-rows --release DIR (--from CONTAINER | --dump FILE --image REF) [--java-home DIR] [--keep]
+check-rows --release DIR --agents DIR (--from CONTAINER | --dump FILE --image REF) [--java-home DIR] [--keep]
 
 The PUBLISHED controller of the release (DIR/temperd-terra.zip, checked against DIR/RELEASE-RECORD) starts on a throwaway copy of the database,
 so the release's migrations run on the real rows too, and every row is read back over the controller's own GET routes. Nothing is POSTed.
+Before that, the release in --agents (the one the agents run now) reads every OPEN ticket of the same copy: an open ticket's spec travels to an
+agent, and one spec an agent cannot decode loses it the whole poll answer. That release's own controller is the test, because it holds the same
+decoder. A ticket submitted after the copy was taken is not covered here; the submit rules are.
 CONTAINER is only ever read (`pg_dump` inside it). Run it as a user who may use docker.
 
-Exit: 0 `CHECK-ROWS OK <sha>`; 3 `CHECK-ROWS REFUSED <n>` (a row the release cannot read); 4 `CHECK-ROWS NOT RUN <why>` (the check itself
+Exit: 0 `CHECK-ROWS OK <sha>`; 3 `CHECK-ROWS REFUSED <n>` (a row the release, or the agents, cannot read); 4 `CHECK-ROWS NOT RUN <why>` (the check itself
 could not be done, never 0).
 """
 import argparse
@@ -36,6 +39,8 @@ XMX = "1536m"
 PORT = 8443  # terra.toml's [http] port, inside the throwaway network namespace
 READERS = 8
 SHOWN = 50
+AGENTS = "agents-ctl"  # the two controllers of a run
+NEW = "ctl"
 PG_READY_S = 120
 READY_S = 180
 COPY_S = 1800
@@ -287,15 +292,16 @@ class Controller:
         return status, body
 
 
-def start_controller(run, image, pg, password, java_home, zip_path):
-    app = os.path.join(run.work, "app")
+def start_controller(run, image, pg, password, java_home, sha, zip_path, role):
+    """the published controller of one release on the copy, as container <tag>-<role>; one at a time, since each takes the one port"""
+    app = os.path.join(run.work, role)
     try:
         with zipfile.ZipFile(zip_path) as archive:
             archive.extractall(app)
     except (OSError, zipfile.BadZipFile) as e:
         raise NotRun("cannot unzip %s: %s" % (zip_path, printable(e)))
     key = run.secret()
-    env = run.env_file("temperd.env", [
+    env = run.env_file(role + ".env", [
         ("TERRA_API_KEYS__TUNNEL__KEY", run.secret()),
         ("TERRA_API_KEYS__SUBMIT__KEY", key),
         ("TERRA_API_KEYS__ADMIN__KEY", run.secret()),
@@ -304,7 +310,7 @@ def start_controller(run, image, pg, password, java_home, zip_path):
         ("JAVA_OPTS", "-XX:+UseCompactObjectHeaders -Xmx" + XMX),
         ("HOME", "/tmp"),
     ])
-    name = run.tag + "-ctl"
+    name = "%s-%s" % (run.tag, role)
     run.start(name, "--network", "container:" + pg, "--memory", CONTROLLER_MEMORY, "--env-file", env,
               "--user", "%d:%d" % (os.getuid(), os.getgid()), "-v", java_home + ":/opt/java:ro", "-v", app + ":/app:ro",
               "-w", "/app", "--entrypoint", "sh", image, "/app/bin/terra")
@@ -315,7 +321,7 @@ def start_controller(run, image, pg, password, java_home, zip_path):
     deadline = time.monotonic() + READY_S
     while True:
         if not run.running(name):
-            raise NotRun("the controller did not start: %s" % run.logs(name))
+            raise NotRun("the controller of %s did not start: %s" % (sha, run.logs(name)))
         try:
             with controller.client.open(controller.base + "/__terra/health/ready", timeout=5) as answer:
                 if answer.status == 200:
@@ -323,7 +329,7 @@ def start_controller(run, image, pg, password, java_home, zip_path):
         except Exception:
             pass
         if time.monotonic() > deadline:
-            raise NotRun("the controller was not ready within %ss: %s" % (READY_S, run.logs(name)))
+            raise NotRun("the controller of %s was not ready within %ss: %s" % (sha, READY_S, run.logs(name)))
         time.sleep(1)
 
 
@@ -375,6 +381,9 @@ class Reading:
             self.refuse(kind, ident, "UNREADABLE")
             return False
         return True
+
+    def open_for_agents(self, ids):
+        self.count("open-for-agents", sum(self.each(ids, lambda ident: self.one_ticket("agents", ident))), len(ids))
 
     def tickets(self, tickets, refusals, replaced):
         served = self.json("tickets-list", "-", "/api/v1/tickets")
@@ -434,6 +443,7 @@ class Reading:
 
 def check(run, args):
     sha, zip_path = release_of(args.release)
+    agents_sha, agents_zip = release_of(args.agents)
     java_home = java_home_of(args.java_home)
     run.work = tempfile.mkdtemp(prefix=run.tag + "-")
     image = args.image or run.docker("inspect", "--format", "{{.Image}}", args.source).strip()
@@ -443,7 +453,21 @@ def check(run, args):
         copy_from(run, args.source, pg)
     else:
         copy_dump(run, args.dump, pg)
-    controller = start_controller(run, image, pg, password, java_home, zip_path)
+    pool = ThreadPoolExecutor(max_workers=READERS)
+    try:
+        return read_all(run, image, pg, password, java_home, (sha, zip_path), (agents_sha, agents_zip), pool)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def read_all(run, image, pg, password, java_home, new, agents, pool):
+    sha = new[0]
+    # first, while the schema is still the one the running release knows
+    reading = Reading(start_controller(run, image, pg, password, java_home, *agents, AGENTS), pool)
+    reading.open_for_agents(column(run, pg, "id ORDER BY id", "tickets WHERE state IN ('WAITING', 'OFFERED', 'RUNNING')"))
+    still_running(run, AGENTS)
+    run.docker("stop", "--time", "20", "%s-%s" % (run.tag, AGENTS), what="stopping the controller of the agents' release")
+    reading.controller = start_controller(run, image, pg, password, java_home, *new, NEW)
     # everything below is counted AFTER the start: the release's migrations have run on the rows
     unknown = unknown_tables(run, pg)
     if unknown:
@@ -455,19 +479,13 @@ def check(run, args):
     records = column(run, pg, "id ORDER BY id", "records")
     archives = column(run, pg, "json_build_array(id, tar IS NULL) ORDER BY id", "archives")
     accepts = column(run, pg, "json_build_array(pr, sha)", "(SELECT DISTINCT pr, sha FROM accepts ORDER BY pr, sha) AS keys")
-    pool = ThreadPoolExecutor(max_workers=READERS)
-    try:
-        reading = Reading(controller, pool)
-        reading.hosts(hosts)
-        reading.tickets(tickets, refusals, replaced)
-        reading.records(records)
-        reading.logs(archives)
-        reading.accepts(accepts)
-        reading.alarms()
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
-    if not controller_alive(run):
-        raise NotRun("the controller stopped during the reads: %s" % run.logs(run.tag + "-ctl"))
+    reading.hosts(hosts)
+    reading.tickets(tickets, refusals, replaced)
+    reading.records(records)
+    reading.logs(archives)
+    reading.accepts(accepts)
+    reading.alarms()
+    still_running(run, NEW)
     for kind, read, of in reading.counts:
         print("rows %s read %d of %d" % (kind, read, of))
     if not reading.refused:
@@ -482,13 +500,16 @@ def check(run, args):
     return 3
 
 
-def controller_alive(run):
-    return run.running(run.tag + "-ctl")
+def still_running(run, role):
+    name = "%s-%s" % (run.tag, role)
+    if not run.running(name):
+        raise NotRun("the controller stopped during the reads: %s" % run.logs(name))
 
 
 def parse(argv):
     parser = Parser(prog="check-rows", description="The new release reads every real row, on a throwaway copy of the database.")
     parser.add_argument("--release", required=True, metavar="DIR")
+    parser.add_argument("--agents", required=True, metavar="DIR", help="the published release the agents run now")
     origin = parser.add_mutually_exclusive_group(required=True)
     origin.add_argument("--from", dest="source", metavar="CONTAINER")
     origin.add_argument("--dump", metavar="FILE")
