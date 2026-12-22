@@ -14,10 +14,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 import org.pragmatica.temper.v2.agent.adapter.HostClock;
 import org.pragmatica.temper.v2.agent.adapter.JobSources;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
+import org.pragmatica.temper.v2.agent.seam.CommandOutput;
+import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.seam.Environment;
 import org.pragmatica.temper.v2.agent.source.SourceError;
 import org.pragmatica.temper.v2.agent.unit.PrepareExits;
 import org.pragmatica.temper.v2.agent.unit.PrepareState;
@@ -101,6 +105,31 @@ class ScriptFileCheckedBeforeTheStartTest {
         assertRefused(prepared(head, "ci/*.sh"), "script-absent: ci/*.sh");
     }
 
+    /// A listing git could not print is the host's trouble, not the commit's answer: the ticket may run again, and still nothing starts.
+    @Test
+    void aListingGitCannotPrint_isTransient_andNeverReadAsARegularFile() throws Exception {
+        var real = HostAdapters.boundedRunner(Duration.ofMinutes(1));
+        var state = state(spec(head, JobKind.SCRIPT, "ci/run.sh"), new CommandRunner() {
+            @Override
+            public Result<CommandOutput> run(List<String> argv) {
+                return real.run(argv);
+            }
+
+            @Override
+            public Result<CommandOutput> run(List<String> argv, Environment environment) {
+                return argv.contains("ls-tree")
+                       ? Result.success(CommandOutput.commandOutput(128, "fatal: unable to read tree"))
+                       : real.run(argv, environment);
+            }
+        });
+
+        assertThat(state).isInstanceOfSatisfying(PrepareState.Failed.class, failed -> {
+            assertThat(failed.cause()).isInstanceOf(SourceError.NotMade.class);
+            assertThat(failed.cause().message()).contains("fatal: unable to read tree");
+            assertThat(PrepareExits.exitOf(failed.cause())).isEqualTo(PrepareExits.RERUNNABLE);
+        });
+    }
+
     @Test
     void theArgumentsOfAnotherKindAreNoPath() throws Exception {
         assertThat(state(spec(head, JobKind.BUILD, "verify"))).isInstanceOf(PrepareState.Ready.class);
@@ -156,8 +185,12 @@ class ScriptFileCheckedBeforeTheStartTest {
 
     /// The end of one preparation of a sha source, by the real git: a fresh maker each time, so a second call prepares again.
     private PrepareState state(Spec spec) throws Exception {
+        return state(spec, HostAdapters.boundedRunner(Duration.ofMinutes(1)));
+    }
+
+    private PrepareState state(Spec spec, CommandRunner git) throws Exception {
         try (var executor = Executors.newSingleThreadExecutor()) {
-            var sources = JobSources.jobSources(_ -> SourceError.NotFetched.notFetched("none", "a sha source has no bundle").result(), HostAdapters.boundedRunner(Duration.ofMinutes(1)),
+            var sources = JobSources.jobSources(_ -> SourceError.NotFetched.notFetched("none", "a sha source has no bundle").result(), git,
                                                 directory.resolve("mirror"), directory.resolve("ws"), directory.resolve("jobs"), Duration.ofMinutes(2), HostClock.system(), executor);
 
             sources.begin(ID, spec, Option.none()).onFailure(ScriptFileCheckedBeforeTheStartTest::unexpected);

@@ -21,7 +21,8 @@ class UnitArgvScriptTest {
     private static final String SHA = "0123456789abcdef0123456789abcdef01234567";
 
     private static List<String> vector(JobKind kind, String... args) {
-        var spec = Spec.spec("pragmaticalabs/temper", SHA, kind, List.of(args), List.of(), List.of(), Option.some(2), 1, false, List.of(), false, NetMode.HOST, Option.some(600), Option.none())
+        var mutants = kind == JobKind.MUTATE ? List.of("M1") : List.<String>of();
+        var spec = Spec.spec("pragmaticalabs/temper", SHA, kind, List.of(args), List.of(), List.of(), Option.some(2), 1, false, mutants, false, NetMode.HOST, Option.some(600), Option.none())
                        .unwrap();
         var argv = UnitArgv.unitArgv(UID, SCRIPT).unwrap().withLayout(UnitArgv.Layout.layout("/home/temper/.temper/ws", "/home/temper/.temper/mirror", "/home/temper/.temper/out", "/home/temper/.temper/jobs"));
 
