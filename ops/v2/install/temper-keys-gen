@@ -3,6 +3,7 @@
 
   temper-keys gen DIR --host NAME [--ssh-keygen PATH]   a new key set; NAME is the controller host, whose own agent runs beside temperd
   temper-keys host DIR NAME                             one more host's agent key, added to the set in DIR
+  temper-keys drop DIR NAME                             one deleted host's agent key, removed from the set in DIR
 
 `gen` makes DIR (mode 0700; it must not exist: an old key set is never overwritten, because that would rotate it silently) and in it:
 
@@ -28,6 +29,11 @@ A mint that stopped between its renames is RESTARTABLE (CTO 2026-12-10, revised)
 `host DIR NAME` for a NAME that temperd.env holds but a tar lacks rebuilds bigboy.tar and agent-NAME.tar from the key temperd.env already holds (no
 new secret); a NAME both tars already carry is refused as a duplicate.
 A new host's key reaches temperd only when the rebuilt bigboy.tar is placed AND temperd restarts (Terra reads the keys at launch).
+
+`drop DIR NAME` (cattle design 4 step 2) removes NAME's two lines from DIR/temperd.env, rebuilds bigboy.tar from the result and removes
+agent-NAME.tar, staged like a mint and renamed temperd.env first, so a stop leaves temperd.env without NAME while a tar still carries it, and a
+re-run of `drop DIR NAME` finishes it. Refused, with nothing written: a NAME `host` would refuse, the controller host (its key is agent.env, the
+controller's own agent), and a NAME no file of DIR carries. The dropped key stops working only when the rebuilt bigboy.tar is placed AND temperd restarts.
 
 The values are never printed: the output names files and modes only. Every file here is mode 0600 (the modes of the host are `place`'s table).
 This script writes on the owner's own machine; it is not a root script and does not use the host's trusted writer.
@@ -295,9 +301,75 @@ def main_host(argv):
     return 0
 
 
+def drop(directory, host):
+    """HOST's key out of the set in DIR, or the finish of a drop of HOST that stopped. Returns True when it finished an earlier drop."""
+    with open(os.path.join(directory, "temperd.env"), "r") as env:
+        text = env.read()
+    for name in CONTROLLER:
+        if not os.path.isfile(os.path.join(directory, name)):
+            raise Refused("%s is missing: DIR is not a whole key set" % os.path.join(directory, name))
+    prefix = "TERRA_API_KEYS__%s__" % entry(host)
+    lines = text.splitlines(keepends=True)
+    keys = [m.group("key") for m in KEY_LINE.finditer(text) if m.group("entry") == entry(host)]
+    if keys and keys[0] == own_key(directory):
+        raise Refused("host %r is the controller host (its key is agent.env, the controller's own agent): a set without it is a new set (`gen`)" % host)
+    tar_name = "agent-%s.tar" % host
+    placed = tar_text(os.path.join(directory, "bigboy.tar"), "temperd.env") or ""
+    in_tar = any(m.group("entry") == entry(host) for m in KEY_LINE.finditer(placed))
+    if not keys and not in_tar and not os.path.lexists(os.path.join(directory, tar_name)):
+        raise Refused("host %r is not in %s/temperd.env, bigboy.tar or %s: there is nothing to drop" % (host, directory, tar_name))
+    body = "".join(line for line in lines if not line.startswith(prefix))
+    staged = os.path.join(directory, ".drop-" + host)
+    shutil.rmtree(staged, ignore_errors=True)
+    os.mkdir(staged, 0o700)
+    try:
+        put(staged, "temperd.env", body.encode())
+        for name in CONTROLLER[1:]:
+            with open(os.path.join(directory, name), "rb") as source:
+                data = source.read()
+            put(staged, name + ".controller", data)
+        tar_members(staged, "bigboy.tar", {"temperd.env": "temperd.env", **{name: name + ".controller" for name in CONTROLLER[1:]}})
+        if keys:
+            os.replace(os.path.join(staged, "temperd.env"), os.path.join(directory, "temperd.env"))
+        os.replace(os.path.join(staged, "bigboy.tar"), os.path.join(directory, "bigboy.tar"))
+        if os.path.lexists(os.path.join(directory, tar_name)):
+            os.unlink(os.path.join(directory, tar_name))
+    finally:
+        shutil.rmtree(staged, ignore_errors=True)
+    return not keys
+
+
+def main_drop(argv):
+    if len(argv) != 2:
+        print("usage: temper-keys drop DIR NAME", file=sys.stderr)
+        return 2
+    directory, host = os.path.abspath(argv[0]), argv[1]
+    why = host_refusal(host) or private_dir_refusal(directory)
+    if why:
+        return refuse(why + "; nothing was written")
+    os.umask(0o077)
+    try:
+        finished = drop(directory, host)
+    except Refused as e:
+        return refuse("%s; nothing was written" % e)
+    except BaseException as e:
+        print("FAIL: %s: the drop of %s stopped; re-run `temper-keys drop %s %s` to finish it" % (e if isinstance(e, RuntimeError) else type(e).__name__, host, directory, host), file=sys.stderr)
+        return 2
+    if finished:
+        print("finished the stopped drop of host %s (entry TERRA_API_KEYS__%s was already gone from temperd.env)" % (host, entry(host)))
+    else:
+        print("wrote %s 0600 (host %s removed: entry TERRA_API_KEYS__%s)" % (os.path.join(directory, "temperd.env"), host, entry(host)))
+    print("wrote %s 0600" % os.path.join(directory, "bigboy.tar"))
+    print("removed %s" % os.path.join(directory, "agent-%s.tar" % host))
+    print("next: place bigboy.tar on the controller host and restart temperd (it reads keys at launch); until then %s's key still polls" % host)
+    return 0
+
+
 def main(argv):
     if argv[:1] == ["host"]:
         return main_host(argv[1:])
+    if argv[:1] == ["drop"]:
+        return main_drop(argv[1:])
     if argv[:1] == ["gen"]:
         argv = argv[1:]
     directory, keygen, host, rest = None, "/usr/bin/ssh-keygen", None, list(argv)

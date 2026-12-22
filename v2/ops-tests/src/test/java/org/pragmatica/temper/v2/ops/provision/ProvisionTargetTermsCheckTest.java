@@ -12,8 +12,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// the host's live MemTotal in preflight, so before any write, DRY and LIVE alike. Failure input: #488's cloudbb-14 apply, where seed-host's check read
 /// the terms only after etc-temper had installed them, so a refused file was already on the host. Each refusal leaves the root byte for byte unchanged.
 class ProvisionTargetTermsCheckTest {
-    /// cloudbb-16's committed terms (a lawful cloud host, Q about 26.9 GiB) as the fixture host's blob
-    private static final Path C16 = Path.of("..", "..", "ops", "v2", "provision", "terms", "cloudbb-16.toml").toAbsolutePath().normalize();
+    /// cloudbb-18's committed terms (a lawful cloud host, Q about 26.9 GiB; cloudbb-16, the earlier fixture, is deleted) as the fixture host's blob
+    private static final Path C16 = Path.of("..", "..", "ops", "v2", "provision", "terms", "cloudbb-18.toml").toAbsolutePath().normalize();
     private static final long C16_MEMTOTAL = 32_749_125_632L;
     /// v501a's m3: memtotal 2 GiB, below the file's own budgets (Q negative)
     private static final long M3_MEMTOTAL = 2_147_483_648L;
@@ -24,7 +24,7 @@ class ProvisionTargetTermsCheckTest {
     Path work;
 
     private static String c16(long memtotal) throws Exception {
-        return Files.readString(C16).replace("host = \"cloudbb-16\"", "host = \"" + ProvisionFixture.HOST + "\"")
+        return Files.readString(C16).replace("host = \"cloudbb-18\"", "host = \"" + ProvisionFixture.HOST + "\"")
                     .replace("memtotal = " + C16_MEMTOTAL, "memtotal = " + memtotal);
     }
 

@@ -14,7 +14,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// C-ROOT-IO condition 4: the gate over `ops/v2/provision`, `ops/v2/cutover` and `ops/v2/lib`. A root-run script reaches a host path
+/// C-ROOT-IO condition 4: the gate over `ops/v2/provision` and `ops/v2/lib` (the v1 -> v2 cutover scripts are retired). A root-run script reaches a host path
 /// only through `ops/v2/lib/root-io`, keeps the rc of every root-io call, and reads nothing the one reader should (see [RootIoGate]).
 ///
 /// The scripts it guards are not on main when this lands (they arrive from the provisioner and cutover lanes), so the real-tree test
@@ -231,7 +231,7 @@ class RootIoGateTest {
     // ---- the real tree -------------------------------------------------------------------------------------------------------
 
     static Stream<String> directories() {
-        return Stream.of("provision", "cutover", "lib");
+        return Stream.of("provision", "lib");
     }
 
     @ParameterizedTest(name = "{0}")
@@ -342,12 +342,12 @@ class RootIoGateTest {
     }
 
     @Test
-    void theRealGateList_isInTheRepo_namesRootIoTheProvisionerAndTheCutoverScripts_andTheRealTreeIsClean() throws IOException {
+    void theRealGateList_isInTheRepo_namesRootIoAndTheProvisioner_andTheRealTreeIsClean() throws IOException {
         var list = OPS.resolve(LIST);
 
         assertThat(list).as("ops/v2/" + LIST + ": the named file set the gate reads").exists();
-        assertThat(Files.readAllLines(list)).as("the list names the helper itself, the provisioner and the three cutover scripts, the callers of root-io")
-            .contains("lib/root-io", "provision/temper-provision", "cutover/cutover-lib.sh", "cutover/v1-stop", "cutover/temper-rollback");
+        assertThat(Files.readAllLines(list)).as("the list names the helper itself and the provisioner, callers of root-io")
+            .contains("lib/root-io", "provision/temper-provision");
         assertThat(RootIoGate.scanOps(OPS)).as("the real tree: every listed script is present and carries no banned form").isEmpty();
     }
 

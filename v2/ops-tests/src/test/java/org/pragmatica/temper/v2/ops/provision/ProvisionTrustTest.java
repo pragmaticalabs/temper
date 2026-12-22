@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.ops.provision;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -153,14 +152,8 @@ class ProvisionTrustTest {
         return found;
     }
 
-    static List<Path> rootScripts() throws IOException {
-        var scripts = new ArrayList<Path>(List.of(ProvisionFixture.SCRIPT));
-
-        try (var s = Files.walk(ProvisionFixture.SCRIPT.getParent().getParent())) {
-            s.filter(p -> p.getFileName().toString().equals("v1-stop") || p.getFileName().toString().equals("temper-rollback")).forEach(scripts::add);
-        }
-
-        return scripts;
+    static List<Path> rootScripts() {
+        return List.of(ProvisionFixture.SCRIPT);
     }
 
     @Test

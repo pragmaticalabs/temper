@@ -15,7 +15,8 @@ class CommittedTermsFlooredTest {
     private static final long STEP = 268_435_456L;
     private static final Path TERMS = Path.of("..", "..", "ops", "v2", "provision", "terms").toAbsolutePath().normalize();
     private static final Pattern MEMTOTAL = Pattern.compile("(?m)^memtotal = ([0-9]+)$");
-    private static final Map<String, Long> RULED = Map.of("bigboy", 33_285_996_544L, "cloudbb-14", 32_749_125_632L, "cloudbb-15", 32_749_125_632L, "cloudbb-16", 32_749_125_632L);
+    /// cloudbb-14, 15 and 16 were ruled too; their hosts and terms files are deleted (cattle phase 1)
+    private static final Map<String, Long> RULED = Map.of("bigboy", 33_285_996_544L);
 
     @Test
     void everyCommittedTermsFile_carriesAMultipleOf256MiB() throws Exception {
