@@ -96,8 +96,8 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
                                                                                                                                         manifest)));
     }
 
-    /// #497 (CTO ruling): a red control's own testcases and failing tests, which its reports no longer show (the reports are deleted once read, MU3), come from the file the driver sealed before exit 16; they are the record's counts and failures. Only a
-    /// red control writes the file, so its presence is the rc-16 read. The failed testcases stay out of `failed`: rule 6 reads `failed > 0` before rule 7 and would turn `FAILED(control-red)` into `FAILED(tests)`; the failing tests are named in the summary.
+    /// #497 (CTO ruling), #481: the control's own testcases and failing tests, which its reports no longer show (the reports are deleted once read, MU3), come from the file the driver sealed (rule: counts = the baseline pass's counts; mutant passes stay in the per-mutant rows); they are the record's counts and failures. Only a
+    /// control writes the file (a green one has no failing tests), so its presence is the read. The failed testcases stay out of `failed`: rule 6 reads `failed > 0` before rule 7 and would turn `FAILED(control-red)` into `FAILED(tests)`; the failing tests are named in the summary.
     /// FER (degrade forward): a file that is missing or cannot be read leaves the findings as they were (no counts), logged, never another verdict.
     private RecordFindings controlled(RecordFindings findings, TicketId id) {
         return DiskRowSink.readControl(out.resolve(id.value()))
