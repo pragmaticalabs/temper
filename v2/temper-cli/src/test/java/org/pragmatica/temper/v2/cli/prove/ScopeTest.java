@@ -261,6 +261,19 @@ class ScopeTest {
         assertThat(scope.dependents()).containsExactly("app");
     }
 
+    /// Its files are old, but no build of the branch point ever built or tested it.
+    @Test
+    void aModuleNewlyListed_isSelected_withWhoeverDeclaresIt() {
+        var after = repository();
+        var before = with(after, "pom.xml", pom("root", modules("app", "top", "alone")));
+
+        var scope = scopeOf(before, after, "pom.xml");
+
+        assertThat(scope.changed()).containsExactly("lib");
+        assertThat(scope.dependents()).containsExactly("app");
+        assertThat(scope.everything().isPresent()).isFalse();
+    }
+
     @Test
     void aRemovedParentPom_stillSelectsItsFormerChildren() {
         var after = repository();
