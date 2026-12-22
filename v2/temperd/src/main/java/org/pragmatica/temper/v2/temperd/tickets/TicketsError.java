@@ -25,6 +25,21 @@ public sealed interface TicketsError extends HttpError {
         }
     }
 
+    /// The 409 of a cancel that would have to write a `tickets` row this release cannot decode (#556).
+    record UnreadableTicket(String id, String message) implements TicketsError {
+        static final Fn1<UnreadableTicket, String> FACTORY = Causes.forOneValue("Unreadable ticket row, not changed: %s",
+                                                                                UnreadableTicket::new);
+
+        public static UnreadableTicket unreadableTicket(String id) {
+            return FACTORY.apply(id);
+        }
+
+        @Override
+        public HttpStatus status() {
+            return HttpStatus.CONFLICT;
+        }
+    }
+
     /// The 405 of a POST on a ticket path that is not the cancel route: no route of the slice rewrites or re-submits a ticket there.
     record MethodNotAllowed(String path, String message) implements TicketsError {
         static final Fn1<MethodNotAllowed, String> FACTORY = Causes.forOneValue("POST %s is not a route: a ticket is cancelled by POST .../cancel, submitted by POST /api/v1/tickets",

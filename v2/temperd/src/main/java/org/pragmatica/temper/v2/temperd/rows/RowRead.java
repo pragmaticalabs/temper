@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.temperd.rows;
 import java.util.stream.Stream;
 
 import org.pragmatica.aether.resource.db.RowMapper.RowAccessor;
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Result;
 
@@ -32,6 +33,14 @@ public sealed interface RowRead<T> {
                                   value -> row.getString("id")
                                               .onSuccess(UnreadableRows::read)
                                               .map(_ -> Decoded.decoded(value)));
+    }
+
+    /// For an act that must write the row: the decoded value, else the refusal that names the row's id.
+    default Result<T> decodedOr(Fn1<? extends Cause, String> refusal) {
+        return switch (this) {
+            case Decoded<T>(var value) -> Result.success(value);
+            case Unreadable<T>(var row) -> refusal.apply(row.id()).result();
+        };
     }
 
     default Stream<T> decodedOnly() {
