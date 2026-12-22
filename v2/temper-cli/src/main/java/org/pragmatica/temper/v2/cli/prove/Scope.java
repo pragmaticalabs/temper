@@ -53,7 +53,8 @@ public record Scope(List<String> changed,
         var changed = everything.isPresent()
                       ? new TreeSet<>(after.modules().keySet())
                       : Stream.concat(fates.values().stream().flatMap(Scope::selected),
-                                      added(before, after)).collect(Collectors.toCollection(TreeSet::new));
+                                      added(before, after))
+                              .collect(Collectors.toCollection(TreeSet::new));
         var others = fates.entrySet()
                           .stream()
                           .filter(entry -> entry.getValue() instanceof Fate.Other)
