@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.agent.unit;
 
-import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.book.AcceptRecord;
@@ -104,7 +103,7 @@ public record JobStart(TicketStore tickets,
     }
 
     /// An accept with no spec is the same on every try: the preparation is recorded as failed with that cause, and the seal sweep seals the ticket terminal in this poll (`PrepareExits`).
-    private Result<Unit> rejected(TicketId id, Cause cause) {
+    private Result<Unit> rejected(TicketId id, UnitError cause) {
         return success(preparations.rejected(id, cause));
     }
 
@@ -118,7 +117,9 @@ public record JobStart(TicketStore tickets,
     /// #556: a stored spec is read whatever submit refuses, so it is checked here before anything is made of it.
     private Result<Unit> preparationOf(TicketId id, Spec spec, AcceptRecord accept) {
         return spec.commandChecked()
-                   .fold(cause -> rejected(id, cause),
+                   .fold(cause -> rejected(id,
+                                            UnitError.CommandRefused.commandRefused(id.value(),
+                                                                                    cause.message())),
                          checked -> preparations.begin(id,
                                                        checked,
                                                        accept.source()));

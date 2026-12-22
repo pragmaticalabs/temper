@@ -2,8 +2,10 @@ package org.pragmatica.temper.v2.temperd.admin;
 
 import org.pragmatica.http.HttpError;
 import org.pragmatica.http.HttpStatus;
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.Fn2;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.utils.Causes;
 
 
@@ -66,6 +68,12 @@ public sealed interface AdminError extends HttpError {
         @Override
         public HttpStatus status() {
             return HttpStatus.CONFLICT;
+        }
+
+        /// The router renders only an error's origin as the problem detail, so the text that names the ticket travels as the origin.
+        @Override
+        public Option<Cause> source() {
+            return Option.some(Causes.cause(message));
         }
     }
 }

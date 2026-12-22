@@ -151,7 +151,7 @@ public interface FleetReads {
                                connector.queryList(NO_HOST,
                                                    row -> row.getString("id")
                                                              .flatMap(TicketId::ticketId)))
-                          .map(fleetReads::alarmsServed);
+                          .flatMap(this::alarmsServed);
         }
 
         private static List<HostServed> hostsServed(ReadClock clock, Fleet fleet) {
@@ -161,19 +161,24 @@ public interface FleetReads {
                         .toList();
         }
 
-        private static List<AlarmServed> alarmsServed(ReadClock clock,
-                                                      Fleet fleet,
-                                                      List<RowRead<Ticket>> open,
-                                                      List<TicketId> refused,
-                                                      List<TicketId> conflicted,
-                                                      List<Alarms.RebookPair> exhausted,
-                                                      List<TicketId> stranded) {
+        /// The unreadable ids are asked for after the open rows were read, which may have met one.
+        private Promise<List<AlarmServed>> alarmsServed(ReadClock clock,
+                                                        Fleet fleet,
+                                                        List<RowRead<Ticket>> open,
+                                                        List<TicketId> refused,
+                                                        List<TicketId> conflicted,
+                                                        List<Alarms.RebookPair> exhausted,
+                                                        List<TicketId> stranded) {
             var decoded = open.stream().flatMap(RowRead::decodedOnly).toList();
-            var raised = Stream.concat(raised(clock, fleet, decoded, refused, conflicted, exhausted, stranded).stream(),
-                                       Alarms.ticketUnreadable(UnreadableRows.ids()).stream())
-                               .toList();
+            var raised = raised(clock, fleet, decoded, refused, conflicted, exhausted, stranded);
 
-            return FaultLog.alarms(raised)
+            return UnreadableRows.open(connector).map(unreadable -> served(raised, unreadable));
+        }
+
+        private static List<AlarmServed> served(List<Alarm> raised, List<String> unreadable) {
+            return FaultLog.alarms(Stream.concat(raised.stream(),
+                                                 Alarms.ticketUnreadable(unreadable).stream())
+                                         .toList())
                            .stream()
                            .map(AlarmServed::served)
                            .toList();
