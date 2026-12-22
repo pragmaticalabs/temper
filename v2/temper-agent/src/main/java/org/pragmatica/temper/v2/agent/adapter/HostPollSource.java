@@ -19,7 +19,6 @@ import org.pragmatica.temper.v2.agent.entry.PollSource;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
 import org.pragmatica.temper.v2.agent.guard.GuardReading;
 import org.pragmatica.temper.v2.agent.guard.Guards;
-import org.pragmatica.temper.v2.agent.guard.ImageGate;
 import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.memory.Headroom;

@@ -1,8 +1,9 @@
-package org.pragmatica.temper.v2.agent.guard;
+package org.pragmatica.temper.v2.agent.adapter;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.agent.guard.GuardReading;
 
 import static org.pragmatica.lang.Unit.unit;
 

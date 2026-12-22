@@ -13,7 +13,6 @@ import org.pragmatica.temper.v2.agent.book.TicketStore;
 import org.pragmatica.temper.v2.agent.entry.JobBook;
 import org.pragmatica.temper.v2.agent.guard.GuardReading;
 import org.pragmatica.temper.v2.agent.guard.Guards;
-import org.pragmatica.temper.v2.agent.guard.ImageGate;
 import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.seam.DiskProbe;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
