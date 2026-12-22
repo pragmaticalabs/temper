@@ -64,6 +64,13 @@ record PomPaths(List<String> targets, List<String> unresolved, List<String> outs
         }
     }
 
+    /// Without a property or a `..` a text stays in the module's directory or is a path of the machine.
+    private static boolean mayLeave(Value value) {
+        return value.text()
+                    .contains("${") || value.text()
+                                            .contains("..");
+    }
+
     private static Stream<Value> values(XmlNode project) {
         return project.children()
                       .stream()
@@ -84,8 +91,7 @@ record PomPaths(List<String> targets, List<String> unresolved, List<String> outs
                                     .map(attribute -> Value.value(attribute.getKey(),
                                                                   attribute.getValue())));
 
-        return Stream.concat(own.filter(value -> !value.text()
-                                                       .isEmpty()),
+        return Stream.concat(own.filter(PomPaths::mayLeave),
                              node.children().stream().flatMap(PomPaths::valuesUnder));
     }
 
