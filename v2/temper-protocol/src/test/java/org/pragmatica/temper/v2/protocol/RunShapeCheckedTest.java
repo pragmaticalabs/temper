@@ -21,8 +21,8 @@ import static org.pragmatica.lang.Option.some;
 /// S1.1 (G2): a spec carries `exclusive` (D402, D774), `net` in {host, isolated} (D1351, D1354) and the run deadline that
 /// feeds `RuntimeMaxSec` (D784). The design never says the Offer's `deadline` is that value (it reads as the queue's expiry,
 /// D773, D934), so the run deadline is a field of its own: `runDeadlineSeconds`, seconds, optional, positive (MARKED GUESSES:
-/// the unit, the absence and the bound; the design names none). Each check is pinned on every way into a `Spec`: `parse`, the
-/// typed factory, the canonical constructor and the JSON read.
+/// the unit, the absence and the bound; the design names none). The deadline bound is pinned on the two ways a submit makes a `Spec`
+/// (`parse`, the typed factory); a missing part is refused on all four, the canonical constructor and the JSON read included (#556).
 class RunShapeCheckedTest {
     private static final JsonMapper MAPPER = ProtocolJson.mapper();
 
