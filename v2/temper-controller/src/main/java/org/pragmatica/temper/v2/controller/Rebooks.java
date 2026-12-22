@@ -10,6 +10,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.CauseTable;
 import org.pragmatica.temper.v2.protocol.verdict.Rebook;
 import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 
@@ -43,7 +44,8 @@ public sealed interface Rebooks {
                                                                                                               record)));
     }
 
-    /// The agent names a cause for every script job that ended before its script started (`ReportFindings.cause`) and none for one that started, so a script's exit with no cause is the script's own.
+    /// The agent names a cause for every script job that ended before its script started (`ReportFindings.cause`) and none for one that started, so a script's exit with no cause is the script's own. `CauseTable.jobExited` is no cause: it only repeats the exit.
+    /// It is the script's own also when docker restarted meanwhile (C-T552-R2): the verdict stays `LOST(docker-restart)` and the lane submits again.
     private static boolean scriptFailed(Ticket ticket, TicketRecord record) {
         return ticket.submission()
                      .spec()
@@ -51,6 +53,8 @@ public sealed interface Rebooks {
                && record.exit() instanceof Exit.Exited(int rc)
                && rc != 0
                && record.cause()
+                        .map(CauseTable::leadingReason)
+                        .filter(reason -> !reason.equals(CauseTable.jobExited(rc)))
                         .isEmpty();
     }
 

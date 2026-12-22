@@ -9,6 +9,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.CauseTable;
 
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
@@ -102,7 +103,7 @@ public record RecordBuilder(TicketId id,
     /// The job's own outcome in words, for the record whose window could not be read.
     private static String outcome(Exit exit) {
         return switch (exit) {
-            case Exit.Exited exited -> "job exited rc " + exited.rc();
+            case Exit.Exited exited -> CauseTable.jobExited(exited.rc());
             case Exit.Oom _ -> "job oom";
             case Exit.Timeout _ -> "job timeout";
             case Exit.Stopped stopped -> "job stopped " + stopped.signal();
