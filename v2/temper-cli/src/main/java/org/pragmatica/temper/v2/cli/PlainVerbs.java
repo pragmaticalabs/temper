@@ -1,9 +1,13 @@
 package org.pragmatica.temper.v2.cli;
 
+import java.time.Duration;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 
 
@@ -11,6 +15,9 @@ import org.pragmatica.lang.Result;
 /// `cancel`. MARKED GUESS: the human form is the controller's JSON body as served (S5 gives no table layout); `--json` is
 /// accepted and changes nothing; `hosts --names` is not served (MARKED GUESS: nothing reads names yet, so a flag a verb does not name is usage, 30).
 public sealed interface PlainVerbs {
+    int SEALED_KEPT = 20;
+    Duration SEALED_WINDOW = Duration.ofHours(24);
+
     static Cli.Answer show(List<String> args, Env env) {
         return Flags.parse(args,
                            Set.of(),
@@ -34,13 +41,46 @@ public sealed interface PlainVerbs {
                : Result.success(flags);
     }
 
+    /// `queue` (#504). Default: every live ticket (WAITING, OFFERED, RUNNING) plus the newest `SEALED_KEPT` sealed ones of the last
+    /// `SEALED_WINDOW`; what the cap left out is told on stderr, stdout stays one JSON array. `--all`, `--state` and `--since` ask
+    /// the route as asked and print its body unbounded (`--all`: the old full listing). The route filters one state at a time, so
+    /// the default is four reads, filtered on the controller; `--limit`-style paging is not served (MARKED GUESS: 20 sealed rows
+    /// in the last 24 h are enough to see recent verdicts; the issue's "about 20" is the only figure given).
     static Cli.Answer queue(List<String> args, Env env) {
         return Flags.parse(args,
-                           Set.of("--host"),
-                           Set.of("--json"))
-                    .flatMap(flags -> env.wire()
-                                         .queue(flags.value("--host")))
-                    .fold(Cli::failed, PlainVerbs::served);
+                           Set.of("--host", "--state", "--since"),
+                           Set.of("--json", "--all"))
+                    .flatMap(flags -> flags.has("--all") || flags.value("--state")
+                                                                 .isPresent() || flags.value("--since")
+                                                                                      .isPresent()
+                                      ? env.wire()
+                                           .queue(flags.value("--host"),
+                                                  flags.value("--state"),
+                                                  flags.value("--since"))
+                                           .map(body -> Bounded.bounded(body, 0))
+                                      : bounded(flags.value("--host"),
+                                                env))
+                    .fold(Cli::failed, PlainVerbs::servedBounded);
+    }
+
+    private static Result<Bounded> bounded(Option<String> host, Env env) {
+        var wire = env.wire();
+        var since = env.clock().instant().minus(SEALED_WINDOW).truncatedTo(ChronoUnit.SECONDS).toString();
+
+        return Result.all(live(host, wire),
+                          wire.queue(host,
+                                     Option.some("SEALED"),
+                                     Option.some(since)))
+                     .flatMap((live, sealed) -> env.codec()
+                                                   .bounded(live, sealed, SEALED_KEPT));
+    }
+
+    private static Result<List<String>> live(Option<String> host, Wire wire) {
+        return Result.allOf(Stream.of("WAITING", "OFFERED", "RUNNING")
+                                  .map(state -> wire.queue(host,
+                                                           Option.some(state),
+                                                           Option.none()))
+                                  .toList());
     }
 
     static Cli.Answer hosts(List<String> args, Env env) {
@@ -90,6 +130,18 @@ public sealed interface PlainVerbs {
                     .size() == 1
                ? Result.success(flags.positional().getFirst())
                : Refusal.usage(missing).result();
+    }
+
+    private static Cli.Answer servedBounded(Bounded bounded) {
+        return Cli.Answer.answer(0,
+                                 bounded.body().endsWith("\n")
+                                 ? bounded.body()
+                                 : bounded.body() + "\n",
+                                 bounded.cut() == 0
+                                 ? ""
+                                 : "queue: " + bounded.cut()
+                                  + " older sealed rows cut (newest " + SEALED_KEPT
+                                  + " of the last 24 h kept); --all lists everything, --state or --since filter\n");
     }
 
     private static Cli.Answer served(String body) {

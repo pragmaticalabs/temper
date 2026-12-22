@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.cli;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -40,22 +41,62 @@ class QueueBoundedTest {
         var answer = run("queue");
 
         assertThat(answer.out()).contains("\"id\":\"r1\"");
-        assertThat(rows(answer.out())).isLessThanOrEqualTo(21);
-        assertThat(answer.err()).contains("--all");
+        assertThat(rows(answer.out())).isEqualTo(21);
+        assertThat(answer.err()).contains("10 older sealed rows cut").contains("--all");
         assertThat(answer.out().trim()).startsWith("[").endsWith("]");
     }
 
     @Test
-    void allFlag_isTheOldFullListing() {
-        assertThat(rows(run("queue", "--all").out())).isEqualTo(SEALED_ROWS + 1);
+    void defaultQueue_keepsTheNewestSealedRows_andAsksTheControllerPerLiveStateAndForADayOfSealed() {
+        var answer = run("queue");
+
+        assertThat(answer.out()).contains("\"id\":\"s29\"").doesNotContain("\"id\":\"s9\"");
+        assertThat(CALLS).containsExactly("- WAITING -",
+                                          "- OFFERED -",
+                                          "- RUNNING -",
+                                          "- SEALED 2026-12-04T10:00:00Z");
     }
+
+    @Test
+    void defaultQueue_printsTheServedObjectsUnchanged() {
+        assertThat(run("queue").out()).contains(row("r1", "RUNNING", 59));
+    }
+
+    @Test
+    void allFlag_isTheOldFullListing() {
+        var answer = run("queue", "--all");
+
+        assertThat(rows(answer.out())).isEqualTo(SEALED_ROWS + 1);
+        assertThat(answer.err()).isEmpty();
+        assertThat(CALLS).containsExactly("- - -");
+    }
+
+    @Test
+    void stateAndSince_reachTheRouteAsAsked_andAreNotCapped() {
+        var answer = run("queue", "--state", "SEALED", "--since", "2026-12-01T00:00:00Z", "--host", "h1");
+
+        assertThat(rows(answer.out())).isEqualTo(SEALED_ROWS);
+        assertThat(answer.err()).isEmpty();
+        assertThat(CALLS).containsExactly("h1 SEALED 2026-12-01T00:00:00Z");
+    }
+
+    @Test
+    void aBodyThatIsNotAnArray_isAProtocolFailure() {
+        var answer = Cli.run(List.of("queue"), Result.success(env(new Serving("{\"x\":1}"))));
+
+        assertThat(answer.code()).isEqualTo(32);
+    }
+
+    private static final List<String> CALLS = new ArrayList<>();
 
     private static Cli.Answer run(String... args) {
-        return Cli.run(List.of(args), Result.success(env()));
+        CALLS.clear();
+
+        return Cli.run(List.of(args), Result.success(env(new Serving(null))));
     }
 
-    private static Env env() {
-        return Env.env(new Serving(),
+    private static Env env(Wire wire) {
+        return Env.env(wire,
                        new Reads() {
                            @Override
                            public Result<TicketReading> ticket(String ticketId) {
@@ -77,11 +118,27 @@ class QueueBoundedTest {
                        ProtocolSubmitCodec.PROTOCOL);
     }
 
-    /// The controller's list: one RUNNING ticket among many sealed ones.
-    private record Serving() implements Wire {
+    /// The controller's list: one RUNNING ticket among many sealed ones, filtered by the state asked; `fixed` replaces the body.
+    private record Serving(String fixed) implements Wire {
         @Override
-        public Result<String> queue(Option<String> host) {
-            return Result.success("[" + row("r1", "RUNNING", 59) + "," + sealedRows() + "]");
+        public Result<String> queue(Option<String> host, Option<String> state, Option<String> since) {
+            CALLS.add(host.or("-") + " " + state.or("-") + " " + since.or("-"));
+
+            return Result.success(fixed != null
+                                  ? fixed
+                                  : "[" + served(state) + "]");
+        }
+
+        private static String served(Option<String> state) {
+            var running = row("r1", "RUNNING", 59);
+            var sealed = sealedRows();
+
+            return state.map(wanted -> wanted.equals("RUNNING")
+                                       ? running
+                                       : wanted.equals("SEALED")
+                                         ? sealed
+                                         : "")
+                        .or(running + "," + sealed);
         }
 
         @Override

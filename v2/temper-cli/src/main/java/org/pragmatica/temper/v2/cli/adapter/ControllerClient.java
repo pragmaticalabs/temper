@@ -12,6 +12,7 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Option;
@@ -51,9 +52,21 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
     }
 
     @Override
-    public Result<String> queue(Option<String> host) {
-        return get("/api/v1/tickets" + host.fold(() -> "",
-                                                 name -> "?host=" + segment(name)));
+    public Result<String> queue(Option<String> host, Option<String> state, Option<String> since) {
+        return get("/api/v1/tickets" + query(List.of(pair("host", host), pair("state", state), pair("since", since))));
+    }
+
+    /// The list route's query: the given parts in order, `?` before the first and `&` between; none given is the bare path.
+    private static String query(List<Option<String>> parts) {
+        var joined = parts.stream().flatMap(Option::stream).collect(Collectors.joining("&"));
+
+        return joined.isEmpty()
+               ? ""
+               : "?" + joined;
+    }
+
+    private static Option<String> pair(String name, Option<String> value) {
+        return value.map(raw -> name + "=" + segment(raw));
     }
 
     @Override

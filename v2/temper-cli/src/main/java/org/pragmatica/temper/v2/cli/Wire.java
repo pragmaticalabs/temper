@@ -8,7 +8,7 @@ import org.pragmatica.lang.Result;
 /// and a failure is a `ReadFailure`. The paths and their encoding live in the adapter that implements this.
 public interface Wire {
     Result<String> show(String ticketId);
-    Result<String> queue(Option<String> host);
+    Result<String> queue(Option<String> host, Option<String> state, Option<String> since);
     Result<String> lane(String lane);
     Result<String> hosts();
     Result<String> alarmsServed();

@@ -272,7 +272,7 @@ class ShowBriefTest {
         }
 
         @Override
-        public Result<String> queue(Option<String> host) {
+        public Result<String> queue(Option<String> host, Option<String> state, Option<String> since) {
             throw new AssertionError("show reads one route");
         }
 

@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.cli.adapter;
 import java.util.List;
 
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.cli.Bounded;
 import org.pragmatica.temper.v2.cli.MutantsFile;
 import org.pragmatica.temper.v2.cli.Refusal;
 import org.pragmatica.temper.v2.cli.SubmitAnswer;
@@ -42,6 +43,11 @@ public sealed interface ProtocolSubmitCodec {
         @Override
         public Result<String> brief(String body) {
             return BriefLine.brief(body);
+        }
+
+        @Override
+        public Result<Bounded> bounded(List<String> live, String sealed, int keep) {
+            return QueueBound.bounded(live, sealed, keep);
         }
     };
 
