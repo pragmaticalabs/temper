@@ -252,6 +252,21 @@ final class SeedHostFixture {
                 done <<< "$sorted"
                 exit $rc
                 """);
+        // the rootless docker of uid temper: work/images.present holds the refs it has; work/pull.fail makes a pull fail; work/docker.down makes `info` fail
+        tool("docker", """
+                echo "docker $*" >> "$TRACE"
+                [ "$1" = -H ] && shift 2
+                case "$1" in
+                  info) [ -e "$WORK/docker.down" ] && exit 1; exit 0;;
+                  pull) [ -e "$WORK/pull.fail" ] && { echo "pull failed" >&2; exit 1; }; echo "$2" >> "$WORK/images.present"; exit 0;;
+                  tag) exit 0;;
+                  image) ref=${!#}
+                    grep -qx -- "$ref" "$WORK/images.present" 2>/dev/null || { echo "Error: No such image: $ref" >&2; exit 1; }
+                    case "$*" in *--format*) echo "[$ref]";; *) echo "[]";; esac
+                    exit 0;;
+                esac
+                exit 0
+                """);
         tool("systemctl", """
                 echo "systemctl $*" >> "$TRACE"
                 case "$*" in
