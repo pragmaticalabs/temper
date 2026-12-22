@@ -43,6 +43,12 @@ class RebookPredicateTest {
         assertThat(TicketCause.DEPS_UNRESOLVED.rebook()).isEqualTo(Rebook.NO);
     }
 
+    /// #461: `undecided` means no verdict rule matched the record, a gap in the rules, not the host; a second run would only repeat it.
+    @Test
+    void undecided_neverRebooks() {
+        assertThat(TicketCause.UNDECIDED.rebook()).isEqualTo(Rebook.NO);
+    }
+
     @Test
     void aDeadlineKillAndAProductRedNeverRebook() {
         assertThat(TicketCause.TIMEOUT.rebook()).isEqualTo(Rebook.NO);
