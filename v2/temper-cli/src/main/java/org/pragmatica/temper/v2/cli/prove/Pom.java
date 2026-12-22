@@ -1,15 +1,21 @@
 package org.pragmatica.temper.v2.cli.prove;
 
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
 
 
 /// One pom of the repository: where it is, what it is called, its parent and what it declares.
-/// Declarations count from the project and every profile. `dependencyManagement` and `pluginManagement` entries are not dependencies,
+/// Declarations count from the project and every profile. `dependencyManagement` and `pluginManagement` entries are not uses,
 /// except an imported BOM and the managed additions to a plugin that is in use.
 record Pom(String file, Coordinate coordinate, Option<Coordinate> parent, XmlNode project) {
+    private static final Set<String> UNUSED = Set.of("dependencyManagement",
+                                                     "pluginManagement",
+                                                     "exclusions",
+                                                     "exclusion");
+
     static Pom pom(String file, XmlNode project) {
         var parent = Option.from(project.children("parent").findFirst()).map(node -> Coordinate.coordinate(node.textOf("groupId"),
                                                                                                            node.textOf("artifactId")));
@@ -51,9 +57,35 @@ record Pom(String file, Coordinate coordinate, Option<Coordinate> parent, XmlNod
                             .isPresent();
     }
 
-    Stream<Coordinate> dependencies() {
-        return scopes().flatMap(scope -> scope.path("dependencies", "dependency"))
-                     .map(Pom::named);
+    /// The coordinate the artifact goes by, its built-in properties resolved; a property that stays makes it doubtful.
+    Coordinate ownCoordinate() {
+        return coordinate.in(coordinate,
+                             parent.map(Coordinate::group).or(""));
+    }
+
+    /// Every coordinate some element of the pom names outside the two management sections, exclusions apart: each counts as a use.
+    /// From a parent, a plugin that is not inherited does not count.
+    Stream<Coordinate> uses(boolean own) {
+        return project.children()
+                      .stream()
+                      .filter(node -> !node.name()
+                                           .equals("parent"))
+                      .flatMap(node -> named(node, own));
+    }
+
+    private static Stream<Coordinate> named(XmlNode node, boolean own) {
+        if (UNUSED.contains(node.name()) || !own && node.name().equals("plugin") && node.textOf("inherited")
+                                                                                        .equals("false")) {
+            return Stream.empty();
+        }
+
+        var deeper = node.children().stream().flatMap(child -> named(child, own));
+
+        return node.textOf("groupId")
+                   .isEmpty() || node.textOf("artifactId")
+                                     .isEmpty()
+               ? deeper
+               : Stream.concat(Stream.of(named(node)), deeper);
     }
 
     Stream<Coordinate> imports() {
@@ -79,8 +111,8 @@ record Pom(String file, Coordinate coordinate, Option<Coordinate> parent, XmlNod
         return Coordinate.coordinate(node.textOf("groupId"), node.textOf("artifactId"));
     }
 
-    /// A plugin declaration: its own coordinate, whether children inherit it, and every coordinate it brings in (itself, its
-    /// dependencies, annotation processor paths anywhere in its configuration or executions).
+    /// A plugin declaration: its own coordinate, whether children inherit it, and every coordinate it brings in (itself and whatever
+    /// its dependencies, configuration and executions name).
     record Plugin(Coordinate coordinate, boolean inherited, List<Coordinate> uses) {
         static Plugin plugin(XmlNode node) {
             var group = node.textOf("groupId");
@@ -88,11 +120,7 @@ record Pom(String file, Coordinate coordinate, Option<Coordinate> parent, XmlNod
                                             ? "org.apache.maven.plugins"
                                             : group,
                                             node.textOf("artifactId"));
-            var processors = node.descendants()
-                                 .filter(e -> e.name()
-                                               .equals("path") || e.name()
-                                                                   .equals("annotationProcessorPath"));
-            var brought = Stream.concat(node.path("dependencies", "dependency"), processors).map(Pom::named);
+            var brought = node.children().stream().flatMap(child -> named(child, true));
 
             return new Plugin(own,
                               !node.textOf("inherited").equals("false"),

@@ -14,10 +14,16 @@ import org.pragmatica.lang.Result;
 
 
 /// The scope of a change (temper#553): the changed modules, the modules that directly depend on one, whether everything is selected
-/// and why, the paths no module owns, and what became of every changed path. Modules are directories, the root pom's is "".
+/// and why, the paths no module owns, what became of every changed path, where doubt selected more and why, and the paths of poms that
+/// leave the repository. Modules are directories, the root pom's is "".
 /// Pure: the poms and the paths are the whole input, and nothing here knows a target repository.
 /// Doubt selects more, never less; a pom that cannot be read or a module that is not there is a refusal, never a smaller scope.
 /// A module that is in the reactor now and was not at the branch point is changed, whatever became of its files: nothing built it before.
+/// A file belongs to the nearest module above it and to every module whose pom names a path that holds it.
+///
+/// Only the poms are read, so this cannot see: a file that a test or a build step reaches by a path no pom states (a test reading
+/// another module's resources, a path in a descriptor file), a symlink into another module, or a BOM that reaches a changed BOM outside
+/// the module lists only through a third one outside them.
 public record Scope(List<String> changed,
                     List<String> dependents,
                     Option<String> everything,
@@ -40,23 +46,33 @@ public record Scope(List<String> changed,
                                        reader),
                           Reactor.load(input.head(),
                                        reader))
-                     .map((before, after) -> compute(before,
-                                                     after,
-                                                     input.changed()));
+                     .map((before, after) -> compute(before, after, input, reader));
     }
 
-    private static Scope compute(Reactor before, Reactor after, List<String> paths) {
+    private static Scope compute(Reactor before, Reactor after, ScopeInput input, XmlReader reader) {
+        var paths = input.changed();
+        var reach = reach(after);
         var fates = new TreeMap<String, Fate>();
 
-        paths.forEach(path -> fates.put(path, fate(before, after, path)));
+        paths.forEach(path -> fates.put(path, owned(fate(before, after, path), owners(reach, path))));
         var everything = Option.from(fates.entrySet()
                                           .stream()
                                           .filter(entry -> entry.getValue() instanceof Fate.Everything)
                                           .map(entry -> entry.getKey() + " changed")
                                           .findFirst());
+        var doubts = new TreeMap<String, List<String>>();
+
+        if (fates.values().stream().anyMatch(fate -> !(fate instanceof Fate.NoEffect))) {
+            reach.forEach((module, found) -> found.unresolved()
+                                                  .forEach(value -> doubt(doubts,
+                                                                          module,
+                                                                          "may read any file: unresolved property in the path " + value)));
+        }
+
         var changed = everything.isPresent()
                       ? new TreeSet<>(after.modules().keySet())
-                      : Stream.concat(fates.values().stream().flatMap(Scope::selected),
+                      : Stream.concat(Stream.concat(fates.values().stream().flatMap(Scope::selected),
+                                                    doubts.keySet().stream()),
                                       added(before, after))
                               .collect(Collectors.toCollection(TreeSet::new));
         var others = fates.entrySet()
@@ -65,13 +81,114 @@ public record Scope(List<String> changed,
                           .map(Map.Entry::getKey)
                           .toList();
 
+        changed.forEach(module -> Option.option(after.modules().get(module))
+                                        .map(Pom::ownCoordinate)
+                                        .filter(Coordinate::doubtful)
+                                        .onPresent(own -> doubt(doubts,
+                                                                module,
+                                                                "unresolved property in its own coordinate " + own.group()
+                                                               + ":" + own.artifact()
+                                                               + ": any declaration may name it")));
+        var boms = outsideBoms(before, after, input, reader, doubts);
+        var outside = reach.entrySet()
+                           .stream()
+                           .flatMap(entry -> entry.getValue()
+                                                  .outside()
+                                                  .stream()
+                                                  .map(value -> entry.getKey() + ": " + value))
+                           .toList();
+
         return scope(List.copyOf(changed),
-                     dependents(before, after, paths, changed),
+                     dependents(before, after, paths, changed, boms),
                      everything,
                      others,
                      fates,
-                     new TreeMap<>(),
-                     List.of());
+                     doubts,
+                     outside);
+    }
+
+    private static SortedMap<String, PomPaths> reach(Reactor after) {
+        var found = new TreeMap<String, PomPaths>();
+
+        after.modules()
+             .forEach((directory, module) -> found.put(directory,
+                                                       PomPaths.pomPaths(after.lineage(module).toList())));
+
+        return found;
+    }
+
+    private static List<String> owners(SortedMap<String, PomPaths> reach, String path) {
+        return reach.entrySet()
+                    .stream()
+                    .filter(entry -> entry.getValue()
+                                          .holds(path))
+                    .map(Map.Entry::getKey)
+                    .toList();
+    }
+
+    /// The fate with the modules added that reach the path from outside their directory.
+    private static Fate owned(Fate fate, List<String> owners) {
+        return fate instanceof Fate.Everything || owners.isEmpty()
+               ? fate
+               : Fate.Selects.selects(Stream.concat(selected(fate), owners.stream()).distinct().sorted().toList());
+    }
+
+    private static String doubt(SortedMap<String, List<String>> doubts, String subject, String reason) {
+        doubts.merge(subject,
+                     List.of(reason),
+                     (left, right) -> Stream.concat(left.stream(),
+                                                    right.stream())
+                                            .toList());
+
+        return reason;
+    }
+
+    /// The coordinates of changed poms that no module list or parent chain holds: such a BOM is still imported by coordinate.
+    private static List<Coordinate> outsideBoms(Reactor before,
+                                                Reactor after,
+                                                ScopeInput input,
+                                                XmlReader reader,
+                                                SortedMap<String, List<String>> doubts) {
+        return input.changed()
+                    .stream()
+                    .filter(path -> path.endsWith(".xml")
+                                    && before.at(path)
+                                             .isEmpty()
+                                    && after.at(path)
+                                            .isEmpty())
+                    .flatMap(path -> outsideBom(input, reader, path, doubts).stream())
+                    .toList();
+    }
+
+    private static Option<Coordinate> outsideBom(ScopeInput input,
+                                                 XmlReader reader,
+                                                 String path,
+                                                 SortedMap<String, List<String>> doubts) {
+        var text = Option.option(input.head().get(path)).orElse(Option.option(input.branchPoint().get(path)));
+        var read = text.map(content -> reader.read(path, content));
+
+        if (read.map(Result::isFailure).or(false) && (path.equals("pom.xml") || path.endsWith("/pom.xml"))) {
+            doubt(doubts, path, "a pom outside the module lists that cannot be read: its importers are not known");
+        }
+
+        return read.flatMap(Result::option)
+                   .filter(project -> project.name()
+                                             .equals("project") && !project.textOf("artifactId")
+                                                                           .isEmpty())
+                   .map(project -> Pom.pom(path, project).ownCoordinate())
+                   .filter(own -> !named(doubts, path, own).doubtful());
+    }
+
+    private static Coordinate named(SortedMap<String, List<String>> doubts, String path, Coordinate own) {
+        doubt(doubts,
+              path,
+              own.doubtful()
+              ? "a pom outside the module lists with a property in its coordinate: its importers are not selected"
+              : "a pom outside the module lists: whoever imports " + own.group()
+               + ":" + own.artifact()
+               + " is a dependent");
+
+        return own;
     }
 
     private static Stream<String> added(Reactor before, Reactor after) {
@@ -148,19 +265,23 @@ public record Scope(List<String> changed,
     }
 
     /// The modules that declare a changed artifact under the name it has now or had at the branch point, a removed module included.
-    private static List<String> dependents(Reactor before, Reactor after, List<String> paths, Set<String> changed) {
+    private static List<String> dependents(Reactor before,
+                                           Reactor after,
+                                           List<String> paths,
+                                           Set<String> changed,
+                                           List<Coordinate> boms) {
         var removed = before.modules()
                             .entrySet()
                             .stream()
                             .filter(entry -> !after.modules()
                                                    .containsKey(entry.getKey()))
                             .map(entry -> entry.getValue()
-                                               .coordinate());
+                                               .ownCoordinate());
         var now = changed.stream()
                          .flatMap(directory -> Stream.of(Option.option(after.modules().get(directory)),
                                                          Option.option(before.modules().get(directory))))
                          .flatMap(Option::stream)
-                         .map(Pom::coordinate);
+                         .map(Pom::ownCoordinate);
         var poms = paths.stream()
                         .flatMap(path -> Stream.of(before.at(path),
                                                    after.at(path)))
@@ -169,8 +290,13 @@ public record Scope(List<String> changed,
                                               .map(Pom::project)
                                               .map(XmlNode::shape)
                                               .equals(after.at(pom.file()).map(Pom::project).map(XmlNode::shape)))
-                        .map(Pom::coordinate);
-        var targets = Stream.of(removed, now, poms).flatMap(stream -> stream).collect(Collectors.toSet());
+                        .map(Pom::ownCoordinate);
+        var targets = Stream.of(removed,
+                                now,
+                                poms,
+                                boms.stream())
+                            .flatMap(stream -> stream)
+                            .collect(Collectors.toSet());
 
         return after.modules()
                     .values()

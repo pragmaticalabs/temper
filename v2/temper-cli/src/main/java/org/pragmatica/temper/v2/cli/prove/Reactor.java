@@ -27,6 +27,22 @@ record Reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
                                                             "maven-install-plugin",
                                                             "maven-deploy-plugin");
 
+    /// What a packaging binds beyond the plugins above; a packaging not listed here may bind anything.
+    private static final Map<String, Set<String>> PACKAGINGS = Map.of("jar",
+                                                                      Set.of(),
+                                                                      "pom",
+                                                                      Set.of(),
+                                                                      "war",
+                                                                      Set.of("maven-war-plugin"),
+                                                                      "ear",
+                                                                      Set.of("maven-ear-plugin"),
+                                                                      "ejb",
+                                                                      Set.of("maven-ejb-plugin"),
+                                                                      "rar",
+                                                                      Set.of("maven-rar-plugin"),
+                                                                      "maven-plugin",
+                                                                      Set.of("maven-plugin-plugin"));
+
     static Reactor reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
         return new Reactor(modules, parents);
     }
@@ -154,7 +170,7 @@ record Reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
     }
 
     /// The pom and its parents inside the repository, nearest first; a parent cycle ends the chain.
-    private Stream<Pom> lineage(Pom pom) {
+    Stream<Pom> lineage(Pom pom) {
         var chain = new LinkedHashMap<String, Pom>();
         var next = Option.some(pom);
 
@@ -182,22 +198,20 @@ record Reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
     Set<Coordinate> dependenciesOf(Pom module) {
         var chain = lineage(module).toList();
         var parentGroup = module.parent().map(Coordinate::group).or("");
-        var plugins = chain.stream()
-                           .flatMap(pom -> pom.plugins()
-                                              .stream()
-                                              .filter(plugin -> pom == module || plugin.inherited()))
-                           .toList();
-        var used = plugins.stream().map(Pom.Plugin::coordinate).collect(Collectors.toSet());
+        var used = chain.stream()
+                        .flatMap(pom -> pom.plugins()
+                                           .stream()
+                                           .filter(plugin -> pom == module || plugin.inherited()))
+                        .map(Pom.Plugin::coordinate)
+                        .collect(Collectors.toSet());
         // Managed additions (dependencies, processor paths) reach a module that uses the plugin, declared or bound by its lifecycle.
         var managed = chain.stream()
                            .flatMap(pom -> pom.managedPlugins()
                                               .stream())
-                           .filter(plugin -> used.contains(plugin.coordinate()) || BOUND_PLUGINS.contains(plugin.coordinate()
-                                                                                                                .artifact()) && plugin.uses()
-                                                                                                                                      .size() > 1);
-        var declared = Stream.concat(chain.stream().flatMap(Pom::dependencies),
-                                     Stream.concat(plugins.stream(), managed).flatMap(plugin -> plugin.uses()
-                                                                                                      .stream()));
+                           .filter(plugin -> used.contains(plugin.coordinate()) || bound(module, plugin));
+        var declared = Stream.concat(chain.stream().flatMap(pom -> pom.uses(pom == module)),
+                                     managed.flatMap(plugin -> plugin.uses()
+                                                                     .stream()));
         var imported = chain.stream()
                             .flatMap(Pom::imports)
                             .map(c -> c.in(module.coordinate(),
@@ -209,6 +223,19 @@ record Reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
                                                     parentGroup)),
                              imported)
                      .collect(Collectors.toSet());
+    }
+
+    /// Whether the module's packaging binds the plugin, so that what is managed for it applies without a declaration.
+    private static boolean bound(Pom module, Pom.Plugin plugin) {
+        var declared = module.project().textOf("packaging");
+        var artifact = plugin.coordinate().artifact();
+
+        return Option.option(PACKAGINGS.get(declared.isEmpty()
+                                            ? "jar"
+                                            : declared))
+                     .map(more -> plugin.uses()
+                                        .size() > 1 && (BOUND_PLUGINS.contains(artifact) || more.contains(artifact)))
+                     .or(true);
     }
 
     private Stream<Coordinate> boms(Coordinate imported, Set<String> seen) {
