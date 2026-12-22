@@ -20,6 +20,9 @@ import org.pragmatica.temper.v2.temperd.rows.Archives.Found.Absent;
 import org.pragmatica.temper.v2.temperd.rows.Archives.Found.Expired;
 import org.pragmatica.temper.v2.temperd.rows.Archives.Found.Present;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
+import org.pragmatica.temper.v2.temperd.rows.RowRead.Decoded;
+import org.pragmatica.temper.v2.temperd.rows.RowRead.Unreadable;
+import org.pragmatica.temper.v2.temperd.rows.RowRead;
 import org.pragmatica.temper.v2.temperd.rows.StateCodec;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 import org.pragmatica.temper.v2.temperd.rows.VerifiedRecord;
@@ -47,10 +50,28 @@ public sealed interface TicketLog {
     /// Rows 1-4h: the `log` of ticket `id`, or the answer of the table that names why there is none.
     static Promise<LogServed> read(SqlConnector connector, TicketId id) {
         return connector.queryOptional(BY_ID,
-                                       TicketRows::ticket,
+                                       RowRead.reading(TicketRows::ticket),
                                        id.text())
                         .flatMap(found -> found.fold(() -> unticketed(connector, id),
-                                                     ticket -> answered(connector, ticket)));
+                                                     read -> shown(connector, id, read)));
+    }
+
+    private static Promise<LogServed> shown(SqlConnector connector, TicketId id, RowRead<Ticket> read) {
+        return switch (read) {
+            case Decoded<Ticket>(var ticket) -> answered(connector, ticket);
+            case Unreadable<Ticket>(var row) -> byColumn(connector, id, row.state());
+        };
+    }
+
+    /// A row this release cannot decode (#556): the table by its `state` column alone, with no lazy lapse applied. An `INGESTED`
+    /// log needs only the record chain.
+    private static Promise<LogServed> byColumn(SqlConnector connector, TicketId id, String state) {
+        return switch (state) {
+            case StateCodec.WAITING, StateCodec.OFFERED -> NotIngested.notIngested(state).<LogServed> promise();
+            case StateCodec.RUNNING -> onHost(connector, id);
+            case StateCodec.INGESTED -> ingested(connector, id);
+            default -> NoRecord.noRecord(state).<LogServed> promise();
+        };
     }
 
     /// Rows 1 and 2: a refusal is a sealed ticket in its own table (no record), anything else has no ticket.

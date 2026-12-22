@@ -9,6 +9,7 @@ import java.util.stream.Stream;
 
 import org.pragmatica.aether.resource.db.SqlConnector;
 import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
 import org.pragmatica.lang.Result;
@@ -26,12 +27,15 @@ import org.pragmatica.temper.v2.controller.Ticket;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.temperd.agents.Agents.PollReply;
 import org.pragmatica.temper.v2.temperd.agents.Agents.PollRequest;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
 import org.pragmatica.temper.v2.temperd.rows.HostRows.Stored;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
+import org.pragmatica.temper.v2.temperd.rows.UnreadableRow;
+import org.pragmatica.temper.v2.temperd.rows.RowRead;
 
 
 /// One `POST /agent/v1/poll` in ONE transaction. C-QUEUE-CONVOY (v2), G-S4: the work under any lock is O(1) in the queue's length, and no
@@ -87,9 +91,16 @@ sealed interface PollTransaction {
     }
 
     /// The rows the transaction holds locked before it reads its candidates: the hosts as the poll read them and the tickets of (2).
-    record Held(Parsed parsed, List<Stored> hosts, List<Ticket> rows) {
-        static Held held(Parsed parsed, List<Stored> hosts, List<Ticket> rows) {
-            return new Held(parsed, hosts, rows);
+    /// `rows` are the decodable ones: an unreadable row (#556) is held apart and never written. `withheld` is the budget of the polling host's
+    /// unreadable fresh offers that the poll does not list as accepted, so the agent's `free` does not count it yet.
+    record Held(Parsed parsed, List<Stored> hosts, List<Ticket> rows, long withheld) {
+        static Held held(Parsed parsed, List<Stored> hosts, List<Ticket> rows, long withheld) {
+            return new Held(parsed, hosts, rows, withheld);
+        }
+
+        long offerableFree() {
+            return Math.max(0,
+                            parsed.poll().free() - withheld);
         }
 
         Set<String> ids() {
@@ -216,19 +227,53 @@ sealed interface PollTransaction {
     /// (2).
     private static Promise<Held> lockRows(SqlConnector tx, Parsed parsed, List<Stored> hosts) {
         return tx.queryList(TicketRows.SELECT_ROWS + OWN_ROWS,
-                            TicketRows::ticket,
+                            RowRead.reading(TicketRows::ticket),
                             reportedIds(parsed.poll()),
                             parsed.host().text())
                  .flatMap(own -> otherOffers(tx, parsed, hosts, own));
     }
 
-    private static Promise<Held> otherOffers(SqlConnector tx, Parsed parsed, List<Stored> hosts, List<Ticket> own) {
+    private static Promise<Held> otherOffers(SqlConnector tx,
+                                             Parsed parsed,
+                                             List<Stored> hosts,
+                                             List<RowRead<Ticket>> own) {
         return tx.queryList(TicketRows.SELECT_ROWS + OTHER_OFFERS,
-                            TicketRows::ticket,
+                            RowRead.reading(TicketRows::ticket),
                             parsed.host().text())
-                 .map(others -> Held.held(parsed,
-                                          hosts,
-                                          distinct(own, others)));
+                 .flatMap(others -> heldAt(parsed, hosts, own, others));
+    }
+
+    private static Promise<Held> heldAt(Parsed parsed,
+                                        List<Stored> hosts,
+                                        List<RowRead<Ticket>> own,
+                                        List<RowRead<Ticket>> others) {
+        return ControllerClock.read()
+                              .async()
+                              .map(clock -> Held.held(parsed,
+                                                      hosts,
+                                                      distinct(decoded(own),
+                                                               decoded(others)),
+                                                      withheld(parsed,
+                                                               own,
+                                                               clock.now())));
+    }
+
+    private static List<Ticket> decoded(List<RowRead<Ticket>> reads) {
+        return reads.stream()
+                    .flatMap(RowRead::decodedOnly)
+                    .toList();
+    }
+
+    private static long withheld(Parsed parsed, List<RowRead<Ticket>> own, UtcInstant now) {
+        var accepted = parsed.poll().accepted().stream().map(entry -> entry.id()
+                                                                           .value()).collect(Collectors.toSet());
+
+        return own.stream()
+                  .flatMap(RowRead::unreadableOnly)
+                  .filter(row -> !accepted.contains(row.id()))
+                  .mapToLong(row -> row.offeredBudget(parsed.host(),
+                                                      now))
+                  .sum();
     }
 
     /// One row per id, the first one met: a row this transaction locked in (2) twice is the same row.
@@ -256,22 +301,46 @@ sealed interface PollTransaction {
     private static Promise<List<Ticket>> candidates(SqlConnector tx, Held held, int attempt, Set<String> lost) {
         return attempt >= MAX_REREADS
                ? Promise.success(List.of())
-               : tx.queryList(TicketRows.SELECT_ROWS + HEAD,
-                              TicketRows::ticket,
-                              String.join(",", lost))
-                   .flatMap(head -> fittingBehind(tx, held, head, lost));
+               : page(tx, HEAD, skipped -> new Object[]{skipped}, lost).flatMap(head -> fittingBehind(tx,
+                                                                                                      held,
+                                                                                                      head,
+                                                                                                      lost));
     }
 
     private static Promise<List<Ticket>> fittingBehind(SqlConnector tx,
                                                        Held held,
                                                        List<Ticket> head,
                                                        Set<String> lost) {
-        return tx.queryList(TicketRows.SELECT_ROWS + FITTING,
-                            TicketRows::ticket,
-                            held.parsed().host().text(),
-                            held.parsed().poll().free(),
-                            String.join(",", lost))
-                 .map(fitting -> unheld(held, head, fitting));
+        return page(tx,
+                    FITTING,
+                    skipped -> new Object[]{held.parsed()
+                                                .host()
+                                                .text(), held.offerableFree(), skipped},
+                    lost).map(fitting -> unheld(held, head, fitting));
+    }
+
+    /// The decodable rows of one candidate page. `SCAN_CAP` counts rows read, so a full page that holds unreadable rows is read again without
+    /// them (#556): otherwise a page of bad rows would hide the good ones behind it for ever. Each re-read leaves out at least one more row.
+    private static Promise<List<Ticket>> page(SqlConnector tx,
+                                              String where,
+                                              Fn1<Object[], String> parameters,
+                                              Set<String> skipped) {
+        return tx.queryList(TicketRows.SELECT_ROWS + where,
+                            RowRead.reading(TicketRows::ticket),
+                            parameters.apply(String.join(",", skipped)))
+                 .flatMap(reads -> settled(tx, where, parameters, skipped, reads));
+    }
+
+    private static Promise<List<Ticket>> settled(SqlConnector tx,
+                                                 String where,
+                                                 Fn1<Object[], String> parameters,
+                                                 Set<String> skipped,
+                                                 List<RowRead<Ticket>> reads) {
+        var bad = reads.stream().flatMap(RowRead::unreadableOnly).map(UnreadableRow::id).collect(Collectors.toSet());
+
+        return reads.size() == SCAN_CAP && !bad.isEmpty()
+               ? page(tx, where, parameters, union(skipped, bad))
+               : Promise.success(decoded(reads));
     }
 
     private static List<Ticket> unheld(Held held, List<Ticket> head, List<Ticket> fitting) {
@@ -316,7 +385,8 @@ sealed interface PollTransaction {
                                        locked.parsed().poll(),
                                        locked.rows(),
                                        locked.fleet(),
-                                       locked.clock())) {
+                                       locked.clock(),
+                                       held.withheld())) {
             case Gone _ -> Promise.success(PollReply.gone());
             case Answered answered -> claimed(tx, considered.claims(answered)).flatMap(losses -> losses.isEmpty()
                                                                                                  ? stored(tx,
@@ -337,11 +407,11 @@ sealed interface PollTransaction {
         return read.isEmpty()
                ? Promise.success(Set.of())
                : tx.queryList(TicketRows.SELECT_ROWS + CLAIM,
-                              TicketRows::ticket,
+                              RowRead.reading(TicketRows::ticket),
                               read.stream().map(row -> row.id()
                                                           .text()).collect(Collectors.joining(",")))
                    .map(found -> lostFrom(read,
-                                          Set.copyOf(found)));
+                                          Set.copyOf(decoded(found))));
     }
 
     private static Set<String> lostFrom(List<Ticket> read, Set<Ticket> found) {

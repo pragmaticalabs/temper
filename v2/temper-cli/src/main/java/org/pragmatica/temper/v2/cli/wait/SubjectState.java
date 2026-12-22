@@ -63,6 +63,10 @@ public record SubjectState(String ticketId,
     /// One successful read at `at`: the served verdict and record hash replace the old ones; the first terminal one fixes the
     /// observation and the record's end.
     public SubjectState read(TicketReading reading, UtcInstant at) {
+        if (reading.unreadable()) {
+            return unreadable(at);
+        }
+
         var seen = reading.verdict();
         var ended = seen.map(SubjectState::isTerminal).or(false);
 
@@ -85,6 +89,11 @@ public record SubjectState(String ticketId,
                                 : rebookedAs);
     }
 
+    /// Terminal with no verdict, the one way to be so (#556): what an earlier read saw is dropped, so it can never read as passed.
+    private SubjectState unreadable(UtcInstant at) {
+        return new SubjectState(ticketId, 0, none(), at, none(), none(), some(at), none(), rebookedAs);
+    }
+
     public String subject() {
         return "ticket:" + ticketId;
     }
@@ -92,7 +101,11 @@ public record SubjectState(String ticketId,
     /// The subject in the result: a terminal one by its verdict; an unfinished one by `unfinished` (what the end of the wait
     /// makes of a subject that never read terminal, G9).
     public WaitSubject subjectIn(WaitOutcome unfinished) {
-        var outcome = verdict.filter(SubjectState::isTerminal).map(ExitCodes::outcomeOf).or(unfinished);
+        var outcome = verdict.filter(SubjectState::isTerminal)
+                             .map(ExitCodes::outcomeOf)
+                             .or(terminal()
+                                 ? WaitOutcome.INCOMPLETE
+                                 : unfinished);
 
         return WaitSubject.waitSubject(subject(),
                                        outcome,

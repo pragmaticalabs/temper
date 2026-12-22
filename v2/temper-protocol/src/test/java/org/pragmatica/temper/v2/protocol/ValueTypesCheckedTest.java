@@ -63,15 +63,15 @@ class ValueTypesCheckedTest {
         return Spec.parse(Raw.build(List.of("verify")), 64 * Raw.GIB).unwrap();
     }
 
-    /// Spec: raw selector, bad sha and a zero repeat are each refused by `parse`; no other path hands the same value out.
+    /// Spec: raw selector, bad sha and a zero repeat are each refused by `parse`. The constructor refuses only what the type needs to exist (#556).
     @Test
     void spec_isCheckedOnTheCanonicalConstructor() {
         var sample = spec();
-        assertThat(built(rebuilt(sample, "args", List.of("verify", "-Dtest=X")))).as("raw selector").isFalse();
-        assertThat(built(rebuilt(sample, "args", List.of("verify", "-Dmaven.repo.local=/x")))).as("repo local").isFalse();
+        assertThat(built(rebuilt(sample, "args", List.of("verify", "-Dtest=X")))).as("raw selector: a submit rule (#556)").isTrue();
+        assertThat(built(rebuilt(sample, "args", List.of("verify", "-Dmaven.repo.local=/x")))).as("repo local: a submit rule (#556)").isTrue();
         assertThat(built(rebuilt(sample, "sha", "zz"))).as("sha").isFalse();
         assertThat(built(rebuilt(sample, "repeat", 0))).as("repeat 0").isFalse();
-        assertThat(built(rebuilt(sample, "memGiB", some(0)))).as("mem 0").isFalse();
+        assertThat(built(rebuilt(sample, "memGiB", some(0)))).as("mem 0: a submit rule (#556)").isTrue();
         assertThat(built(rebuilt(sample, "repo", "no-slash"))).as("repo").isFalse();
     }
 
@@ -90,7 +90,7 @@ class ValueTypesCheckedTest {
     void spec_isCheckedOnJsonRead() {
         var valid = json(spec());
         assertThat(read(valid, Spec.class)).as("control").isEqualTo(spec());
-        assertThat(read(valid.replace("\"verify\"", "\"-Dtest=X\""), Spec.class)).as("raw selector").isEqualTo("READ-FAILED");
+        assertThat(read(valid.replace("\"verify\"", "\"-Dtest=X\""), Spec.class)).as("raw selector: submit refuses it, a stored row reads (#556)").isNotEqualTo("READ-FAILED");
         assertThat(read(valid.replace(Raw.SHA, "zz"), Spec.class)).as("sha").isEqualTo("READ-FAILED");
         assertThat(read(valid.replace("\"repeat\":1", "\"repeat\":0"), Spec.class)).as("repeat 0").isEqualTo("READ-FAILED");
     }

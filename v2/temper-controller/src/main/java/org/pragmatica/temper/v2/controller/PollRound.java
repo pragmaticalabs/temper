@@ -44,9 +44,16 @@ public sealed interface PollRound {
     }
 
     static Outcome round(Host host, PollBody poll, List<Ticket> rows, Fleet fleet, ReadClock clock) {
+        return round(host, poll, rows, fleet, clock, 0);
+    }
+
+    /// `withheld` is memory of the polling host that the poll's `free` does not yet count and that no row in `rows` shows (an offer the
+    /// controller cannot read, #556): this round offers out of `free - withheld`, and no `--exclusive` ticket when it is above 0. The host's
+    /// stored report keeps the poll's own `free`.
+    static Outcome round(Host host, PollBody poll, List<Ticket> rows, Fleet fleet, ReadClock clock, long withheld) {
         return switch (host.polled()) {
             case HostPoll.Gone gone -> Gone.gone(gone.host());
-            case HostPoll.Admitted admitted -> answered(admitted, poll, rows, fleet, clock);
+            case HostPoll.Admitted admitted -> answered(admitted, poll, rows, fleet, clock, withheld);
         };
     }
 
@@ -54,7 +61,8 @@ public sealed interface PollRound {
                                     PollBody poll,
                                     List<Ticket> rows,
                                     Fleet fleet,
-                                    ReadClock clock) {
+                                    ReadClock clock,
+                                    long withheld) {
         var name = admitted.host().name();
         var epoch = admitted.issued().or(poll.epoch());
         var seen = fleet.with(admitted.host().withAgentVersion(poll.agentVersion()));
@@ -62,7 +70,7 @@ public sealed interface PollRound {
         var statement = Statement.stated(name, epoch, acceptedIds(poll), poll.held(), reported, reported);
         var host = admitted.host().reported(poll, statement, clock.now());
 
-        return admitted(host, admitted.issued(), rows, reported, statement, fleet, clock);
+        return admitted(host, admitted.issued(), rows, reported, statement, fleet, clock, withheld);
     }
 
     private static Outcome admitted(Host host,
@@ -71,14 +79,16 @@ public sealed interface PollRound {
                                     List<Ticket> reported,
                                     Statement statement,
                                     Fleet fleet,
-                                    ReadClock clock) {
+                                    ReadClock clock,
+                                    long withheld) {
         var admission = Admission.offers(reported.stream()
                                                  .filter(row -> row.isWaiting() || row.state() instanceof Offered || runningOn(row,
                                                                                                                                host))
                                                  .toList(),
                                          fleet.with(host),
                                          host.name(),
-                                         clock);
+                                         clock,
+                                         withheld);
         var after = reported.stream().map(row -> offeredRow(row, admission)).toList();
 
         return Answered.answered(reserving(host, admission, clock),
