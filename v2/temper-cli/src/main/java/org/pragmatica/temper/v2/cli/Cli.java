@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.cli;
 
 import java.util.List;
 
+import org.pragmatica.temper.v2.cli.prove.ProofSources;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Result;
@@ -15,7 +16,8 @@ import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
 public sealed interface Cli {
     String VERSION = "0.1.0-SNAPSHOT";
     int USAGE = ExitCodes.USAGE;
-    String SYNOPSIS = "usage: temper <build|mutate|exec|wait|show|log|cancel|queue|hosts|alarms|lane> [args] | --version";
+
+    String SYNOPSIS = "usage: temper <build|mutate|exec|wait|show|log|cancel|queue|hosts|alarms|lane|prove> [args] | --version";
 
     /// What a run answers: the exit code (§10.2), the text for stdout and the text for stderr.
     record Answer(int code, String out, String err) {
@@ -36,15 +38,28 @@ public sealed interface Cli {
     /// The same run with what a `wait` that has no environment leaves its result file with (L1: the result file is the contract
     /// of every exit of `wait` given `--result`).
     static Answer run(List<String> args, Result<Env> env, Fallback fallback) {
+        return run(args,
+                   env,
+                   fallback,
+                   (_, _, _) -> Refusal.usage("prove: no repository reader is configured").result());
+    }
+
+    /// The same run with what `prove` reads a repository through: it needs no controller, so it does not come with `Env`.
+    static Answer run(List<String> args, Result<Env> env, Fallback fallback, ProofSources proofs) {
         return args.isEmpty()
                ? usage(SYNOPSIS)
                : dispatch(args.getFirst(),
                           args.subList(1, args.size()),
                           env,
-                          fallback);
+                          fallback,
+                          proofs);
     }
 
-    private static Answer dispatch(String verb, List<String> rest, Result<Env> env, Fallback fallback) {
+    private static Answer dispatch(String verb,
+                                   List<String> rest,
+                                   Result<Env> env,
+                                   Fallback fallback,
+                                   ProofSources proofs) {
         return switch (verb) {
             case "--version" -> Answer.answer(0, VERSION + "\n", "");
             case "wait" -> env.fold(cause -> WaitVerb.refused(rest, cause, fallback.results(), fallback.clock()),
@@ -59,6 +74,7 @@ public sealed interface Cli {
             case "mutate" -> using(env, wired -> SubmitVerbs.mutate(rest, wired));
             case "exec" -> using(env, wired -> SubmitVerbs.exec(rest, wired));
             case "log" -> using(env, wired -> LogVerb.run(rest, wired));
+            case "prove" -> ProveVerb.run(rest, proofs);
             default -> usage("unknown verb: " + verb + " (" + SYNOPSIS + ")");
         };
     }
