@@ -85,11 +85,11 @@ class ConflictReasonDecidesTheUploadOutcomeTest {
     }
 
     @Test
-    void aConflictNamingASealedTicket_raisesItsOwnAlarmOnce_stopsSending_andKeepsTheFiles(@TempDir Path dir) throws Exception {
+    void aConflictNamingASealedTicket_raisesUploadRefusedOnce_stopsSending_andQuarantinesTheFiles(@TempDir Path dir) throws Exception {
         body.set(problem(",\"detail\":\"ticket-sealed\""));
         var fixture = UploadFixture.under(dir).sealedWith(SEALED);
         var alarms = new ArrayList<TicketAlarm>();
-        var worker = UploadWorker.uploadWorker(uploader(fixture, new ArrayList<>()), new InlineExecutor(), alarms::add);
+        var worker = UploadWorker.uploadWorker(uploader(fixture, new ArrayList<>()), new InlineExecutor(), alarms::add, fixture.quarantine());
 
         for (var round = 0; round < 15; round++) {
             worker.hand(ID);
@@ -97,11 +97,13 @@ class ConflictReasonDecidesTheUploadOutcomeTest {
         }
 
         assertThat(alarms).hasSize(1);
-        assertThat(alarms.getFirst().step()).isEqualTo("upload-sealed");
+        assertThat(alarms.getFirst().step()).isEqualTo("upload-refused");
         assertThat(alarms.getFirst().line()).contains(ID.value()).contains("never");
         assertThat(puts).as("one PUT: a sealed ticket is not retried").hasSize(1);
-        assertThat(fixture.has(ID, "record.json")).as("the local copy is kept").isTrue();
-        assertThat(fixture.has(ID, "archive.tar")).as("the local archive is kept").isTrue();
+        assertThat(fixture.has(ID, "record.json")).as("the record left the ticket directory for the quarantine").isFalse();
+        assertThat(fixture.has(ID, "archive.tar")).as("the archive left it too").isFalse();
+        assertThat(dir.resolveSibling("quarantine").resolve(ID.value()).resolve("record.json")).as("the local copy is kept in quarantine").exists();
+        assertThat(dir.resolveSibling("quarantine").resolve(ID.value()).resolve("archive.tar")).as("the archive too").exists();
     }
 
     @Test
@@ -109,7 +111,7 @@ class ConflictReasonDecidesTheUploadOutcomeTest {
         body.set(problem(""));
         var fixture = UploadFixture.under(dir).sealedWith(SEALED);
         var alarms = new ArrayList<TicketAlarm>();
-        var worker = UploadWorker.uploadWorker(uploader(fixture, new ArrayList<>()), new InlineExecutor(), alarms::add);
+        var worker = UploadWorker.uploadWorker(uploader(fixture, new ArrayList<>()), new InlineExecutor(), alarms::add, fixture.quarantine());
 
         assertThat(kind(uploader(fixture, new ArrayList<>()))).as("an older controller's 409 carries no reason").isEqualTo("NotYetStated");
         for (var round = 0; round < 10; round++) {

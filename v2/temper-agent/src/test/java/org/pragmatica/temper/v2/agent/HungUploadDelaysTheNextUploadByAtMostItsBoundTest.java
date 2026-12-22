@@ -115,7 +115,7 @@ class HungUploadDelaysTheNextUploadByAtMostItsBoundTest {
             var fixture = sealed(dir);
             var alarms = new ArrayList<TicketAlarm>();
             var transport = HttpRecordTransport.httpRecordTransport(HttpClient.newHttpClient(), controller.url(), AgentKey.agentKey(EntryFixtures.KEY_VALUE).unwrap(), BOUND);
-            var worker = UploadWorker.uploadWorker(RecordUploader.recordUploader(fixture.files, fixture.buffer, transport, alarm -> {}), executor, alarms::add);
+            var worker = UploadWorker.uploadWorker(RecordUploader.recordUploader(fixture.files, fixture.buffer, transport, alarm -> {}), executor, alarms::add, fixture.quarantine());
 
             worker.hand(FIRST).unwrap();
             worker.hand(SECOND).unwrap();

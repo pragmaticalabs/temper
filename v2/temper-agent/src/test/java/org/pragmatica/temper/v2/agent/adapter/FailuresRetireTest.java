@@ -10,7 +10,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// #505: a local alarm outlives its cause. An entry of a ticket whose directory is gone leaves the list, and `upload-sealed` / `upload-overdue` (facts the controller already holds once it has the poll) are listed once.
+/// #505: a local alarm outlives its cause. An entry of a ticket whose directory is gone leaves the list, and `upload-refused` / `upload-overdue` (facts the controller already holds once it has the poll) are listed once.
 class FailuresRetireTest {
     private static final TicketId GONE = TicketId.ticketId("g00000000001").unwrap();
     private static final TicketId HERE = TicketId.ticketId("h00000000001").unwrap();
@@ -35,10 +35,10 @@ class FailuresRetireTest {
     }
 
     @Test
-    void anUploadSealedEntryIsListedOnceThenRetired() {
+    void anUploadRefusedEntryIsListedOnceThenRetired() {
         var failures = Failures.failures();
 
-        failures.record(TicketAlarm.ofTicket("upload-sealed", HERE, CAUSE));
+        failures.record(TicketAlarm.ofTicket("upload-refused", HERE, CAUSE));
         failures.record(TicketAlarm.ofTicket("upload-overdue", HERE, CAUSE));
 
         assertThat(failures.listed()).as("first poll").hasSize(2);

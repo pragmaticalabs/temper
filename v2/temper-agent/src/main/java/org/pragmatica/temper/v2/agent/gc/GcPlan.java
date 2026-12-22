@@ -18,6 +18,8 @@ public sealed interface GcPlan {
     Duration TICKET_LIFE = Duration.ofDays(7);
     /// T_upload: sixty attempts at the poll's ceiling of 60 s, one attempt per poll with no schedule of its own (`RecordUploader`, `Backoff.CEILING_MILLIS`). [guess: sixty attempts; settle: CTO]
     Duration T_UPLOAD = Duration.ofHours(1);
+    /// How long a quarantined record is kept (C-TEMPER-516-5): the time an operator has to take a record the controller refused for good. [guess: seven days, the CTO's figure; settle: CTO]
+    Duration QUARANTINE_LIFE = Duration.ofDays(7);
     /// What L_gc must exceed the longest run bound by: the time from the accept to the unit's start (preparation, at most `PREPARE_DEADLINE` per attempt and begun again on every poll), the unit's stop (`TimeoutStopSec=30`) and the seal's
     /// retries. [guess: two days; settle: CTO]
     Duration RUN_MARGIN = Duration.ofDays(2);
@@ -33,6 +35,22 @@ public sealed interface GcPlan {
         return tickets.stream()
                       .flatMap(ticket -> alarmsOf(now, ticket))
                       .toList();
+    }
+
+    /// The quarantined records past [#QUARANTINE_LIFE] at `now`: their directories are collected.
+    static List<GcTarget> quarantine(Instant now, List<GcQuarantined> held) {
+        return held.stream()
+                   .flatMap(record -> due(now,
+                                          record.at().plus(QUARANTINE_LIFE),
+                                          new GcTarget.Quarantine(record.id())))
+                   .toList();
+    }
+
+    /// The quarantined records still held at `now`: each owes the alarm `upload-refused` until it leaves quarantine.
+    static List<GcQuarantined> refused(Instant now, List<GcQuarantined> held) {
+        return held.stream()
+                   .filter(record -> now.isBefore(record.at().plus(QUARANTINE_LIFE)))
+                   .toList();
     }
 
     private static Stream<GcTarget> own(Instant now, Duration keep, GcTicket ticket) {
