@@ -31,7 +31,8 @@ public record ImagePuller(CommandRunner runner,
                           String uid,
                           List<PinnedImage> images,
                           Consumer<TicketAlarm> raise,
-                          Consumer<String> clear) {
+                          Consumer<String> clear,
+                          ImageGate gate) {
     public static final String STEP = "docker-probe-infra";
     static final Duration FIRST = Duration.ofSeconds(30);
     static final Duration SLOW = Duration.ofMinutes(10);
@@ -40,12 +41,14 @@ public record ImagePuller(CommandRunner runner,
                        String uid,
                        List<PinnedImage> images,
                        Consumer<TicketAlarm> raise,
-                       Consumer<String> clear) {
+                       Consumer<String> clear,
+                       ImageGate gate) {
         this.runner = runner;
         this.uid = uid;
         this.images = List.copyOf(images);
         this.raise = raise;
         this.clear = clear;
+        this.gate = gate;
         Components.nonNull(this);
     }
 
@@ -53,8 +56,9 @@ public record ImagePuller(CommandRunner runner,
                                           String uid,
                                           List<PinnedImage> images,
                                           Consumer<TicketAlarm> raise,
-                                          Consumer<String> clear) {
-        return new ImagePuller(runner, uid, images, raise, clear);
+                                          Consumer<String> clear,
+                                          ImageGate gate) {
+        return new ImagePuller(runner, uid, images, raise, clear, gate);
     }
 
     /// The wait after `failures` failed attempts in a row: 30 s doubling to 10 min; after a success, the slow period.
@@ -82,12 +86,14 @@ public record ImagePuller(CommandRunner runner,
 
     private boolean raised(Cause cause) {
         raise.accept(TicketAlarm.ticketAlarm(STEP, Option.none(), cause));
+        gate.absent();
 
         return false;
     }
 
     private boolean cleared() {
         clear.accept(STEP);
+        gate.present();
 
         return true;
     }

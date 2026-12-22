@@ -19,12 +19,12 @@ import org.pragmatica.temper.v2.agent.unit.TicketProbe;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// #414: the fakes record `passed` through `TicketProbe.recording`, so a production wiring that used it would pass every other test. This one pins the wiring itself. C-T434-2 (#489): while #413 is open
-/// `AgentSeams.production()` keeps the images (the image puller: `dockerChecked`) and does NOT probe docker at a ticket's start (`dockerProbed` off), so no ticket's verdict depends on a probe outcome;
-/// the seams a test builds do neither; the probed docker, where a test asks for it, is the `BackgroundProbe`, never the recording one. Re-enabling the probe in production is a change to this test.
+/// #414: the fakes record `passed` through `TicketProbe.recording`, so a production wiring that used it would pass every other test. This one pins the wiring itself. C-T513 (reverses C-T434-2, #489): #413 is closed as fixed by #520, so
+/// `AgentSeams.production()` keeps the images (the image puller: `dockerChecked`) and probes docker at a ticket's start (`dockerProbed` on);
+/// the seams a test builds do neither; the probed docker, where a test asks for it, is the `BackgroundProbe`, never the recording one. Turning the probe off in production again is a change to this test.
 class ProductionWiresTheDockerProbeTest {
     @Test
-    void production_keepsTheImages_doesNotProbeDocker_andATestsSeamsDoNeither() {
+    void production_keepsTheImages_probesDocker_andATestsSeamsDoNeither() {
         var test = AgentSeams.agentSeams(command -> Result.success(CommandOutput.commandOutput(0, "")),
                                          command -> Result.success(CommandOutput.commandOutput(0, "")),
                                          stop -> stop,
@@ -35,7 +35,7 @@ class ProductionWiresTheDockerProbeTest {
                                          Clock.systemUTC());
 
         assertThat(AgentSeams.production().dockerChecked()).as("production keeps the images").isTrue();
-        assertThat(AgentSeams.production().dockerProbed()).as("production does not probe docker at a ticket's start while #413 is open (C-T434-2)").isFalse();
+        assertThat(AgentSeams.production().dockerProbed()).as("production probes docker at a ticket's start (C-T513: #413 fixed by #520)").isTrue();
         assertThat(test.dockerChecked()).as("a test's seams keep no images").isFalse();
         assertThat(test.dockerProbed()).as("a test's seams do not probe").isFalse();
         assertThat(test.withDocker(false, true).dockerProbed()).as("the probe is one call away, for a test about it").isTrue();

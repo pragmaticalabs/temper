@@ -46,12 +46,13 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 ROOT_IO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "root-io"))
 TEMPER = "temper"
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 REAL_TOOLS = {"getent": "/usr/bin/getent", "dpkg-query": "/usr/bin/dpkg-query", "systemctl": "/usr/bin/systemctl", "setpriv": "/usr/bin/setpriv",
-              "mkdir": "/usr/bin/mkdir", "test": "/usr/bin/test", "readlink": "/usr/bin/readlink", "sysctl": "/usr/sbin/sysctl",
+              "docker": "/usr/bin/docker", "mkdir": "/usr/bin/mkdir", "test": "/usr/bin/test", "readlink": "/usr/bin/readlink", "sysctl": "/usr/sbin/sysctl",
               "nsenter": "/usr/bin/nsenter", "cat": "/usr/bin/cat", "temper-terms": "/usr/local/lib/temper-v2/terms/temper-terms"}
 PACKAGES = ("uidmap", "slirp4netns", "passt")
 DOCKER_PACKAGES = ("docker-ce", "docker-ce-cli", "docker-ce-rootless-extras")  # one version for all three (C-SWITCH-R4 b): the provisioner pins it, this script refuses a skew
@@ -299,11 +300,11 @@ def host_read(ctx, name, *argv):
     return (False, b"") if r.returncode == 10 else (True, check(ctx, r, "host-read " + name).stdout)
 
 
-def as_temper(ctx, name, *argv, ok=(0,)):
+def as_temper(ctx, name, *argv, ok=(0,), extra=None):
     """C-B5-GAPS2: a temper-owned path is written only AS uid temper. The drop, then a fixed environment; the tool is named by its absolute path."""
     if ctx.plan and name not in ("test", "cat"):
         raise Failed("plan mode runs only the as-temper reads test and cat, not %s" % name)
-    env = {"PATH": FIXED_PATH, "HOME": ctx.p(ctx.home), "LC_ALL": "C"}
+    env = {"PATH": FIXED_PATH, "HOME": ctx.p(ctx.home), "LC_ALL": "C", **(extra or {})}
     return ctx.exec("setpriv", "--reuid=" + TEMPER, "--regid=" + TEMPER, "--init-groups", ctx.tool(name), *argv, ok=ok, env=env)
 
 
@@ -709,6 +710,43 @@ def docker_unit_stale(ctx, changed):
     return not any(a == "--data-root" and b == root for a, b in zip(args, args[1:]))
 
 
+# the images the container ITs and the agent's docker probe need (C-T513 condition 2): the digests of `PinnedImage.REQUIRED` (v2/temper-agent, unit/PinnedImage.java), which the agent's ImagePuller also keeps.
+# A copy by necessity (this script is standard-library Python); `SeedHostPinnedImagesTest` fails when the two differ.
+PINNED_IMAGES = (("postgres", "16-alpine", "sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585"),
+                 ("testcontainers/ryuk", "0.12.0", "sha256:dd3f023a6ed7015b3f95a49ccd65a2daf0c56e681422c12952b19a810dfa6298"))
+DOCKER_READY_TRIES, DOCKER_READY_WAIT = 30, 2
+
+
+def docker_as_temper(ctx, *words, ok=(0,)):
+    """the rootless docker of uid temper, on its own socket"""
+    return as_temper(ctx, "docker", "-H", "unix:///run/user/%s/docker.sock" % ctx.uid_t, *words, ok=ok, extra={"XDG_RUNTIME_DIR": "/run/user/%s" % ctx.uid_t})
+
+
+def ensure_images(ctx):
+    """C-T513 condition 2: no host comes up without the pinned images. Once the docker unit is in place (the S2 rows, so every apply) each image is inspected by digest on temper's own
+    docker, pulled by digest when absent, tagged with the name the ITs use, and inspected again: a host that cannot hold them FAILS the apply instead of coming up to refuse every offer
+    (the agent's ImagePuller keeps them afterwards and its ImageGate refuses offers while one is absent). [guess: 30 x 2 s for the restarted docker to answer]"""
+    if ctx.plan:
+        return
+    for _ in range(DOCKER_READY_TRIES):
+        if docker_as_temper(ctx, "info", ok=(0, 1)).returncode == 0:
+            break
+        time.sleep(DOCKER_READY_WAIT)
+    else:
+        raise Failed("the docker of uid %s does not answer: the pinned images cannot be verified" % TEMPER)
+    for repository, tag, digest in PINNED_IMAGES:
+        ref = "%s@%s" % (repository, digest)
+        if docker_as_temper(ctx, "image", "inspect", ref, ok=(0, 1)).returncode != 0:
+            docker_as_temper(ctx, "pull", ref)
+            print("act  pull %s" % ref)
+        if docker_as_temper(ctx, "image", "inspect", "%s:%s" % (repository, tag), ok=(0, 1)).returncode != 0:
+            docker_as_temper(ctx, "tag", ref, "%s:%s" % (repository, tag))
+        held = docker_as_temper(ctx, "image", "inspect", "--format", "{{.RepoDigests}}", ref).stdout
+        if ref not in held:
+            raise Failed("the pinned image %s is not held by digest after the pull: %s" % (ref, held.strip()[:200]))
+    print("images %d pinned images present by digest" % len(PINNED_IMAGES))
+
+
 def apply(ctx):
     e = temper_identity(ctx)
     preflight_rootless(ctx, e)
@@ -735,6 +773,7 @@ def apply(ctx):
         raise Refuse("user@%s or temper-docker must restart (the slice, docker's port range or its unit) and a job or the agent is running: stop them, or pass --move" % ctx.uid_t)
     if not changed and finished and not restart and not docker_stale and not host_stale:
         check_ports(ctx)
+        ensure_images(ctx)
         print("DONE nothing changed: no ledger line")
         return 0
     ctx.acting = True
@@ -754,6 +793,7 @@ def apply(ctx):
         print("act  restart temper-docker")
         restart = True
     check_ports(ctx)
+    ensure_images(ctx)
     if not changed and finished:
         print("DONE restarted only: no ledger line")
         return 0

@@ -41,7 +41,8 @@ public record HostBook(HostFiles files,
                        BookWriter writer,
                        Refusals refusals,
                        Unknowns unknowns,
-                       Consumer<TicketAlarm> alarms) implements JobBook {
+                       Consumer<TicketAlarm> alarms,
+                       ImageGate images) implements JobBook {
     public HostBook(HostFiles files,
                     TicketStore tickets,
                     AgentCgroup agentCgroup,
@@ -50,7 +51,8 @@ public record HostBook(HostFiles files,
                     BookWriter writer,
                     Refusals refusals,
                     Unknowns unknowns,
-                    Consumer<TicketAlarm> alarms) {
+                    Consumer<TicketAlarm> alarms,
+                    ImageGate images) {
         this.files = files;
         this.tickets = tickets;
         this.agentCgroup = agentCgroup;
@@ -60,9 +62,11 @@ public record HostBook(HostFiles files,
         this.refusals = refusals;
         this.unknowns = unknowns;
         this.alarms = alarms;
+        this.images = images;
         Components.nonNull(this);
     }
 
+    /// The book of a host that keeps the pinned images: an offer is refused while `images` is closed (C-T513 condition 3, `ImageGate`).
     public static HostBook hostBook(HostFiles files,
                                     TicketStore tickets,
                                     AgentCgroup agentCgroup,
@@ -71,8 +75,9 @@ public record HostBook(HostFiles files,
                                     BookWriter writer,
                                     Refusals refusals,
                                     Unknowns unknowns,
-                                    Consumer<TicketAlarm> alarms) {
-        return new HostBook(files, tickets, agentCgroup, disk, terms, writer, refusals, unknowns, alarms);
+                                    Consumer<TicketAlarm> alarms,
+                                    ImageGate images) {
+        return new HostBook(files, tickets, agentCgroup, disk, terms, writer, refusals, unknowns, alarms, images);
     }
 
     @Override
@@ -148,7 +153,7 @@ public record HostBook(HostFiles files,
     private Result<Decision> decided(Offer offer, AgentTerms read) {
         return Result.all(Guards.read(files,
                                       disk,
-                                      read.guard()),
+                                      read.guard()).map(images::applied),
                           Admission.admission(files,
                                               tickets,
                                               agentCgroup,

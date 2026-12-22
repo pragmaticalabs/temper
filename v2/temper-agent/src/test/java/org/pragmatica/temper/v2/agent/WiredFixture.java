@@ -12,6 +12,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.adapter.AgentTerms;
+import org.pragmatica.temper.v2.agent.adapter.ImageGate;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.adapter.BookWriter;
 import org.pragmatica.temper.v2.agent.adapter.DriftSource;
@@ -79,12 +80,12 @@ final class WiredFixture {
     }
 
     static HostBook book(FakeHost host, FakeTickets tickets, DiskProbe disk, RecordingWriter writer, Refusals refusals) {
-        return HostBook.hostBook(host.files(), BookStores.jsonStore(tickets), BookFixture.AGENT_CG, disk, terms(), writer, refusals, Unknowns.unknowns(), alarm -> {});
+        return HostBook.hostBook(host.files(), BookStores.jsonStore(tickets), BookFixture.AGENT_CG, disk, terms(), writer, refusals, Unknowns.unknowns(), alarm -> {}, ImageGate.unguarded());
     }
 
     /// The production poll source over a store the caller built (a real ticket directory), quiet guards and drift.
     static HostPollSource source(FakeHost host, TicketStore store, TicketBytes bytes, Refusals refusals, Unknowns unknowns, Failures failures) {
-        return HostPollSource.hostPollSource(host.files(), store, bytes, BookFixture.AGENT_CG, PLENTY, terms(), refusals, unknowns, failures, quietRestarts(), quietDrift(), alarm -> {});
+        return HostPollSource.hostPollSource(host.files(), store, bytes, BookFixture.AGENT_CG, PLENTY, terms(), refusals, unknowns, failures, quietRestarts(), quietDrift(), alarm -> {}, ImageGate.unguarded());
     }
 
     static HostPollSource source(FakeHost host, FakeTickets tickets, DiskProbe disk, Refusals refusals, List<Alarm> raised) {
@@ -92,14 +93,14 @@ final class WiredFixture {
     }
 
     static HostPollSource source(FakeHost host, FakeTickets tickets, DiskProbe disk, Refusals refusals, DriftSource drift, List<Alarm> raised) {
-        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, disk, terms(), refusals, Unknowns.unknowns(), Failures.failures(), quietRestarts(), drift, raised::add);
+        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, disk, terms(), refusals, Unknowns.unknowns(), Failures.failures(), quietRestarts(), drift, raised::add, ImageGate.unguarded());
     }
 
     /// The production poll source over a quiet host, with the start log the caller gives.
     static HostPollSource source(FakeHost host, Restarts restarts) {
         var tickets = FakeTickets.empty();
 
-        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, PLENTY, terms(), Refusals.refusals(), Unknowns.unknowns(), Failures.failures(), restarts, quietDrift(), alarm -> {});
+        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, PLENTY, terms(), Refusals.refusals(), Unknowns.unknowns(), Failures.failures(), restarts, quietDrift(), alarm -> {}, ImageGate.unguarded());
     }
 
     /// The start log of an agent that has started once, long ago: no storm.

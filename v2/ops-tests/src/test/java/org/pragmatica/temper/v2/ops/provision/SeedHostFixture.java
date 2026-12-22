@@ -252,6 +252,21 @@ final class SeedHostFixture {
                 done <<< "$sorted"
                 exit $rc
                 """);
+        // the rootless docker of uid temper: work/images.present holds the refs it has; work/pull.fail makes a pull fail; work/docker.down makes `info` fail
+        tool("docker", """
+                echo "docker $*" >> "$TRACE"
+                [ "$1" = -H ] && shift 2
+                case "$1" in
+                  info) [ -e "$WORK/docker.down" ] && exit 1; exit 0;;
+                  pull) [ -e "$WORK/pull.fail" ] && { echo "pull failed" >&2; exit 1; }; echo "$2" >> "$WORK/images.present"; exit 0;;
+                  tag) echo "$3" >> "$WORK/images.present"; exit 0;;
+                  image) ref=${!#}
+                    grep -qx -- "$ref" "$WORK/images.present" 2>/dev/null || { echo "Error: No such image: $ref" >&2; exit 1; }
+                    case "$*" in *--format*) echo "[$ref]";; *) echo "[]";; esac
+                    exit 0;;
+                esac
+                exit 0
+                """);
         tool("systemctl", """
                 echo "systemctl $*" >> "$TRACE"
                 case "$*" in
@@ -535,7 +550,19 @@ final class SeedHostFixture {
     List<String> writingDrops(int from) throws IOException {
         var lines = dropLines();
 
-        return lines.subList(from, lines.size()).stream().filter(l -> !READ_ONLY_DROPS.contains(dropVerb(l))).toList();
+        return lines.subList(from, lines.size()).stream().filter(l -> !READ_ONLY_DROPS.contains(dropVerb(l)) && !isDocker(l)).toList();
+    }
+
+    /// a drop that runs temper's docker: its reads (`info`, `image inspect`) and its writes (`pull`, `tag`, into the table's `<docker-root>`) are asserted by `SeedHostPinnedImagesTest`, not by the file-write table
+    static boolean isDocker(String line) {
+        return dropVerb(line).equals("docker");
+    }
+
+    /// the `pull` and `tag` calls of temper's docker from drop line `from` on
+    List<String> dockerWrites(int from) throws IOException {
+        var lines = dropLines();
+
+        return lines.subList(from, lines.size()).stream().filter(l -> isDocker(l) && (l.contains(" pull ") || l.contains(" tag "))).toList();
     }
 
     List<String> dropLines() throws IOException {

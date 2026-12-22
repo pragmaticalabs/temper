@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.adapter.Failures;
+import org.pragmatica.temper.v2.agent.adapter.ImageGate;
 import org.pragmatica.temper.v2.agent.adapter.ImagePuller;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
@@ -53,7 +54,7 @@ class ImagePullerTest {
     void aFailedPull_raisesTheAlarm_aLaterPullClearsIt_andTheImagesAreTagged() {
         var failures = Failures.failures();
         var host = new Host(1);
-        var puller = ImagePuller.imagePuller(host, "1002", PinnedImage.REQUIRED, failures::record, failures::clear);
+        var puller = ImagePuller.imagePuller(host, "1002", PinnedImage.REQUIRED, failures::record, failures::clear, ImageGate.unguarded());
 
         assertThat(puller.attempt()).as("first pull fails").isFalse();
         assertThat(failures.listed()).singleElement().asString().contains("docker-probe-infra").contains("cannot pull " + PinnedImage.POSTGRES.reference());
@@ -67,7 +68,7 @@ class ImagePullerTest {
     void anImageAlreadyPresent_isNotPulledAgain() {
         var failures = Failures.failures();
         var host = new Host(0);
-        var puller = ImagePuller.imagePuller(host, "1002", PinnedImage.REQUIRED, failures::record, failures::clear);
+        var puller = ImagePuller.imagePuller(host, "1002", PinnedImage.REQUIRED, failures::record, failures::clear, ImageGate.unguarded());
 
         puller.attempt();
         host.verbs.clear();

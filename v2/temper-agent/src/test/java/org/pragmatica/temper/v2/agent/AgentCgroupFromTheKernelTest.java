@@ -10,6 +10,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.pragmatica.temper.v2.agent.adapter.AgentMain;
+import org.pragmatica.temper.v2.agent.adapter.ImageGate;
 import org.pragmatica.temper.v2.agent.adapter.AgentSeams;
 import org.pragmatica.temper.v2.agent.adapter.Failures;
 import org.pragmatica.temper.v2.agent.adapter.HostPollSource;
@@ -67,7 +68,7 @@ class AgentCgroupFromTheKernelTest {
                                              Failures.failures(),
                                              WiredFixture.quietRestarts(),
                                              WiredFixture.quietDrift(),
-                                             alarm -> {});
+                                             alarm -> {}, ImageGate.unguarded());
     }
 
     /// The poll of `epoch`: it must commit (an assertion, so a poll that fails is a red test and not an exception).
@@ -131,7 +132,7 @@ class AgentCgroupFromTheKernelTest {
                                              Failures.failures(),
                                              WiredFixture.quietRestarts(),
                                              WiredFixture.quietDrift(),
-                                             alarm -> {});
+                                             alarm -> {}, ImageGate.unguarded());
     }
 
     @ParameterizedTest

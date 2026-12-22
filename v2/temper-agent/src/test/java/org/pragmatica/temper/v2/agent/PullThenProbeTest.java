@@ -13,6 +13,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
+import org.pragmatica.temper.v2.agent.adapter.ImageGate;
 import org.pragmatica.temper.v2.agent.adapter.Failures;
 import org.pragmatica.temper.v2.agent.adapter.ImagePuller;
 import org.pragmatica.temper.v2.agent.adapter.ProbedFindings;
@@ -101,7 +102,7 @@ class PullThenProbeTest {
     void ticketWhileAbsent_sealsInfra_thenTheRetryPulls_andTheNextTicketPasses(@TempDir Path first, @TempDir Path second) {
         var docker = new Docker();
         var failures = Failures.failures();
-        var puller = ImagePuller.imagePuller(docker, "1002", PinnedImage.REQUIRED, failures::record, failures::clear);
+        var puller = ImagePuller.imagePuller(docker, "1002", PinnedImage.REQUIRED, failures::record, failures::clear, ImageGate.unguarded());
         var firstStore = new Memory();
         var secondStore = new Memory();
 

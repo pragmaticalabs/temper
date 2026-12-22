@@ -56,7 +56,8 @@ public record HostPollSource(HostFiles files,
                              Failures failures,
                              Restarts restarts,
                              DriftSource drift,
-                             Consumer<Alarm> alarms) implements PollSource {
+                             Consumer<Alarm> alarms,
+                             ImageGate images) implements PollSource {
     public static final String AGENT_VERSION = "v2-s2wp9";
 
     public HostPollSource(HostFiles files,
@@ -70,7 +71,8 @@ public record HostPollSource(HostFiles files,
                           Failures failures,
                           Restarts restarts,
                           DriftSource drift,
-                          Consumer<Alarm> alarms) {
+                          Consumer<Alarm> alarms,
+                          ImageGate images) {
         this.files = files;
         this.tickets = tickets;
         this.bytes = bytes;
@@ -83,9 +85,11 @@ public record HostPollSource(HostFiles files,
         this.restarts = restarts;
         this.drift = drift;
         this.alarms = alarms;
+        this.images = images;
         Components.nonNull(this);
     }
 
+    /// The source of a host that keeps the pinned images: `H=0` is reported while `images` is closed (C-T513 condition 3, `ImageGate`).
     public static HostPollSource hostPollSource(HostFiles files,
                                                 TicketStore tickets,
                                                 TicketBytes bytes,
@@ -97,7 +101,8 @@ public record HostPollSource(HostFiles files,
                                                 Failures failures,
                                                 Restarts restarts,
                                                 DriftSource drift,
-                                                Consumer<Alarm> alarms) {
+                                                Consumer<Alarm> alarms,
+                                                ImageGate images) {
         return new HostPollSource(files,
                                   tickets,
                                   bytes,
@@ -109,7 +114,8 @@ public record HostPollSource(HostFiles files,
                                   failures,
                                   restarts,
                                   drift,
-                                  alarms);
+                                  alarms,
+                                  images);
     }
 
     @Override
@@ -119,6 +125,7 @@ public record HostPollSource(HostFiles files,
                     .flatMap(read -> Guards.read(files,
                                                  disk,
                                                  read.guard())
+                                           .map(images::applied)
                                            .map(this::raised)
                                            .flatMap(guards -> withDrift(epoch, read, guards)));
     }

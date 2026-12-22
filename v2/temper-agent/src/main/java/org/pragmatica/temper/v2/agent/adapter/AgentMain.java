@@ -197,11 +197,15 @@ public sealed interface AgentMain {
         var failures = Failures.failures();
         var restarts = Restarts.restarts(dir, HostClock.system());
         Consumer<TicketAlarm> alarms = ((Consumer<TicketAlarm>) failures::record).andThen(seams.alarms());
+        var imageGate = seams.dockerChecked()
+                        ? ImageGate.pending()
+                        : ImageGate.unguarded();
         var images = seams.dockerChecked()
                      ? keptImages(runner,
                                   argv.manager().uid(),
                                   alarms,
-                                  failures)
+                                  failures,
+                                  imageGate)
                      : Unit.unit();
         var sampled = sampling(pinned);
         var sealer = Sealer.sealer(runner,
@@ -297,7 +301,8 @@ public sealed interface AgentMain {
                                                                                                            runner,
                                                                                                            terms),
                                                                                        System.err::println),
-                                                               raised),
+                                                               raised,
+                                                               imageGate),
                                  HttpPollTransport.httpPollTransport(client, config.controller(), config.key(), hooks),
                                  HostBook.hostBook(files,
                                                    tickets,
@@ -307,7 +312,8 @@ public sealed interface AgentMain {
                                                    writer,
                                                    refusals,
                                                    unknowns,
-                                                   alarms),
+                                                   alarms,
+                                                   imageGate),
                                  HostExtras.hostExtras(Cancellation.cancellation(tickets,
                                                                                  creation,
                                                                                  revocation,
@@ -346,21 +352,25 @@ public sealed interface AgentMain {
     }
 
     /// #414: the pinned images are kept in the background, one thread, never on a ticket's path; the host-level alarm is `failures`' entry and clears when the images are there.
-    private static Unit keptImages(CommandRunner runner, String uid, Consumer<TicketAlarm> alarms, Failures failures) {
-        return ImagePuller.imagePuller(runner, uid, PinnedImage.REQUIRED, alarms, failures::clear).start(Executors.newSingleThreadScheduledExecutor(task -> Thread.ofPlatform()
-                                                                                                                                                                  .daemon()
-                                                                                                                                                                  .name("temper-agent-images")
-                                                                                                                                                                  .unstarted(task)));
+    private static Unit keptImages(CommandRunner runner,
+                                   String uid,
+                                   Consumer<TicketAlarm> alarms,
+                                   Failures failures,
+                                   ImageGate gate) {
+        return ImagePuller.imagePuller(runner, uid, PinnedImage.REQUIRED, alarms, failures::clear, gate).start(Executors.newSingleThreadScheduledExecutor(task -> Thread.ofPlatform()
+                                                                                                                                                                        .daemon()
+                                                                                                                                                                        .name("temper-agent-images")
+                                                                                                                                                                        .unstarted(task)));
     }
 
-    /// #414, #489: the findings the sealer reads. Only a probed seam (`AgentSeams.dockerProbed`) gates `PASSED` on the docker probe's outcome (`ProbedFindings`); every other, production included while #413 is open (C-T434-2), reads the findings bare, so neither a recorded outcome nor a missing one (a ticket the agent adopted without having started it) reaches the cause.
+    /// #414, #489: the findings the sealer reads. Only a probed seam (`AgentSeams.dockerProbed`) gates `PASSED` on the docker probe's outcome (`ProbedFindings`); every other (a test's seams; production is probed since C-T513), reads the findings bare, so neither a recorded outcome nor a missing one (a ticket the agent adopted without having started it) reaches the cause.
     public static FindingsSource sealedFindings(boolean probed, FindingsSource findings, ProbeStore probes) {
         return probed
                ? ProbedFindings.probedFindings(findings, probes)
                : findings;
     }
 
-    /// #414: the probe of a ticket's start. A seam about docker (`AgentSeams.dockerProbed`) runs the docker probe on its own thread (never on the poll); every other, production included while #413 is open (C-T434-2, #489), records `passed` at once; `sealedFindings` gives the same split to the findings the sealer reads.
+    /// #414: the probe of a ticket's start. A seam about docker (`AgentSeams.dockerProbed`) runs the docker probe on its own thread (never on the poll); every other (a test's seams; production is probed since C-T513), records `passed` at once; `sealedFindings` gives the same split to the findings the sealer reads.
     public static TicketProbe ticketProbe(boolean probed, ProbeStore probes, DockerProbe probe) {
         return probed
                ? BackgroundProbe.backgroundProbe(probe, probes, probeWorkers())
