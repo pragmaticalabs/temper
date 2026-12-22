@@ -63,7 +63,7 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
         assertThat(booked).isNotEmpty();
         assertThat(query("SELECT state || '/' || lane || '/' || rebook_avoid || '/' || rebook_hard FROM tickets WHERE id = '" + booked + "'"))
                 .isEqualTo("WAITING/lane-x/" + HOST_A + "/false");
-        assertThat(query("SELECT (SELECT spec FROM tickets WHERE id = '" + booked + "') = (SELECT spec FROM tickets WHERE id = '" + ORIGINAL + "'))::text")).isEqualTo("true");
+        assertThat(query("SELECT ((SELECT spec FROM tickets WHERE id = '" + booked + "') = (SELECT spec FROM tickets WHERE id = '" + ORIGINAL + "'))::text")).isEqualTo("true");
     }
 
     @Test
