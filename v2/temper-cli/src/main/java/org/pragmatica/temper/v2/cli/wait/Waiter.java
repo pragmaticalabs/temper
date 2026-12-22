@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
@@ -126,8 +127,11 @@ public sealed interface Waiter {
         }
 
         private Result<WaitResult> finish(WaitEnd end, List<SubjectState> subjects) {
-            var alarms = reads.alarms().fold(cause -> List.<String> of(), found -> found);
             var shown = subjects.stream().map(subject -> subject.subjectIn(unfinishedUnder(end, subject))).toList();
+            var alarms = Stream.concat(reads.alarms().fold(cause -> List.<String> of(),
+                                                           found -> found).stream(),
+                                       unreadableLines(shown).stream())
+                               .toList();
 
             return WaitResult.waitResult(end, shown, alarms, at(started), at(clock.instant()));
         }
@@ -161,6 +165,17 @@ public sealed interface Waiter {
         private static UtcInstant at(Instant instant) {
             return UtcInstant.utcInstant(instant).unwrap();
         }
+    }
+
+    /// One line per unreadable subject (#556), for the answer and the result file, whose shape has no field of its own for it
+    /// (MARKED GUESS: carried as an alarm line). A subject observed terminal with no verdict is unreadable, and only that one.
+    static List<String> unreadableLines(List<WaitSubject> subjects) {
+        return subjects.stream()
+                       .filter(subject -> subject.observedAt()
+                                                 .isPresent() && subject.verdict()
+                                                                        .isEmpty())
+                       .map(subject -> subject.subject() + " unreadable")
+                       .toList();
     }
 
     record unused() implements Waiter {}

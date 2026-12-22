@@ -32,6 +32,8 @@ import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 /// (C-S5M-WAIT), and a 200 body this CLI cannot read (not JSON, an unknown verdict name) is `Protocol` (32). MARKED GUESS: the
 /// wire has no API version field yet, so the "unknown version" of 32 is an unreadable body.
 public record ControllerClient(String baseUrl, String key, Duration timeout, HttpClient http) implements Reads, Wire {
+    private static final String UNREADABLE = "UNREADABLE";
+
     private static final TypeToken<List<AlarmServedRead>> ALARMS = new TypeToken<List<AlarmServedRead>>() {};
 
     public static ControllerClient controllerClient(String baseUrl, String key, Duration timeout) {
@@ -207,6 +209,10 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
     }
 
     private static Result<TicketReading> readingFrom(TicketServedRead served) {
+        if (served.state().filter(UNREADABLE::equals).isPresent()) {
+            return Result.success(TicketReading.unreadableTicket());
+        }
+
         return recordHash(served.record()).map(hash -> TicketReading.ticketReading(served.verdict(),
                                                                                    served.record()
                                                                                          .flatMap(TicketRecord::endedAt),
