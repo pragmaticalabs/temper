@@ -92,4 +92,17 @@ class DepsUnresolvedCauseTest {
                                "Maven reported BUILD FAILURE with exit 0 (--fail-never or --fail-at-end)",
                                "[INFO] BUILD FAILURE\n"))).isEqualTo(TicketCause.PRODUCT);
     }
+
+    /// #538: the line of ticket ulrm8tdklua2's shape (a download cut short) seals as `deps-transfer`, exit and verdict unchanged (`FAILED(rc)`).
+    @Test
+    void buildExit6WithATruncatedDownloadReadsDepsTransfer(@TempDir Path root, @TempDir Path state) throws Exception {
+        var log = """
+            [INFO] BUILD FAILURE
+            [ERROR] Failed to execute goal on project testing: Could not resolve dependencies: Could not transfer artifact org.testcontainers:testcontainers:jar:1.21.4 from/to central (https://repo.maven.apache.org/maven2): Premature end of Content-Length delimited message body (expected: 10; received: 5)
+            """;
+        var record = sealed(root, state, 6, "Maven exited non-zero; FAILURE modules: testing", log);
+
+        assertThat(record.exit()).isEqualTo(Exit.Exited.exited(6));
+        assertThat(read(record)).isEqualTo(TicketCause.DEPS_TRANSFER);
+    }
 }

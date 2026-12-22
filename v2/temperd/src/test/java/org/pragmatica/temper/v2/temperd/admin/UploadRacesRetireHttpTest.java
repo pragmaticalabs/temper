@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class UploadRacesRetireHttpTest extends AdminTestBase {
     private static final int UPLOADS = 8;
     private static final int ROUNDS = 25;
-    private static final String INGESTED = "INGESTED//1";
+    private static final String INGESTED = "INGESTED/REFUSED(raw-selector)/1";
     private static final String LOST = "SEALED/LOST(host-retired)/0";
 
     @Test

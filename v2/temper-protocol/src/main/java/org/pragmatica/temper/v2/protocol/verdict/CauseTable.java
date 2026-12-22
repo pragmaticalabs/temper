@@ -45,6 +45,8 @@ public sealed interface CauseTable {
                              Row.row(11, CauseTable::bootstrap),
                              Row.row(12, CauseTable::depsUnresolved),
                              Row.row(13, CauseTable::dockerUnavailable),
+                             Row.row(14, CauseTable::undecided),
+                             Row.row(15, CauseTable::depsTransfer),
                              Row.row(9, CauseTable::product),
                              Row.row(10, CauseTable::passedRow));
 
@@ -79,7 +81,7 @@ public sealed interface CauseTable {
             case Verdict.Refused _ -> some(TicketCause.REFUSED);
             case Verdict.Cancelled _ -> some(TicketCause.CANCELLED);
             case Verdict.Expired _ -> some(TicketCause.EXPIRED);
-            case Verdict.Lost _, Verdict.Failed _, Verdict.Empty _, Verdict.Passed _, Verdict.Running _, Verdict.Overdue _ -> none();
+            case Verdict.Lost _, Verdict.Failed _, Verdict.Empty _, Verdict.Passed _, Verdict.Running _, Verdict.Overdue _, Verdict.Undecided _ -> none();
         };
     }
 
@@ -146,7 +148,7 @@ public sealed interface CauseTable {
         return switch (verdict) {
             case Verdict.Failed failed -> failed.kind() == FailureKind.TESTS || failed.kind() == FailureKind.RC || failed.kind() == FailureKind.MISSING_CLASSES || failed.kind() == FailureKind.CONTROL_RED;
             case Verdict.Empty _ -> true;
-            case Verdict.Refused _, Verdict.Cancelled _, Verdict.Expired _, Verdict.Lost _, Verdict.Passed _, Verdict.Running _, Verdict.Overdue _ -> false;
+            case Verdict.Refused _, Verdict.Cancelled _, Verdict.Expired _, Verdict.Lost _, Verdict.Passed _, Verdict.Running _, Verdict.Overdue _, Verdict.Undecided _ -> false;
         };
     }
 
@@ -159,6 +161,12 @@ public sealed interface CauseTable {
     /// #438 (C-438-1): a red build or control whose seal leads with `deps-unresolved` (job.sh wrote it for exit 6/9, the agent read it from `mutate.log` for exit 16) is `deps-unresolved`, never `product`. Same shape as `bootstrap`; the verdict and its exit stay as they were.
     private static Option<TicketCause> depsUnresolved(TicketRecord record, Verdict verdict) {
         return leadingReasonRow(record, verdict, TicketCause.DEPS_UNRESOLVED);
+    }
+
+    /// #538 (C-T538, MARKED GUESS: the name): a red build or control whose seal leads with `deps-transfer` (the agent read a Maven `Could not transfer artifact` line with a transport signature: a truncated body, a reset, a timeout, a failed checksum) is `deps-transfer`,
+    /// never `product`. Infrastructure, like `disk`: the verdict stays `FAILED(rc)` (the run is red, and no rule changes, so `VERDICT_RULES_VERSION` and its digest stand); the cause is what tells a reader, and a re-book (part 2), that the host's network failed and not the change. Row 14, the next free label, placed beside `deps-unresolved`.
+    private static Option<TicketCause> depsTransfer(TicketRecord record, Verdict verdict) {
+        return leadingReasonRow(record, verdict, TicketCause.DEPS_TRANSFER);
     }
 
     private static Option<TicketCause> leadingReasonRow(TicketRecord record, Verdict verdict, TicketCause named) {
@@ -184,6 +192,11 @@ public sealed interface CauseTable {
         return end < 0
                ? cause
                : cause.substring(0, end);
+    }
+
+    /// #461: a ticket sealed `UNDECIDED` (no VR1 rule matched its record) is `undecided`, never `product`.
+    private static Option<TicketCause> undecided(TicketRecord record, Verdict verdict) {
+        return matching(verdict instanceof Verdict.Undecided, TicketCause.UNDECIDED);
     }
 
     private static Option<TicketCause> product(TicketRecord record, Verdict verdict) {

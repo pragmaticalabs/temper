@@ -16,6 +16,11 @@ place that writes a number is emit(); it rejects anything that is not a non-nega
   check        prints nothing; refuses a file whose Q (derive q) is below Q_min or whose S is below S_min (#501 F2: seed-host's live invariant, read here too)
   schema       prints the one schema version this program parses
 
+A terms file names one `host` (a pet: bigboy and today's cloud builders) or one `profile` (cattle design 2.2: a server type, the file
+ops/v2/provision/profiles/<type>.toml), never both. A profile is a builder's (controller = false) and carries `[bounds]`, the limits the boot
+measurement holds a fresh server of the type to: watermark_max, nproc_min (>= 1), zfs (a bool), disk_free_min; a host file carries no bounds.
+`check` also refuses (terms-bounds) bounds looser than the file's own booking: watermark_max above terms.watermark, disk_free_min below terms.disk_floor.
+
 The terms file is /etc/temper/terms. Two seams exist for tests and are refused (83 test-seam-at-root) at euid 0, so only a
 non-root caller can use them: --terms-file <path> (get, derive, check, sha256) and --meminfo-file <path> (derive, check, live).
 --terms-file is not a mode: every derive and check still reads live.
@@ -25,7 +30,7 @@ it raises Refusal and prints nothing.
 
 Refusals: 84 terms-optional-absent (`get overlap` on a file with no [terms.overlap] block: the file is valid, the term is not measured; a
 PRESENT block that is malformed is 83 terms-schema, never 84); 83 terms-parse | terms-schema | terms-m | terms-absent (no terms file, or an absent term) | terms-negative | terms-too-small (a derive written as a limit, below 1 MiB) | meminfo-parse | usage | internal |
-test-seam-at-root | terms-q-small | terms-s-min (check and check_candidate only); terms-schema also covers a memtotal that is not a multiple of 256 MiB (C-SWITCH-R8: a floor, not a measurement); 82 memtotal-drop (live total below the file's memtotal, on every derive and on check).
+test-seam-at-root | terms-q-small | terms-s-min | terms-bounds (check and check_candidate only); terms-schema also covers a memtotal that is not a multiple of 256 MiB (C-SWITCH-R8: a floor, not a measurement); 82 memtotal-drop (live total below the file's memtotal, on every derive and on check).
 """
 import hashlib
 import os
@@ -51,7 +56,10 @@ MARGINED = ("L", "S", "P", "reserve")
 TERM_FIELDS = ("value", "provisional", "measured_in", "basis")
 STAGES = ("S0", "S2", "S3A", "S4", "S8", "none")
 DRIFT_KEYS = ("min_free_kbytes", "watermark_scale_factor")
-TOP_KEYS = ("schema", "host", "controller", "memtotal", "m", "terms", "drift")
+TOP_KEYS = ("schema", "controller", "memtotal", "m", "terms", "drift")
+NAME_KEYS = ("host", "profile")
+PROFILE_FORM = re.compile(r"[a-z0-9]+")
+BOUNDS_KEYS = ("watermark_max", "nproc_min", "zfs", "disk_free_min")
 M_KEYS = ("value", "provisional", "basis")
 # `get` terms of the command set (r3 section 1 as extended by C-WP9-TERMS: disk_floor is a `get` term, and `sha256` a verb).
 GET_TERMS = ("memtotal", "L", "t_L", "S", "S_min", "C", "P", "A", "m_ppm", "arc_cap", "reserve", "watermark", "disk_floor",
@@ -220,13 +228,12 @@ def validate_term(name, term):
 def validate_schema(document):
     if type(document) is not dict:
         schema_error("file", "not a table")
-    expect_table(document, "file", TOP_KEYS)
+    expect_table(document, "file", TOP_KEYS, NAME_KEYS + ("bounds",))
     if type(document["schema"]) is not int or document["schema"] != SCHEMA:
         schema_error("schema", "must be the int %d" % SCHEMA)
-    if type(document["host"]) is not str:
-        schema_error("host", "not a string")
     if type(document["controller"]) is not bool:
         schema_error("controller", "not a bool")
+    validate_name(document)
     if not is_int(document["memtotal"]):
         schema_error("memtotal", "not an int64 >= 0")
     if document["memtotal"] % MEMTOTAL_STEP != 0:
@@ -246,6 +253,34 @@ def validate_schema(document):
     for key in DRIFT_KEYS:
         if not is_int(document["drift"][key]):
             schema_error("drift.%s" % key, "not an int64 >= 0")
+
+
+def validate_name(document):
+    """Exactly one of host (a pet) and profile (a server type); a profile is a builder's and carries [bounds], a host file none."""
+    named = [key for key in NAME_KEYS if key in document]
+    if len(named) != 1:
+        schema_error("file", "needs exactly one of host and profile, has %s" % (" and ".join(named) or "neither"))
+    if "host" in document:
+        if type(document["host"]) is not str:
+            schema_error("host", "not a string")
+        if "bounds" in document:
+            schema_error("bounds", "a host file carries no bounds (only a profile does)")
+        return
+    if type(document["profile"]) is not str or not PROFILE_FORM.fullmatch(document["profile"]):
+        schema_error("profile", "not a server type of [a-z0-9]")
+    if document["controller"]:
+        schema_error("controller", "a profile is a builder's: controller = false")
+    if "bounds" not in document:
+        schema_error("bounds", "a profile needs [bounds]")
+    bounds = document["bounds"]
+    expect_table(bounds, "bounds", BOUNDS_KEYS)
+    for key in ("watermark_max", "disk_free_min"):
+        if not is_int(bounds[key]):
+            schema_error("bounds.%s" % key, "not an int64 >= 0")
+    if not is_int(bounds["nproc_min"]) or bounds["nproc_min"] < 1:
+        schema_error("bounds.nproc_min", "not an int64 >= 1")
+    if type(bounds["zfs"]) is not bool:
+        schema_error("bounds.zfs", "not a bool")
 
 
 def margin_ppm(document):
@@ -289,7 +324,8 @@ def terms_of(document):
             "m_ppm": ppm,
             "values": {name: term["value"] for name, term in document["terms"].items()},
             "provisional_count": sum(1 for term in document["terms"].values() if term["provisional"]) + (1 if document["m"]["provisional"] else 0),
-            "drift": dict(document["drift"])}
+            "drift": dict(document["drift"]),
+            "bounds": dict(document.get("bounds", {}))}
 
 
 def term_value(terms, name):
@@ -355,6 +391,11 @@ def check_invariants(terms):
         refuse(83, "terms-q-small", "Q %d (memtotal - arc_cap - L - S - reserve - watermark) is below Q_min %d" % (q, Q_MIN))
     if term_value(terms, "S") < term_value(terms, "S_min"):
         refuse(83, "terms-s-min", "S %d is below S_min %d" % (term_value(terms, "S"), term_value(terms, "S_min")))
+    bounds = terms["bounds"]
+    if bounds and bounds["watermark_max"] > term_value(terms, "watermark"):
+        refuse(83, "terms-bounds", "bounds.watermark_max %d is above the booked terms.watermark %d" % (bounds["watermark_max"], term_value(terms, "watermark")))
+    if bounds and bounds["disk_free_min"] < term_value(terms, "disk_floor"):
+        refuse(83, "terms-bounds", "bounds.disk_free_min %d is below terms.disk_floor %d" % (bounds["disk_free_min"], term_value(terms, "disk_floor")))
 
 
 def check_candidate(raw, where, host_root):

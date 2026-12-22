@@ -17,6 +17,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// refused only on a live host. The live MemTotal is the seam's file at the terms file's own memtotal, so the check reads the file, not the build host.
 class CommittedTermsPassCheckTest {
     private static final Path TERMS = Path.of("..", "..", "ops", "v2", "provision", "terms").toAbsolutePath().normalize();
+    /// Cattle phase 1 (design §2.2): one profile per cloud server type, read by the same temper-terms.
+    private static final Path PROFILES = Path.of("..", "..", "ops", "v2", "provision", "profiles").toAbsolutePath().normalize();
+    private static final Pattern PROFILE = Pattern.compile("(?m)^profile = \"([a-z0-9]+)\"$");
+    /// Hosts deleted at Hetzner (cattle design §4 step 1): a terms file of one is a host provisioning could still be pointed at.
+    private static final List<String> DELETED_HOSTS = List.of("cloudbb-14", "cloudbb-15", "cloudbb-16");
     private static final Path TERMS_PROGRAM = Path.of("..", "temper-terms", "src", "main", "python", "temper-terms").toAbsolutePath().normalize();
     private static final Pattern MEMTOTAL = Pattern.compile("(?m)^memtotal = ([0-9]+)$");
 
@@ -35,6 +40,31 @@ class CommittedTermsPassCheckTest {
 
                 assertThat(result).as("temper-terms check of %s", file.getFileName()).isEqualTo("rc=0 stderr=");
             }
+        }
+    }
+
+    @Test
+    void everyCommittedProfile_passesTheTermsCheck_andNamesItsOwnFile() throws Exception {
+        try (var files = Files.list(PROFILES)) {
+            var all = files.filter(p -> p.toString().endsWith(".toml")).sorted().toList();
+
+            assertThat(all.stream().map(p -> p.getFileName().toString()).toList()).as("profiles under %s", PROFILES)
+                                                                                 .containsExactly("ccx33.toml", "cx53.toml");
+
+            for (var file : all) {
+                var m = PROFILE.matcher(Files.readString(file));
+
+                assertThat(m.find()).as("%s has a profile line", file.getFileName()).isTrue();
+                assertThat(m.group(1) + ".toml").as("profile of %s", file.getFileName()).isEqualTo(file.getFileName().toString());
+                assertThat(check(file)).as("temper-terms check of %s", file.getFileName()).isEqualTo("rc=0 stderr=");
+            }
+        }
+    }
+
+    @Test
+    void noTermsFileNamesADeletedHost() {
+        for (var host : DELETED_HOSTS) {
+            assertThat(TERMS.resolve(host + ".toml")).as("terms of deleted host %s", host).doesNotExist();
         }
     }
 

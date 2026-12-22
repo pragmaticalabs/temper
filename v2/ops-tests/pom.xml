@@ -18,8 +18,7 @@
          (../../ops/v2, the working directory being this module), run them as bash/python3 children against temp-dir fixtures, and
          need no build artifact of any other module; so this module has no dependency on another module, and no Java in src/main
          (outside the call gate's scope, GateCoversEveryModuleTest, like e2e-tests). Needs bash and /usr/bin/python3 on the runner.
-         The cutover scripts' tests (cutover/Cutover*IT, over the fake host tools in src/test/resources/cutover-fakes) are failsafe ITs, as
-         they were in temper-dist: surefire runs the *Test classes, failsafe the *IT classes, both in the one `verify`. -->
+         Surefire runs the *Test classes, failsafe the *IT classes, both in the one `verify`. -->
     <dependencies>
         <dependency>
             <groupId>org.junit.jupiter</groupId>

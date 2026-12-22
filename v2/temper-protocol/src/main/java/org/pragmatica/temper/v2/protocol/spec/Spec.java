@@ -357,7 +357,18 @@ public record Spec(String repo,
                                                                                  ids -> mutantIdsFit(kind, ids),
                                                                                  malformed("mutantIds",
                                                                                            "a mutate spec lists its distinct mutant ids without whitespace; no other kind lists any"))
+                                                                         .flatMap(_ -> repeatFits(kind,
+                                                                                                  raw.repeat()))
                                                                          .map(_ -> kind));
+    }
+
+    /// #524: a mutate builds the control and each mutant once, so a repeat above one would claim evidence the run does not hold; refused by name
+    /// (refuse over honour: the record has no per-phase run counts, a new format surface). `build` takes any positive repeat.
+    private static Result<Integer> repeatFits(JobKind kind, int repeat) {
+        return Verify.ensure(repeat,
+                             count -> kind != JobKind.MUTATE || count == 1,
+                             malformed("repeat",
+                                       "a mutate builds the control and each mutant once, so --repeat is refused on it; only a build repeats"));
     }
 
     private static RawSpec raw(String repo,

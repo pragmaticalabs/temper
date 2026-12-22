@@ -80,8 +80,8 @@ public sealed interface UploadError extends Cause {
     }
 
     /// A `409` that names the reason `ticket-sealed` (#453): the controller sealed the ticket (`LOST(host-unsealed)`, a cancel, a verdict) before its record arrived, and a sealed ticket takes no record, now or
-    /// later. Unlike `NotYetStated` it never heals, so the worker stops sending the record and raises its own alarm; the local copy (`record.json` and `archive.tar` of the ticket's directory) is kept and never deleted
-    /// by this path.
+    /// later. Unlike `NotYetStated` it never heals, so the worker stops sending the record, raises `upload-refused` and moves the local copy (`record.json` and `archive.tar` of the ticket's directory) to the agent's quarantine, where it is kept
+    /// until the quarantine's retention ends.
     record TicketSealed(String ticket, String message) implements UploadError {
         public TicketSealed(String ticket, String message) {
             this.ticket = ticket;
@@ -89,7 +89,7 @@ public sealed interface UploadError extends Cause {
             Components.nonNull(this);
         }
 
-        static final Fn1<TicketSealed, String> FACTORY = Causes.forOneValue("The controller sealed ticket %s before its record arrived: the record will never be accepted and is not sent again; the local copy (record.json and archive.tar in the ticket's directory) is kept",
+        static final Fn1<TicketSealed, String> FACTORY = Causes.forOneValue("The controller sealed ticket %s before its record arrived: the record will never be accepted and is not sent again; the local copy (record.json and archive.tar) is moved to the agent's quarantine directory and collected when its retention ends",
                                                                             TicketSealed::new);
 
         public static TicketSealed ticketSealed(String ticket) {

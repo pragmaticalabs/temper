@@ -197,7 +197,9 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
         return recordHash(served.record()).map(hash -> TicketReading.ticketReading(served.verdict(),
                                                                                    served.record()
                                                                                          .flatMap(TicketRecord::endedAt),
-                                                                                   hash));
+                                                                                   hash,
+                                                                                   served.original()
+                                                                                         .map(_ -> served.id())));
     }
 
     /// SHA-256 of the record's own JSON as the protocol's mapper writes it, the form the controller hashes (G8).

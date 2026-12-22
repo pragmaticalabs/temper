@@ -33,7 +33,7 @@ class RevokedFromRowCoreTest {
 
     @Test
     void aHeldIdWithAnIngestedRow_isRevoked() {
-        var ingested = running("t00000000001", "h1", 1).uploaded(host("h1"), 1, "hash", at(9)).unwrap().ticket();
+        var ingested = running("t00000000001", "h1", 1).uploaded(host("h1"), 1, "hash", Fixtures.sealedPassed(), at(9)).unwrap().ticket();
 
         assertThat(stated(ingested, 1).audit()).containsExactly(Statement.Revocation.revocation(id("t00000000001"), "INGESTED"));
     }

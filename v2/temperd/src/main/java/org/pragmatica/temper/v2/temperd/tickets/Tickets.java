@@ -241,7 +241,9 @@ public interface Tickets {
                         Option<Spec> spec,
                         Option<TicketRecord> record,
                         Option<Verdict> verdict,
-                        Option<TicketCause> cause) {
+                        Option<TicketCause> cause,
+                        Option<String> original,
+                        Option<String> rebookedAs) {
         private static final UtcInstant EPOCH = UtcInstant.fromWire("1970-01-01T00:00:00Z");
 
         public static TicketServed ticketServed(String id,
@@ -257,7 +259,9 @@ public interface Tickets {
                                                 Option<Spec> spec,
                                                 Option<TicketRecord> record,
                                                 Option<Verdict> verdict,
-                                                Option<TicketCause> cause) {
+                                                Option<TicketCause> cause,
+                                                Option<String> original,
+                                                Option<String> rebookedAs) {
             return new TicketServed(id,
                                     state,
                                     lane,
@@ -271,7 +275,30 @@ public interface Tickets {
                                     spec,
                                     record,
                                     verdict,
-                                    cause);
+                                    cause,
+                                    original,
+                                    rebookedAs);
+        }
+
+        /// #538, C-T538: this re-book answers for `original`, the ticket the caller asked about: the one seal the lane sees, with both ids attached. `rebookedAs` is
+        /// the re-book's id, the one this answer carries.
+        TicketServed answeringFor(String originalId) {
+            return ticketServed(id,
+                                state,
+                                lane,
+                                lastSeq,
+                                priority,
+                                submittedAt,
+                                deadline,
+                                budget,
+                                pin,
+                                source,
+                                spec,
+                                record,
+                                verdict,
+                                cause,
+                                Option.some(originalId),
+                                Option.some(id));
         }
 
         /// A refusal as a sealed ticket: `SEALED`, the verdict and cause the core computes for a refused record, no spec. MARKED GUESS:
@@ -294,7 +321,9 @@ public interface Tickets {
                                                       Option.none(),
                                                       Option.none(),
                                                       beside.verdict(),
-                                                      beside.cause()));
+                                                      beside.cause(),
+                                                      Option.none(),
+                                                      Option.none()));
         }
 
         static Result<TicketServed> served(Stored stored, Fleet fleet, ReadClock clock) {
@@ -344,7 +373,10 @@ public interface Tickets {
                                 Option.some(submission.spec()),
                                 stored.record(),
                                 beside.verdict(),
-                                beside.cause());
+                                beside.cause(),
+                                submission.rebook().map(link -> link.of()
+                                                                    .text()),
+                                Option.none());
         }
     }
 
@@ -364,6 +396,9 @@ public interface Tickets {
         private static final String BY_LANE = TicketRows.SELECT + " WHERE t.lane = ?";
         private static final String LOCKED_BY_ID = BY_ID + " FOR UPDATE OF t";
         private static final String BY_DEDUP_KEY = TicketRows.SELECT + " WHERE t.dedup_key = ?";
+        /// #538: the re-book replacing a ticket, when it has one; a ticket and its re-book answer as one result (the re-book's seal, the original id attached).
+        private static final String REBOOKED_AS = "SELECT rebooked_as FROM tickets WHERE id = ? AND rebooked_as IS NOT NULL";
+        private static final String REBOOKED = "SELECT id FROM tickets WHERE rebooked_as IS NOT NULL";
         private static final String LANE_PRIORITY = "SELECT priority FROM lane_prio WHERE lane = ?";
         /// MARKED GUESS: a lane with no `lane_prio` row is class 0 (the design fixes no default class).
         private static final int DEFAULT_PRIORITY = 0;
@@ -375,7 +410,31 @@ public interface Tickets {
                                            query.id().text())
                             .flatMap(found -> found.fold(() -> Refusals.served(connector,
                                                                                query.id()),
-                                                         stored -> serve(connector, stored).map(Option::some)));
+                                                         stored -> following(stored).map(Option::some)));
+        }
+
+        private Promise<TicketServed> following(Stored stored) {
+            return connector.queryOptional(REBOOKED_AS,
+                                           row -> row.getString("rebooked_as"),
+                                           stored.ticket().id().text())
+                            .flatMap(rebook -> rebook.fold(() -> serve(connector, stored),
+                                                           id -> replacement(stored, id)));
+        }
+
+        private Promise<TicketServed> replacement(Stored original, String rebookId) {
+            return connector.queryOptional(BY_ID, TicketRows::stored, rebookId)
+                            .flatMap(found -> found.fold(() -> serve(connector, original),
+                                                         rebook -> serve(connector, rebook).map(served -> served.answeringFor(original.ticket()
+                                                                                                                                      .id()
+                                                                                                                                      .text()))));
+        }
+
+        private Promise<List<TicketServed>> withoutReplaced(List<TicketServed> tickets) {
+            return connector.queryList(REBOOKED,
+                                       row -> row.getString("id"))
+                            .map(replaced -> tickets.stream()
+                                                    .filter(served -> !replaced.contains(served.id()))
+                                                    .toList());
         }
 
         @Override
@@ -384,6 +443,7 @@ public interface Tickets {
                                                                                                                       query,
                                                                                                                       fleet,
                                                                                                                       clock).async()))
+                       .flatMap(this::withoutReplaced)
                        .flatMap(tickets -> Refusals.listed(connector, query, tickets));
         }
 

@@ -28,6 +28,14 @@ public sealed interface GcTarget {
         }
     }
 
+    /// `quarantine/<id>`: the record of a ticket the controller refused for good, kept [GcPlan#QUARANTINE_LIFE] (`Quarantine`).
+    record Quarantine(String name) implements GcTarget {
+        @Override
+        public String directory() {
+            return "quarantine";
+        }
+    }
+
     record TicketDir(String name) implements GcTarget {
         @Override
         public String directory() {
