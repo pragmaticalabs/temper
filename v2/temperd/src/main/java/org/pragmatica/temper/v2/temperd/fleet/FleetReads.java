@@ -112,7 +112,6 @@ public interface FleetReads {
 
         /// RP-B: the tickets a later `sealed[]` contradicted (`sealed-hash-conflict(<id>)`).
         private static final String CONFLICTED = "SELECT id FROM sealed_hash_conflicts ORDER BY id";
-
         /// #538: the re-books that sealed with a re-bookable cause again (`rebook-exhausted(<original>,<id>)`).
         private static final String EXHAUSTED = "SELECT rebook_of, id FROM tickets WHERE rebook_final ORDER BY id";
 
@@ -138,7 +137,8 @@ public interface FleetReads {
                                                    row -> row.getString("id")
                                                              .flatMap(TicketId::ticketId)),
                                connector.queryList(EXHAUSTED,
-                                                   row -> Result.all(row.getString("rebook_of").flatMap(TicketId::ticketId),
+                                                   row -> Result.all(row.getString("rebook_of")
+                                                                        .flatMap(TicketId::ticketId),
                                                                      row.getString("id").flatMap(TicketId::ticketId))
                                                                 .map(Alarms.RebookPair::rebookPair)))
                           .map(fleetReads::alarmsServed);

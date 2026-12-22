@@ -363,8 +363,7 @@ sealed interface PollTransaction {
                      .flatMap(writes -> write(tx, writes))
                      .flatMap(_ -> Rebookings.afterSeals(tx,
                                                          answered.changed(),
-                                                         locked.clock()
-                                                               .now()))
+                                                         locked.clock().now()))
                      .flatMap(_ -> Sealing.stated(tx,
                                                   locked.parsed().host(),
                                                   locked.parsed().poll()))

@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.temperd.agents;
 
 import java.util.List;
+
 import org.pragmatica.aether.resource.db.SqlConnector;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
@@ -25,16 +26,26 @@ import org.pragmatica.temper.v2.temperd.rows.StateCodec;
 /// from its row; a re-book never re-books, its own re-bookable seal is marked `rebook_final` for the alarm.
 sealed interface Rebookings {
     String CLAIM = "UPDATE tickets SET rebooked_as = ? WHERE id = ? AND rebooked_as IS NULL";
+
     String INSERT = "INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, pin, source, dedup_key, last_seq, state, state_detail, lane,"
                   + " rebook_of, rebook_avoid, rebook_hard)"
                   + " SELECT ?, spec, priority, ?, ?, budget, pin, source, NULL, 0, ?, ?::jsonb, lane, id, NULLIF(?, ''), ? FROM tickets WHERE id = ?";
+
     String FINAL = "UPDATE tickets SET rebook_final = TRUE WHERE id = ?";
 
     /// The host seal: `ticket` was ingested from `record`, which ran on `host`.
-    static Promise<Unit> afterRecord(SqlConnector tx, Ticket ticket, TicketRecord record, HostName host, UtcInstant now) {
+    static Promise<Unit> afterRecord(SqlConnector tx,
+                                     Ticket ticket,
+                                     TicketRecord record,
+                                     HostName host,
+                                     UtcInstant now) {
         return Rebooks.causeOf(ticket, record)
                       .async()
-                      .flatMap(cause -> decided(tx, ticket, cause, Option.some(host), now));
+                      .flatMap(cause -> decided(tx,
+                                                ticket,
+                                                cause,
+                                                Option.some(host),
+                                                now));
     }
 
     /// The controller's own seals among `changed` (`LOST(agent-unknown | host-retired)`): the row keeps no host, so none is avoided.
@@ -42,20 +53,34 @@ sealed interface Rebookings {
         return changed.stream()
                       .filter(ticket -> ticket.state() instanceof Sealed)
                       .reduce(Promise.success(Unit.unit()),
-                              (done, ticket) -> done.flatMap(_ -> decided(tx, ticket, Rebooks.causeOf(ticket), Option.none(), now)),
+                              (done, ticket) -> done.flatMap(_ -> decided(tx,
+                                                                          ticket,
+                                                                          Rebooks.causeOf(ticket),
+                                                                          Option.none(),
+                                                                          now)),
                               (first, _) -> first);
     }
 
-    private static Promise<Unit> decided(SqlConnector tx, Ticket ticket, TicketCause cause, Option<HostName> ranOn, UtcInstant now) {
+    private static Promise<Unit> decided(SqlConnector tx,
+                                         Ticket ticket,
+                                         TicketCause cause,
+                                         Option<HostName> ranOn,
+                                         UtcInstant now) {
         return Rebooks.exhausted(ticket, cause)
-               ? tx.update(FINAL, ticket.id().text()).map(_ -> Unit.unit())
-               : Rebooks.replacing(ticket, cause, ranOn, now)
-                        .fold(() -> Promise.success(Unit.unit()),
-                              booked -> booked.async().flatMap(submission -> claimed(tx, ticket, submission)));
+               ? tx.update(FINAL,
+                           ticket.id().text())
+                   .map(_ -> Unit.unit())
+               : Rebooks.replacing(ticket, cause, ranOn, now).fold(() -> Promise.success(Unit.unit()),
+                                                                   booked -> booked.async()
+                                                                                   .flatMap(submission -> claimed(tx,
+                                                                                                                  ticket,
+                                                                                                                  submission)));
     }
 
     private static Promise<Unit> claimed(SqlConnector tx, Ticket ticket, Submission submission) {
-        return tx.update(CLAIM, submission.id().text(), ticket.id().text())
+        return tx.update(CLAIM,
+                         submission.id().text(),
+                         ticket.id().text())
                  .flatMap(taken -> taken == 1
                                    ? inserted(tx, ticket, submission)
                                    : Promise.success(Unit.unit()));
@@ -63,6 +88,7 @@ sealed interface Rebookings {
 
     private static Promise<Unit> inserted(SqlConnector tx, Ticket ticket, Submission submission) {
         var link = submission.rebook();
+
         return StateCodec.encode(Waiting.waiting())
                          .async()
                          .flatMap(waiting -> tx.update(INSERT,

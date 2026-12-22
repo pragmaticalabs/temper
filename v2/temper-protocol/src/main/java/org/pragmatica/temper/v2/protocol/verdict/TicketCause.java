@@ -46,11 +46,9 @@ public enum TicketCause implements WireName {
         return switch (this) {
             case DEPS_TRANSFER, DOCKER_RESTART, ORPHANED -> Rebook.ONCE;
             case DISK -> Rebook.OTHER_HOST;
-            case HOST_SILENT, REFUSED, CANCELLED, EXPIRED, OOM, ARCHIVE_FAILED, KILLED, TIMEOUT, OOM_OWN, OOM_JVM, BOOTSTRAP, DOCKER_UNAVAILABLE,
-                 DOCKER_PROBE_INFRA, DEPS_UNRESOLVED, PRODUCT, NONE -> Rebook.NO;
+            case HOST_SILENT, REFUSED, CANCELLED, EXPIRED, OOM, ARCHIVE_FAILED, KILLED, TIMEOUT, OOM_OWN, OOM_JVM, BOOTSTRAP, DOCKER_UNAVAILABLE, DOCKER_PROBE_INFRA, DEPS_UNRESOLVED, PRODUCT, NONE -> Rebook.NO;
         };
     }
-
     public static Result<TicketCause> ticketCause(String text) {
         return WireName.parse(values(), text, UNKNOWN);
     }

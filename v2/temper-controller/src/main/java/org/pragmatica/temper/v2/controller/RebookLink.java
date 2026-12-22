@@ -14,11 +14,13 @@ public record RebookLink(TicketId of, Option<HostName> avoid, boolean hard, bool
 
     /// True when `host` is the one the original ran on.
     public boolean avoids(HostName host) {
-        return avoid.filter(host::equals).isPresent();
+        return avoid.filter(host::equals)
+                    .isPresent();
     }
 
     /// True when `host` is the one this re-book must never run on.
     public boolean excludes(HostName host) {
-        return hard && avoid.filter(host::equals).isPresent();
+        return hard && avoid.filter(host::equals)
+                            .isPresent();
     }
 }

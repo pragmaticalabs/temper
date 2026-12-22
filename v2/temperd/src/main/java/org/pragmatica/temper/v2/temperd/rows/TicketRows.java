@@ -65,7 +65,10 @@ public sealed interface TicketRows {
             return Parsing.optionally(of,
                                       original -> Result.all(TicketId.ticketId(original),
                                                              Parsing.optionally(avoid, HostName::hostName))
-                                                        .map((id, host) -> RebookLink.rebookLink(id, host, hard, exhausted)));
+                                                        .map((id, host) -> RebookLink.rebookLink(id,
+                                                                                                 host,
+                                                                                                 hard,
+                                                                                                 exhausted)));
         }
     }
 
@@ -158,11 +161,39 @@ public sealed interface TicketRows {
         }
 
         Raw withRecord(Option<VerifiedRecord> record) {
-            return new Raw(id, spec, priority, submittedAt, deadline, budget, pin, source, dedupKey, lastSeq, state, stateDetail, lane, record, rebooked);
+            return new Raw(id,
+                           spec,
+                           priority,
+                           submittedAt,
+                           deadline,
+                           budget,
+                           pin,
+                           source,
+                           dedupKey,
+                           lastSeq,
+                           state,
+                           stateDetail,
+                           lane,
+                           record,
+                           rebooked);
         }
 
         Raw withRebooked(Rebooked link) {
-            return new Raw(id, spec, priority, submittedAt, deadline, budget, pin, source, dedupKey, lastSeq, state, stateDetail, lane, verified, link);
+            return new Raw(id,
+                           spec,
+                           priority,
+                           submittedAt,
+                           deadline,
+                           budget,
+                           pin,
+                           source,
+                           dedupKey,
+                           lastSeq,
+                           state,
+                           stateDetail,
+                           lane,
+                           verified,
+                           link);
         }
 
         Result<Stored> parsed() {

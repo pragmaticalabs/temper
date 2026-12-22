@@ -193,20 +193,24 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         /// #538: a re-book prefers any host but the one it ran on: that host is skipped while another offerable host could take the ticket, never when it is the only one.
         boolean softAvoided(Ticket ticket, Host host) {
             return ticket.submission()
-                         .avoids(host.name()) && offerable.stream()
-                                                          .anyMatch(other -> !other.name()
-                                                                                   .equals(host.name()) && !ticket.submission()
-                                                                                                                  .pinnedElsewhere(other.name()) && !ticket.refusedAt(other) && other.hNominal() >= ticket.submission()
-                                                                                                                                                                                                         .budget());
+                         .avoids(host.name())
+                   && offerable.stream()
+                               .anyMatch(other -> !other.name()
+                                                        .equals(host.name())
+                                                  && !ticket.submission()
+                                                            .pinnedElsewhere(other.name())
+                                                  && !ticket.refusedAt(other)
+                                                  && other.hNominal() >= ticket.submission()
+                                                                               .budget());
         }
 
         boolean fitsOther(Ticket ticket, Host host) {
             return ! ticket.submission()
                            .pinnedElsewhere(host.name()) && !softAvoided(ticket, host) && !ticket.refusedAt(host) && (ticket.submission()
-                                                                                              .exclusive()
-                                                                                        ? bookEmpty(host)
-                                                                                        : ticket.submission()
-                                                                                                .budget() <= free(host));
+                                                                                                                            .exclusive()
+                                                                                                                      ? bookEmpty(host)
+                                                                                                                      : ticket.submission()
+                                                                                                                              .budget() <= free(host));
         }
 
         Option<Host> reservable(Ticket ticket) {
@@ -381,10 +385,10 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         private boolean fitsHere(Ticket ticket, Host host) {
             return ! ticket.submission()
                            .pinnedElsewhere(host.name()) && !field.softAvoided(ticket, host) && !ticket.refusedAt(host) && (ticket.submission()
-                                                                                              .exclusive()
-                                                                                        ? !offeredHere && field.bookEmpty(host)
-                                                                                        : ticket.submission()
-                                                                                                .budget() <= free);
+                                                                                                                                  .exclusive()
+                                                                                                                            ? !offeredHere && field.bookEmpty(host)
+                                                                                                                            : ticket.submission()
+                                                                                                                                    .budget() <= free);
         }
 
         private Option<Walk> offeredOn(Ticket ticket, Host host) {
