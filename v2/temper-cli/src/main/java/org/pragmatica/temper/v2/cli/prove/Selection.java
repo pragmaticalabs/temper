@@ -15,7 +15,8 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.cli.Refusal;
 
 
-/// Which modules the change selects, and where each of them ends: built and tested, built without a test class (`noTestClasses`), or left to CI.
+/// Which modules the change selects, and where each of them ends: built and tested, built with no test to run (`noTestClasses`:
+/// it has no test class, or `prove.json` without `ownJob` names every one), or left to CI.
 record Selection(SortedSet<String> tested,
                  SortedMap<String, String> leftToCi,
                  List<String> noTestClasses,
@@ -63,10 +64,14 @@ record Selection(SortedSet<String> tested,
         var left = new TreeMap<String, String>();
 
         selected.forEach(module -> reason(input, module, targets).onPresent(why -> left.put(module, why)));
+        var built = selected.stream()
+                            .filter(module -> noTests.contains(module) || !ownJob(input, module) && allLeft(input,
+                                                                                                            module))
+                            .filter(module -> !left.containsKey(module))
+                            .toList();
         var tested = selected.stream()
-                             .filter(module -> !noTests.contains(module) && !left.containsKey(module))
+                             .filter(module -> !built.contains(module) && !left.containsKey(module))
                              .collect(Collectors.toCollection(TreeSet::new));
-        var built = noTests.stream().filter(module -> !left.containsKey(module)).toList();
 
         return selection(tested, left, built, uncovered);
     }
@@ -117,22 +122,42 @@ record Selection(SortedSet<String> tested,
             return Option.some(DEPENDENT_ONLY);
         }
 
+        return ownJob(input, module) && allLeft(input, module)
+               ? Option.some(ALL_CLASSES)
+               : Option.none();
+    }
+
+    private static boolean ownJob(PlanInput input, String module) {
+        return input.file()
+                    .rule(module)
+                    .map(ProveFile.ModuleRule::ownJob)
+                    .or(false);
+    }
+
+    /// `prove.json` names every test class the module has, and it has one.
+    private static boolean allLeft(PlanInput input, String module) {
         var classes = classesOf(input, module);
 
-        return rule.map(ProveFile.ModuleRule::leftToCi)
-                   .filter(left -> !classes.isEmpty() && left.keySet()
-                                                             .containsAll(classes))
-                   .map(_ -> ALL_CLASSES);
+        return ! classes.isEmpty() && input.file()
+                                           .rule(module)
+                                           .map(rule -> rule.leftToCi()
+                                                            .keySet()
+                                                            .containsAll(classes))
+                                           .or(false);
+    }
+
+    /// The tested modules whose class lists the splitter has to give.
+    List<String> sharded(PlanInput input) {
+        return tested.stream()
+                     .filter(module -> input.file()
+                                            .rule(module)
+                                            .flatMap(ProveFile.ModuleRule::shards)
+                                            .isPresent())
+                     .toList();
     }
 
     Result<Plan> planned(PlanInput input, Reactor reactor) {
-        return Result.allOf(tested.stream()
-                                  .filter(module -> input.file()
-                                                         .rule(module)
-                                                         .flatMap(ProveFile.ModuleRule::shards)
-                                                         .isPresent())
-                                  .map(module -> split(input, module))
-                                  .toList())
+        return Result.allOf(sharded(input).stream().map(module -> split(input, module)).toList())
                      .mapError(Refusal::together)
                      .map(lists -> assembled(input, reactor, lists));
     }
@@ -143,24 +168,48 @@ record Selection(SortedSet<String> tested,
                                                     Split::lists,
                                                     (first, _) -> first,
                                                     TreeMap::new));
+        var jobs = Jobs.jobs(input, reactor, tested, noTestClasses, lists);
 
-        return Plan.plan(Jobs.jobs(input, reactor, tested, noTestClasses, lists),
+        return Plan.plan(jobs,
                          Collections.unmodifiableSortedMap(leftToCi),
                          classesLeft(input),
                          noTestClasses,
                          uncovered,
-                         unused(input, reactor));
+                         unused(input, reactor),
+                         Jobs.built(input, reactor, jobs),
+                         withoutEffect(input));
     }
 
     private SortedMap<String, SortedMap<String, String>> classesLeft(PlanInput input) {
         var found = new TreeMap<String, SortedMap<String, String>>();
 
-        tested.forEach(module -> input.file()
+        Stream.concat(tested.stream().filter(module -> ownJob(input, module)),
+                      noTestClasses.stream())
+              .forEach(module -> input.file()
                                       .rule(module)
                                       .map(rule -> present(rule.leftToCi(),
                                                            classesOf(input, module)))
                                       .filter(left -> !left.isEmpty())
                                       .onPresent(left -> found.put(module, left)));
+
+        return Collections.unmodifiableSortedMap(found);
+    }
+
+    /// `leaveToCI` without `ownJob` that does not name every test class: all the module's tests run.
+    private SortedMap<String, List<String>> withoutEffect(PlanInput input) {
+        var found = new TreeMap<String, List<String>>();
+
+        tested.stream()
+              .filter(module -> !ownJob(input, module))
+              .forEach(module -> input.file()
+                                      .rule(module)
+                                      .filter(rule -> !rule.leftToCi()
+                                                           .isEmpty())
+                                      .onPresent(rule -> found.put(module,
+                                                                   classesOf(input, module).stream()
+                                                                            .filter(name -> !rule.leftToCi()
+                                                                                                 .containsKey(name))
+                                                                            .toList())));
 
         return Collections.unmodifiableSortedMap(found);
     }
@@ -193,7 +242,8 @@ record Selection(SortedSet<String> tested,
                           .map(module -> "modules." + module);
         var rules = Stream.concat(unusedRules("otherFiles", file.otherFiles(), present),
                                   unusedRules("readBy", file.readBy(), present));
-        var classes = tested.stream()
+        var classes = Stream.concat(tested.stream(),
+                                    noTestClasses.stream())
                             .flatMap(module -> file.rule(module)
                                                    .map(rule -> rule.leftToCi()
                                                                     .keySet()

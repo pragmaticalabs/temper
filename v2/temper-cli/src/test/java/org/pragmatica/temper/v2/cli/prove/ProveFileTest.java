@@ -40,7 +40,7 @@ class ProveFileTest {
         goal of a grouped module     | {"modules": {"m": {"goal": "test"}}}                                | modules.m.goal: needs ownJob or shards
         arguments of a grouped module| {"modules": {"m": {"arguments": []}}}                               | modules.m.arguments: needs ownJob or shards
         install of a grouped module  | {"modules": {"m": {"installFirst": "everything"}}}                  | modules.m.installFirst: needs ownJob or shards
-        left classes of a group      | {"modules": {"m": {"leaveToCI": {"A": "r"}}}}                       | modules.m.leaveToCI: needs ownJob and no shards
+        left classes of a sharded one| {"modules": {"m": {"shards": 2, "splitter": "s.py", "leaveToCI": {"A": "r"}}}} | modules.m.leaveToCI: not with shards
         left class without a reason  | {"modules": {"m": {"ownJob": true, "leaveToCI": {"A": ""}}}}        | modules.m.leaveToCI.A: expected a text
         rule target that is a number | {"otherFiles": {"*": 1}}                                            | otherFiles.*: expected a text
         reader target that is a list | {"readBy": {"*": []}}                                               | readBy.*: expected a text

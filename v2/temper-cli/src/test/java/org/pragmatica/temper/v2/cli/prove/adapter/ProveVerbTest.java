@@ -171,7 +171,7 @@ class ProveVerbTest {
         write("other/src/test/java/TaggedTest.java", "import x;\n@Tag(\"Slow\")\nclass TaggedTest {\n    @Test\n    void t() {}\n}\n");
         commit();
 
-        var tagged = planned(0);
+        var tagged = planned(20);
 
         assertThat(tagged).contains("built, has no tests").contains("other");
 

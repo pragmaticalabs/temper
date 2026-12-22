@@ -8,6 +8,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.ThrowingFn0;
@@ -31,13 +32,15 @@ public sealed interface GitScope {
                                                                                                                                          to)));
     }
 
-    private static Result<String> commit(String directory, String ref) {
+    /// The commit a ref names.
+    static Result<String> commit(String directory, String ref) {
         return git(directory, "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}").map(output -> new String(output,
                                                                                                                                   StandardCharsets.UTF_8).strip())
                   .mapError(_ -> Refusal.usage("no commit at ref " + ref + " in " + directory));
     }
 
-    private static Result<String> branchPoint(String directory, String base, String head, String from, String to) {
+    /// The one branch point of the two commits; `base` and `head` are the refs a refusal names.
+    static Result<String> branchPoint(String directory, String base, String head, String from, String to) {
         var none = Refusal.usage("no single branch point of " + base + " and " + head);
         // `merge-base` exits 1 when the histories are unrelated.
         return git(directory, "merge-base", "--all", from, to).mapError(_ -> none)
@@ -48,8 +51,11 @@ public sealed interface GitScope {
                                            .toResult(none));
     }
 
-    private static Result<ScopeInput> input(String directory, String point, String head) {
-        return Result.all(files(directory, point), files(directory, head), changed(directory, point, head)).map(ScopeInput::scopeInput);
+    /// The scope input of the changes between two commits.
+    static Result<ScopeInput> input(String directory, String point, String head) {
+        return Result.all(texts(directory, point, GitScope::xml),
+                          texts(directory, head, GitScope::xml),
+                          changed(directory, point, head)).map(ScopeInput::scopeInput);
     }
 
     private static Result<List<String>> changed(String directory, String point, String head) {
@@ -62,6 +68,10 @@ public sealed interface GitScope {
                    "--ignore-submodules=none",
                    point,
                    head).map(GitScope::records);
+    }
+
+    private static boolean xml(String path) {
+        return path.endsWith(".xml");
     }
 
     private static List<String> records(byte[] output) {
@@ -79,21 +89,41 @@ public sealed interface GitScope {
         }
     }
 
-    private static Result<Map<String, String>> files(String directory, String commit) {
+    /// The files of a commit that `wanted` takes, by path in the repository, as text.
+    static Result<Map<String, String>> texts(String directory, String commit, Predicate<String> wanted) {
+        return blobs(directory, commit, wanted).map(GitScope::decoded);
+    }
+
+    /// The same files as their bytes.
+    static Result<Map<String, byte[]>> blobs(String directory, String commit, Predicate<String> wanted) {
         return git(directory, "ls-tree", "-r", "-z", "--full-tree", commit).map(output -> records(output).stream()
                                                                                                  .filter(record -> record.contains(" blob "))
                                                                                                  .map(Blob::blob)
-                                                                                                 .filter(blob -> blob.path()
-                                                                                                                     .endsWith(".xml"))
+                                                                                                 .filter(blob -> wanted.test(blob.path()))
                                                                                                  .toList())
                   .flatMap(blobs -> contents(directory, blobs));
     }
 
+    private static Map<String, String> decoded(Map<String, byte[]> files) {
+        var texts = new TreeMap<String, String>();
+
+        files.forEach((path, bytes) -> texts.put(path, new String(bytes, StandardCharsets.UTF_8)));
+
+        return texts;
+    }
+
+    /// The URL of the `origin` remote, none when there is no such remote.
+    static Option<String> originUrl(String directory) {
+        return git(directory, "config", "--get", "remote.origin.url").map(output -> new String(output,
+                                                                                               StandardCharsets.UTF_8).strip())
+                  .option();
+    }
+
     /// One `cat-file --batch` over the blob ids, fed from a file so that neither pipe can fill while the other is read.
-    private static Result<Map<String, String>> contents(String directory, List<Blob> blobs) {
+    private static Result<Map<String, byte[]>> contents(String directory, List<Blob> blobs) {
         return request(blobs).flatMap(request -> run(directory, request, "cat-file", "--batch"))
                       .flatMap(output -> Result.lift(failure -> Refusal.usage("cannot read the git answer: " + failure.getMessage()),
-                                                     (ThrowingFn0<Map<String, String>>)() -> split(output, blobs)));
+                                                     (ThrowingFn0<Map<String, byte[]>>)() -> split(output, blobs)));
     }
 
     private static Result<Path> request(List<Blob> blobs) {
@@ -111,8 +141,8 @@ public sealed interface GitScope {
     }
 
     /// `<id> blob <size>\n<content>\n` per request, in order.
-    private static Map<String, String> split(byte[] output, List<Blob> blobs) {
-        var files = new TreeMap<String, String>();
+    private static Map<String, byte[]> split(byte[] output, List<Blob> blobs) {
+        var files = new TreeMap<String, byte[]>();
         var position = 0;
 
         for (var blob : blobs) {
@@ -125,7 +155,7 @@ public sealed interface GitScope {
             var header = new String(output, position, end - position, StandardCharsets.UTF_8);
             var size = Integer.parseInt(header.substring(header.lastIndexOf(' ') + 1));
 
-            files.put(blob.path(), new String(output, end + 1, size, StandardCharsets.UTF_8));
+            files.put(blob.path(), Arrays.copyOfRange(output, end + 1, end + 1 + size));
             position = end + size + 2;
         }
 

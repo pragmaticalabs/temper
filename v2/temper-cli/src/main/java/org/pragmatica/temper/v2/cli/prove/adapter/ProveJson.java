@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.cli.prove.adapter;
 
+import java.util.regex.Pattern;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,21 +48,24 @@ public sealed interface ProveJson {
                                   "memoryGiB",
                                   "modules",
                                   "otherFiles",
-                                  "readBy"))
+                                  "readBy",
+                                  "timings"))
                    .flatMap(object -> Result.all(object.texts("buildFirst"),
                                                  object.texts("arguments"),
                                                  object.texts("skippedTags"),
                                                  object.optional("memoryGiB", ProveJson::memory),
                                                  object.optional("modules", ProveJson::modules),
                                                  object.optional("otherFiles", ProveJson::rules),
-                                                 object.optional("readBy", ProveJson::rules))
-                                            .map((first, arguments, tags, memory, modules, others, readers) -> assembled(first,
-                                                                                                                         arguments,
-                                                                                                                         tags,
-                                                                                                                         memory,
-                                                                                                                         modules,
-                                                                                                                         others,
-                                                                                                                         readers)));
+                                                 object.optional("readBy", ProveJson::rules),
+                                                 object.optional("timings", ProveJson::timings))
+                                            .map((first, arguments, tags, memory, modules, others, readers, timings) -> assembled(first,
+                                                                                                                                  arguments,
+                                                                                                                                  tags,
+                                                                                                                                  memory,
+                                                                                                                                  modules,
+                                                                                                                                  others,
+                                                                                                                                  readers,
+                                                                                                                                  timings)));
     }
 
     private static ProveFile assembled(List<String> first,
@@ -70,14 +74,28 @@ public sealed interface ProveJson {
                                        Option<ProveFile.Memory> memory,
                                        Option<SortedMap<String, ProveFile.ModuleRule>> modules,
                                        Option<List<ProveFile.Rule>> others,
-                                       Option<List<ProveFile.Rule>> readers) {
+                                       Option<List<ProveFile.Rule>> readers,
+                                       Option<SortedMap<String, String>> timings) {
         return ProveFile.proveFile(first,
                                    arguments,
                                    tags,
                                    memory.or(ProveFile.empty().memory()),
                                    modules.or(new TreeMap<>()),
                                    others.or(List.of()),
-                                   readers.or(List.of()));
+                                   readers.or(List.of()),
+                                   timings.or(new TreeMap<>()));
+    }
+
+    private static Result<SortedMap<String, String>> timings(Field field) {
+        return field.members()
+                    .flatMap(members -> Result.allOf(members.entrySet()
+                                                            .stream()
+                                                            .map(entry -> entry.getValue()
+                                                                               .pattern("name", "seconds")
+                                                                               .map(found -> Map.entry(entry.getKey(),
+                                                                                                       found)))
+                                                            .toList()))
+                    .map(ProveJson::sorted);
     }
 
     private static Result<ProveFile.Memory> memory(Field field) {
@@ -199,9 +217,9 @@ public sealed interface ProveJson {
                      .flatMap(_ -> object.require(apart || !rule.installsEverything(),
                                                   "installFirst",
                                                   "needs ownJob or shards"))
-                     .flatMap(_ -> object.require(rule.leftToCi().isEmpty() || rule.ownJob() && !sharded,
+                     .flatMap(_ -> object.require(rule.leftToCi().isEmpty() || !sharded,
                                                   "leaveToCI",
-                                                  "needs ownJob and no shards"))
+                                                  "not with shards"))
                      .map(_ -> rule);
     }
 
@@ -282,6 +300,19 @@ public sealed interface ProveJson {
                                            .isEmpty()
                    ? Result.success(node.asString())
                    : refused("expected a text");
+        }
+
+        /// A regular expression that has the named groups.
+        Result<String> pattern(String... groups) {
+            return text().flatMap(found -> Result.lift(failure -> Refusal.usage("prove.json: " + name
+                                                                               + ": not a pattern: " + found),
+                                                       () -> Pattern.compile(found))
+                                                 .flatMap(compiled -> compiled.namedGroups()
+                                                                              .keySet()
+                                                                              .containsAll(List.of(groups))
+                                                                      ? Result.success(found)
+                                                                      : refused("expected the groups " + String.join(" and ",
+                                                                                                                     groups))));
         }
 
         Result<String> only(String allowed) {

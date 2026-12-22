@@ -10,26 +10,38 @@ import org.pragmatica.lang.Result;
 /// The plan of `temper prove`: the ordered jobs, and everything that is not in one of them. Modules are directories, the root is "".
 /// Every selected module is in a job (with all its shards), in `leftToCi` with its reason, or in `noTestClasses`. `uncovered` are
 /// the changed paths that no module owns and no rule covers, `unusedEntries` what `prove.json` names and the reactor or the module
-/// does not have.
+/// does not have. `builds` are all the modules any job builds. `noEffect` are the modules whose `leaveToCI` changes nothing, each
+/// with its test classes that are not named.
 public record Plan(List<Job> jobs,
                    SortedMap<String, String> leftToCi,
                    SortedMap<String, SortedMap<String, String>> classesLeftToCi,
                    List<String> noTestClasses,
                    List<String> uncovered,
-                   List<String> unusedEntries) {
+                   List<String> unusedEntries,
+                   List<String> builds,
+                   SortedMap<String, List<String>> noEffect) {
     static Plan plan(List<Job> jobs,
                      SortedMap<String, String> leftToCi,
                      SortedMap<String, SortedMap<String, String>> classesLeftToCi,
                      List<String> noTestClasses,
                      List<String> uncovered,
-                     List<String> unusedEntries) {
-        return new Plan(jobs, leftToCi, classesLeftToCi, noTestClasses, uncovered, unusedEntries);
+                     List<String> unusedEntries,
+                     List<String> builds,
+                     SortedMap<String, List<String>> noEffect) {
+        return new Plan(jobs, leftToCi, classesLeftToCi, noTestClasses, uncovered, unusedEntries, builds, noEffect);
     }
 
     public static Result<Plan> plan(PlanInput input, XmlReader reader) {
         return Reactor.load(input.head(),
                             reader)
                       .flatMap(reactor -> Selection.selection(input, reactor).planned(input, reactor));
+    }
+
+    /// The modules whose class lists the splitter has to give before `plan` can be called.
+    public static Result<List<String>> sharded(PlanInput input, XmlReader reader) {
+        return Reactor.load(input.head(),
+                            reader)
+                      .map(reactor -> Selection.selection(input, reactor).sharded(input));
     }
 
     /// Why no test runs, when no selected module that is built has one; there may still be jobs that only build.

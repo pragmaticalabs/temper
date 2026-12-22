@@ -14,27 +14,31 @@ import org.pragmatica.lang.Option;
 ///
 /// Rules in `otherFiles` are tried in file order on a path no module owns, the first one naming a module of the reactor wins. Rules
 /// in `readBy` add their module for every path they match, owned or not. Neither is ever applied to a pom.
+/// `timings` maps a file of the repository to a pattern with the groups `name` and `seconds`, one timing per matching line.
 public record ProveFile(List<String> buildFirst,
                         List<String> arguments,
                         List<String> skippedTags,
                         Memory memory,
                         SortedMap<String, ModuleRule> modules,
                         List<Rule> otherFiles,
-                        List<Rule> readBy) {
+                        List<Rule> readBy,
+                        SortedMap<String, String> timings) {
     public static ProveFile proveFile(List<String> buildFirst,
                                       List<String> arguments,
                                       List<String> skippedTags,
                                       Memory memory,
                                       SortedMap<String, ModuleRule> modules,
                                       List<Rule> otherFiles,
-                                      List<Rule> readBy) {
+                                      List<Rule> readBy,
+                                      SortedMap<String, String> timings) {
         return new ProveFile(List.copyOf(buildFirst),
                              List.copyOf(arguments),
                              List.copyOf(skippedTags),
                              memory,
                              Collections.unmodifiableSortedMap(new TreeMap<>(modules)),
                              List.copyOf(otherFiles),
-                             List.copyOf(readBy));
+                             List.copyOf(readBy),
+                             Collections.unmodifiableSortedMap(new TreeMap<>(timings)));
     }
 
     /// No file at the branch point: nothing is left out, and one memory default.
@@ -45,7 +49,8 @@ public record ProveFile(List<String> buildFirst,
                          Memory.memory(Option.none(), Option.none(), Option.none(), new TreeMap<>()),
                          new TreeMap<>(),
                          List.of(),
-                         List.of());
+                         List.of(),
+                         new TreeMap<>());
     }
 
     public Option<ModuleRule> rule(String module) {

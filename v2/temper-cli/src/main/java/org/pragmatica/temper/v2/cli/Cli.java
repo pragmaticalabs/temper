@@ -12,7 +12,7 @@ import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
 
 /// The CLI's one entry (D:1343-1347): the arguments and what the verbs run on in, the exit code and the two texts out;
 /// `adapter.Main` builds the environment, prints the texts and exits. Every verb of S5 is dispatched here. `build`, `mutate` and `exec` bundle, upload and submit
-/// (`SubmitVerbs`); `log` reads the log route (`LogVerb`); the rest read or act on the controller route their file names.
+/// (`SubmitVerbs`); `log` reads the log route (`LogVerb`); `prove --plan` reads a repository and nothing else (`ProveVerb`); the rest read or act on the controller route their file names.
 public sealed interface Cli {
     String VERSION = "0.1.0-SNAPSHOT";
     int USAGE = ExitCodes.USAGE;

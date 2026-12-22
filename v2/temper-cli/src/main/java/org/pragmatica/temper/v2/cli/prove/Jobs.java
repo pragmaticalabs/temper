@@ -81,11 +81,45 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                                                             lists.size())));
     }
 
+    /// What the jobs build: what each names depends on, the whole reactor for one that installs everything, and `buildFirst`.
+    static List<String> built(PlanInput input, Reactor reactor, List<Plan.Job> jobs) {
+        var everything = jobs.stream()
+                             .anyMatch(job -> job.modules()
+                                                 .stream()
+                                                 .anyMatch(module -> input.file()
+                                                                          .rule(module)
+                                                                          .map(ProveFile.ModuleRule::installsEverything)
+                                                                          .or(false)));
+        var roots = Stream.concat(jobs.stream().flatMap(job -> job.modules()
+                                                                  .stream()),
+                                  input.file().buildFirst().stream().filter(reactor.modules()::containsKey))
+                          .toList();
+
+        return (everything
+                ? reactor.modules()
+                         .keySet()
+                : reactor.closure(roots)).stream()
+                                         .sorted()
+                                         .toList();
+    }
+
+    /// The module's own timing, else what its timed classes take together.
     private double weight(String module) {
         return untested.contains(module)
                ? UNKNOWN_MODULE_SECONDS
-               : input.seconds()
-                      .getOrDefault(module, UNKNOWN_MODULE_SECONDS);
+               : Option.option(input.seconds().get(module)).or(() -> timedClasses(module));
+    }
+
+    private double timedClasses(String module) {
+        var timed = Selection.classesOf(input, module)
+                             .stream()
+                             .filter(input.seconds()::containsKey)
+                             .mapToDouble(input.seconds()::get)
+                             .summaryStatistics();
+
+        return timed.getCount() == 0
+               ? UNKNOWN_MODULE_SECONDS
+               : timed.getSum();
     }
 
     private double seconds(Collection<String> modules) {
@@ -239,7 +273,7 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
 
     /// The classes of a module to run by name, when `prove.json` leaves some of them to CI; none otherwise, which runs all.
     private List<String> its(String module, ProveFile.ModuleRule rule) {
-        if (rule.leftToCi().isEmpty()) {
+        if (!rule.ownJob() || rule.leftToCi().isEmpty()) {
             return List.of();
         }
 
