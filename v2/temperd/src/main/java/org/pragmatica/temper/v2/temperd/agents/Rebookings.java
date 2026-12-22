@@ -90,15 +90,31 @@ sealed interface Rebookings {
                                         TicketCause cause,
                                         Option<HostName> ranOn) {
         return cause.rebook() == Rebook.OTHER_HOST
-               ? tx.queryList(OTHER_HOSTS,
-                              row -> row.getLong("n"),
-                              ranOn.map(HostName::text).or(""))
-                   .flatMap(counts -> counts.getFirst() > 0
-                                      ? claimed(tx, ticket, submission)
-                                      : tx.update(FINAL,
-                                                  ticket.id().text())
-                                          .map(_ -> Unit.unit()))
+               ? diskPlaced(tx, ticket, submission, ranOn)
                : claimed(tx, ticket, submission);
+    }
+
+    private static Promise<Unit> diskPlaced(SqlConnector tx,
+                                            Ticket ticket,
+                                            Submission submission,
+                                            Option<HostName> ranOn) {
+        return otherHost(tx, ranOn).flatMap(found -> found
+                                                     ? claimed(tx, ticket, submission)
+                                                     : stranded(tx, ticket));
+    }
+
+    private static Promise<Boolean> otherHost(SqlConnector tx, Option<HostName> ranOn) {
+        return tx.queryOptional(OTHER_HOSTS,
+                                row -> row.getLong("n"),
+                                ranOn.map(HostName::text).or(""))
+                 .map(count -> count.filter(n -> n > 0)
+                                    .isPresent());
+    }
+
+    private static Promise<Unit> stranded(SqlConnector tx, Ticket ticket) {
+        return tx.update(FINAL,
+                         ticket.id().text())
+                 .map(_ -> Unit.unit());
     }
 
     private static Promise<Unit> claimed(SqlConnector tx, Ticket ticket, Submission submission) {
