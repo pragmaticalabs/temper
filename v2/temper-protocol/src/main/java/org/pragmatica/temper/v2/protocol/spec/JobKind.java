@@ -22,6 +22,11 @@ public enum JobKind implements WireName {
     public String text() {
         return text;
     }
+    /// The wire name, so a refusal's message reads `script`, as the caller typed it, not the constant's name.
+    @Override
+    public String toString() {
+        return text;
+    }
     /// #550: whether an agent must report the kind in its poll (`PollBody.kinds`) before it is offered one. An agent built before the kind existed decodes the whole
     /// poll answer at once and fails on a kind it does not know, so an unasked offer would cost it every poll, not one ticket. The kinds every agent has always run are
     /// not announced. The switch names every constant and has no `default`, so a new kind does not compile until it is classified here.
