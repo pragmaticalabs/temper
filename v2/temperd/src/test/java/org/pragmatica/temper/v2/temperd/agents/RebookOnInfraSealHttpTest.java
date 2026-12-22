@@ -3,6 +3,8 @@ package org.pragmatica.temper.v2.temperd.agents;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.protocol.poll.PollBody;
+import org.pragmatica.temper.v2.protocol.poll.PollBody.Partitions;
 import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
@@ -61,7 +63,7 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
         assertThat(booked).isNotEmpty();
         assertThat(query("SELECT state || '/' || lane || '/' || rebook_avoid || '/' || rebook_hard FROM tickets WHERE id = '" + booked + "'"))
                 .isEqualTo("WAITING/lane-x/" + HOST_A + "/false");
-        assertThat(query("SELECT (SELECT spec FROM tickets WHERE id = '" + booked + "') = (SELECT spec FROM tickets WHERE id = '" + ORIGINAL + "')")).isEqualTo("true");
+        assertThat(query("SELECT (SELECT spec FROM tickets WHERE id = '" + booked + "') = (SELECT spec FROM tickets WHERE id = '" + ORIGINAL + "'))::text")).isEqualTo("true");
     }
 
     @Test
@@ -150,7 +152,8 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
         insertHost(HOST_A, "ACTIVE", 1);
         running(ORIGINAL);
 
-        post(HOST_A, poll(1, List.of()));
+        post(HOST_A, new PollBody(1, "v1", "terms", 100, 100, 0, 0, 0, Partitions.partitions(0, 0, 0), List.of(), List.of(), List.of(),
+                                  List.of(TicketId.fromWire(ORIGINAL)), List.of(), List.of()));
 
         assertThat(query("SELECT state FROM tickets WHERE id = '" + ORIGINAL + "'")).startsWith("SEALED");
         assertThat(rebooksOf(ORIGINAL)).isEqualTo("1");
