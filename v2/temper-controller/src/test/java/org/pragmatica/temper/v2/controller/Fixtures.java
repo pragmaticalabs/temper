@@ -15,6 +15,9 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.StoredVerdict;
+import org.pragmatica.temper.v2.protocol.verdict.Verdict;
+import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 
 /// Test fixtures of the controller core: one instant `T0`, hosts that polled, submissions of one plain build, polls with the
 /// fields the core reads. Budgets, `free` and `H_nominal` are plain numbers in one unit (the agent's).
@@ -24,6 +27,10 @@ final class Fixtures {
     static final long GIB = 1L << 30;
 
     private Fixtures() {}
+
+    static StoredVerdict sealedPassed() {
+        return StoredVerdict.storedVerdict(Verdict.Passed.passed(), VerdictRules.VERDICT_RULES_VERSION);
+    }
 
     static UtcInstant at(long secondsAfterT0) {
         return UtcInstant.fromWire(T0.value()

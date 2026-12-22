@@ -16,7 +16,7 @@ class VerdictRulesVersionTest {
 
     @Test
     void fi52Record_storedVerdict_isLostSignalAtVersionThree() {
-        var stored = VerdictRules.stored(Rec.rec().exit(Exit.Stopped.stopped("SIGKILL").unwrap()).rc(none()).build()).unwrap();
+        var stored = VerdictRules.sealed(Rec.rec().exit(Exit.Stopped.stopped("SIGKILL").unwrap()).rc(none()).build());
 
         assertThat(stored.verdict().text()).isEqualTo("LOST(signal)");
         assertThat(stored.verdictRulesVersion()).isEqualTo(8);

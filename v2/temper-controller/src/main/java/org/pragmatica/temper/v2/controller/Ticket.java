@@ -20,6 +20,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.SealBound;
+import org.pragmatica.temper.v2.protocol.verdict.StoredVerdict;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 
@@ -250,14 +251,15 @@ public record Ticket(Submission submission,
         };
     }
 
-    /// IB4, `PUT records/<id>`: accepted only from the epoch that holds the lease (`201`, the row turns `INGESTED`), or as a
+    /// IB4, `PUT records/<id>`: accepted only from the epoch that holds the lease (`201`, the row turns `INGESTED` holding `sealed`, the verdict the seal derived, #445), or as a
     /// repeat of the stored hash (`200`). A different hash for a stored record is a conflict and the first hash stays; a ticket
     /// that is already sealed names that (`TicketAlreadySealed`, #453: it never heals); every other upload is not the lease holder's. All are `409`.
-    public Result<Upload> uploaded(HostName host, long epoch, String hash, UtcInstant at) {
+    public Result<Upload> uploaded(HostName host, long epoch, String hash, StoredVerdict sealed, UtcInstant at) {
         return switch (state) {
             case Running(var holder, var holderEpoch, _, _) when holder.equals(host) && holderEpoch == epoch -> Result.success(stored(hash,
+                                                                                                                                      sealed,
                                                                                                                                       at));
-            case Ingested(var stored, _) when stored.equals(hash) -> Result.success(Upload.Repeat.repeat(this));
+            case Ingested(var stored, _, _) when stored.equals(hash) -> Result.success(Upload.Repeat.repeat(this));
             case Ingested _ -> RecordConflict.recordConflict(id()).result();
             case Sealed _ -> TicketAlreadySealed.ticketAlreadySealed(id()).result();
             case Waiting _, Offered _, Running _ -> NotLeaseHolder.notLeaseHolder(id()).result();
@@ -328,8 +330,8 @@ public record Ticket(Submission submission,
         return Duration.ofSeconds(runDeadlineSeconds).plus(SealBound.PREPARE);
     }
 
-    private Upload stored(String hash, UtcInstant at) {
-        return Upload.Stored.stored(withState(Ingested.ingested(hash, at)));
+    private Upload stored(String hash, StoredVerdict sealed, UtcInstant at) {
+        return Upload.Stored.stored(withState(Ingested.ingested(hash, at, sealed)));
     }
 
     /// The refusals stay only while the ticket is `WAITING` or `OFFERED`: no later state reads them.

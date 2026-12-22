@@ -51,6 +51,7 @@ public sealed interface ExitCodes {
             case Verdict.Refused _ -> WaitOutcome.REFUSED;
             case Verdict.Cancelled _, Verdict.Expired _ -> WaitOutcome.CANCELLED;
             case Verdict.Lost _ -> WaitOutcome.LOST;
+            case Verdict.Undecided _ -> WaitOutcome.INCOMPLETE;
             case Verdict.Running _ -> WaitOutcome.HOST_SILENT;
             case Verdict.Overdue _ -> WaitOutcome.OVERDUE;
         };

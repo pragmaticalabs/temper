@@ -20,7 +20,7 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 public sealed interface Verdict {
     Pattern WIRE = Pattern.compile("^([A-Z]+)(?:\\((.*)\\))?$");
     /// The names a writer emits with no argument: `CANCELLED`, never `CANCELLED(x)`; every other name carries one.
-    Set<String> BARE = Set.of("CANCELLED", "EXPIRED", "EMPTY", "PASSED");
+    Set<String> BARE = Set.of("CANCELLED", "EXPIRED", "EMPTY", "PASSED", "UNDECIDED");
     String HOST_SILENT = "host-silent: ";
     Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Not a verdict: %s");
 
@@ -111,6 +111,19 @@ public sealed interface Verdict {
         @Override
         public String text() {
             return "EMPTY";
+        }
+    }
+
+    /// #461, C-461-1: the seal of a record no VR1 rule matches. It reads as `INCOMPLETE` (exit 15), never as `PASSED`; the rules version it was sealed under is
+    /// stored beside it (`StoredVerdict`).
+    record Undecided() implements Verdict {
+        public static Undecided undecided() {
+            return new Undecided();
+        }
+
+        @Override
+        public String text() {
+            return "UNDECIDED";
         }
     }
 
@@ -226,6 +239,7 @@ public sealed interface Verdict {
             case "EXPIRED" -> Result.success(Expired.expired());
             case "EMPTY" -> Result.success(Empty.empty());
             case "PASSED" -> Result.success(Passed.passed());
+            case "UNDECIDED" -> Result.success(Undecided.undecided());
             default -> UNKNOWN.apply(text).result();
         };
     }
