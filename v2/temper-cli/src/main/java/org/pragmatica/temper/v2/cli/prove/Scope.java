@@ -22,13 +22,17 @@ public record Scope(List<String> changed,
                     List<String> dependents,
                     Option<String> everything,
                     List<String> otherFiles,
-                    SortedMap<String, Fate> fates) {
+                    SortedMap<String, Fate> fates,
+                    SortedMap<String, List<String>> doubts,
+                    List<String> outside) {
     private static Scope scope(List<String> changed,
                                List<String> dependents,
                                Option<String> everything,
                                List<String> otherFiles,
-                               SortedMap<String, Fate> fates) {
-        return new Scope(changed, dependents, everything, otherFiles, fates);
+                               SortedMap<String, Fate> fates,
+                               SortedMap<String, List<String>> doubts,
+                               List<String> outside) {
+        return new Scope(changed, dependents, everything, otherFiles, fates, doubts, outside);
     }
 
     public static Result<Scope> scope(ScopeInput input, XmlReader reader) {
@@ -61,7 +65,13 @@ public record Scope(List<String> changed,
                           .map(Map.Entry::getKey)
                           .toList();
 
-        return scope(List.copyOf(changed), dependents(before, after, paths, changed), everything, others, fates);
+        return scope(List.copyOf(changed),
+                     dependents(before, after, paths, changed),
+                     everything,
+                     others,
+                     fates,
+                     new TreeMap<>(),
+                     List.of());
     }
 
     private static Stream<String> added(Reactor before, Reactor after) {
