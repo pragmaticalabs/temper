@@ -210,7 +210,7 @@ public record Spec(String repo,
         };
     }
 
-    /// This spec, if a command line may still be made of it (#556): the argument, selection, bootstrap and run-deadline refusals.
+    /// This spec, if a command line may still be made of it (#556): the argument, selection, bootstrap and run-deadline refusals, and a script's own (#550).
     /// A stored spec is read without them, so the reader that runs one asks here. The mutant-id and repeat rules are not part of
     /// it: neither reaches a command line.
     public Result<Spec> commandChecked() {
@@ -230,7 +230,8 @@ public record Spec(String repo,
                             bootstrap)).flatMap(found -> Result.all(selectionList("tests", tests),
                                                                     selectionList("its", its),
                                                                     bootstrapModules(found),
-                                                                    runDeadline(runDeadlineSeconds)).map((_, _, _, _) -> this));
+                                                                    runDeadline(runDeadlineSeconds),
+                                                                    scriptFits(kind, found)).map((_, _, _, _, _) -> this));
     }
 
     public Selection selection() {

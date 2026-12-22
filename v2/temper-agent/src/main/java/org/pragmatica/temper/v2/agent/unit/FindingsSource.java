@@ -17,7 +17,8 @@ public interface FindingsSource {
 
     /// The named cause the ended job's own files give for `exit`, for `TicketRecord.cause` (#330, #331): none for an exit the job's files say nothing about. Production: `job.sh`'s exit 7, with
     /// `<out>/toolchain-missing` naming the commands. The verdict never reads it.
-    default Option<String> cause(TicketId id, Exit exit) {
+    /// `spec` is the ticket's, as in `findings`: a job that never started its script says so (#550).
+    default Option<String> cause(TicketId id, Option<Spec> spec, Exit exit) {
         return Option.none();
     }
 }

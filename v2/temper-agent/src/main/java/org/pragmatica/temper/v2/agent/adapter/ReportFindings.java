@@ -46,6 +46,7 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     /// `job.sh`'s toolchain preflight (#330): its exit code, the file naming the commands, and the cause `TicketRecord.cause` carries.
     static final int TOOLCHAIN_MISSING_RC = 7;
     static final String TOOLCHAIN_MISSING = "toolchain-missing";
+    static final String SCRIPT_NOT_STARTED = "script-not-started";
     static final String CAUSE = TOOLCHAIN_MISSING;
     /// `job.sh`'s refusal (#360): its exit code and the file naming the reason (`repo-local-in-config`).
     static final int REFUSED_RC = 3;
@@ -166,18 +167,26 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     /// unreadable (the exit alone already names it). #360: exit 3 is its refusal; `<out>/<id>/refused` names the reason, and that name is the cause (`repo-local-in-config`); a build that ended rc 3 and left no
     /// such file has no cause here. #406: exit 12 is a mutate unit's `REFUSED(preflight-undecided)`; the unit wrote its reason to the same file (`absent: <path>`, `not definitions: <parse message>`), and that line is the cause. #379: exit 8 is the bootstrap pre-step's failure, the cause `bootstrap`. #404: exit 9 is a build whose Maven exited 0 over a reported failure, the cause the sentence job.sh wrote. Exit 6 carries the FAILURE modules job.sh named, when it named any. No other exit has a cause here.
     /// #550: a script that started owns its exit code, whatever job.sh means by the number: no cause is read when `<out>/<id>/script.log` is there (`job.sh` makes it only when it starts the script).
+    /// A script ticket whose job ended non-zero without that file never started its script; when no other cause names the exit, `script-not-started` does. The controller reads a script's named cause so (`Rebooks`): with none, the
+    /// exit is the script's own result.
     @Override
-    public Option<String> cause(TicketId id, Exit exit) {
+    public Option<String> cause(TicketId id, Option<Spec> spec, Exit exit) {
         return exit instanceof Exit.Exited exited
                ? causeOf(out.resolve(id.value()),
+                         spec,
                          exited.rc())
                : Option.none();
     }
 
-    private static Option<String> causeOf(Path ticketOut, int rc) {
+    private static Option<String> causeOf(Path ticketOut, Option<Spec> spec, int rc) {
         return ArchiveParts.scriptStarted(ticketOut)
                ? Option.none()
-               : jobCause(ticketOut, rc);
+               : jobCause(ticketOut, rc).orElse(() -> notStarted(spec, rc));
+    }
+
+    private static Option<String> notStarted(Option<Spec> spec, int rc) {
+        return spec.filter(known -> known.kind() == JobKind.SCRIPT && rc != 0)
+                   .map(_ -> SCRIPT_NOT_STARTED);
     }
 
     private static Option<String> jobCause(Path ticketOut, int rc) {

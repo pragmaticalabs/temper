@@ -132,6 +132,18 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                                                                 .budget());
     }
 
+    /// `no-host-runs-kind` (#550): a kind that is announced and that no ACTIVE host (the pinned one, when pinned) has reported. More memory anywhere would not start the ticket.
+    public static boolean noHostRunsKind(Ticket ticket, Fleet fleet) {
+        var kind = ticket.submission().spec().kind();
+
+        return kind.announced() && fleet.hosts()
+                                        .stream()
+                                        .filter(host -> host.state() == HostState.ACTIVE)
+                                        .filter(host -> !ticket.submission()
+                                                               .pinnedElsewhere(host.name()))
+                                        .noneMatch(host -> host.runs(kind));
+    }
+
     private static Result<Submission> pinnedAdmissible(Submission submission, HostName pin, Fleet fleet) {
         return fleet.host(pin)
                     .toResult(PinnedHostUnknown.pinnedHostUnknown(pin))

@@ -12,7 +12,7 @@
 # same `-Dmaven.repo.local` and repo tail (`--maven-args`) as the main run, so a plugin only the reactor builds resolves from the job's own repo. Its output is <out>/bootstrap.log and its exit <out>/bootstrap-exit, apart from the runs' logs; a failure
 # is exit 8 and the main run never starts. The selection, the effective-POM probe, the reports and the findings are the main run's alone: the launch marker is rewritten when the pre-step is done. It runs in the same unit, so the unit's deadline covers both.
 # Exit: 0 done, 2 usage (incl. a --sha that is not 40 lowercase hex, before any git call), 3 refused (<out>/refused),
-# 4 source failed (<out>/source-failed = fetch-failed; no such file when the workspace could not be entered or script.log not written), 8 the bootstrap pre-step failed (<out>/bootstrap-exit, <out>/bootstrap.log), 7 toolchain missing (<out>/toolchain-missing names the commands), 6 a run's mvn exited non-zero (after every run and the final status are recorded; the
+# 4 source failed (<out>/source-failed = fetch-failed; no such file when the workspace could not be entered, the script not read or script.log not written), 8 the bootstrap pre-step failed (<out>/bootstrap-exit, <out>/bootstrap.log), 7 toolchain missing (<out>/toolchain-missing names the commands), 6 a run's mvn exited non-zero (after every run and the final status are recorded; the
 # unit's exit is read from the unit alone, so a failed run must not read as exited 0), 9 every mvn exited 0 but its log reports BUILD FAILURE or a FAILURE/SKIPPED reactor row (#404: -fn/-fae; <out>/maven-reported-failure says which); exit 6 also writes that file when the reactor log names FAILURE modules.
 # No gate (CTO 2026-12-12): a job runs exactly the goals its ticket names; the repository's own CI is its gate, and a lane that wants `jbct:check` names it in its spec.
 # The effective-POM step (C-S4H-GC-POM item 2): the agent never runs source-supplied code, so the `mvn help:effective-pom` the manifest is computed from runs here, in the confined unit, as ONE mvn call
@@ -90,12 +90,15 @@ mutate_exec() {
   exec java -XX:+UseCompactObjectHeaders -Xmx256m -jar "$(cd "$(dirname "$0")" && pwd)/agent.jar" mutate "$job"
 }
 # script_run PATH ARGS...: run the file and end the job with its exit code (see the header). Whatever can fail before the script starts fails before script.log exists.
+# The file is always named as ./PATH: a bare `+x` would be read by bash as its own option (and the script's `-c TEXT` as a command), a bare name could be looked up on PATH.
 script_run() {
-  local rc
+  local rc file=./$1
+  shift
   step script
   cd "$ws" || exit 4
+  [ -f "$file" ] && [ -r "$file" ] || exit 4
   : > "$out/script.log" || exit 4
-  MAVEN_ARGS=$margs "$BASH" "$@" > "$out/script.log" 2>&1
+  MAVEN_ARGS=$margs "$BASH" -- "$file" "$@" > "$out/script.log" 2>&1
   rc=$?
   tree_status
   exit "$rc"
