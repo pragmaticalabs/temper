@@ -254,10 +254,10 @@ record PomSettings(List<Pom> chain, Map<String, String> defined, List<String> pr
     }
 
     /// The first text of the element in the plugin's declarations, profiles and executions included: of one pom, `build/plugins`
-    /// before `pluginManagement`, the project before its profiles.
+    /// before `pluginManagement`, the project before its profiles. A profile the command cannot activate is left out.
     Option<String> nearest(String artifact, String element) {
         return first(chain.stream()
-                          .flatMap(PomSettings::scopes)
+                          .flatMap(this::possible)
                           .flatMap(scope -> plugins(scope, artifact))
                           .flatMap(node -> elements(node, element)));
     }
@@ -292,6 +292,11 @@ record PomSettings(List<Pom> chain, Map<String, String> defined, List<String> pr
     private static Stream<XmlNode> scopes(Pom pom) {
         return Stream.concat(Stream.of(pom.project()),
                              profiles(pom));
+    }
+
+    private Stream<XmlNode> possible(Pom pom) {
+        return Stream.concat(Stream.of(pom.project()),
+                             profiles(pom).filter(profile -> activation(profile) != Activation.INACTIVE));
     }
 
     /// The dominant element first.
