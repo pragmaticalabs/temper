@@ -254,7 +254,8 @@ class MirrorCareTest {
 
     @Test
     void aMirrorThatCannotBeRead_isNotTakenForAbsent() throws Exception {
-        var unreadable = plant(mirror.resolveSibling("file")).resolve("app.git");
+        var loop = mirror.resolveSibling("loop");
+        var unreadable = Files.createSymbolicLink(loop, loop).resolve("app.git");
 
         var cleared = care.cleared(unreadable, Option.none());
 
