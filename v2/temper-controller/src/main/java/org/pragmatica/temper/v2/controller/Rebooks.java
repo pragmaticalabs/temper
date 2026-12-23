@@ -60,7 +60,7 @@ public sealed interface Rebooks {
     }
 
     /// The cause of a seal the controller wrote itself (`LOST(agent-unknown | host-retired)`); none for any other state. Such a ticket has no record, and a
-    /// late one is refused (`TicketAlreadySealed`), so it counts no failed testcase. A row that held a cancel sealed `CANCELLED` (`Ticket.unknownTo`, `Ticket.retiredFrom`), which never re-books.
+    /// late one is refused (`TicketAlreadySealed`), so it counts no failed testcase. A row that held a cancel sealed `CANCELLED` (`Ticket.cancelledOr`), which never re-books.
     static SealCause causeOf(Ticket ticket) {
         return SealCause.sealCause(ticket.state() instanceof Sealed sealed
                                    ? Reading.ofVerdict(ticket,

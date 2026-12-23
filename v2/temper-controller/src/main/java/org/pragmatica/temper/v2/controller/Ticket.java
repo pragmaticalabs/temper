@@ -68,7 +68,7 @@ public record Ticket(Submission submission,
     }
 
     /// The lazy rows, at any poll or read: an offer older than `K` returns to `WAITING` (IB3), then a `WAITING` ticket past its
-    /// queue deadline seals `EXPIRED` (AD8), and a `RUNNING` ticket its host never sealed seals `LOST(host-unsealed)` (#329).
+    /// queue deadline seals `EXPIRED` (AD8), and a `RUNNING` ticket its host never sealed seals `LOST(host-unsealed)` (#329), or `CANCELLED` when its cancel was requested (#563).
     /// The WRITE path (a poll of the row's host, `retire`, `cancel`): every lapse is applied, so a `RUNNING` row past its backstop bound becomes the `LOST(host-unsealed)` the caller writes.
     public Ticket lapsed(ReadClock clock) {
         return offerLapsed(clock).deadlineLapsed(clock)
@@ -221,6 +221,7 @@ public record Ticket(Submission submission,
                : this;
     }
 
+    /// #563: whatever way the controller ends a running row, a requested cancel is what ended it; only `CANCELLED` is never booked again.
     private Verdict cancelledOr(LostReason reason) {
         return cancelRequested()
                ? Verdict.Cancelled.cancelled()
@@ -319,7 +320,7 @@ public record Ticket(Submission submission,
     /// does. A spec without a run deadline (the agent refuses it, so it seals `REFUSED`) and a row stored before `since` existed is given its `since` by the first poll that reads it (`firstSeenOn`), so it has no bound only until then.
     private Ticket unsealedLapsed(ReadClock clock) {
         return state instanceof Running running && sealOverdue(running, clock)
-               ? withState(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_UNSEALED), clock.now()))
+               ? withState(Sealed.sealed(cancelledOr(LostReason.HOST_UNSEALED), clock.now()))
                : this;
     }
 
