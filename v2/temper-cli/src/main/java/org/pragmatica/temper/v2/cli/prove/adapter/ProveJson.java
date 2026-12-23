@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -49,6 +50,8 @@ public sealed interface ProveJson {
                          .mapError(Refusal::together);
     }
 
+    String WEAKENS = "must not select or skip tests, or ignore failures: ";
+
     private static Result<ProveFile> file(Field root) {
         return root.object(Set.of("buildFirst",
                                   "arguments",
@@ -79,7 +82,9 @@ public sealed interface ProveJson {
                                                                                                                                                        readers,
                                                                                                                                                        documents,
                                                                                                                                                        timings,
-                                                                                                                                                       scanners)));
+                                                                                                                                                       scanners))
+                                            .flatMap(found -> integrationTestsRun(object,
+                                                                                  found.arguments()).map(_ -> found)));
     }
 
     private static ProveFile assembled(List<String> first,
@@ -245,6 +250,12 @@ public sealed interface ProveJson {
                      .flatMap(_ -> object.require(rule.ownJob() || rule.skippedTags().isEmpty(),
                                                   "skippedTags",
                                                   "needs ownJob: the argument applies to every module of a job"))
+                     .flatMap(_ -> rule.goal()
+                                       .map("test"::equals)
+                                       .or(false)
+                                   ? Result.success(object)
+                                   : integrationTestsRun(object,
+                                                         rule.arguments().or(List.of())))
                      .flatMap(_ -> object.require(!left || !apart && rule.skippedTags().isEmpty(),
                                                   "leaveToCI",
                                                   "no test of the module runs, so not with ownJob, shards or skippedTags"))
@@ -258,36 +269,68 @@ public sealed interface ProveJson {
                                       : field.refused("expected \"test\" or \"verify\""));
     }
 
-    /// No argument may select tests, skip them or let a failed build pass.
+    /// No argument may select tests, skip them or let a failed build pass. `skipITs` is looked at apart: whether it skips
+    /// anything depends on the goal.
     private static Result<List<String>> arguments(Field field) {
         return field.texts()
-                    .flatMap(words -> Option.from(IntStream.range(0,
-                                                                  words.size())
-                                                           .filter(index -> weakens(words, index))
-                                                           .mapToObj(words::get)
-                                                           .findFirst())
-                                            .map(word -> field.<List<String>> refused("must not select or skip tests, or ignore failures: " + word))
-                                            .or(() -> Result.success(words)));
+                    .flatMap(words -> first(words, ProveJson::weakens).map(word -> field.<List<String>> refused(WEAKENS + word))
+                                           .or(() -> Result.success(words)));
+    }
+
+    /// Where the goal reaches the integration tests, nothing may skip them.
+    private static Result<Members> integrationTestsRun(Members object, List<String> words) {
+        var skip = first(words, ProveJson::skipsIntegrationTests);
+
+        return object.require(skip.isEmpty(), "arguments", WEAKENS + skip.or(""));
+    }
+
+    private static Option<String> first(List<String> words, BiPredicate<List<String>, Integer> found) {
+        return Option.from(IntStream.range(0,
+                                           words.size())
+                                    .filter(index -> found.test(words, index))
+                                    .mapToObj(words::get)
+                                    .findFirst());
     }
 
     private static boolean weakens(List<String> words, int index) {
+        var defined = defined(words, index).split("=", 2);
+        var name = defined[0].strip();
+
+        return Set.of("-fn", "--fail-never", "-fae", "--fail-at-end").contains(words.get(index)) || skips(defined) && (name.endsWith("skipTests") || name.startsWith("maven.test.skip") || name.endsWith("maven.test.skip")) || name.equals("test") || name.endsWith(".test") || name.toLowerCase(Locale.ROOT)
+                                                                                                                                                                                                                                                                                     .endsWith("groups");
+    }
+
+    private static boolean skipsIntegrationTests(List<String> words, int index) {
+        var defined = defined(words, index).split("=", 2);
+
+        return skips(defined) && defined[0].strip()
+                                        .endsWith("skipITs");
+    }
+
+    /// Every value of a skip property but `false` may leave tests out.
+    private static boolean skips(String[] defined) {
+        return defined.length == 1 || !defined[1].strip()
+                                              .equals("false");
+    }
+
+    /// The property the word at that index defines, empty when it defines none.
+    private static String defined(List<String> words, int index) {
         var word = words.get(index);
 
-        if (Set.of("-fn", "--fail-never", "-fae", "--fail-at-end").contains(word)) {
-            return true;
+        if (word.equals("-D") || word.equals("--define")) {
+            return words.stream()
+                        .skip(index + 1L)
+                        .findFirst()
+                        .orElse("");
         }
 
-        var defined = word.equals("-D") || word.equals("--define")
-                      ? words.stream().skip(index + 1L).findFirst().orElse("")
-                      : word.startsWith("--define=")
-                        ? word.substring("--define=".length())
-                        : word.startsWith("-D")
-                          ? word.substring(2)
-                          : "";
-        var name = defined.split("=", 2) [0].strip();
+        if (word.startsWith("--define=")) {
+            return word.substring("--define=".length());
+        }
 
-        return name.equals("skipTests") || name.startsWith("maven.test.skip") || name.equals("test") || name.endsWith(".test") || name.toLowerCase(Locale.ROOT)
-                                                                                                                                      .endsWith("groups");
+        return word.startsWith("-D")
+               ? word.substring(2)
+               : "";
     }
 
     private static Result<SortedMap<String, String>> reasons(Field field) {
