@@ -1,50 +1,116 @@
 package org.pragmatica.temper.v2.cli;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.cli.prove.CheckText;
+import org.pragmatica.temper.v2.cli.prove.Decision;
+import org.pragmatica.temper.v2.cli.prove.Matching;
 import org.pragmatica.temper.v2.cli.prove.ProofSources;
 import org.pragmatica.temper.v2.cli.prove.ProofText;
 import org.pragmatica.temper.v2.cli.prove.Proving;
 
 
-/// `temper prove <dir> --plan [--base REF] [--head REF]` (temper#553): prints what proving the commit takes and sends nothing, so it
-/// needs no controller and no key. Exit 0 when there are tests to run, 20 when none is selected, 2 for every refusal.
+/// `temper prove <dir> --plan|--check [--base REF] [--head REF]` (temper#553). `--plan` prints what proving the commit takes and
+/// sends nothing, so it needs no controller and no key: exit 0 when there are tests to run, 20 when none is selected. `--check`
+/// reads the commit's lane `prove-<sha>` and prints the verdict; it sends and writes nothing: exit 0 PASSED, 10 FAILED, 20
+/// UNDECIDED. A refusal is 2; a controller that cannot be read is `Cli.failed`'s code, never one of 0, 10 and 20.
 public sealed interface ProveVerb {
     int REFUSED = 2;
-    int NO_TEST = 20;
+    int PASSED = 0;
+    int FAILED = 10;
+    int UNDECIDED = 20;
+    int NO_TEST = UNDECIDED;
+    int REPEATS = 1;
+    Duration SECOND_READ_AFTER = Duration.ofSeconds(10);
+    String LANE = "prove-";
     String BASE = "origin/HEAD";
-    String SYNOPSIS = "usage: temper prove <dir> --plan [--base REF] [--head REF]";
+    String SYNOPSIS = "usage: temper prove <dir> (--plan | --check) [--base REF] [--head REF]";
 
-    static Cli.Answer run(List<String> args, ProofSources proofs) {
+    static Cli.Answer run(List<String> args, Result<Env> env, ProofSources proofs) {
         return Flags.parse(args,
                            Set.of("--base", "--head"),
-                           Set.of("--plan"))
-                    .flatMap(flags -> planned(flags, proofs))
+                           Set.of("--plan", "--check"))
+                    .flatMap(flags -> proved(flags, env, proofs))
                     .fold(ProveVerb::refused, answer -> answer);
     }
 
-    private static Result<Cli.Answer> planned(Flags flags, ProofSources proofs) {
-        if (flags.positional().size() != 1) {
+    private static Result<Cli.Answer> proved(Flags flags, Result<Env> env, ProofSources proofs) {
+        if (flags.positional().size() != 1 || flags.has("--plan") == flags.has("--check")) {
             return Refusal.usage(SYNOPSIS).result();
-        }
-
-        if (!flags.has("--plan")) {
-            return Refusal.usage("prove: sending the jobs is not available yet; --plan prints them").result();
         }
 
         var directory = flags.positional().getFirst();
         var base = flags.value("--base").or(BASE);
+        var read = proofs.read(directory,
+                               base,
+                               flags.value("--head").or("HEAD"));
 
-        return proofs.read(directory,
-                           base,
-                           flags.value("--head").or("HEAD"))
-                     .map(proving -> answer(proving, directory, base));
+        return flags.has("--plan")
+               ? read.map(proving -> planned(proving, directory, base))
+               : read.flatMap(proving -> checkable(proving, env));
     }
 
-    private static Cli.Answer answer(Proving proving, String directory, String base) {
+    private static Result<Cli.Answer> checkable(Proving proving, Result<Env> env) {
+        return proving.repository()
+                      .toResult(Refusal.usage("prove: --check needs an origin remote that names owner/repo"))
+                      .map(repo -> env.fold(Cli::failed,
+                                            present -> checked(proving, repo, present)));
+    }
+
+    private static Cli.Answer checked(Proving proving, String repo, Env env) {
+        return matched(proving, repo, env).flatMap(first -> settled(first, proving, repo, env))
+                      .fold(Cli::failed,
+                            matching -> verdict(proving, matching));
+    }
+
+    /// The lane is read once; only a job with no run at all is waited for, once, since its ticket may be on the way.
+    private static Result<Matching> settled(Matching first, Proving proving, String repo, Env env) {
+        if (!awaitsAJob(Decision.decide(first, REPEATS))) {
+            return Result.success(first);
+        }
+
+        env.sleeper().sleep(SECOND_READ_AFTER);
+
+        return matched(proving, repo, env);
+    }
+
+    private static boolean awaitsAJob(Decision decision) {
+        return decision.outcome() == Decision.Outcome.UNDECIDED && decision.jobs()
+                                                                           .stream()
+                                                                           .anyMatch(job -> job.state() instanceof Decision.State.NotSent);
+    }
+
+    private static Result<Matching> matched(Proving proving, String repo, Env env) {
+        return env.wire()
+                  .lane(LANE + proving.commit())
+                  .flatMap(env.codec()::group)
+                  .flatMap(runs -> Matching.matched(proving.plan().required(),
+                                                    runs,
+                                                    repo,
+                                                    proving.commit()));
+    }
+
+    private static Cli.Answer verdict(Proving proving, Matching matching) {
+        var decision = Decision.decide(matching, REPEATS);
+
+        return Cli.Answer.answer(code(decision.outcome()),
+                                 CheckText.checkText(proving, decision, matching.notCounted()),
+                                 "");
+    }
+
+    private static int code(Decision.Outcome outcome) {
+        return switch (outcome) {
+            case PASSED -> PASSED;
+            case FAILED -> FAILED;
+            case UNDECIDED -> UNDECIDED;
+        };
+    }
+
+    private static Cli.Answer planned(Proving proving, String directory, String base) {
         var text = ProofText.proofText(proving, directory, base);
 
         return ProofText.noTest(proving)

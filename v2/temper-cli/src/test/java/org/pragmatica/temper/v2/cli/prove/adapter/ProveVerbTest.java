@@ -431,7 +431,7 @@ class ProveVerbTest {
         var unknown = run("--plan", "--base", "nowhere");
 
         assertThat(sending.code()).isEqualTo(2);
-        assertThat(sending.err()).contains("not available yet");
+        assertThat(sending.err()).contains("usage: temper prove");
         assertThat(unknown.code()).isEqualTo(2);
         assertThat(unknown.err()).contains("nowhere");
     }
