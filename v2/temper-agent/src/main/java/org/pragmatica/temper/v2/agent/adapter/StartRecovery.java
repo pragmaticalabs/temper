@@ -104,7 +104,8 @@ public record StartRecovery(TicketStore tickets,
 
     private Unit mirrorAlarm(Path mirror, Cause cause) {
         return failures.recordHost("mirror-start",
-                                   "mirror " + mirror + " was not cleared at the agent's start: " + cause.message());
+                                   "mirror " + MirrorCare.shortened(mirror)
+                                  + " was not cleared at the agent's start: " + cause.message());
     }
 
     private Unit pickedUp(TicketId id) {

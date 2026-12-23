@@ -229,10 +229,14 @@ public final class MirrorCare {
     }
 
     private static String refusedAlarm(Path mirror, Cause cause) {
-        return "mirror " + mirror.getParent()
-                                 .getFileName()
-             + "/" + mirror.getFileName()
-             + " cannot be cleared after a killed git: drain this host now and tell the temper lead: " + cause.message();
+        return "mirror " + shortened(mirror)
+             + " cannot be cleared: drain this host now and tell the temper lead: " + cause.message();
+    }
+
+    /// The owner and the name: an alarm is cut at [Failures#WIDTH] characters, and its cause stands last.
+    static String shortened(Path mirror) {
+        return mirror.getParent()
+                     .getFileName() + "/" + mirror.getFileName();
     }
 
     private static Result<Unit> swept(Mirror state, Path mirror, Option<Path> worktree) {
@@ -261,7 +265,7 @@ public final class MirrorCare {
     private static Result<Unit> noUnknown(List<Path> unknown) {
         return unknown.isEmpty()
                ? success(unit())
-               : SourceError.NotMade.notMade(CLEARING, "a lock of no known kind stays in the mirror: " + unknown).result();
+               : SourceError.NotMade.notMade(CLEARING, "unknown lock " + unknown).result();
     }
 
     private static boolean named(Path file, Option<Path> own) {
