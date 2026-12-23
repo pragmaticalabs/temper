@@ -65,6 +65,7 @@ public sealed interface TestClasses {
     /// A type written with its package or its outer type: which source it is, the name alone does not say.
     Pattern QUALIFIED = Pattern.compile("\\b\\w++(?:\\s*+\\.\\s*+\\w++)++");
     Pattern IMPORT = Pattern.compile("(?m)^\\s*+import\\s++(?!static\\b)([\\w.]++(?:\\*)?+)\\s*+;");
+    Pattern PACKAGE = Pattern.compile("(?m)^\\s*+package\\s++([\\w.]++)\\s*+;");
 
     /// Whether a path in the repository is a test source, named as a test or not: what `byModule` reads.
     static boolean testSource(String path) {
@@ -91,12 +92,13 @@ public sealed interface TestClasses {
         return Collections.unmodifiableSortedMap(new TreeMap<>(found));
     }
 
-    /// Every source named as a test, counted or not; `excluded` gives the tags for a module's class at a path.
+    /// Every source named as a test, counted or not; `excluded` gives the tags for a module's class by its class file's path
+    /// without the suffix.
     static List<Found> read(Map<String, String> sources, BiFunction<String, String, List<String>> excluded) {
         return read(sources, excluded, (_, _) -> Option.none());
     }
 
-    /// `leftOut` gives the setting that leaves a module's class at a path out of its job.
+    /// `leftOut` gives the setting that leaves a module's class at such a path out of its job.
     static List<Found> read(Map<String, String> sources,
                             BiFunction<String, String, List<String>> excluded,
                             BiFunction<String, String, Option<String>> leftOut) {
@@ -114,9 +116,9 @@ public sealed interface TestClasses {
                   .map(source -> found(source,
                                        all,
                                        excluded.apply(source.module(),
-                                                      source.path()),
+                                                      source.classFile()),
                                        leftOut.apply(source.module(),
-                                                     source.path())))
+                                                     source.classFile())))
                   .toList();
     }
 
@@ -193,14 +195,19 @@ public sealed interface TestClasses {
     }
 
     /// The path under its test source root: the first `src/test/java/`, where the module's directory ends in SOURCE too.
-    static String underRoot(String path) {
+    private static String underRoot(String path) {
         var root = "src/test/java/";
 
         return path.substring(path.indexOf(root) + root.length());
     }
 
-    /// The package the path under `src/test/java` stands for.
-    private static String packageName(String path) {
+    /// The package the source declares: the compiler puts the class there, whatever folder the source is in. A source without
+    /// a package line is taken by its folder.
+    private static String packageName(String path, String code) {
+        return Option.from(PACKAGE.matcher(code).results().map(found -> found.group(1)).findFirst()).or(folder(path));
+    }
+
+    private static String folder(String path) {
         var relative = underRoot(path);
         var end = relative.lastIndexOf('/');
 
@@ -245,7 +252,7 @@ public sealed interface TestClasses {
                                                             code),
                                                      uninstantiable(match.group(2),
                                                                     code),
-                                                     packageName(path),
+                                                     packageName(path, code),
                                                      imports(code)));
     }
 
@@ -327,9 +334,18 @@ public sealed interface TestClasses {
     }
 
     /// A source named as a test: `why` it is not counted; `tag` is the tag of a skipped one, the setting of a left-out one.
-    record Found(String path, String module, String name, Option<Why> why, Option<String> tag) {
+    record Found(String path, String module, String name, String fullName, Option<Why> why, Option<String> tag) {
         static Found found(Source source, Option<Why> why, Option<String> tag) {
-            return new Found(source.path(), source.module(), source.name(), why, tag);
+            return new Found(source.path(),
+                             source.module(),
+                             source.name(),
+                             qualified(source.packageName(), source.name()),
+                             why,
+                             tag);
+        }
+
+        String classFile() {
+            return fullName.replace('.', '/');
         }
 
         boolean counted() {
@@ -362,6 +378,11 @@ public sealed interface TestClasses {
                              String packageName,
                              List<String> imports) {
             return new Source(path, module, name, tests, supertypes, header, uninstantiable, packageName, imports);
+        }
+
+        /// Where its class file is under the root, without the suffix.
+        String classFile() {
+            return qualified(packageName, name).replace('.', '/');
         }
 
         List<String> tags() {

@@ -276,7 +276,7 @@ record Exclusions(Plugin surefire, Plugin failsafe, boolean verifies, List<Strin
                      .toList();
     }
 
-    /// What happens to the class at that path under `src/test/java`, without its suffix.
+    /// What happens to the class whose class file has that path under the test classes, without its suffix.
     Run run(String path) {
         var simple = path.substring(path.lastIndexOf('/') + 1);
         var integration = simple.endsWith("IT") || simple.startsWith("IT") || simple.endsWith("ITCase");
