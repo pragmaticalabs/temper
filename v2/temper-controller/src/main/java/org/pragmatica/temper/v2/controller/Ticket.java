@@ -217,19 +217,22 @@ public record Ticket(Submission submission,
     /// dropped the job at the cancel has nothing left to seal, and the cancel is what ended it (#329).
     public Ticket unknownTo(HostName host, long epoch, UtcInstant at) {
         return isRunningOn(host, epoch)
-               ? withState(Sealed.sealed(cancelRequested()
-                                         ? Verdict.Cancelled.cancelled()
-                                         : Verdict.Lost.lost(LostReason.AGENT_UNKNOWN),
-                                         at))
+               ? withState(Sealed.sealed(cancelledOr(LostReason.AGENT_UNKNOWN), at))
                : this;
     }
 
-    /// `temper host retire h`: `RUNNING -> SEALED(LOST: host-retired)` (§3.2). An `OFFERED` ticket on h is left to `K` (IB3):
+    private Verdict cancelledOr(LostReason reason) {
+        return cancelRequested()
+               ? Verdict.Cancelled.cancelled()
+               : Verdict.Lost.lost(reason);
+    }
+
+    /// `temper host retire h`: `RUNNING -> SEALED(LOST: host-retired)` (§3.2), or `SEALED(CANCELLED)` when its cancel was requested (#563). An `OFFERED` ticket on h is left to `K` (IB3):
     /// the retired epoch's `accepted[]` never reaches the CAS, its poll answers `410`.
     public Ticket retiredFrom(HostName host, UtcInstant at) {
         return state instanceof Running running && running.host()
                                                           .equals(host)
-               ? withState(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_RETIRED), at))
+               ? withState(Sealed.sealed(cancelledOr(LostReason.HOST_RETIRED), at))
                : this;
     }
 
