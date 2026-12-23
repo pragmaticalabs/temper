@@ -1,0 +1,86 @@
+package org.pragmatica.temper.v2.temperd.tickets;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.controller.ShapeKey;
+import org.pragmatica.temper.v2.protocol.spec.RawSpec;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// #576 at the submit: the learned booking is computed from the past runs of the shape and stored; a submit never fails for it.
+class LearnedBookingHttpTest extends SubmitTestBase {
+    /// 1.4 x 3 GiB, rounded up.
+    private static final long LEARNED = Math.ceilDiv(3 * GIB * 14, 10);
+
+    @Test
+    void submit_withHistory_storesTheLearnedBooking_andBooksAskedByDefault() throws Exception {
+        host("h1", "ACTIVE", 64, "now()");
+        pastRun("past00000001", raw(8), "" + 3 * GIB, "now()");
+
+        var id = idOf(submit(raw(8)));
+
+        assertThat(column(id, "budget_learned")).isEqualTo("" + LEARNED);
+        assertThat(column(id, "budget")).isEqualTo("" + 8 * GIB);
+    }
+
+    @Test
+    void submit_readsTheNewestTwentyRunsThatAreEvidence() throws Exception {
+        host("h1", "ACTIVE", 64, "now()");
+        pastRun("past00000001", raw(8), "" + 5 * GIB, "now() - interval '2 hours'");
+
+        for (var run = 0; run < 20; run++) {
+            pastRun("evid000000%02d".formatted(run), raw(8), "" + 3 * GIB, "now() - interval '1 hour'");
+            pastRun("none000000%02d".formatted(run), raw(8), "NULL", "now()");
+        }
+
+        assertThat(column(idOf(submit(raw(Option.some(8), 1, true))), "budget_learned")).isEqualTo("" + LEARNED);
+    }
+
+    @Test
+    void submit_whenTheHistoryCannotBeRead_booksAsked_andSucceeds() throws Exception {
+        host("h1", "ACTIVE", 64, "now()");
+        harness.executeInSchema("ALTER TABLE tickets RENAME COLUMN run_use TO run_gone");
+
+        var id = idOf(submit(raw(8)));
+
+        assertThat(column(id, "budget")).isEqualTo("" + 8 * GIB);
+        assertThat(column(id, "budget_learned")).isEqualTo("none");
+    }
+
+    @Test
+    void submit_twice_withAChangedHistory_stillDedups() throws Exception {
+        host("h1", "ACTIVE", 64, "now()");
+        var first = idOf(submit(raw(8)));
+        pastRun("past00000001", raw(8), "" + 3 * GIB, "now()");
+
+        var second = submit(raw(8));
+
+        assertThat(isDedup(second)).isTrue();
+        assertThat(idOf(second)).isEqualTo(first);
+    }
+
+    @Test
+    void submit_ofAnExec_storesNoLearnedBooking() throws Exception {
+        host("h1", "ACTIVE", 64, "now()");
+        var exec = RawSpec.rawSpec("pragmaticalabs/temper", TemperdHarness.SHA, "exec", List.of("compile"), List.of(), List.of(),
+                                   Option.some(2), 1, false, List.of(), false, "host", Option.none());
+
+        assertThat(column(idOf(submit(exec)), "budget_learned")).isEqualTo("none");
+    }
+
+    /// A finished run of `spec`'s shape as the ingest leaves it: `use` and `endedAt` are SQL expressions.
+    private void pastRun(String id, RawSpec spec, String use, String endedAt) throws Exception {
+        var shape = ShapeKey.shapeKey(Spec.parse(spec, 1L << 50).unwrap()).text();
+
+        harness.executeInSchema("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state,"
+                                + " state_detail, shape_key, run_use, run_ended_at) VALUES ('" + id + "', '{}'::jsonb, 5, now(), now(), 1,"
+                                + " 'source', 0, 'PAST', '{}'::jsonb, '" + shape + "', " + use + ", " + endedAt + ")");
+    }
+
+    private String column(String id, String name) throws Exception {
+        return harness.queryString("SELECT coalesce(" + name + "::text, 'none') FROM tickets WHERE id = '" + id + "'");
+    }
+}
