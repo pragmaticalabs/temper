@@ -21,6 +21,7 @@ import org.pragmatica.temper.v2.controller.Dedup.Candidate;
 import org.pragmatica.temper.v2.controller.Dedup.DedupOf;
 import org.pragmatica.temper.v2.controller.Fleet;
 import org.pragmatica.temper.v2.controller.HostName;
+import org.pragmatica.temper.v2.controller.LearnedBooking;
 import org.pragmatica.temper.v2.controller.HostSilence;
 import org.pragmatica.temper.v2.controller.ReadClock;
 import org.pragmatica.temper.v2.controller.Reading;
@@ -32,7 +33,6 @@ import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
-import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
@@ -108,15 +108,6 @@ public interface Tickets {
         /// F14 guard, `b <= H_nominal`, bounds `b` by `Q`, which is below `MemTotal`, so the bound is the guard's and this is
         /// one pebibyte, a value no host reaches).
         private static final long UNKNOWN_MEM_TOTAL = 1L<< 50;
-        /// `b` of a spec with no `--mem`, in the unit the agent reports `free` in (bytes, like `--mem` times 2^30), by kind (#475): 4 GiB
-        /// for build and mutate, 1 GiB for exec. The one default was 1 GiB, which starved every mutate run submitted without `--mem`
-        /// (maven-compiler out of heap, control-red rc 16). CTO ruling: refusing a submit without `--mem` is preferred, but that would
-        /// break the CLI's build/mutate paths, `ops/v2/soak/soak-gen` and about 70 test invocations that never pass it, so the default
-        /// is by kind. Owner ruling 2026-12-18: 4 GiB, not 8, so builders run several jobs at once (133 of 149 jobs on 12-18 peaked
-        /// under 4 GiB anon); a shape that needs more (anything pulling aether/node) passes `--mem` per the build card and an undersized run
-        /// seals as an oom, never a pass. Lead ruling: exec tickets are small commands, so exec keeps 1 GiB and booking more would only cut concurrency.
-        private static final long BUILD_BUDGET = 4L<< 30;
-        private static final long EXEC_BUDGET = 1L<< 30;
         /// MARKED GUESS: the queue deadline (AD8) is a day after the submit; S0 measures the real number (design 4.3).
         private static final Duration QUEUE_DEADLINE = Duration.ofDays(1);
 
@@ -159,27 +150,20 @@ public interface Tickets {
                                                                                   priority,
                                                                                   clock.now(),
                                                                                   deadline,
-                                                                                  parsed.memGiB()
-                                                                                        .map(SubmitCommand::bytes)
-                                                                                        .or(defaultBudget(parsed.kind())),
+                                                                                  LearnedBooking.asked(parsed),
                                                                                   pinned,
                                                                                   source,
                                                                                   parsed.dedupKey(FLEET_AGENT_VERSION,
                                                                                                   pinned.map(HostName::text))));
         }
 
+        /// The spec as parsed, none for one the submit refuses.
+        Option<Spec> parsedSpec() {
+            return Spec.parse(spec, UNKNOWN_MEM_TOTAL).option();
+        }
+
         private Result<HostName> pinName(String raw) {
             return HostName.hostName(raw).mapError(cause -> BadRequest.badRequest("pin", cause.message()));
-        }
-
-        static long defaultBudget(JobKind kind) {
-            return kind == JobKind.EXEC
-                   ? EXEC_BUDGET
-                   : BUILD_BUDGET;
-        }
-
-        private static long bytes(int gib) {
-            return (long) gib << 30;
         }
     }
 
@@ -648,11 +632,19 @@ public interface Tickets {
         /// see [Refusals].
         @Override
         public Promise<SubmitAnswer> submit(SubmitCommand command) {
-            return connector.transactional(transaction -> sourceHeld(transaction,
-                                                                     command.source()).flatMap(_ -> submitted(transaction,
-                                                                                                              command)))
-                            .fold(result -> result.fold(cause -> Refusals.refusal(connector, command, cause),
-                                                        Promise::<SubmitAnswer> success));
+            return PastRuns.learned(connector,
+                                    command.parsedSpec())
+                           .flatMap(learned -> written(command, learned))
+                           .fold(result -> result.fold(cause -> Refusals.refusal(connector, command, cause),
+                                                       Promise::<SubmitAnswer> success));
+        }
+
+        /// The submit's transaction. `learned` is read before it (#576): a statement that fails inside a transaction aborts it, and
+        /// a submit does not fail for its history.
+        private Promise<SubmitAnswer> written(SubmitCommand command, Option<Long> learned) {
+            return connector.transactional(transaction -> sourceHeld(transaction, command.source()).flatMap(_ -> submitted(transaction,
+                                                                                                                           command,
+                                                                                                                           learned)));
         }
 
         private Promise<Unit> sourceHeld(SqlConnector transaction, String sha256) {
@@ -661,7 +653,7 @@ public interface Tickets {
                                                                        : NoSuchSource.noSuchSource(sha256).promise());
         }
 
-        private Promise<SubmitAnswer> submitted(SqlConnector transaction, SubmitCommand command) {
+        private Promise<SubmitAnswer> submitted(SqlConnector transaction, SubmitCommand command, Option<Long> learned) {
             return clockAndFleet(transaction).flatMap((clock, fleet) -> priority(transaction,
                                                                                  command.parent().or(command.lane())).flatMap(priority -> command.submission(priority,
                                                                                                                                                              clock)
@@ -670,7 +662,8 @@ public interface Tickets {
                                                                                                                submission,
                                                                                                                command,
                                                                                                                fleet,
-                                                                                                               clock)));
+                                                                                                               clock,
+                                                                                                               learned)));
         }
 
         private Promise<Integer> priority(SqlConnector transaction, String lane) {
@@ -684,12 +677,13 @@ public interface Tickets {
                                               Submission submission,
                                               SubmitCommand command,
                                               Fleet fleet,
-                                              ReadClock clock) {
+                                              ReadClock clock,
+                                              Option<Long> learned) {
             return candidates(transaction, submission, fleet, clock).map(found -> Dedup.target(submission.dedupKey(),
                                                                                                found,
                                                                                                fleet,
                                                                                                clock))
-                             .flatMap(hit -> hit.fold(() -> admitted(transaction, submission, command, fleet),
+                             .flatMap(hit -> hit.fold(() -> admitted(transaction, submission, command, fleet, learned),
                                                       target -> Promise.success(SubmitAnswer.dedupOf(target))));
         }
 
@@ -746,16 +740,21 @@ public interface Tickets {
         private Promise<SubmitAnswer> admitted(SqlConnector transaction,
                                                Submission submission,
                                                SubmitCommand command,
-                                               Fleet fleet) {
+                                               Fleet fleet,
+                                               Option<Long> learned) {
             return Admission.admissible(submission, fleet)
                             .async()
-                            .flatMap(admissible -> inserted(transaction, admissible, command));
+                            .flatMap(admissible -> inserted(transaction, admissible, command, learned));
         }
 
-        private Promise<SubmitAnswer> inserted(SqlConnector transaction, Submission submission, SubmitCommand command) {
+        private Promise<SubmitAnswer> inserted(SqlConnector transaction,
+                                               Submission submission,
+                                               SubmitCommand command,
+                                               Option<Long> learned) {
             return TicketRows.insertParameters(submission,
                                                command.lane(),
-                                               command.parent())
+                                               command.parent(),
+                                               learned)
                              .async()
                              .flatMap(parameters -> transaction.update(TicketRows.INSERT, parameters))
                              .map(_ -> SubmitAnswer.created(submission.id()));

@@ -257,11 +257,15 @@ sealed interface RecordTransaction {
                                                        parsed.id().value(),
                                                        archive.bytes()))
                          .flatMap(_ -> UtcInstant.utcInstant(Instant.now()).async())
-                         .flatMap(now -> Rebookings.afterRecord(tx,
-                                                                stored.ticket(),
-                                                                parsed.content(),
-                                                                parsed.host(),
-                                                                now))
+                         .flatMap(now -> RunEvidence.written(tx,
+                                                             stored.ticket(),
+                                                             parsed.content(),
+                                                             now)
+                                                    .flatMap(_ -> Rebookings.afterRecord(tx,
+                                                                                         stored.ticket(),
+                                                                                         parsed.content(),
+                                                                                         parsed.host(),
+                                                                                         now)))
                          .map(_ -> RecordReply.stored(parsed.hash()));
     }
 
