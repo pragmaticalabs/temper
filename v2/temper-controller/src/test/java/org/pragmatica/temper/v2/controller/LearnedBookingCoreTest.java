@@ -57,9 +57,9 @@ class LearnedBookingCoreTest {
 
     @Test
     void asked_isMemOrElseTheDefaultOfTheKind() {
-        assertThat(LearnedBooking.asked(spec("build", Option.some(12), List.of(), List.of()))).isEqualTo(12 * G);
-        assertThat(LearnedBooking.asked(spec("build", Option.none(), List.of(), List.of()))).isEqualTo(4 * G);
-        assertThat(LearnedBooking.asked(spec("exec", Option.none(), List.of(), List.of()))).isEqualTo(G);
+        assertThat(spec("build", Option.some(12), List.of(), List.of()).asked()).isEqualTo(12 * G);
+        assertThat(spec("build", Option.none(), List.of(), List.of()).asked()).isEqualTo(4 * G);
+        assertThat(spec("exec", Option.none(), List.of(), List.of()).asked()).isEqualTo(G);
     }
 
     @Test

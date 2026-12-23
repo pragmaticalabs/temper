@@ -21,7 +21,6 @@ import org.pragmatica.temper.v2.controller.Dedup.Candidate;
 import org.pragmatica.temper.v2.controller.Dedup.DedupOf;
 import org.pragmatica.temper.v2.controller.Fleet;
 import org.pragmatica.temper.v2.controller.HostName;
-import org.pragmatica.temper.v2.controller.LearnedBooking;
 import org.pragmatica.temper.v2.controller.HostSilence;
 import org.pragmatica.temper.v2.controller.ReadClock;
 import org.pragmatica.temper.v2.controller.Reading;
@@ -38,6 +37,7 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
+import org.pragmatica.temper.v2.temperd.tickets.PastRuns.Booking;
 import org.pragmatica.temper.v2.temperd.rows.Blobs;
 import org.pragmatica.temper.v2.temperd.rows.RowRead.Decoded;
 import org.pragmatica.temper.v2.temperd.rows.RowRead.Unreadable;
@@ -150,7 +150,7 @@ public interface Tickets {
                                                                                   priority,
                                                                                   clock.now(),
                                                                                   deadline,
-                                                                                  LearnedBooking.asked(parsed),
+                                                                                  parsed.asked(),
                                                                                   pinned,
                                                                                   source,
                                                                                   parsed.dedupKey(FLEET_AGENT_VERSION,
@@ -279,7 +279,7 @@ public interface Tickets {
 
     /// A ticket as served: the row, its spec (immutable since submit, VR1; absent for a refusal, which never became a `Spec`), the record when one is stored, and the verdict and
     /// cause the core computes beside them (both present or both absent). `state` is the displayed state: a `RUNNING` ticket on
-    /// a silent host reads `RUNNING(host-silent: <cause>)` (IB5).
+    /// a silent host reads `RUNNING(host-silent: <cause>)` (IB5). `asked` is there only when the booking (`budget`) is not what was asked (#576).
     record TicketServed(String id,
                         String state,
                         String lane,
@@ -289,6 +289,7 @@ public interface Tickets {
                         UtcInstant submittedAt,
                         UtcInstant deadline,
                         long budget,
+                        Option<Long> asked,
                         Option<String> pin,
                         String source,
                         Option<Spec> spec,
@@ -308,6 +309,7 @@ public interface Tickets {
                                                 UtcInstant submittedAt,
                                                 UtcInstant deadline,
                                                 long budget,
+                                                Option<Long> asked,
                                                 Option<String> pin,
                                                 String source,
                                                 Option<Spec> spec,
@@ -325,6 +327,7 @@ public interface Tickets {
                                     submittedAt,
                                     deadline,
                                     budget,
+                                    asked,
                                     pin,
                                     source,
                                     spec,
@@ -347,6 +350,7 @@ public interface Tickets {
                                 submittedAt,
                                 deadline,
                                 budget,
+                                asked,
                                 pin,
                                 source,
                                 spec,
@@ -391,6 +395,7 @@ public interface Tickets {
                                 submittedAt,
                                 deadline,
                                 budget,
+                                Option.none(),
                                 pin,
                                 source,
                                 Option.none(),
@@ -417,6 +422,7 @@ public interface Tickets {
                                                       row.at(),
                                                       row.at(),
                                                       0,
+                                                      Option.none(),
                                                       Option.none(),
                                                       row.source(),
                                                       Option.none(),
@@ -497,6 +503,7 @@ public interface Tickets {
                                 submission.submittedAt(),
                                 submission.deadline(),
                                 submission.budget(),
+                                Option.some(submission.asked()).filter(asked -> asked != submission.budget()),
                                 submission.pin().map(HostName::text),
                                 submission.source(),
                                 Option.some(submission.spec()),
@@ -641,7 +648,7 @@ public interface Tickets {
 
         /// The submit's transaction. `learned` is read before it (#576): a statement that fails inside a transaction aborts it, and
         /// a submit does not fail for its history.
-        private Promise<SubmitAnswer> written(SubmitCommand command, Option<Long> learned) {
+        private Promise<SubmitAnswer> written(SubmitCommand command, Booking learned) {
             return connector.transactional(transaction -> sourceHeld(transaction, command.source()).flatMap(_ -> submitted(transaction,
                                                                                                                            command,
                                                                                                                            learned)));
@@ -653,7 +660,7 @@ public interface Tickets {
                                                                        : NoSuchSource.noSuchSource(sha256).promise());
         }
 
-        private Promise<SubmitAnswer> submitted(SqlConnector transaction, SubmitCommand command, Option<Long> learned) {
+        private Promise<SubmitAnswer> submitted(SqlConnector transaction, SubmitCommand command, Booking learned) {
             return clockAndFleet(transaction).flatMap((clock, fleet) -> priority(transaction,
                                                                                  command.parent().or(command.lane())).flatMap(priority -> command.submission(priority,
                                                                                                                                                              clock)
@@ -678,7 +685,7 @@ public interface Tickets {
                                               SubmitCommand command,
                                               Fleet fleet,
                                               ReadClock clock,
-                                              Option<Long> learned) {
+                                              Booking learned) {
             return candidates(transaction, submission, fleet, clock).map(found -> Dedup.target(submission.dedupKey(),
                                                                                                found,
                                                                                                fleet,
@@ -737,24 +744,28 @@ public interface Tickets {
                                                              beside.verdict()));
         }
 
+        /// Admission checks what was asked (#576): a run killed below it is booked again at it, so some host must be able to hold it.
         private Promise<SubmitAnswer> admitted(SqlConnector transaction,
                                                Submission submission,
                                                SubmitCommand command,
                                                Fleet fleet,
-                                               Option<Long> learned) {
+                                               Booking learned) {
             return Admission.admissible(submission, fleet)
                             .async()
-                            .flatMap(admissible -> inserted(transaction, admissible, command, learned));
+                            .flatMap(admissible -> inserted(transaction,
+                                                            learned.applied(admissible),
+                                                            command,
+                                                            learned));
         }
 
         private Promise<SubmitAnswer> inserted(SqlConnector transaction,
                                                Submission submission,
                                                SubmitCommand command,
-                                               Option<Long> learned) {
+                                               Booking learned) {
             return TicketRows.insertParameters(submission,
                                                command.lane(),
                                                command.parent(),
-                                               learned)
+                                               learned.stored())
                              .async()
                              .flatMap(parameters -> transaction.update(TicketRows.INSERT, parameters))
                              .map(_ -> SubmitAnswer.created(submission.id()));

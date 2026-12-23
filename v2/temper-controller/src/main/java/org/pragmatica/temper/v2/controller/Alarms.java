@@ -57,6 +57,8 @@ public sealed interface Alarms {
     String REBOOK_NO_HOST = "rebook-no-host";
     /// #556: a ticket row this release cannot decode. The subject is the ticket; the alarm goes when a read decodes the row again.
     String TICKET_UNREADABLE = "ticket-unreadable";
+    /// #576: the controller switched the learned booking off itself; open until an admin sets the mode again. The subject is the cause.
+    String BOOKING_SWITCHED_OFF = "booking-switched-off";
     /// C-QUEUE-CONVOY (v2), lead call: a free slot and an eligible waiter that the polls have not joined for more than the bound. The slot's age is a stored
     /// time, `Report.releasedAt` (the controller's time of the poll that first showed `free` above the report before it); a ticket that returned to `WAITING`
     /// is eligible from its return (`Ticket.eligibleSince`), and tickets behind a reservation from its lift (`Report.reservedAt`), so neither flashes the alarm.
@@ -115,6 +117,13 @@ public sealed interface Alarms {
         return ids.stream()
                   .map(id -> Alarm.about(TICKET_UNREADABLE, id))
                   .toList();
+    }
+
+    /// `cause` is why the controller switched the learned booking off (the slice reads it), none while it did not.
+    static List<Alarm> bookingSwitchedOff(Option<String> cause) {
+        return cause.stream()
+                    .map(why -> Alarm.about(BOOKING_SWITCHED_OFF, why))
+                    .toList();
     }
 
     /// A re-book and the ticket it replaced.

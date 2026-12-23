@@ -31,6 +31,7 @@ import org.pragmatica.temper.v2.temperd.agents.Agents.RecordReply;
 import org.pragmatica.temper.v2.temperd.agents.Agents.RecordRequest;
 import org.pragmatica.temper.v2.temperd.agents.Agents.UploadBody;
 import org.pragmatica.temper.v2.temperd.agents.IngestChecks.Candidate;
+import org.pragmatica.temper.v2.temperd.rows.BookingModes;
 import org.pragmatica.temper.v2.temperd.rows.Archives;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
@@ -94,7 +95,15 @@ sealed interface RecordTransaction {
 
     static Promise<RecordReply> upload(SqlConnector connector, RecordRequest request) {
         return parsed(request).fold(cause -> Promise.success(refused(cause)),
-                                    parsed -> connector.transactional(tx -> hostRow(tx, parsed)));
+                                    parsed -> connector.transactional(tx -> hostRow(tx, parsed))
+                                                       .flatMap(reply -> judged(connector, reply)));
+    }
+
+    /// #576: the run just ingested may be the one that switches the learned booking off; the reply stands either way.
+    private static Promise<RecordReply> judged(SqlConnector connector, RecordReply reply) {
+        return BookingModes.judged(connector,
+                                   Instant.now())
+                           .map(_ -> reply);
     }
 
     private static RecordReply refused(Cause cause) {

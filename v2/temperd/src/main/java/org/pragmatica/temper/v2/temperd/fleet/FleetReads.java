@@ -23,6 +23,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.temperd.fault.FaultLog;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
+import org.pragmatica.temper.v2.temperd.rows.BookingModes;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
 import org.pragmatica.temper.v2.temperd.rows.RowRead;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
@@ -172,12 +173,17 @@ public interface FleetReads {
             var decoded = open.stream().flatMap(RowRead::decodedOnly).toList();
             var raised = raised(clock, fleet, decoded, refused, conflicted, exhausted, stranded);
 
-            return UnreadableRows.open(connector).map(unreadable -> served(raised, unreadable));
+            return Promise.all(UnreadableRows.open(connector),
+                               BookingModes.offCause(connector))
+                          .map((unreadable, offCause) -> served(raised, unreadable, offCause));
         }
 
-        private static List<AlarmServed> served(List<Alarm> raised, List<String> unreadable) {
-            return FaultLog.alarms(Stream.concat(raised.stream(),
-                                                 Alarms.ticketUnreadable(unreadable).stream()).toList())
+        private static List<AlarmServed> served(List<Alarm> raised, List<String> unreadable, Option<String> offCause) {
+            return FaultLog.alarms(Stream.of(raised,
+                                             Alarms.ticketUnreadable(unreadable),
+                                             Alarms.bookingSwitchedOff(offCause))
+                                         .flatMap(List::stream)
+                                         .toList())
                            .stream()
                            .map(AlarmServed::served)
                            .toList();

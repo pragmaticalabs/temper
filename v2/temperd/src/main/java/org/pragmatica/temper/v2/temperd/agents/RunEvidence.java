@@ -22,7 +22,7 @@ sealed interface RunEvidence {
     static Promise<Unit> written(SqlConnector tx, Ticket ticket, TicketRecord record, UtcInstant now) {
         var submission = ticket.submission();
         var verdict = VerdictRules.sealed(record).verdict();
-        var asked = LearnedBooking.asked(submission.spec());
+        var asked = submission.asked();
         var use = LearnedBooking.use(verdict, record.memPinnedMaxBytes(), record.memOwnOomKills(), submission.budget());
 
         return tx.update(WRITE,
