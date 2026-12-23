@@ -23,7 +23,7 @@ class DeriveFloorClassesTest {
     private static final long MIB = 1L << 20;
     private static final long BASELINE_MEMTOTAL = 67_108_864_000L;
     private static final long BASELINE_Q = 46_472_888_320L;
-    private static final Set<String> LIMIT = Set.of("q", "agent memory_max", "agent xmx", "agent non_heap",
+    private static final Set<String> LIMIT = Set.of("q", "agent memory_max", "agent xmx", "agent non_heap", "agent git_max",
                                                     "temperd memory_max", "temperd memory_min", "temperd xmx");
     private static final Set<String> CAPACITY = Set.of("bmax", "h_nominal", "headroom_base");
 

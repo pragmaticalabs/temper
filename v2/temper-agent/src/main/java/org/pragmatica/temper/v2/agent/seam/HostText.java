@@ -394,6 +394,20 @@ public sealed interface HostText {
                : Option.none();
     }
 
+    /// What follows the first line that is exactly `line`, `none` when no line of `text` is it: how a command's own marker is taken apart from what the command then wrote.
+    public static Option<String> afterLine(String line, String text) {
+        var at = ("\n" + text).indexOf("\n" + line + "\n");
+
+        return at < 0
+               ? Option.none()
+               : some(text.substring(at + line.length() + 1));
+    }
+
+    /// [#number] for a caller outside this package: a byte count of the agent's own configuration.
+    public static Result<Long> count(String what, String text) {
+        return number(what, text);
+    }
+
     /// A decimal number that is not negative: one token of text that is not a host file, and the only parse of a figure of
     /// any host file (`figure` goes through it). Every figure of the agent is a byte count or an event count, which no kernel
     /// prints below zero; a negative one is unreadable, never a smaller bound (a negative `memory.current` raises `H`).

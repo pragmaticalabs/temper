@@ -18,7 +18,7 @@ class AgentMainWiresTheHostTest {
     @Test
     void assembledLoop_usesTheHostSourceAndTheHostBook(@TempDir Path home) {
         var loop = AgentMain.assemble(Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "h", "HOME", home.toString(),
-                                             "TEMPER_AGENT_UID", "1001", "TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh"), MountFixture.clean(home), AgentSeams.production()).unwrap();
+                                             "TEMPER_AGENT_UID", "1001", "TEMPER_AGENT_GIT_MAX", "536870912", "TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh"), MountFixture.clean(home), AgentSeams.production()).unwrap();
 
         assertThat(loop.source()).isInstanceOf(HostPollSource.class);
         assertThat(loop.book()).isInstanceOf(HostBook.class);

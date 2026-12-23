@@ -7,6 +7,8 @@ import java.util.Map;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Verify;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.adapter.AgentConfig.Remote;
 import org.pragmatica.temper.v2.agent.entry.AgentKey;
 import org.pragmatica.temper.v2.agent.entry.ConfigError;
@@ -30,6 +32,7 @@ import static org.pragmatica.lang.Result.success;
 /// | `TEMPER_AGENT_DIR` | the state directory, default `$HOME/.temper` |
 /// | `TEMPER_AGENT_UID` | the numeric uid the agent and its job units run as, whose user manager starts them (required; S-START) |
 /// | `TEMPER_AGENT_JOB_SCRIPT` | the absolute, normalised path of `job.sh`, the unit's command (required; S-START) |
+/// | `TEMPER_AGENT_GIT_MAX` | the memory limit of the workspace maker's `git`, in bytes, from `agent-limits.env` (required; temper#567) |
 public sealed interface AgentEnvironment {
     String KEY = "TEMPER_AGENT_KEY";
     String HOST = "TEMPER_AGENT_HOST";
@@ -39,6 +42,7 @@ public sealed interface AgentEnvironment {
     String DIR = "TEMPER_AGENT_DIR";
     String UID = "TEMPER_AGENT_UID";
     String JOB_SCRIPT = "TEMPER_AGENT_JOB_SCRIPT";
+    String GIT_MAX = "TEMPER_AGENT_GIT_MAX";
 
     static Result<AgentConfig> read(Map<String, String> env) {
         return Result.all(AgentKey.agentKey(env.get(KEY)),
@@ -57,6 +61,13 @@ public sealed interface AgentEnvironment {
                           present(env, JOB_SCRIPT).toResult(ConfigError.General.MISSING_JOB_SCRIPT))
                      .flatMap(UnitArgv::unitArgv)
                      .map(plain -> plain.withToolchain(ToolchainFile.ENVIRONMENT));
+    }
+
+    /// The memory limit of `git` in bytes: agent-install's figure (temper-terms `derive agent git_max`), with no default, so an agent without it does not start.
+    static Result<Long> gitMax(Map<String, String> env) {
+        return present(env, GIT_MAX).toResult(ConfigError.General.MISSING_GIT_MAX)
+                      .flatMap(text -> HostText.count(GIT_MAX, text).mapError(_ -> ConfigError.General.MISSING_GIT_MAX))
+                      .flatMap(bytes -> Verify.ensure(bytes, Verify.Is::positive, ConfigError.General.MISSING_GIT_MAX));
     }
 
     /// The state directory: `TEMPER_AGENT_DIR`, or `.temper` under `HOME` (design 5.1: `~/.temper`).
