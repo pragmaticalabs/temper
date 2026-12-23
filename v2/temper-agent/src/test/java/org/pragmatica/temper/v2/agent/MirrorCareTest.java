@@ -240,6 +240,19 @@ class MirrorCareTest {
     }
 
     @Test
+    void aMirrorThatIsNotOnTheHost_hasNothingToClear_andEachTicketKeepsItsOwnCause() {
+        var absent = mirror.resolveSibling("absent.git");
+
+        var first = prepareAt(absent, care, directory.resolve("ws/t-26"));
+        var second = prepareAt(absent, care, directory.resolve("ws/t-27"));
+
+        assertThat(List.of(cause(first).message(), cause(second).message())).allSatisfy(message -> assertThat(message).contains("store the bundle",
+                                                                                                                                "absent.git"));
+        assertThat(care.cleared(absent, Option.none()).isSuccess()).isTrue();
+        assertThat(failures.listed()).as("no killed git, no damaged mirror: nothing to drain the host for").isEmpty();
+    }
+
+    @Test
     void aMirrorThatIsASymbolicLink_isClearedWhereItPoints() throws Exception {
         var real = mirror.resolveSibling("real.git");
         Files.move(mirror, real);
@@ -405,6 +418,10 @@ class MirrorCareTest {
 
     private Result<?> prepare(CommandRunner runner, Path workspace) {
         return SourceWorkspace.sourceWorkspace(fetch(), runner, mirror, care, REPO).prepare(sha256(bundle), head, workspace);
+    }
+
+    private Result<?> prepareAt(Path place, MirrorCare used, Path workspace) {
+        return SourceWorkspace.sourceWorkspace(fetch(), real(), place, used, REPO).prepare(sha256(bundle), head, workspace);
     }
 
     private SourceFetch fetch() {
