@@ -83,6 +83,38 @@ class RestartStormAlarmTest {
         assertThat(INCIDENT_SPACING.multipliedBy(4)).as("the alarm is up inside a minute of the first start").isLessThan(Duration.ofMinutes(1));
     }
 
+    /// The unit's own `ExecStopPost=` line, run as systemd runs it (`%h`, `%%` and `$$` undone), with `SERVICE_RESULT` as systemd sets it.
+    private static void stopped(Path home, String result) throws Exception {
+        var command = Files.readAllLines(Path.of("..", "..", "ops", "v2", "agent", "temper-agent.service"))
+                           .stream()
+                           .filter(line -> line.startsWith("ExecStopPost=/bin/sh -c '"))
+                           .map(line -> line.substring("ExecStopPost=/bin/sh -c '".length(), line.length() - 1)
+                                            .replace("%h", home.toString())
+                                            .replace("%%", "%")
+                                            .replace("$$", "$"))
+                           .findFirst()
+                           .orElse("exit 9");
+        var builder = new ProcessBuilder("/bin/sh", "-c", command).inheritIO();
+        builder.environment().put("SERVICE_RESULT", result);
+        assertThat(builder.start().waitFor()).as("the unit's ExecStopPost").isZero();
+    }
+
+    /// temper#567: an agent killed for memory shows at its next start, once: a single kill is no storm.
+    @Test
+    void aStopForMemory_raisesAnAlarmAtTheNextStart_forTheWindow(@TempDir Path home, @TempDir Path host) throws Exception {
+        var clock = new Moving();
+        var state = Files.createDirectories(home.resolve(".temper"));
+
+        stopped(home, "oom-kill");
+        var next = Restarts.restarts(state, clock);
+
+        assertThat(polled(host, next)).containsExactly("agent-oom-killed: systemd ended the run before this one for memory");
+        clock.advance(Duration.ofMinutes(5).plusSeconds(1));
+        assertThat(polled(host, next)).as("closed by itself").isEmpty();
+        stopped(home, "success");
+        assertThat(polled(host, Restarts.restarts(state, clock))).as("a stop that was asked for").isEmpty();
+    }
+
     @Test
     void aSingleRestart_raisesNoAlarm(@TempDir Path state, @TempDir Path host) {
         var clock = new Moving();
@@ -160,7 +192,7 @@ class RestartStormAlarmTest {
 
     @Test
     void theLoopAgentMainBuilds_recordsEachStartAndListsTheStormFromTheFifth(@TempDir Path home) {
-        var env = Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "h", "HOME", home.toString(), "TEMPER_AGENT_UID", "1001", "TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh");
+        var env = Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "h", "HOME", home.toString(), "TEMPER_AGENT_UID", "1001", "TEMPER_AGENT_GIT_MAX", "536870912", "TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh");
         var alarms = new ArrayList<List<String>>();
 
         for (var start = 1; start <= 5; start++) {
