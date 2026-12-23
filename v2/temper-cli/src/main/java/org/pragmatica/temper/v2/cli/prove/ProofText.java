@@ -121,10 +121,18 @@ public sealed interface ProofText {
                    ? "document, changes no module: "
                    : "document a pom names, changes " + modules(document.modules()) + ": ";
 
-        return what + path + " (read by " + (document.readers()
-                                                     .isEmpty()
-                                             ? "none"
-                                             : modules(document.readers())) + ")";
+        return what + path + " (" + readers(document) + ")";
+    }
+
+    private static String readers(Fate.Document document) {
+        if (document.unread()) {
+            return "no listed reader is in the reactor";
+        }
+
+        return "read by " + (document.readers()
+                                     .isEmpty()
+                             ? "none"
+                             : modules(document.readers()));
     }
 
     private static Stream<String> leftOut(Plan plan) {
@@ -139,6 +147,8 @@ public sealed interface ProofText {
         listed("built, has no tests", withoutTests).onPresent(lines::add);
         listed("built, but every test class is left to CI", allLeft).onPresent(lines::add);
         plan.leftToCi().forEach((module, why) -> lines.add("left to CI: " + named(module) + " (" + why + ")"));
+        plan.scannersLeftToCi()
+            .forEach(module -> lines.add("left to CI: " + named(module) + " (scans sources outside itself; left to CI)"));
         plan.classesLeftToCi()
             .forEach((module, classes) -> classes.forEach((name, why) -> lines.add("class left to CI: " + named(module)
                                                                                   + " " + name

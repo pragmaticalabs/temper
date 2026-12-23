@@ -20,8 +20,8 @@ import org.pragmatica.lang.Result;
 /// Doubt selects more, never less; a pom that cannot be read or a module that is not there is a refusal, never a smaller scope.
 /// A module that is in the reactor now and was not at the branch point is changed, whatever became of its files: nothing built it before.
 /// A file belongs to the nearest module above it and to every module whose pom names a path that holds it (`PomPaths`).
-/// A document is a path that a `DocumentRule` matches: it does not change the module it lies in. A pom, a path under `.mvn/` and a
-/// path with a `src` directory in it are never documents.
+/// A document is a path that a `DocumentRule` matches: it does not change the module it lies in. A pom and a path with a `src`
+/// directory in it or under `.temper/` or `.mvn/` are never documents.
 ///
 /// What this cannot see, so that a change selects too little:
 /// - a file a test or a build step reaches by a path no pom states, or through a symlink;
@@ -206,30 +206,28 @@ public record Scope(List<String> changed,
                                     .or(() -> document(after, documents, path).or(() -> fileFate(after, path))));
     }
 
+    /// The first pattern that matches decides, whether or not its readers are there.
     private static Option<Fate> document(Reactor after, List<DocumentRule> documents, String path) {
         return Option.from(documents.stream()
                                     .filter(_ -> mayBeDocument(path))
-                                    .filter(rule -> rule.readers()
-                                                        .isEmpty() || rule.readers()
-                                                                          .stream()
-                                                                          .anyMatch(after.modules()::containsKey))
                                     .filter(rule -> Glob.matches(rule.glob(),
                                                                  path))
                                     .findFirst()
-                                    .map(rule -> Fate.Document.document(rule.readers()
-                                                                            .stream()
-                                                                            .filter(after.modules()::containsKey)
-                                                                            .toList(),
-                                                                        false,
-                                                                        List.of())));
+                                    .map(rule -> readBy(after, rule)));
+    }
+
+    private static Fate readBy(Reactor after, DocumentRule rule) {
+        var present = rule.readers().stream().filter(after.modules()::containsKey).toList();
+
+        return Fate.Document.document(present,
+                                      present.isEmpty() && !rule.readers().isEmpty(),
+                                      List.of());
     }
 
     private static boolean mayBeDocument(String path) {
         var rooted = "/" + path;
 
-        return ! rooted.contains("/src/")
-               && !rooted.contains("/.mvn/")
-               && !rooted.endsWith("/pom.xml");
+        return Stream.of("/src/", "/.temper/", "/.mvn/").noneMatch(rooted::contains) && !rooted.endsWith("/pom.xml");
     }
 
     /// A pom that was there and is not: whoever inherited from it and is still a module builds differently.

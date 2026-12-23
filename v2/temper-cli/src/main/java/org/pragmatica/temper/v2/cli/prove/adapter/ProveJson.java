@@ -10,6 +10,7 @@ import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import org.pragmatica.json.JsonMapper;
 import org.pragmatica.lang.Option;
@@ -267,7 +268,7 @@ public sealed interface ProveJson {
                     .flatMap(members -> Result.allOf(members.entrySet()
                                                             .stream()
                                                             .map(entry -> entry.getValue()
-                                                                               .oneOrMany()
+                                                                               .oneOrMore()
                                                                                .map(modules -> rulesOf(entry.getKey(),
                                                                                                        modules)))
                                                             .toList()))
@@ -287,11 +288,27 @@ public sealed interface ProveJson {
         return field.members()
                     .flatMap(members -> Result.allOf(members.entrySet()
                                                             .stream()
-                                                            .map(entry -> entry.getValue()
-                                                                               .texts()
-                                                                               .map(modules -> Scope.DocumentRule.documentRule(entry.getKey(),
-                                                                                                                               modules)))
+                                                            .map(entry -> document(entry.getKey(),
+                                                                                   entry.getValue()))
                                                             .toList()));
+    }
+
+    /// A pattern that can match code or a build input is refused.
+    private static Result<Scope.DocumentRule> document(String glob, Field readers) {
+        if (!documentsOnly(glob)) {
+            return readers.refused("expected a pattern of .md, .adoc or .rst files outside src, .temper and .mvn");
+        }
+
+        return readers.texts()
+                      .map(modules -> Scope.DocumentRule.documentRule(glob, modules));
+    }
+
+    private static boolean documentsOnly(String glob) {
+        var segments = List.of(glob.split("/", -1));
+
+        return Stream.of(".md", ".adoc", ".rst").anyMatch(segments.getLast()::endsWith)
+               && !segments.contains("src")
+               && Stream.of(".temper/", ".mvn/").noneMatch(glob::startsWith);
     }
 
     /// A value and the name a refusal gives it.
@@ -349,10 +366,15 @@ public sealed interface ProveJson {
                    : refused("expected a text");
         }
 
-        Result<List<String>> oneOrMany() {
-            return node.isArray()
-                   ? texts()
-                   : text().map(single -> List.of(single));
+        /// One module or a list of them, at least one.
+        Result<List<String>> oneOrMore() {
+            if (!node.isArray()) {
+                return text().map(single -> List.of(single));
+            }
+
+            return node.isEmpty()
+                   ? refused("expected at least one module")
+                   : texts();
         }
 
         /// A regular expression that has the named groups.

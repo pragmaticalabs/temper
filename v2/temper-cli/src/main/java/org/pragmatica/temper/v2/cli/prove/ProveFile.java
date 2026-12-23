@@ -14,8 +14,9 @@ import org.pragmatica.lang.Option;
 ///
 /// Rules in `otherFiles` are tried in file order on a path no module owns, the first one naming a module of the reactor wins. Rules
 /// in `readBy` add their module for every path they match, owned or not. Neither is ever applied to a pom.
-/// A path that a rule of `documents` matches changes no module: only the rule's reader is selected, and `otherFiles` and `readBy`
-/// are not asked about it.
+/// A path that a pattern of `documents` matches changes no module: only the readers the first such pattern lists are selected, and
+/// `otherFiles` and `readBy` are not asked about it. `readersLeftToCi` selects nothing: its modules are named as left to CI when a
+/// changed path matches and no job tests them.
 /// `timings` maps a file of the repository to a pattern with the groups `name` and `seconds`, one timing per matching line.
 public record ProveFile(List<String> buildFirst,
                         List<String> arguments,

@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.cli.prove;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
@@ -62,8 +63,13 @@ record Selection(SortedSet<String> tested,
                                                                           file,
                                                                           reactor).findAny()
                                                                          .isEmpty())
-                              .map(entry -> entry.getKey())
-                              .toList();
+                              .map(entry -> entry.getKey());
+        var unread = scope.fates()
+                          .entrySet()
+                          .stream()
+                          .filter(entry -> entry.getValue() instanceof Fate.Document document && document.unread())
+                          .map(entry -> entry.getKey());
+        var unowned = Stream.concat(uncovered, unread).sorted().toList();
         var selected = Stream.of(scope.changed(),
                                  scope.dependents(),
                                  targets)
@@ -83,7 +89,7 @@ record Selection(SortedSet<String> tested,
                              .filter(module -> !built.contains(module) && !left.containsKey(module))
                              .collect(Collectors.toCollection(TreeSet::new));
 
-        return selection(tested, left, built, uncovered);
+        return selection(tested, left, built, unowned);
     }
 
     private static Stream<String> documentReader(Fate fate) {
@@ -195,7 +201,32 @@ record Selection(SortedSet<String> tested,
                          unused(input, reactor),
                          Jobs.built(input, reactor, jobs),
                          withoutEffect(input),
-                         List.of());
+                         scanners(input, reactor));
+    }
+
+    /// The modules `readersLeftToCI` names for a changed path that no job tests; documents are not looked up.
+    private List<String> scanners(PlanInput input, Reactor reactor) {
+        var paths = input.scope()
+                         .fates()
+                         .entrySet()
+                         .stream()
+                         .filter(entry -> !(entry.getValue() instanceof Fate.Document))
+                         .map(Map.Entry::getKey)
+                         .toList();
+
+        return input.file()
+                    .readersLeftToCi()
+                    .stream()
+                    .filter(rule -> reactor.modules()
+                                           .containsKey(rule.module()))
+                    .filter(rule -> !tested.contains(rule.module()))
+                    .filter(rule -> paths.stream()
+                                         .anyMatch(path -> Glob.matches(rule.glob(),
+                                                                        path)))
+                    .map(ProveFile.Rule::module)
+                    .distinct()
+                    .sorted()
+                    .toList();
     }
 
     private SortedMap<String, SortedMap<String, String>> classesLeft(PlanInput input) {
@@ -271,7 +302,10 @@ record Selection(SortedSet<String> tested,
                               unusedRules("readBy",
                                           file.readBy(),
                                           present),
-                              unusedRules("documents", documents, present))
+                              unusedRules("documents", documents, present),
+                              unusedRules("readersLeftToCI",
+                                          file.readersLeftToCi(),
+                                          present))
                           .flatMap(found -> found);
         var classes = Stream.concat(tested.stream(),
                                     noTestClasses.stream())
