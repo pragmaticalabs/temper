@@ -170,11 +170,11 @@ class ProveSendTest {
         var first = jobs.getFirst().job().memoryGiB();
 
         assertThat(answer.code()).as(answer.out() + answer.err()).isEqualTo(20);
-        assertThat(submits).extracting(body -> body.path("spec").path("mem_gib").asInt())
+        assertThat(submits).extracting(body -> body.path("spec").path("mem_gi_b").asInt())
                            .hasSize(2)
                            .startsWith(first)
                            .allMatch(memory -> memory >= first);
-        assertThat(submits.getLast().path("spec").path("mem_gib").asInt()).isGreaterThan(first);
+        assertThat(submits.getLast().path("spec").path("mem_gi_b").asInt()).isGreaterThan(first);
     }
 
     @Test
