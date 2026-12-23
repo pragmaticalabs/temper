@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.temperd.agents;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.controller.ShapeKey;
@@ -18,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// #576: an ingested run leaves its evidence for the bookings of later runs of its shape.
 class RunEvidenceHttpTest extends AgentsTestBase {
+    private static final WindowDeltas OWN_KILL = WindowDeltas.windowDeltas(1, List.of(), 0, 1, 1, 0, 0, false, false);
     private static final String TICKET = "held00000000";
     private static final long GIB = 1L << 30;
 
@@ -135,16 +138,19 @@ class RunEvidenceHttpTest extends AgentsTestBase {
             + " '{}'::jsonb, " + killed + ", true, " + endedAt + " FROM generate_series(1, " + count + ") n");
     }
 
-    /// A ticket booked `budget`, sealed by HOST_A with a record of `exit` carrying `pinned` and `ownKills`.
+    /// A ticket booked `budget`, sealed by HOST_A with a record of `exit` carrying `pinned` and `ownKills`. The agent reads the window and
+    /// `ownKills` from the same copy of `memory.events`, so a record with an own kill has the window `own` (every live record does).
     private void ingest(long budget, Exit exit, Option<Long> pinned, Option<Long> ownKills) throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         insertTicket(TICKET, "RUNNING", running(HOST_A, 1), 1);
         sql("UPDATE tickets SET budget = " + budget + " WHERE id = '" + TICKET + "'");
+        var killed = ownKills.filter(kills -> kills > 0).isPresent();
         var at = UtcInstant.fromWire("2026-12-03T10:00:00Z");
         var record = TicketRecord.ticketRecord(TicketId.fromWire(TICKET), Option.none(), HOST_A, 1, "v1", at, Option.some(at), Option.some(at),
                                                Option.some(at), Option.none(), exit,
                                                exit instanceof Exit.Exited exited ? Option.some(exited.rc()) : Option.none(), false,
-                                               WindowKills.NONE, WindowDeltas.quiet(), Counts.none(), ManifestResult.unspecified(),
+                                               killed ? WindowKills.OWN : WindowKills.NONE, killed ? OWN_KILL : WindowDeltas.quiet(),
+                                               Counts.none(), ManifestResult.unspecified(),
                                                Summary.empty(), Option.none(), Option.none(), Option.none(), Option.none(), Option.none(),
                                                Option.none(), pinned, Option.none(), ownKills)
                                   .unwrap();
