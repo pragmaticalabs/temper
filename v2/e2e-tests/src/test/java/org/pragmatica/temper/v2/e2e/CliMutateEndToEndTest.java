@@ -179,16 +179,16 @@ class CliMutateEndToEndTest {
         return temperd.onlyTicket();
     }
 
-    /// The seal as the agent does it: the findings from the production `ReportFindings` (a failed read is `unreadable`, the seal's own degrade, `Sealer.expected`), the record from `RecordBuilder`.
+    /// The seal as the agent does it: the findings from the production `ReportFindings` (a failed read is `unreadable`, the seal's own degrade, `Sealer.expected`), the cause from the same source (`Sealer.assembled`), the record from `RecordBuilder`.
     private TicketRecord sealed(Ran ran, LiveTemperd.Stored stored, Exit exit) {
-        var found = ReportFindings.reportFindings(ran.workspaces(), directory.resolve("out"), _ -> {})
-                                  .findings(ran.id(), Option.some(stored.spec()))
-                                  .fold(cause -> RecordFindings.absent(FindingsAbsent.unreadable(cause.message())), findings -> findings);
+        var source = ReportFindings.reportFindings(ran.workspaces(), directory.resolve("out"), _ -> {});
+        var found = source.findings(ran.id(), Option.some(stored.spec()))
+                          .fold(cause -> RecordFindings.absent(FindingsAbsent.unreadable(cause.message())), findings -> findings);
         var window = Window.window(WindowKills.NONE, new WindowDeltas(0, List.of(), 0, 0, 0, 0, 0, false, false));
         var at = UtcInstant.fromWire("2026-12-07T08:00:00Z");
 
         return RecordBuilder.recordBuilder(ran.id(), "e2e-host", 1, "agent", at, Option.some(stored.spec()), false)
-                            .record(SealFacts.sealFacts(exit, Option.some(at), Option.some(at), window, JobMemory.absent()), found, Option.none(), Option.none())
+                            .record(SealFacts.sealFacts(exit, Option.some(at), Option.some(at), window, JobMemory.absent()), found, Option.none(), source.cause(ran.id(), Option.some(stored.spec()), exit))
                             .unwrap();
     }
 
