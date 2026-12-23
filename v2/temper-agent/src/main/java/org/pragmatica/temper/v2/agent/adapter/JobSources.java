@@ -78,17 +78,6 @@ public final class JobSources implements Preparations {
         this.executor = executor;
     }
 
-    public static JobSources jobSources(SourceFetch fetch,
-                                        CommandRunner git,
-                                        Path mirrors,
-                                        Path workspaces,
-                                        Path jobs,
-                                        Duration deadline,
-                                        Clock clock,
-                                        ExecutorService executor) {
-        return jobSources(fetch, git, MirrorCare.untouched(), mirrors, workspaces, jobs, deadline, clock, executor);
-    }
-
     /// The preparations whose git is excluded and cleared by `care`: production.
     public static JobSources jobSources(SourceFetch fetch,
                                         CommandRunner git,

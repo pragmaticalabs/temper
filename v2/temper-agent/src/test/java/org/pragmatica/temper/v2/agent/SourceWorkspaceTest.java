@@ -16,6 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
+import org.pragmatica.temper.v2.agent.adapter.MirrorCare;
 import org.pragmatica.temper.v2.agent.adapter.ScopedGit;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
@@ -88,7 +89,7 @@ class SourceWorkspaceTest {
         git(directory, "init", "-q", "--bare", empty.toString());
 
         var workspace = directory.resolve("ws/t-3");
-        var refused = SourceWorkspace.sourceWorkspace(fetching(bundle), counting(), empty).prepare(sha256(bundle), head, workspace);
+        var refused = unguarded(fetching(bundle), counting(), empty).prepare(sha256(bundle), head, workspace);
 
         assertThat(cause(refused)).isInstanceOf(SourceError.BaseMissing.class);
         assertThat(((SourceError) cause(refused)).reason()).isEqualTo("base-missing");
@@ -104,7 +105,7 @@ class SourceWorkspaceTest {
         git(behind, "remote", "add", "origin", work.toString());
         var workspace = directory.resolve("ws/t-3b");
         var counted = counting();
-        var made = SourceWorkspace.sourceWorkspace(fetching(bundle), counted, behind).prepare(sha256(bundle), head, workspace);
+        var made = unguarded(fetching(bundle), counted, behind).prepare(sha256(bundle), head, workspace);
 
         assertThat(made.isSuccess()).as(describe(made)).isTrue();
         assertThat(git(workspace, "rev-parse", "HEAD").strip()).isEqualTo(head);
@@ -145,7 +146,7 @@ class SourceWorkspaceTest {
 
     @Test
     void aFetchThatFails_isRefusedNamed() {
-        var refused = SourceWorkspace.sourceWorkspace(sha -> SourceError.NotFetched.notFetched(sha, "404").result(), counting(), mirror)
+        var refused = unguarded(sha -> SourceError.NotFetched.notFetched(sha, "404").result(), counting(), mirror)
                                      .prepare("a".repeat(64), head, directory.resolve("ws/t-7"));
 
         assertThat(cause(refused)).isInstanceOf(SourceError.NotFetched.class);
@@ -277,7 +278,7 @@ class SourceWorkspaceTest {
     void catFileThatNeverAnswered_isNotMade_neverAnAbsentCommit() {
         for (var end : NO_ANSWERS) {
             var workspace = directory.resolve("ws/t-20-" + end.exit());
-            var refused = SourceWorkspace.sourceWorkspace(fetching(bundle), scopedExcept("cat-file", end), mirror).fromSha(head, workspace);
+            var refused = unguarded(fetching(bundle), scopedExcept("cat-file", end), mirror).fromSha(head, workspace);
 
             assertNotMade(refused, end);
         }
@@ -320,7 +321,7 @@ class SourceWorkspaceTest {
     }
 
     private Result<Path> prepareWith(CommandRunner runner, Path workspace) {
-        return SourceWorkspace.sourceWorkspace(fetching(bundle), runner, mirror).prepare(sha256(bundle), head, workspace);
+        return unguarded(fetching(bundle), runner, mirror).prepare(sha256(bundle), head, workspace);
     }
 
     /// The real runner, except that the call whose argv holds `verb` answers `lie` after it ran for real (so a worktree add still adds).
@@ -351,7 +352,7 @@ class SourceWorkspaceTest {
     }
 
     private Result<Path> prepare(byte[] content, String named, String submitted, Path workspace) {
-        return SourceWorkspace.sourceWorkspace(fetching(content), counting(), mirror).prepare(named, submitted, workspace);
+        return unguarded(fetching(content), counting(), mirror).prepare(named, submitted, workspace);
     }
 
     private SourceFetch fetching(byte[] content) {
@@ -435,5 +436,10 @@ class SourceWorkspaceTest {
         } catch (java.security.NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
         }
+    }
+
+    /// A workspace maker that neither excludes nor clears (`MirrorCareTest` pins those).
+    private static SourceWorkspace unguarded(SourceFetch fetch, CommandRunner git, Path mirror) {
+        return SourceWorkspace.sourceWorkspace(fetch, git, mirror, MirrorCare.untouched(), mirror.toString());
     }
 }

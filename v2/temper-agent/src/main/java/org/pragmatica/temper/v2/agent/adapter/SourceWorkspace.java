@@ -49,10 +49,13 @@ public record SourceWorkspace(SourceFetch fetch,
 
     /// The workspace maker whose git is the agent's bounded runner (`HostAdapters.boundedRunner`).
     public static SourceWorkspace sourceWorkspace(SourceFetch fetch, Path mirror) {
-        return sourceWorkspace(fetch, HostAdapters.boundedRunner(GIT_DEADLINE), mirror);
+        return sourceWorkspace(fetch,
+                               HostAdapters.boundedRunner(GIT_DEADLINE),
+                               mirror,
+                               MirrorCare.untouched(),
+                               mirror.toString());
     }
 
-    /// The workspace maker over the given runner: the seam a test fills with a runner that counts or answers.
     /// One preparation's view of a mirror: `care` holds the exclusion of `mirror` and clears it after a kill, `repo` names it in the alarm.
     public static SourceWorkspace sourceWorkspace(SourceFetch fetch,
                                                   CommandRunner git,
@@ -60,10 +63,6 @@ public record SourceWorkspace(SourceFetch fetch,
                                                   MirrorCare care,
                                                   String repo) {
         return new SourceWorkspace(fetch, git, mirror, care, repo, Option.none());
-    }
-
-    public static SourceWorkspace sourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror) {
-        return sourceWorkspace(fetch, git, mirror, MirrorCare.untouched(), mirror.toString());
     }
 
     /// The workspace at `workspace` for the bundle named `bundleSha256` and the commit `headSha`; the path of the workspace.
