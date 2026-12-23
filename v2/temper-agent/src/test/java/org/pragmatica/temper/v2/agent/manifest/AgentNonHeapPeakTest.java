@@ -48,7 +48,7 @@ class AgentNonHeapPeakTest {
         CollectorFixture.pomStep(workspace, out, 0, Option.some(CollectorFixture.pom(workspace).replace("</project>", dependencies.toString())));
     }
 
-    private static String run(String... args) throws IOException, InterruptedException {
+    static String run(String... args) throws IOException, InterruptedException {
         var process = new ProcessBuilder(args).redirectErrorStream(true).start();
         var text = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 
@@ -57,7 +57,7 @@ class AgentNonHeapPeakTest {
     }
 
     /// `derive agent <field>` of the real temper-terms program over the shipped terms fixture (A = 1610625081, the figure on the cloud hosts), on a meminfo big enough for any host.
-    private static long derived(Path root, String field) throws Exception {
+    static long derived(Path root, String field) throws Exception {
         var terms = root.resolve("terms");
         var meminfo = root.resolve("meminfo");
 
@@ -71,7 +71,7 @@ class AgentNonHeapPeakTest {
     }
 
     /// The JVM flags of the unit's ExecStart that are not the heap or the jar: what the agent runs under in production.
-    private static List<String> unitFlags() throws IOException {
+    static List<String> unitFlags() throws IOException {
         var exec = Files.readAllLines(UNIT).stream().filter(line -> line.startsWith("ExecStart=")).findFirst().orElseThrow();
 
         return Arrays.stream(exec.split(" ")).filter(word -> word.startsWith("-XX:") || word.startsWith("-Xss")).toList();
