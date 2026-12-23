@@ -16,6 +16,7 @@ import org.pragmatica.temper.v2.agent.manifest.ManifestOutcome;
 import org.pragmatica.temper.v2.agent.manifest.ManifestPlanner;
 import org.pragmatica.temper.v2.agent.manifest.ManifestResults;
 import org.pragmatica.temper.v2.agent.mutate.adapter.DiskRowSink;
+import org.pragmatica.temper.v2.agent.mutate.adapter.HeapBoundBuild;
 import org.pragmatica.temper.v2.agent.report.LaunchMarker;
 import org.pragmatica.temper.v2.agent.report.Tally;
 import org.pragmatica.temper.v2.agent.seam.MavenLog;
@@ -61,6 +62,9 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     static final int MAVEN_EXITED_RC = 6;
     /// #438: a mutate control that exited 16 (control-red) has no cause file; its `mutate.log` is read for a resolution failure, by the same reader as the build's logs.
     static final String MUTATE_LOG = "mutate.log";
+    /// The mutate driver's INCOMPLETE (`ExitCodes`), and the file in which it names the mutants not checked for want of heap.
+    static final int MUTATE_INCOMPLETE_RC = 15;
+    static final String HEAP_BOUND = HeapBoundBuild.MARKER;
     static final String RUNS = "runs";
     static final String ROWS = "rows";
 
@@ -201,6 +205,7 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
                                            led(depsCause(buildReadings(ticketOut)), namedModules(ticketOut)));
             case MutateBlock.CONTROL_RED_RC -> oomLed(List.of(ticketOut.resolve(MUTATE_LOG)),
                                                       depsCause(mutateReadings(ticketOut)));
+            case MUTATE_INCOMPLETE_RC -> heapBoundCause(ticketOut);
             default -> Option.none();
         };
     }
@@ -309,6 +314,16 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
                             said -> said.isEmpty()
                                     ? Option.<String> none()
                                     : Option.some(said));
+    }
+
+    /// temper#577: a mutate run booked below asked in which a mutant's JVM ran out of heap; the driver wrote those mutants' ids (`HeapBoundBuild`). The log cannot say it: a run at asked holds the same line under a RED that counts.
+    private static Option<String> heapBoundCause(Path ticketOut) {
+        return FileOps.readBytes(ticketOut.resolve(HEAP_BOUND))
+                      .map(bytes -> HostText.squeezed(new String(bytes, StandardCharsets.UTF_8)))
+                      .fold(_ -> Option.<String> none(),
+                            ids -> Option.some(TicketCause.OOM_JVM.text()
+                                              + "; " + MavenLog.OOM_JVM_SERVED
+                                              + "; mutants: " + ids));
     }
 
     private static Option<String> refusedCause(Path ticketOut) {

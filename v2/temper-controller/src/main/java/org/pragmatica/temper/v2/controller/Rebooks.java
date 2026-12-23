@@ -24,7 +24,7 @@ import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 /// #563: a run somebody cancelled is never booked again, whatever its cause: the lane asked for the end, so it is neither re-booked nor `exhausted`.
 public sealed interface Rebooks {
     /// What a ticket sealed with, as far as a re-book reads it: the cause, unchanged for every reader, and whether the run is a result that stands: its record counts a failed testcase, it is a script's own non-zero exit, or a cancel was asked for.
-    /// `FAILED(tests)` is VR1 rule 6 over that same count, so the count covers it, and covers the `LOST` runs that failed a test before the host lost them.
+    /// `FAILED(tests)` is VR1 rule 6 over that same count, so the count covers it, and covers the `LOST` runs that failed a test before the host lost them. The one exception is a JVM out of heap below asked (`testFailed`).
     /// `underBooked` is temper#576: a build or mutate run that hit its own limit (kernel kill or JVM) with a budget below what the lane asked.
     record SealCause(TicketCause cause, boolean standing, boolean underBooked) {
         static SealCause sealCause(TicketCause cause, boolean standing, boolean underBooked) {
@@ -53,10 +53,19 @@ public sealed interface Rebooks {
     }
 
     private static SealCause ofServed(Ticket ticket, TicketRecord record, TicketCause cause) {
+        var underBooked = underBooked(ticket.submission(), cause);
+
         return SealCause.sealCause(cause,
-                                   record.cancelRequested() || record.counts()
-                                                                     .failed() > 0 || scriptFailed(ticket, record),
-                                   underBooked(ticket.submission(), cause));
+                                   record.cancelRequested() || testFailed(record, underBooked, cause) || scriptFailed(ticket,
+                                                                                                                      record),
+                                   underBooked);
+    }
+
+    /// #553's rule with its one exception (C-T-MEMBOOK am2, temper#577): a JVM takes its default heap from the booked limit, so a testcase that failed in a run where a JVM ran out of heap below asked is no result of the product. The kernel's own kill has no such exception.
+    private static boolean testFailed(TicketRecord record, boolean underBooked, TicketCause cause) {
+        return record.counts()
+                     .failed() > 0
+               && !(underBooked && cause == TicketCause.OOM_JVM);
     }
 
     private static boolean underBooked(Submission submission, TicketCause cause) {

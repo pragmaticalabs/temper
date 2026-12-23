@@ -50,21 +50,14 @@ public record Submission(TicketId id,
         return new Submission(id, spec, priority, submittedAt, deadline, budget, pin, source, dedupKey, rebook);
     }
 
-    private static final long BUILD_BUDGET = 4L<< 30;
-    private static final long EXEC_BUDGET = 1L<< 30;
-
     /// What the lane asked for, in bytes: `--mem`, or the default of the kind. `budget` may be below it (temper#576).
     public long asked() {
-        return spec.memGiB()
-                   .map(gib -> (long) gib << 30)
-                   .or(defaultBudget(spec.kind()));
+        return spec.asked();
     }
 
     /// `b` of a spec with no `--mem`, by kind (#475); the submit's own default is pinned to this one by a test.
     public static long defaultBudget(JobKind kind) {
-        return kind == JobKind.EXEC
-               ? EXEC_BUDGET
-               : BUILD_BUDGET;
+        return kind.defaultBudget();
     }
 
     public boolean exclusive() {

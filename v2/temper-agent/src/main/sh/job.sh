@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The job's source phase (WP4; the step order is SourcePlan's, every step is traced to <out>/trace).
 #   job.sh --phase prepare|run --ws DIR --out DIR --sha SHA(40 lowercase hex) --mirror DIR [--bundle FILE] --maven-args STR
-#          [--runs N] [--bootstrap MODULES] [--pom-arg TOKEN]... [--mutate-budget BYTES --mutate-need BYTES] -- <mvn args>
+#          [--runs N] [--bootstrap MODULES] [--pom-arg TOKEN]... [--mutate-budget BYTES --mutate-need BYTES [--mutate-under]] -- <mvn args>
 #   job.sh ... --script -- <path in the workspace> <its args>
 # Two phases, ONE verdict authority (lead, 2026-12-04): job.sh reports facts, SourceCheckReader alone decides. `prepare` fetches or
 # unbundles, adds the worktree and writes the facts (<out>/source-head: the `git rev-parse HEAD` line; <out>/source-dirty: how many lines `git status --porcelain` printed; source-status: those lines) and exits
@@ -47,6 +47,7 @@ while [ $# -gt 0 ]; do
     --pom-arg) pom+=("${2:?}"); shift 2;;
     --mutate-budget) mbudget=${2:?}; shift 2;;
     --mutate-need) mneed=${2:?}; shift 2;;
+    --mutate-under) munder=true; shift;;
     --script) script=1; shift;;
     --) shift; break;;
     *) usage "unknown argument $1";;

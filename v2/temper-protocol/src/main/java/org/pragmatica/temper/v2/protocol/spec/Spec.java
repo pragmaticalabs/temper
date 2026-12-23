@@ -348,6 +348,12 @@ public record Spec(String repo,
                    .anyMatch(Character::isWhitespace);
     }
 
+    /// What the lane asked for, in bytes: `--mem`, or the default of the kind. A ticket may be booked below it (temper#576).
+    public long asked() {
+        return memGiB.map(gib -> (long) gib << 30)
+                     .or(kind.defaultBudget());
+    }
+
     private static boolean withinScoreBound(Option<Integer> memGiB, long memTotalBytes) {
         return memGiB.map(gib -> gib * GIB * 4 <= memTotalBytes * 3)
                      .or(true);

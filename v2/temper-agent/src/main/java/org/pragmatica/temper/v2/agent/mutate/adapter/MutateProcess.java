@@ -16,6 +16,7 @@ import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 import org.pragmatica.temper.v2.agent.adapter.HostClock;
 import org.pragmatica.temper.v2.agent.mutate.CgroupFs;
 import org.pragmatica.temper.v2.agent.mutate.CgroupTree;
+import org.pragmatica.temper.v2.agent.mutate.MutantBuild;
 import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 import org.pragmatica.temper.v2.agent.mutate.MutateDriver;
 import org.pragmatica.temper.v2.agent.mutate.MutateMain;
@@ -136,14 +137,22 @@ public sealed interface MutateProcess {
                          .flatMap(tree -> tree.joinDriver(ProcessHandle.current().pid())
                                               .map(_ -> tree))
                          .map(tree -> MutateDriver.mutateDriver(WorkspaceEdits.workspaceEdits(workspace),
-                                                                CgroupBuild.cgroupBuild(tree,
-                                                                                        ProcessLauncher.processLauncher(workspace,
-                                                                                                                        Path.of(job.log())),
-                                                                                        SurefireReports.surefireReports(workspace),
-                                                                                        HostClock.system(),
-                                                                                        MutateProcess::sleep),
+                                                                builds(job, tree, workspace),
                                                                 DiskRowSink.diskRowSink(Path.of(job.rows())),
                                                                 LogNotes.logNotes(Path.of(job.log()))));
+    }
+
+    private static MutantBuild builds(JobFile job, CgroupTree tree, Path workspace) {
+        var log = Path.of(job.log());
+        var builds = CgroupBuild.cgroupBuild(tree,
+                                             ProcessLauncher.processLauncher(workspace, log),
+                                             SurefireReports.surefireReports(workspace),
+                                             HostClock.system(),
+                                             MutateProcess::sleep);
+
+        return job.underBooked()
+               ? HeapBoundBuild.heapBoundBuild(builds, log)
+               : builds;
     }
 
     private static Result<Unit> sleep(Duration duration) {
