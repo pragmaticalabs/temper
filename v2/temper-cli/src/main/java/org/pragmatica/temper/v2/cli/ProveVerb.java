@@ -97,9 +97,7 @@ public sealed interface ProveVerb {
     private static Cli.Answer verdict(Proving proving, Matching matching) {
         var decision = Decision.decide(matching, REPEATS);
 
-        return Cli.Answer.answer(code(decision.outcome()),
-                                 CheckText.checkText(proving, decision, matching.notCounted()),
-                                 "");
+        return Cli.Answer.answer(code(decision.outcome()), CheckText.checkText(proving, decision), "");
     }
 
     private static int code(Decision.Outcome outcome) {

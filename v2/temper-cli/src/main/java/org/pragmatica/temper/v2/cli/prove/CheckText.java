@@ -15,14 +15,15 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 /// The verdict of `--check` as a person reads it (#553). What was left out is printed by the code `--plan` prints it with.
 /// The last line is the verdict and the commit.
 public sealed interface CheckText {
-    static String checkText(Proving proving, Decision decision, List<GroupRun> notCounted) {
+    static String checkText(Proving proving, Decision decision) {
         return Stream.of(ProofText.header(proving),
                          jobs(decision),
                          ProofText.leftOut(proving.plan()),
                          ProofText.documents(proving),
                          ProofText.doubts(proving),
                          footer(proving),
-                         dismissed(proving, notCounted),
+                         noJob(proving,
+                               decision.noJob()),
                          Stream.of(decision.outcome() + " " + proving.commit()))
                      .flatMap(lines -> lines)
                      .map(line -> line + "\n")
@@ -130,11 +131,24 @@ public sealed interface CheckText {
                      .flatMap(lines -> lines);
     }
 
-    private static Stream<String> dismissed(Proving proving, List<GroupRun> notCounted) {
-        return notCounted.isEmpty()
+    private static Stream<String> noJob(Proving proving, List<Decision.NoJob> runs) {
+        return runs.isEmpty()
                ? Stream.empty()
-               : Stream.concat(Stream.of("not counted:"),
-                               notCounted.stream().map(run -> "  " + run.ticket() + ": " + why(proving, run)));
+               : Stream.concat(Stream.of("runs that no job asks for:"),
+                               runs.stream()
+                                   .map(noJob -> "  " + noJob.run()
+                                                             .ticket()
+                                                + ": " + did(noJob.effect())
+                                                + "; " + why(proving,
+                                                             noJob.run())));
+    }
+
+    private static String did(Decision.Effect effect) {
+        return switch (effect) {
+            case FAILED -> "fails the commit, a test failed in it";
+            case HOLDS_OPEN -> "holds the verdict open, it is not finished or could not be read";
+            case NONE -> "not counted";
+        };
     }
 
     private static String why(Proving proving, GroupRun run) {
