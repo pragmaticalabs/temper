@@ -146,6 +146,8 @@ class ScopeTest {
                          + "<annotationProcessorPaths><annotationProcessorPath>" + lib + "</annotationProcessorPath></annotationProcessorPaths></configuration></execution></executions></plugin></plugins></build>"),
             Arguments.of("managed compiler processor path", "<build><pluginManagement><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><configuration>"
                          + "<annotationProcessorPaths><path>" + lib + "</path></annotationProcessorPaths></configuration></plugin></plugins></pluginManagement></build>"),
+            Arguments.of("coordinate as text", "<build><plugins><plugin><artifactId>x</artifactId><configuration><artifact>g:lib:1</artifact>"
+                         + "</configuration></plugin></plugins></build>"),
             Arguments.of("imported BOM", "<dependencyManagement><dependencies><dependency>" + lib + "<type>pom</type><scope>import</scope></dependency></dependencies></dependencyManagement>"),
             Arguments.of("unresolved groupId property", "<dependencies><dependency><groupId>${some.group}</groupId><artifactId>lib</artifactId></dependency></dependencies>"),
             Arguments.of("unresolved artifactId property", "<dependencies><dependency><groupId>g</groupId><artifactId>${some.artifact}</artifactId></dependency></dependencies>"),

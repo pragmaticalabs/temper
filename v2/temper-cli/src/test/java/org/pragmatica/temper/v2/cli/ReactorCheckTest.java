@@ -77,6 +77,17 @@ class ReactorCheckTest {
         assertThat(calls).isEmpty();
     }
 
+    @Test
+    void aBootstrapListThatLacksAnUpstreamModule_isRefusedNamingIt() {
+        poms = reactor();
+
+        var answer = run("build", List.of("--bootstrap", "lib"), withExtra(List.of("-pl", "top"), "test"));
+
+        assertThat(answer.code()).isEqualTo(30);
+        assertThat(answer.err()).contains(" app,");
+        assertThat(calls).isEmpty();
+    }
+
     static Stream<Arguments> complete() {
         return Stream.of(Arguments.of(List.of(), List.of("-pl", "tool")),
                          Arguments.of(List.of(), List.of("-pl", "lib,app")),

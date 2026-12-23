@@ -60,6 +60,29 @@ class TestClassesTest {
         assertThat(found(files)).containsExactly("DTest");
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("uncertain")
+    void counts_aClass_whoseSuperclassIsNotCertainlyTheTaggedOne(String name, String header) {
+        var files = sources("ATest", header + " {\n" + TEST_METHOD + "}",
+                            "Base", "@Tag(\"Heavy\")\nclass Base {}");
+
+        assertThat(found(files)).containsExactly("ATest");
+    }
+
+    static Stream<Arguments> uncertain() {
+        return Stream.of(Arguments.of("imported from elsewhere", "import x.y.Base;\nclass ATest extends Base"),
+                         Arguments.of("nested in another type", "class ATest extends Outer.Base"),
+                         Arguments.of("fully qualified", "class ATest extends x.y.Base"));
+    }
+
+    @Test
+    void skips_aClass_thatImportsTheTaggedSuperclass() {
+        var files = sources("q/Base", "package p.q;\n@Tag(\"Heavy\")\nclass Base {}",
+                            "ATest", "package p;\nimport p.q.Base;\nclass ATest extends Base {\n" + TEST_METHOD + "}");
+
+        assertThat(found(files)).isEmpty();
+    }
+
     @Test
     void anAbstractClassOrAnInterface_isNoTestClass() {
         var files = sources("AbstractTest", "public abstract class AbstractTest {\n" + TEST_METHOD + "}",

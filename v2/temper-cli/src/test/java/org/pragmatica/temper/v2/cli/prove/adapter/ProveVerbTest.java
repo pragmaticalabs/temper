@@ -231,7 +231,7 @@ class ProveVerbTest {
 
         assertThat(planned(0)).contains("GoneTest: deleted or renamed")
                               .contains("NowAbstractTest: counted at the branch point, now abstract class or interface")
-                              .contains("NowEmptyTest: counted at the branch point, now no test method seen")
+                              .contains("NowEmptyTest: counted at the branch point, now no test method recognised")
                               .doesNotContain("StayTest:");
     }
 

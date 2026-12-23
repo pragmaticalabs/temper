@@ -135,6 +135,10 @@ public sealed interface ProofText {
                              : modules(document.readers()));
     }
 
+    static List<String> unread(Plan plan) {
+        return List.of();
+    }
+
     private static Stream<String> leftOut(Plan plan) {
         var lines = new ArrayList<String>();
 

@@ -80,10 +80,23 @@ class ProveFileTest {
         skipped test compile         | {"arguments": ["--define=maven.test.skip=true"]}                    | arguments: must not select or skip tests
         ignored failures             | {"arguments": ["--fail-never"]}                                     | arguments: must not select or skip tests
         ignored failures at the end  | {"modules": {"m": {"ownJob": true, "arguments": ["-fae"]}}}         | modules.m.arguments: must not select or skip tests
+        skipped integration tests     | {"arguments": ["-DskipITs"]}                                       | arguments: must not select or skip tests
+        integration tests, long form  | {"arguments": ["--define=skipITs=true"]}                           | arguments: must not select or skip tests
+        a module's skip property      | {"arguments": ["-D", "postgres-async.skipTests=true"]}             | arguments: must not select or skip tests
+        a module's skip of ITs        | {"modules": {"m": {"ownJob": true, "arguments": ["-Dx.skipITs"]}}}  | modules.m.arguments: must not select or skip tests
+        skipITs where goal is verify  | {"modules": {"m": {"ownJob": true, "goal": "verify", "arguments": ["-DskipITs"]}}} | modules.m.arguments: must not select or skip tests
         not an object                | []                                                                  | prove.json: expected an object
         """)
     void refuses_namingTheField(String name, String text, String expected) {
         assertThat(refusal(text)).startsWith("prove.json").contains(expected);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"arguments\": [\"-DskipITs=false\", \"-Dpostgres-async.skipTests=false\"]}",
+                            "{\"arguments\": [\"-DskipTests=false\", \"-Dmaven.test.skip=false\"]}",
+                            "{\"modules\": {\"m\": {\"ownJob\": true, \"goal\": \"test\", \"arguments\": [\"-DskipITs\"]}}}"})
+    void reads_aSkipThatIsOffOrNeverReached(String text) {
+        assertThat(ProveJson.proveJson().read(Option.some(text)).isSuccess()).isTrue();
     }
 
     @ParameterizedTest

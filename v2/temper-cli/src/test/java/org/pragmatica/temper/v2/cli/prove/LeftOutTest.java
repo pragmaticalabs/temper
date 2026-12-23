@@ -67,6 +67,15 @@ class LeftOutTest {
     }
 
     @Test
+    void addsOwnTags_toEveryTagOfTheBuildFile() {
+        var files = ProveFixtures.repository();
+        files.put("pom.xml", files.get("pom.xml").replace("<surefire.excludedGroups>Slow<", "<surefire.excludedGroups>Slow,Flaky<"));
+        var reactor = Reactor.load(files, PomXml.pomXml()).unwrap();
+
+        assertThat(Arguments.skipping(reactor, file(FILE), "e2e").unwrap()).contains("-Dsurefire.excludedGroups=Slow,Flaky,Heavy");
+    }
+
+    @Test
     void listsAsUnused_aTextNoModuleNeeds() {
         var planned = plan(input(file("{\"skippedTags\": {\"Slow\": \"a\", \"Nobody\": \"b\"}}"), "lib/src/L.java"));
 

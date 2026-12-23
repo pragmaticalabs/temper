@@ -17,6 +17,10 @@ import org.pragmatica.lang.Result;
 public record TestReport(Map<String, List<String>> classes,
                          SortedMap<String, List<String>> notRun,
                          SortedMap<String, List<String>> gone) {
+    public SortedMap<String, List<String>> unread() {
+        return Collections.emptySortedMap();
+    }
+
     private static TestReport testReport(Map<String, List<String>> classes,
                                          SortedMap<String, List<String>> notRun,
                                          SortedMap<String, List<String>> gone) {
