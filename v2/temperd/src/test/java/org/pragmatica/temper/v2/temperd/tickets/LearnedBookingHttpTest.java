@@ -54,6 +54,7 @@ class LearnedBookingHttpTest extends SubmitTestBase {
     void submit_twice_withAChangedHistory_stillDedups() throws Exception {
         host("h1", "ACTIVE", 64, "now()");
         var first = idOf(submit(raw(8)));
+        running(first, "h1");
         pastRun("past00000001", raw(8), "" + 3 * GIB, "now()");
 
         var second = submit(raw(8));
