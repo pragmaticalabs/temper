@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.cli.prove;
 
+import java.util.TreeMap;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -367,6 +368,29 @@ class PlanTest {
         assertThat(planned.scannersLeftToCi()).containsExactly("checks");
         assertThat(planned.jobs()).isEqualTo(plan(input(file("{}"), "split/src/S.java")).jobs());
         assertThat(planned.unusedEntries()).containsExactly("readersLeftToCI.*.java: nope");
+    }
+
+    @Test
+    void aScannerThatIsAlsoLeftToCiAsADependent_isNamedOnce() {
+        var settings = """
+            {"modules": {"top": {"ownJob": true, "ifOnlyDependent": "leave to CI"}}, "readersLeftToCI": {"*.java": "top"}}""";
+        var planned = plan(input(file(settings), "app/src/A.java"));
+
+        assertThat(planned.leftToCi()).containsKey("top");
+        assertThat(planned.scannersLeftToCi()).isEmpty();
+    }
+
+    // ---- timings
+
+    @ParameterizedTest
+    @ValueSource(strings = {"NaN", "Infinity", "1e999", "-1"})
+    void refuses_aTiming_thatIsNotAFiniteNumberOfZeroOrMore(String seconds) {
+        var rules = new TreeMap<>(Map.of("t.txt", "(?<name>\\w+)=(?<seconds>\\S+)"));
+
+        var refused = Timings.read(rules, Map.of("t.txt", "A=1\nB=" + seconds))
+                             .fold(cause -> cause.message(), timings -> "not refused: " + timings);
+
+        assertThat(refused).contains("t.txt").contains("B=" + seconds);
     }
 
     @Test

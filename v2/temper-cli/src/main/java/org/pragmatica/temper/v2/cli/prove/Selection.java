@@ -221,6 +221,7 @@ record Selection(SortedSet<String> tested,
                     .filter(rule -> reactor.modules()
                                            .containsKey(rule.module()))
                     .filter(rule -> !tested.contains(rule.module()))
+                    .filter(rule -> !leftToCi.containsKey(rule.module()))
                     .filter(rule -> paths.stream()
                                          .anyMatch(path -> Glob.matches(rule.glob(),
                                                                         path)))

@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -126,9 +127,14 @@ class ProveVerbTest {
     // ---- the splitter
 
     @Test
-    void aSplitterThatFails_isARefusalWithItsFirstLine_andNothingIsLeft() throws IOException, InterruptedException {
-        assertThat(splitterRefusal("sys.stderr.write('first line\\nsecond\\n'); sys.exit(3)")).contains("first line")
-                                                                                             .doesNotContain("second");
+    void aSplitterThatFails_isARefusalWithItsLastLine_andNothingIsLeft() throws IOException, InterruptedException {
+        assertThat(splitterRefusal("sys.stderr.write('first line\\nthe reason\\n\\n  \\n'); sys.exit(3)")).contains("the reason")
+                                                                                                      .doesNotContain("first line");
+    }
+
+    @Test
+    void aSplitterThatPrintsAClassPerLine_isARefusalOnOneLine() throws IOException, InterruptedException {
+        assertThat(splitterRefusal("print('OneTest\\nTwoTest')").strip()).contains("commas").doesNotContain("\n");
     }
 
     @Test
@@ -159,7 +165,31 @@ class ProveVerbTest {
 
         assertThat(answer.code()).as(answer.err()).isEqualTo(2);
         assertThat(Path.of(Files.readString(marker)).getParent()).doesNotExist();
+        assertThat(answer.err()).doesNotContain("Composite");
         return answer.err();
+    }
+
+    @Test
+    void twoTestClassesWithOneSimpleName_inAShardedModule_areRefused_whenTheSplitterListsBoth() throws IOException, InterruptedException {
+        assertNamesakesRefused(SPLITTER);
+    }
+
+    @Test
+    void twoTestClassesWithOneSimpleName_inAShardedModule_areRefused_whenTheSplitterListsOne() throws IOException, InterruptedException {
+        assertNamesakesRefused(SPLITTER.replace("sorted(p.stem", "sorted({p.stem").replace("rglob(\"*.java\"))", "rglob(\"*.java\")})"));
+    }
+
+    private void assertNamesakesRefused(String splitter) throws IOException, InterruptedException {
+        start(SHARDED, "tools/split.py", splitter, "lib/src/test/java/more/OneTest.java",
+              "class OneTest {\n    @Test\n    void t() {}\n}\n");
+        branch();
+        write("lib/src/main/java/L.java", "class L {}");
+        commit();
+
+        var answer = run("--plan", "--base", "main");
+
+        assertThat(answer.code()).as(answer.out() + answer.err()).isEqualTo(2);
+        assertThat(answer.err()).contains("lib/src/test/java/OneTest.java").contains("lib/src/test/java/more/OneTest.java");
     }
 
     // ---- test classes
@@ -220,6 +250,16 @@ class ProveVerbTest {
 
         assertThat(text).contains("document, changes no module: lib/README.md (read by other)").contains("-pl other")
                         .doesNotContain("lib,").doesNotContain("-pl lib");
+    }
+
+    @Test
+    void aModuleThatOnlyDependsOnTheChange_andIsLeftToCi_isNamedAfterTheHeader() throws IOException, InterruptedException {
+        start("{\"modules\":{\"app\":{\"ownJob\":true,\"ifOnlyDependent\":\"leave to CI\"}}}");
+        branch();
+        write("lib/src/main/java/L.java", "class L {}");
+        commit();
+
+        assertThat(planned(0)).contains("left to CI: app (");
     }
 
     @Test
@@ -386,14 +426,15 @@ class ProveVerbTest {
         return Cli.run(args, Refusal.usage("no controller").<Env> result(), Fallback.NONE, proofs);
     }
 
-    /// Runs the plan and checks, for every plan a test makes, that no selected module is left out of the text.
+    /// Runs the plan and checks, for every plan a test makes, that no selected module is left out of the lines after the header,
+    /// which names every module by itself.
     private String planned(int code) {
         var answer = run("--plan", "--base", "main");
 
         assertThat(answer.code()).as(answer.out() + answer.err()).isEqualTo(code);
 
         var proving = proofs.read(repo.toString(), "main", "HEAD").unwrap();
-        var words = List.of(answer.out().split("[\\s,:]+"));
+        var words = List.of(afterHeader(answer.out()).split("[\\s,:]+"));
 
         Stream.of(proving.scope().changed(), proving.scope().dependents())
               .flatMap(List::stream)
@@ -401,6 +442,13 @@ class ProveVerbTest {
                                                   .contains(module.isEmpty() ? "." : module));
 
         return answer.out();
+    }
+
+    private static String afterHeader(String text) {
+        return text.lines()
+                   .dropWhile(line -> !line.startsWith("dependents ("))
+                   .skip(1)
+                   .collect(Collectors.joining("\n"));
     }
 
     private void start(String proveJson, String... extra) throws IOException, InterruptedException {

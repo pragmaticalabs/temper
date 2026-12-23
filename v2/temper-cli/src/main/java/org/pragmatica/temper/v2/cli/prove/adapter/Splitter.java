@@ -154,15 +154,26 @@ record Splitter(String directory, String point, String head, Duration limit) {
                                               .map(String::strip)
                                               .filter(name -> !name.isEmpty())
                                               .toList())
-                   .flatMap(names -> names.isEmpty()
-                                     ? Refusal.usage("printed no class").<List<String>> result()
-                                     : Result.success(names));
+                   .flatMap(Splitter::named);
+    }
+
+    private static Result<List<String>> named(List<String> names) {
+        if (names.isEmpty()) {
+            return Refusal.usage("printed no class").result();
+        }
+
+        return names.stream()
+                    .anyMatch(name -> name.lines()
+                                          .count() > 1)
+               ? Refusal.usage("printed class names on separate lines, not separated by commas").result()
+               : Result.success(names);
     }
 
     private static Result<List<String>> failed(int exit, Path errors) {
         return text(errors).flatMap(printed -> Refusal.usage("exit " + exit
                                                             + ": " + printed.lines()
-                                                                            .findFirst()
+                                                                            .filter(line -> !line.isBlank())
+                                                                            .reduce((_, later) -> later)
                                                                             .orElse("no error text")).<List<String>> result());
     }
 

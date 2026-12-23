@@ -21,6 +21,7 @@ import org.pragmatica.temper.v2.cli.prove.ProveFile;
 import org.pragmatica.temper.v2.cli.prove.ProveFileReader;
 import org.pragmatica.temper.v2.cli.prove.Scope;
 
+import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 
@@ -34,8 +35,12 @@ public sealed interface ProveJson {
     }
 
     private static Result<ProveFile> read(String text) {
+        if (text.isBlank()) {
+            return Refusal.usage("prove.json: the file is empty").result();
+        }
+
         return JsonMapper.jsonMapper()
-                         .configure(builder -> builder.enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                         .configure(builder -> builder.enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
                                                       .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS))
                          .build()
                          .readString(text, JsonNode.class)
