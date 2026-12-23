@@ -281,8 +281,7 @@ public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
         var last = job.runs().getLast();
 
         return repeatMemory(last,
-                            job.required().job()).filter(_ -> job.runs()
-                                                                 .size() <= repeatsAllowed)
+                            job.required().job()).filter(_ -> spent(job.runs()) <= repeatsAllowed)
                            .map(State::repeat)
                            .or(() -> State.undecided(reason(job.required(),
                                                             last)));
@@ -303,6 +302,18 @@ public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
             case DEPS_TRANSFER, DOCKER_RESTART, ORPHANED, DISK -> Option.none();
             case HOST_SILENT, REFUSED, CANCELLED, EXPIRED, KILLED, TIMEOUT, OOM_JVM, BOOTSTRAP, DOCKER_UNAVAILABLE, DOCKER_PROBE_INFRA, DEPS_UNRESOLVED, UNDECIDED, PRODUCT, NONE -> Option.none();
         };
+    }
+
+    /// The attempts used up: the runs seen, and every replaced run the list hides behind its replacement.
+    private static int spent(List<GroupRun> runs) {
+        var seen = runs.stream().map(GroupRun::ticket).toList();
+        var hidden = runs.stream()
+                         .flatMap(run -> run.original()
+                                            .stream())
+                         .filter(original -> !seen.contains(original))
+                         .count();
+
+        return runs.size() + (int) hidden;
     }
 
     private static String reason(Plan.Required required, GroupRun run) {

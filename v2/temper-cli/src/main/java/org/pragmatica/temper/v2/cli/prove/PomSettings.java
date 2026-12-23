@@ -256,10 +256,25 @@ record PomSettings(List<Pom> chain, Map<String, String> defined, List<String> pr
     /// The first text of the element in the plugin's declarations, profiles and executions included: of one pom, `build/plugins`
     /// before `pluginManagement`, the project before its profiles. A profile the command cannot activate is left out.
     Option<String> nearest(String artifact, String element) {
-        return first(chain.stream()
-                          .flatMap(this::possible)
-                          .flatMap(scope -> plugins(scope, artifact))
-                          .flatMap(node -> elements(node, element)));
+        return nearestIn(artifact, element).map(Map.Entry::getValue);
+    }
+
+    /// The profile that text stands in, where it is not known whether the command activates it.
+    Option<String> nearestUnsettled(String artifact, String element) {
+        return nearestIn(artifact, element).map(Map.Entry::getKey)
+                        .filter(scope -> scope.name()
+                                              .equals("profile"))
+                        .filter(profile -> activation(profile) == Activation.UNKNOWN)
+                        .map(profile -> profile.textOf("id"));
+    }
+
+    private Option<Map.Entry<XmlNode, String>> nearestIn(String artifact, String element) {
+        return Option.from(chain.stream()
+                                .flatMap(this::possible)
+                                .flatMap(scope -> plugins(scope, artifact).flatMap(node -> elements(node, element))
+                                                         .map(found -> Map.entry(scope,
+                                                                                 found.text())))
+                                .findFirst());
     }
 
     /// The properties of that name that profiles set and the arguments do not choose, with the profile.
