@@ -155,6 +155,7 @@ class RestartPicksUpAStartedUnitTest {
         assertThat(next.has(StartPathFixture.ID, BookPaths.UNIT)).isFalse();
         loop.pollOnce().unwrap();
         assertThat(host.git).as("nothing is prepared while the answer is unknown").hasSize(git);
+        assertAlarmed("adopt-failed " + StartPathFixture.ID.value());
         assertThat(StartPathFixture.pollsUntil(loop, () -> next.has(StartPathFixture.ID, BookPaths.UNIT), 20)).isTrue();
         assertThat(host.git).hasSize(git);
         assertThat(host.started).hasSize(1);
@@ -203,6 +204,10 @@ class RestartPicksUpAStartedUnitTest {
         assertNeverAdopted(UnitShowFixture.adoptable(StopFixture.INVOCATION, OTHER_GROUP));
     }
 
+    private void assertAlarmed(String text) {
+        assertThat(sent).flatExtracting(PollBody::localAlarms).anyMatch(alarm -> alarm.contains(text));
+    }
+
     private void assertNeverAdopted(String shown) throws Exception {
         killedAfterTheStart();
         var git = host.git.size();
@@ -212,6 +217,7 @@ class RestartPicksUpAStartedUnitTest {
 
         polls(loop(next), 5);
         assertThat(next.has(StartPathFixture.ID, BookPaths.UNIT)).isFalse();
+        assertAlarmed("is loaded and is not picked up");
         assertThat(host.git).hasSize(git);
         assertThat(host.started).hasSize(1);
     }
