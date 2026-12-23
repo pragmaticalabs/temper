@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.cli;
 
 import java.util.List;
 
+import org.pragmatica.temper.v2.cli.prove.GroupRun;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 
@@ -17,4 +18,6 @@ public interface SubmitCodec {
     Result<String> brief(String body);
     /// The default `queue` listing from the live rows served and the sealed rows served: every live row, the newest `keep` sealed ones (#504); a body that is not a JSON array is a protocol failure, 32.
     Result<Bounded> bounded(List<String> live, String sealed, int keep);
+    /// The runs of a commit's lane for `prove --check` (#553), in the order served; a row that cannot be understood is kept as unreadable, and a body that is not a JSON array is a protocol failure, 32.
+    Result<List<GroupRun>> group(String body);
 }
