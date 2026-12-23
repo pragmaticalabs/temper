@@ -1,6 +1,10 @@
 package org.pragmatica.temper.v2.cli.prove.adapter;
 
 import java.time.Duration;
+import java.util.stream.Stream;
+import java.util.stream.Collectors;
+import java.util.Set;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
@@ -9,6 +13,7 @@ import java.util.regex.Pattern;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.cli.Refusal;
 import org.pragmatica.temper.v2.cli.prove.Plan;
 import org.pragmatica.temper.v2.cli.prove.PlanInput;
 import org.pragmatica.temper.v2.cli.prove.ProofSources;
@@ -54,7 +59,8 @@ public sealed interface ProveSources {
                      .flatMap((input, file) -> Scope.scope(input,
                                                            file.documents(),
                                                            PomXml.pomXml())
-                                                    .flatMap(scope -> planned(commits, limit, input, file, scope)));
+                                                    .flatMap(scope -> planned(commits, limit, input, file, scope)))
+                     .mapError(Refusal::together);
     }
 
     private static Result<ProveFile> proveFile(Commits commits) {
@@ -86,18 +92,23 @@ public sealed interface ProveSources {
                                                                                                     file::skippedTagsOf),
                                                                                Map.of(),
                                                                                timings.seconds()),
+                                                           sources.keySet(),
                                                            timings.missing()));
     }
 
-    /// `unsplit` is the plan's input without the splitter's lists.
-    private static Result<Proving> proved(Commits commits, Duration limit, PlanInput unsplit, List<String> missing) {
-        return shardLists(commits, limit, unsplit).flatMap(lists -> Plan.plan(PlanInput.planInput(unsplit.scope(),
-                                                                                                  unsplit.head(),
-                                                                                                  unsplit.file(),
-                                                                                                  unsplit.testClasses(),
-                                                                                                  lists,
-                                                                                                  unsplit.seconds()),
-                                                                              PomXml.pomXml()))
+    /// `unsplit` is the plan's input without the splitter's lists, `sources` the paths of the head's test sources.
+    private static Result<Proving> proved(Commits commits,
+                                          Duration limit,
+                                          PlanInput unsplit,
+                                          Set<String> sources,
+                                          List<String> missing) {
+        return shardLists(commits, limit, unsplit, sources).flatMap(lists -> Plan.plan(PlanInput.planInput(unsplit.scope(),
+                                                                                                           unsplit.head(),
+                                                                                                           unsplit.file(),
+                                                                                                           unsplit.testClasses(),
+                                                                                                           lists,
+                                                                                                           unsplit.seconds()),
+                                                                                       PomXml.pomXml()))
                          .flatMap(plan -> moved(commits,
                                                 unsplit.file(),
                                                 plan).map(moved -> Proving.proving(commits.head(),
@@ -111,14 +122,48 @@ public sealed interface ProveSources {
 
     private static Result<Map<String, List<List<String>>>> shardLists(Commits commits,
                                                                       Duration limit,
-                                                                      PlanInput input) {
+                                                                      PlanInput input,
+                                                                      Set<String> sources) {
         var splitter = Splitter.splitter(commits.directory(), commits.point(), commits.head(), limit);
 
         return Plan.sharded(input,
                             PomXml.pomXml())
+                   .flatMap(modules -> distinctNames(input, modules, sources))
                    .flatMap(modules -> split(splitter,
                                              input.file(),
                                              modules));
+    }
+
+    /// A shard names its classes by simple name, so two test classes of one name in a sharded module would run together.
+    private static Result<List<String>> distinctNames(PlanInput input, List<String> modules, Set<String> sources) {
+        var found = modules.stream()
+                           .flatMap(module -> repeated(input.testClasses().getOrDefault(module,
+                                                                                        List.of())).map(name -> namesakes(module,
+                                                                                                                          name,
+                                                                                                                          sources)))
+                           .toList();
+
+        return found.isEmpty()
+               ? Result.success(modules)
+               : Refusal.usage(String.join("\n", found)).result();
+    }
+
+    private static Stream<String> repeated(List<String> names) {
+        return names.stream()
+                    .filter(name -> Collections.frequency(names, name) > 1)
+                    .distinct();
+    }
+
+    private static String namesakes(String module, String name, Set<String> sources) {
+        var root = module.isEmpty()
+                   ? "src/test/java/"
+                   : module + "/src/test/java/";
+        var files = sources.stream()
+                           .filter(path -> path.startsWith(root) && path.endsWith("/" + name + ".java"))
+                           .sorted()
+                           .collect(Collectors.joining(" "));
+
+        return module + ": two test classes are named " + name + ", which a shard cannot tell apart: " + files;
     }
 
     private static Result<Map<String, List<List<String>>>> split(Splitter splitter,

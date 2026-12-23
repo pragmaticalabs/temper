@@ -54,6 +54,8 @@ public record Timings(SortedMap<String, Double> seconds, List<String> missing) {
 
     private static Result<Timing> one(String file, MatchResult match) {
         return Number.parseDouble(match.group("seconds"))
+                     .filter(Refusal.usage("not a time"),
+                             seconds -> Double.isFinite(seconds) && seconds >= 0)
                      .map(seconds -> Timing.timing(match.group("name"),
                                                    seconds))
                      .mapError(_ -> Refusal.usage("timings: " + file + ": not seconds in the line: " + match.group()));
