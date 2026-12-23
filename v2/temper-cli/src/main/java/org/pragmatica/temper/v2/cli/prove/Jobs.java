@@ -45,7 +45,7 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
         var planner = jobs(input, reactor, untested);
 
         return Stream.concat(planner.all(tested, shards).stream(),
-                             Stream.<Plan.Job> empty())
+                             planner.compileJobs(compiled))
                      .toList();
     }
 

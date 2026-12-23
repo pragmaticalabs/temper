@@ -14,7 +14,27 @@ import org.pragmatica.temper.v2.cli.Refusal;
 /// elsewhere would ignore the argument: the module is refused by name.
 sealed interface Arguments {
     static Result<List<String>> skipping(Reactor reactor, ProveFile file, String module) {
-        return Result.success(List.of());
+        var rule = file.rule(module);
+        var own = rule.map(found -> List.copyOf(found.skippedTags().keySet())).or(List.of());
+
+        if (own.isEmpty()) {
+            return Result.success(List.of());
+        }
+
+        var goal = rule.flatMap(ProveFile.ModuleRule::goal).or("verify");
+        var exclusions = Exclusions.exclusions(reactor, module);
+        var running = exclusions.plugins().filter(plugin -> runs(plugin, goal)).toList();
+        var deaf = Option.from(running.stream().filter(plugin -> !plugin.takesArgument()).findFirst());
+
+        return deaf.map(plugin -> refused(module,
+                                          plugin.name()
+                                         + " takes its exclusions from " + plugin.written()
+                                                                                 .or("no excludedGroups element")
+                                         + ", not from ${" + plugin.property()
+                                         + "}"))
+                   .or(() -> running.isEmpty()
+                             ? refused(module, "no test plugin runs under goal " + goal)
+                             : Result.success(running.stream().map(plugin -> argument(plugin, own)).toList()));
     }
 
     private static boolean runs(Exclusions.Plugin plugin, String goal) {

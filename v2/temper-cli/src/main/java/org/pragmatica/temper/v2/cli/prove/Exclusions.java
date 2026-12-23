@@ -21,9 +21,12 @@ record Exclusions(Plugin surefire, Plugin failsafe) {
     }
 
     static Exclusions exclusions(Reactor reactor, String module) {
-        var none = Plugin.plugin("", Option.none(), List.of(), Option.none(), false, false);
+        var chain = Option.option(reactor.modules().get(module))
+                          .map(pom -> reactor.lineage(pom)
+                                             .toList())
+                          .or(List.of());
 
-        return exclusions(none, none);
+        return exclusions(plugin(chain, SUREFIRE), plugin(chain, FAILSAFE));
     }
 
     private static Plugin plugin(List<Pom> chain, String name) {

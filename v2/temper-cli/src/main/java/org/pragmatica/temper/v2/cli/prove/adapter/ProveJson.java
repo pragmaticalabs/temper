@@ -214,6 +214,7 @@ public sealed interface ProveJson {
     private static Result<ProveFile.ModuleRule> consistent(Members object, ProveFile.ModuleRule rule) {
         var sharded = rule.shards().isPresent();
         var apart = sharded || rule.ownJob();
+        var left = rule.leftToCi().isPresent();
 
         return object.require(rule.shards().map(count -> count >= 2).or(true),
                               "shards",
@@ -236,12 +237,18 @@ public sealed interface ProveJson {
                      .flatMap(_ -> object.require(apart || !rule.installsEverything(),
                                                   "installFirst",
                                                   "needs ownJob or shards"))
+                     .flatMap(_ -> object.require(rule.ownJob() || rule.skippedTags().isEmpty(),
+                                                  "skippedTags",
+                                                  "needs ownJob: the argument applies to every module of a job"))
+                     .flatMap(_ -> object.require(!left || !apart && rule.skippedTags().isEmpty(),
+                                                  "leaveToCI",
+                                                  "no test of the module runs, so not with ownJob, shards or skippedTags"))
                      .map(_ -> rule);
     }
 
     private static Result<String> goal(Field field) {
         return field.text()
-                    .flatMap(found -> !found.isEmpty()
+                    .flatMap(found -> Set.of("test", "verify").contains(found)
                                       ? Result.success(found)
                                       : field.refused("expected \"test\" or \"verify\""));
     }
@@ -259,7 +266,23 @@ public sealed interface ProveJson {
     }
 
     private static boolean weakens(List<String> words, int index) {
-        return false;
+        var word = words.get(index);
+
+        if (Set.of("-fn", "--fail-never", "-fae", "--fail-at-end").contains(word)) {
+            return true;
+        }
+
+        var defined = word.equals("-D") || word.equals("--define")
+                      ? words.stream().skip(index + 1L).findFirst().orElse("")
+                      : word.startsWith("--define=")
+                        ? word.substring("--define=".length())
+                        : word.startsWith("-D")
+                          ? word.substring(2)
+                          : "";
+        var name = defined.split("=", 2) [0].strip();
+
+        return name.equals("skipTests") || name.startsWith("maven.test.skip") || name.equals("test") || name.endsWith(".test") || name.toLowerCase(Locale.ROOT)
+                                                                                                                                      .endsWith("groups");
     }
 
     private static Result<SortedMap<String, String>> reasons(Field field) {
