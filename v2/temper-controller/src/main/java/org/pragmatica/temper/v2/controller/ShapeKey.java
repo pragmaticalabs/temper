@@ -17,7 +17,14 @@ public record ShapeKey(String text) {
     private static final List<String> PROJECT_FLAGS = List.of("-pl", "--projects");
 
     public static ShapeKey shapeKey(Spec spec) {
-        return new ShapeKey("stub");
+        var others = new ArrayList<String>();
+        var modules = new ArrayList<String>();
+
+        split(spec.args(), others, modules);
+
+        return new ShapeKey(atom(spec.repo().toLowerCase(Locale.ROOT)) + atom(spec.kind().text()) + list(others) + set(modules) + set(spec.tests()) + set(spec.its()) + spec.bootstrap()
+                                                                                                                                                                            .map(ShapeKey::set)
+                                                                                                                                                                            .or("-"));
     }
 
     private static void split(List<String> args, List<String> others, List<String> modules) {
