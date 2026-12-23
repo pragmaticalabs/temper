@@ -51,7 +51,7 @@ public record ScopedGit(CommandRunner runner, long limit, String uid) implements
     public Result<CommandOutput> run(List<String> argv, Environment environment) {
         return runner.run(scoped(argv),
                           environment.with("XDG_RUNTIME_DIR", "/run/user/" + uid))
-                     .flatMap(output -> answer(GitCommand.step(argv),
+                     .flatMap(output -> answer(step(argv),
                                                output));
     }
 
@@ -81,6 +81,16 @@ public record ScopedGit(CommandRunner runner, long limit, String uid) implements
         scoped.addAll(argv);
 
         return List.copyOf(scoped);
+    }
+
+    /// The subcommand of a `GitCommand` vector (`git .. -C <dir> <subcommand>`), as a cause names it. Here and not in `GitCommand`: any
+    /// `CommandRunner` call may be this runner to a static reach, and the poll step must reach no unit of the workspace maker.
+    private static String step(List<String> argv) {
+        return argv.stream()
+                   .dropWhile(argument -> !argument.equals("-C"))
+                   .skip(2)
+                   .findFirst()
+                   .orElse("command");
     }
 
     private Result<CommandOutput> answer(String step, CommandOutput output) {
