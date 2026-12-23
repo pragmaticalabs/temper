@@ -498,6 +498,7 @@ def derive_value(terms, words):
 
 
 def agent_value(total, field):
+    bound(total)
     memory_max = agent_share(total)
     if field == "git_max":
         return bound(AGENT_GIT)
