@@ -310,13 +310,13 @@ public sealed interface ProveJson {
                                         .endsWith("skipITs");
     }
 
-    /// Every value of a skip property but `false` may leave tests out.
     private static boolean ignoresFailures(String[] defined) {
         var name = defined[0].strip();
 
         return skips(defined) && (name.endsWith("testFailureIgnore") || name.endsWith("test.failure.ignore"));
     }
 
+    /// Every value of a skip property but `false` may leave tests out.
     private static boolean skips(String[] defined) {
         return defined.length == 1 || !defined[1].strip()
                                               .equals("false");
