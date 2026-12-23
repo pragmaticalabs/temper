@@ -42,5 +42,10 @@ public sealed interface GitCommand {
         return List.copyOf(argv);
     }
 
+    /// The subcommand of a vector [#gitCommand] built, as a cause names it.
+    static String step(List<String> argv) {
+        return argv.get(argv.indexOf("-C") + 2);
+    }
+
     record unused() implements GitCommand {}
 }
