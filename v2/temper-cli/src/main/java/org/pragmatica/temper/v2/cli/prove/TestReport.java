@@ -112,10 +112,9 @@ public record TestReport(Map<String, List<String>> classes,
 
     /// The path under `src/test/java`, without the suffix.
     private static String relative(String path) {
-        var root = "src/test/java/";
+        var relative = TestClasses.underRoot(path);
 
-        return path.substring(path.lastIndexOf(root) + root.length(),
-                              path.lastIndexOf('.'));
+        return relative.substring(0, relative.lastIndexOf('.'));
     }
 
     private static String why(ProveFile file, TestClasses.Found found) {

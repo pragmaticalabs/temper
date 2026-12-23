@@ -50,6 +50,9 @@ public sealed interface ProveJson {
                          .mapError(Refusal::together);
     }
 
+    /// The plugin properties that pick the classes by pattern.
+    Pattern PICKS_CLASSES = Pattern.compile("(?:surefire|failsafe)\\.(?:excludes|includes|excludesFile|includesFile)");
+
     String WEAKENS = "must not select or skip tests, or ignore failures: ";
 
     private static Result<ProveFile> file(Field root) {
@@ -296,8 +299,8 @@ public sealed interface ProveJson {
         var defined = defined(words, index).split("=", 2);
         var name = defined[0].strip();
 
-        return Set.of("-fn", "--fail-never", "-fae", "--fail-at-end").contains(words.get(index)) || skips(defined) && (name.endsWith("skipTests") || name.startsWith("maven.test.skip") || name.endsWith("maven.test.skip")) || name.equals("test") || name.endsWith(".test") || name.toLowerCase(Locale.ROOT)
-                                                                                                                                                                                                                                                                                     .endsWith("groups");
+        return Set.of("-fn", "--fail-never", "-fae", "--fail-at-end").contains(words.get(index)) || skips(defined) && (name.endsWith("skipTests") || name.startsWith("maven.test.skip") || name.endsWith("maven.test.skip")) || ignoresFailures(defined) || PICKS_CLASSES.matcher(name).matches() || name.equals("test") || name.endsWith(".test") || name.toLowerCase(Locale.ROOT)
+                                                                                                                                                                                                                                                                                                                                                          .endsWith("groups");
     }
 
     private static boolean skipsIntegrationTests(List<String> words, int index) {
@@ -308,6 +311,12 @@ public sealed interface ProveJson {
     }
 
     /// Every value of a skip property but `false` may leave tests out.
+    private static boolean ignoresFailures(String[] defined) {
+        var name = defined[0].strip();
+
+        return skips(defined) && (name.endsWith("testFailureIgnore") || name.endsWith("test.failure.ignore"));
+    }
+
     private static boolean skips(String[] defined) {
         return defined.length == 1 || !defined[1].strip()
                                               .equals("false");

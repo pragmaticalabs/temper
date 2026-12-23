@@ -255,7 +255,7 @@ record Exclusions(Plugin surefire, Plugin failsafe, boolean verifies, List<Strin
                     ? surefire
                     : failsafe;
 
-        if (natural.runs(path)) {
+        if (usable(natural) && natural.runs(path)) {
             return Run.run(Option.none(), natural.tags());
         }
 
@@ -267,8 +267,18 @@ record Exclusions(Plugin surefire, Plugin failsafe, boolean verifies, List<Strin
                     ? other
                     : natural;
 
-        return Run.run(Option.some(meant.name() + " " + meant.blocker(path)),
-                       natural.tags());
+        return Run.run(Option.some(reason(meant, path)), natural.tags());
+    }
+
+    /// Why no run takes the class: a plugin the build never reaches is said first, then what it is set to.
+    private String reason(Plugin plugin, String path) {
+        if (usable(plugin)) {
+            return plugin.name() + " " + plugin.blocker(path);
+        }
+
+        return plugin.name() + (verifies
+                                ? ": not declared"
+                                : ": goal test does not reach it");
     }
 
     /// Whether the goal reaches the plugin at all.
