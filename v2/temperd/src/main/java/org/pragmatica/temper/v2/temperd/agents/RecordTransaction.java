@@ -72,6 +72,17 @@ sealed interface RecordTransaction {
             return new Parsed(host, id, content, hash, body, raw, archive);
         }
 
+        /// The record read beside its row (#563): a cancel the row holds counts for the verdict and for the re-book, also when the agent sealed before it heard of it.
+        Parsed beside(Ticket ticket) {
+            return new Parsed(host,
+                              id,
+                              content.cancelledWhen(ticket.cancelRequested()),
+                              hash,
+                              body,
+                              raw,
+                              archive);
+        }
+
         Result<Parsed> agreed() {
             return content.id()
                           .equals(id) && content.host()
@@ -161,7 +172,9 @@ sealed interface RecordTransaction {
                                 parsed.id().value())
                  .flatMap(row -> row.fold(() -> Promise.success(RecordReply.notFound("No such ticket: " + parsed.id()
                                                                                                                 .value())),
-                                          ticket -> uploaded(tx, parsed, ticket)));
+                                          ticket -> uploaded(tx,
+                                                             parsed.beside(ticket),
+                                                             ticket)));
     }
 
     private static Promise<RecordReply> uploaded(SqlConnector tx, Parsed parsed, Ticket ticket) {

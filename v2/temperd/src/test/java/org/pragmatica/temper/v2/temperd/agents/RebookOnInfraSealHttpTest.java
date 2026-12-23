@@ -333,4 +333,49 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
         assertThat(listed).contains("\"id\":\"" + booked + "\"").doesNotContain("\"id\":\"" + ORIGINAL + "\"");
         assertThat(get(SUBMIT_KEY, "/api/v1/tickets/" + booked).body()).contains("\"original\":\"" + ORIGINAL + "\"");
     }
+
+    private void runningWithACancel(String id) throws Exception {
+        running(id);
+        sql("UPDATE tickets SET state_detail = state_detail || '{\"cancel_requested\":true}'::jsonb WHERE id = '" + id + "'");
+    }
+
+    private void assertNotRebooked(String verdict) throws Exception {
+        assertThat(query("SELECT count(*) FROM tickets")).as("no second ticket").isEqualTo("1");
+        assertThat(query("SELECT count(*) FROM tickets WHERE rebooked_as IS NOT NULL OR rebook_final")).as("neither replaced nor final").isEqualTo("0");
+        assertThat(get(SUBMIT_KEY, "/api/v1/tickets").body()).contains("\"verdict\":\"" + verdict + "\"");
+        assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).doesNotContain("rebook-");
+    }
+
+    /// #563: the row holds the cancel before the agent hears of it; a unit lost in between is sealed by a record that names no cancel.
+    @Test
+    void aUnitLostBeforeTheAgentHeardOfTheCancel_sealsCancelled_andIsNotRebooked() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        runningWithACancel(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.none()));
+
+        assertNotRebooked("CANCELLED");
+    }
+
+    @Test
+    void aDockerRestartBeforeTheAgentHeardOfTheCancel_sealsCancelled_andIsNotRebooked() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        runningWithACancel(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Lost.lost(LostReason.DOCKER_RESTART), Option.none()));
+
+        assertNotRebooked("CANCELLED");
+    }
+
+    /// #563: the run finished red on a full disk before the stop arrived; it keeps that verdict and is still not booked again.
+    @Test
+    void aRunThatFinishedRedBeforeTheStop_keepsItsVerdict_andIsNotRebooked() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        insertHost(HOST_B, "ACTIVE", 1);
+        runningWithACancel(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.some(0L)));
+
+        assertNotRebooked("FAILED(rc)");
+    }
 }
