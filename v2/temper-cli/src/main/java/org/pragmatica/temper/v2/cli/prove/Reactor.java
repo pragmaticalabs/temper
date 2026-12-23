@@ -18,15 +18,25 @@ import org.pragmatica.temper.v2.cli.Refusal;
 
 
 /// The poms of one commit: the modules (every `<module>` reachable from the root pom, profile modules included, keyed by directory)
-/// and the parent poms of theirs that the repository holds outside the module lists.
-record Reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
-    static Reactor reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
-        return new Reactor(modules, parents);
+/// and the parent poms of theirs that the repository holds outside the module lists; `config` are the words Maven adds to every command line.
+record Reactor(Map<String, Pom> modules, Map<String, Pom> parents, List<String> config) {
+    static Reactor reactor(Map<String, Pom> modules, Map<String, Pom> parents, List<String> config) {
+        return new Reactor(modules, parents, List.copyOf(config));
+    }
+
+    static final String MAVEN_CONFIG = ".mvn/maven.config";
+
+    /// The words Maven adds to every command line run in the repository.
+    static List<String> configWords(Map<String, String> files) {
+        return Stream.of(files.getOrDefault(MAVEN_CONFIG, "").split("\\s+"))
+                     .filter(word -> !word.isEmpty())
+                     .toList();
     }
 
     static Result<Reactor> load(Map<String, String> files, XmlReader reader) {
         return modules(files, reader).flatMap(modules -> parents(files, modules, reader).map(parents -> reactor(modules,
-                                                                                                                parents)));
+                                                                                                                parents,
+                                                                                                                configWords(files))));
     }
 
     private static Result<Map<String, Pom>> modules(Map<String, String> files, XmlReader reader) {

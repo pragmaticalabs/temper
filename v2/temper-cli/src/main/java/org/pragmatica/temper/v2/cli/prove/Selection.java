@@ -13,6 +13,7 @@ import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.cli.Refusal;
 
 
@@ -166,8 +167,16 @@ record Selection(SortedSet<String> tested,
                                                                          module))
                                        .toList()).mapError(Refusal::together);
 
-        return deaf.flatMap(_ -> Result.allOf(sharded(input).stream().map(module -> split(input, module)).toList()).mapError(Refusal::together))
+        return deaf.flatMap(_ -> configured(input))
+                   .flatMap(_ -> Result.allOf(sharded(input).stream().map(module -> split(input, module)).toList()).mapError(Refusal::together))
                    .map(lists -> assembled(input, reactor, lists));
+    }
+
+    /// `.mvn/maven.config` reaches the command of every job.
+    private static Result<Unit> configured(PlanInput input) {
+        return Option.from(Reactor.configWords(input.head()).stream().filter(ProveFile::choosesModules).findFirst())
+                     .map(word -> Refusal.usage(Reactor.MAVEN_CONFIG + ": must not choose modules: " + word).<Unit> result())
+                     .or(Result.unitResult());
     }
 
     private Plan assembled(PlanInput input, Reactor reactor, List<Split> splits) {

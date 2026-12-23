@@ -53,6 +53,7 @@ public sealed interface ProveJson {
     /// The plugin properties that pick the classes by pattern.
     Pattern PICKS_CLASSES = Pattern.compile("(?:surefire|failsafe)\\.(?:excludes|includes|excludesFile|includesFile)");
 
+    String CHOOSES = "must not choose modules: ";
     String WEAKENS = "must not select or skip tests, or ignore failures: ";
 
     private static Result<ProveFile> file(Field root) {
@@ -277,6 +278,9 @@ public sealed interface ProveJson {
     private static Result<List<String>> arguments(Field field) {
         return field.texts()
                     .flatMap(words -> first(words, ProveJson::weakens).map(word -> field.<List<String>> refused(WEAKENS + word))
+                                           .orElse(() -> Option.from(words.stream()
+                                                                          .filter(ProveFile::choosesModules)
+                                                                          .findFirst()).map(word -> field.<List<String>> refused(CHOOSES + word)))
                                            .or(() -> Result.success(words)));
     }
 

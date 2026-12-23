@@ -7,6 +7,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.FindingsAbsent;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
 import org.pragmatica.temper.v2.protocol.record.ModuleCount;
 import org.pragmatica.temper.v2.protocol.record.Summary;
@@ -26,8 +27,10 @@ final class Records {
         private long ownOom = 0;
         private long cut = 0;
         private Option<String> cause = Option.none();
+        private Option<FindingsAbsent> absent = Option.none();
+        private boolean emptied = false;
         private Set<String> reported = Set.of("p.ATest", "p.BTest");
-        private ModuleCount module = ModuleCount.moduleCount("lib", "surefire", 2, 0, 0);
+        private List<ModuleCount> modules = List.of(ModuleCount.moduleCount("lib", "surefire", 2, 0, 0));
 
         Builder rc(int code) {
             rc = code;
@@ -49,6 +52,19 @@ final class Records {
             return this;
         }
 
+        /// The record says its findings were not read: counts, manifest and summary are the empty ones.
+        Builder findingsAbsent(FindingsAbsent said) {
+            absent = Option.some(said);
+            emptied = true;
+            return this;
+        }
+
+        /// The same statement on a record that still carries full counts and class lists.
+        Builder findingsAbsentBesideFindings(FindingsAbsent said) {
+            absent = Option.some(said);
+            return this;
+        }
+
         Builder cause(String text) {
             cause = Option.some(text);
             return this;
@@ -60,7 +76,13 @@ final class Records {
         }
 
         Builder module(String name, int testcases, int skipped) {
-            module = ModuleCount.moduleCount(name, "surefire", testcases, 0, skipped);
+            modules = List.of(ModuleCount.moduleCount(name, "surefire", testcases, 0, skipped));
+            return this;
+        }
+
+        /// The summary's rows, as they were counted; past the summary's bound they are dropped and only their number stays.
+        Builder rows(List<ModuleCount> counted) {
+            modules = List.copyOf(counted);
             return this;
         }
 
@@ -76,7 +98,7 @@ final class Records {
                      ? WindowDeltas.windowDeltas(1, List.of(), 0, 1, 1, 0, 0, false, false)
                      : WindowDeltas.quiet();
         var counts = Counts.counts(Counts.PluginCount.pluginCount(2, built.failed), Counts.PluginCount.pluginCount(0, 0));
-        var summary = Summary.summary(List.of(), "compile error", List.of(built.module), List.of()).withReportsCut(built.cut);
+        var summary = Summary.summary(List.of(), "compile error", built.modules, List.of()).withReportsCut(built.cut);
         var manifest = built.reported.isEmpty()
                        ? ManifestResult.unspecified()
                        : ManifestResult.manifestResult(built.reported, built.reported);
@@ -96,12 +118,12 @@ final class Records {
                                          false,
                                          WindowKills.NONE,
                                          deltas,
-                                         counts,
-                                         manifest,
-                                         summary,
+                                         built.emptied ? Counts.none() : counts,
+                                         built.emptied ? ManifestResult.unspecified() : manifest,
+                                         built.emptied ? Summary.empty() : summary,
                                          Option.none(),
                                          Option.none(),
-                                         Option.none(),
+                                         built.absent,
                                          built.cause,
                                          Option.none(),
                                          Option.none(),

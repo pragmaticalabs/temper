@@ -10,6 +10,7 @@ import org.pragmatica.temper.v2.protocol.record.ModuleCount;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.verdict.CauseTable;
+import org.pragmatica.temper.v2.protocol.verdict.FailureKind;
 import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
@@ -21,8 +22,24 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 /// is not finished (open); no run (not sent); a run could not be read (undecided); a run passed and ran its tests (passed); the
 /// last run's cause allows another (repeat); otherwise undecided.
 ///
+/// A run that no job matches changes nothing, except an ordinary build of this repository and commit: a failed test in it
+/// fails the commit; without one, a build that is not finished or cannot be read keeps the verdict from being passed.
+///
 /// MARKED GUESS: a module that ran no tests (`EMPTY`) is undecided, not failed.
-public record Decision(Outcome outcome, List<Judged> jobs) {
+public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
+    public enum Effect {
+        FAILED,
+        HOLDS_OPEN,
+        NONE
+    }
+
+    /// A run that no job matched, and what it did to the verdict.
+    public record NoJob(GroupRun run, Effect effect) {
+        public static NoJob noJob(GroupRun run, Effect effect) {
+            return new NoJob(run, effect);
+        }
+    }
+
     public enum Outcome {
         PASSED,
         FAILED,
@@ -77,24 +94,51 @@ public record Decision(Outcome outcome, List<Judged> jobs) {
         }
     }
 
-    public static Decision decision(Outcome outcome, List<Judged> jobs) {
-        return new Decision(outcome, List.copyOf(jobs));
+    public static Decision decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
+        return new Decision(outcome, List.copyOf(jobs), List.copyOf(noJob));
     }
 
     public static Decision decide(Matching matching, int repeatsAllowed) {
         var jobs = matching.jobs().stream().map(job -> stated(job, repeatsAllowed)).toList();
+        var noJob = matching.unmatched().stream().map(Decision::noJob).toList();
 
-        return decision(outcome(jobs), jobs);
+        return decision(outcome(jobs, noJob), jobs, noJob);
     }
 
-    private static Outcome outcome(List<Judged> jobs) {
-        if (jobs.stream().anyMatch(job -> job.state() instanceof State.Failed)) {
+    private static NoJob noJob(Matching.Unmatched unmatched) {
+        return NoJob.noJob(unmatched.run(), effect(unmatched));
+    }
+
+    private static Effect effect(Matching.Unmatched unmatched) {
+        return switch (unmatched) {
+            case Matching.Unmatched.OrdinaryBuild build -> effectOfBuild(build.run());
+            case Matching.Unmatched.Other _ -> Effect.NONE;
+        };
+    }
+
+    private static Effect effectOfBuild(GroupRun run) {
+        if (hasFailedTest(run)) {
+            return Effect.FAILED;
+        }
+
+        return isUnfinished(run) || run.unreadable()
+               ? Effect.HOLDS_OPEN
+               : Effect.NONE;
+    }
+
+    private static Outcome outcome(List<Judged> jobs, List<NoJob> noJob) {
+        if (jobs.stream().anyMatch(job -> job.state() instanceof State.Failed) || any(noJob, Effect.FAILED)) {
             return Outcome.FAILED;
         }
 
-        return allPassed(jobs) && anyHasTests(jobs)
+        return allPassed(jobs) && anyHasTests(jobs) && !any(noJob, Effect.HOLDS_OPEN)
                ? Outcome.PASSED
                : Outcome.UNDECIDED;
+    }
+
+    private static boolean any(List<NoJob> noJob, Effect effect) {
+        return noJob.stream()
+                    .anyMatch(run -> run.effect() == effect);
     }
 
     private static boolean allPassed(List<Judged> jobs) {
@@ -148,10 +192,17 @@ public record Decision(Outcome outcome, List<Judged> jobs) {
         return Option.from(job.runs().stream().filter(applies).findFirst());
     }
 
+    /// The verdict alone says it (a run without a record), or the record names one.
     private static boolean hasFailedTest(GroupRun run) {
-        return run.record()
-                  .map(Decision::namesFailedTest)
-                  .or(false);
+        return saysTestsFailed(run) || run.record()
+                                          .map(Decision::namesFailedTest)
+                                          .or(false);
+    }
+
+    private static boolean saysTestsFailed(GroupRun run) {
+        return run.verdict()
+                  .filter(verdict -> verdict instanceof Verdict.Failed failed && failed.kind() == FailureKind.TESTS)
+                  .isPresent();
     }
 
     private static boolean namesFailedTest(TicketRecord record) {
@@ -199,11 +250,13 @@ public record Decision(Outcome outcome, List<Judged> jobs) {
                                         .map(verdict -> CauseTable.cause(record, verdict)));
     }
 
-    /// The first passed run that ran its tests makes the job passed.
+    /// The first passed run that ran its tests makes the job passed. A run without a spec matches every job, so it can block or
+    /// fail one and never passes it: nothing says it built what the job asks.
     private static Option<Judged> passed(Matching.Job job) {
         return Option.from(job.runs()
                               .stream()
                               .filter(Decision::isPassedRun)
+                              .filter(Decision::saysWhatWasBuilt)
                               .flatMap(run -> testsRan(job.required(),
                                                        run).stream())
                               .filter(ran -> ran.blockers()
@@ -212,6 +265,11 @@ public record Decision(Outcome outcome, List<Judged> jobs) {
                                                                      State.passed(),
                                                                      job.runs(),
                                                                      ran.remarks()));
+    }
+
+    private static boolean saysWhatWasBuilt(GroupRun run) {
+        return run.spec()
+                  .isPresent();
     }
 
     private static Option<TestsRan> testsRan(Plan.Required required, GroupRun run) {
@@ -266,6 +324,10 @@ public record Decision(Outcome outcome, List<Judged> jobs) {
     }
 
     private static Stream<String> details(Plan.Required required, GroupRun run) {
+        if (isPassedRun(run) && !saysWhatWasBuilt(run)) {
+            return Stream.of("the controller did not say what was built");
+        }
+
         if (isPassedRun(run)) {
             return testsRan(required, run).map(TestsRan::blockers)
                            .or(List.of("no record"))

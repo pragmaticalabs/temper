@@ -222,9 +222,9 @@ class SelectionSettingsTest {
                                       properties("<excludedGroups>Heavy</excludedGroups>"),
                                       "property excludedGroups"),
                          Arguments.of("profile",
-                                      "<profiles><profile><id>fray</id>" + build(config("surefire", "<groups>FrayTest</groups>"))
+                                      "<profiles><profile><id>fray</id><activation><jdk>25</jdk></activation>" + build(config("surefire", "<groups>FrayTest</groups>"))
                                       + "</profile></profiles>",
-                                      "surefire <groups> in profile fray"),
+                                      "surefire <groups> in profile fray (not known whether the command activates it)"),
                          Arguments.of("test", build(config("surefire", "<test>ATest</test>")), "surefire <test> ATest"));
     }
 
@@ -256,7 +256,7 @@ class SelectionSettingsTest {
     @MethodSource("parentProfile")
     void says_aParentProfileSetting_onlyWhereTheModuleDoesNotWriteItsOwn(String name, String lib, List<String> lines) {
         var files = ProveFixtures.repository();
-        var profile = "<profile><id>tags</id>" + build(config("surefire", "<excludedGroups>Slow</excludedGroups>")) + "</profile>";
+        var profile = "<profile><id>tags</id><activation><jdk>25</jdk></activation>" + build(config("surefire", "<excludedGroups>Slow</excludedGroups>")) + "</profile>";
         files.put("pom.xml", files.get("pom.xml").replace("<profiles>", "<profiles>" + profile));
         files.put("lib/pom.xml", ScopeTest.child("lib", "root", lib));
 
@@ -271,6 +271,6 @@ class SelectionSettingsTest {
                          Arguments.of("appends to the parent's",
                                       build(config("surefire",
                                                    "<excludedGroups combine.children=\"append\">Heavy</excludedGroups>")),
-                                      List.of("surefire <excludedGroups> in profile tags")));
+                                      List.of("surefire <excludedGroups> in profile tags (not known whether the command activates it)")));
     }
 }

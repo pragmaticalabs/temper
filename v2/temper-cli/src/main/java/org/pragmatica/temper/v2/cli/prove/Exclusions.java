@@ -14,12 +14,13 @@ import org.pragmatica.lang.Option;
 /// A class is failsafe's by an `*IT` name and surefire's otherwise; where its own plugin does not run it, the other does when its
 /// patterns take it. `<excludedGroups>` is the nearest one of the plugin, profiles included.
 ///
-/// Limits, none of which is printed: `combine.self` on a whole `<configuration>`; which profiles a build activates, beyond the
-/// `-P` of prove.json's arguments; a property that a profile changes under a name of the pom's own; user properties that stand in
+/// Limits, none of which is printed: `combine.self` on a whole `<configuration>`; a profile that only the host's `settings.xml`
+/// names; a property that a profile changes under a name of the pom's own; user properties that stand in
 /// for a setting, such as `surefire.includesFile` or `surefire.skip`.
 record Exclusions(Plugin surefire, Plugin failsafe, boolean verifies, List<String> doubts) {
     static final String SUREFIRE = "surefire";
     static final String FAILSAFE = "failsafe";
+    private static final String NOT_KNOWN = " (not known whether the command activates it)";
     private static final Pattern EXPRESSION = Pattern.compile("[&|!()]");
 
     private static final Pattern UNDERSTOOD = Pattern.compile("(?:(?:\\*\\*|[A-Za-z0-9_$*?]+)/)+[A-Za-z0-9_$*?]+\\.(?:java|class)"
@@ -52,7 +53,10 @@ record Exclusions(Plugin surefire, Plugin failsafe, boolean verifies, List<Strin
                           .or(List.of());
         var rule = file.rule(module);
         var settings = PomSettings.pomSettings(chain,
-                                               rule.flatMap(ProveFile.ModuleRule::arguments).or(file.arguments()));
+                                               command(reactor,
+                                                       module,
+                                                       rule.flatMap(ProveFile.ModuleRule::arguments)
+                                                           .or(file.arguments())));
         var surefire = plugin(settings, SUREFIRE);
         var failsafe = plugin(settings, FAILSAFE);
         var doubts = Stream.of(doubts(settings, surefire),
@@ -68,6 +72,18 @@ record Exclusions(Plugin surefire, Plugin failsafe, boolean verifies, List<Strin
                           failsafe,
                           rule.flatMap(ProveFile.ModuleRule::goal).or("verify").equals("verify"),
                           doubts);
+    }
+
+    /// The words of the module's build that say which profiles are active: those of `.mvn/maven.config`, the arguments passed, and
+    /// the profiles the job names to reach the module.
+    private static List<String> command(Reactor reactor, String module, List<String> passed) {
+        var required = reactor.profiles().getOrDefault(module, List.of()).stream().map(profile -> "-P" + profile);
+
+        return Stream.of(reactor.config().stream(),
+                         passed.stream(),
+                         required)
+                     .flatMap(words -> words)
+                     .toList();
     }
 
     private static String artifact(String name) {
@@ -197,7 +213,20 @@ record Exclusions(Plugin surefire, Plugin failsafe, boolean verifies, List<Strin
                        .filter(found -> news(element,
                                              settings.value(found.getValue()),
                                              applied))
-                       .map(found -> plugin.name() + " <" + element + "> in profile " + found.getKey());
+                       .flatMap(found -> line(settings,
+                                              found.getKey(),
+                                              plugin.name() + " <" + element + "> in profile "));
+    }
+
+    /// The line about a setting of a profile, nothing where the command cannot activate that profile.
+    private static Stream<String> line(PomSettings settings, XmlNode profile, String before) {
+        var line = before + profile.textOf("id");
+
+        return switch (settings.activation(profile)) {
+            case ACTIVE -> Stream.of(line);
+            case UNKNOWN -> Stream.of(line + NOT_KNOWN);
+            case INACTIVE -> Stream.empty();
+        };
     }
 
     private static boolean news(String element, String profiled, String applied) {
@@ -222,17 +251,19 @@ record Exclusions(Plugin surefire, Plugin failsafe, boolean verifies, List<Strin
                                 .flatMap(name -> settings.profileProperties(name)
                                                          .filter(found -> !found.getValue()
                                                                                 .isEmpty())
-                                                         .map(found -> "property " + name
-                                                                      + " in profile " + found.getKey()));
+                                                         .flatMap(found -> line(settings,
+                                                                                found.getKey(),
+                                                                                "property " + name + " in profile ")));
         var skipped = skipping.stream()
                               .flatMap(name -> settings.profileProperties(name)
                                                        .filter(found -> news("skip",
                                                                              found.getValue(),
                                                                              settings.property(name).or("")))
                                                        .filter(found -> !settings.profiles()
-                                                                                 .contains(found.getKey()))
-                                                       .map(found -> "property " + name
-                                                                    + " in profile " + found.getKey()));
+                                                                                 .contains(found.getKey().textOf("id")))
+                                                       .flatMap(found -> line(settings,
+                                                                              found.getKey(),
+                                                                              "property " + name + " in profile ")));
 
         return Stream.of(set, selected, skipped).flatMap(found -> found);
     }
