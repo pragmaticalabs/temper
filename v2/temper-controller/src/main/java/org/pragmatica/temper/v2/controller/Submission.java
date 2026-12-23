@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.controller;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.DedupKey;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
@@ -47,6 +48,23 @@ public record Submission(TicketId id,
                                         Option<DedupKey> dedupKey,
                                         Option<RebookLink> rebook) {
         return new Submission(id, spec, priority, submittedAt, deadline, budget, pin, source, dedupKey, rebook);
+    }
+
+    private static final long BUILD_BUDGET = 4L<< 30;
+    private static final long EXEC_BUDGET = 1L<< 30;
+
+    /// What the lane asked for, in bytes: `--mem`, or the default of the kind. `budget` may be below it (temper#576).
+    public long asked() {
+        return spec.memGiB()
+                   .map(gib -> (long) gib << 30)
+                   .or(defaultBudget(spec.kind()));
+    }
+
+    /// `b` of a spec with no `--mem`, by kind (#475); the submit's own default is pinned to this one by a test.
+    public static long defaultBudget(JobKind kind) {
+        return kind == JobKind.EXEC
+               ? EXEC_BUDGET
+               : BUILD_BUDGET;
     }
 
     public boolean exclusive() {
