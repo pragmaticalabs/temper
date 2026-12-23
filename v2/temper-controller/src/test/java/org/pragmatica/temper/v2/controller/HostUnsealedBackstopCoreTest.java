@@ -17,7 +17,7 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 
 /// #329, the controller's backstop: a RUNNING row whose host never seals it (the host is gone, its agent cannot seal, its record never reaches the upload) must
 /// still end. Past its accept time plus the run deadline plus `Ticket.HOST_SEAL_GRACE` (the bound, inclusive: the row flips only after it) the row is sealed
-/// `LOST(host-unsealed)` at any poll or read, cancelled or not. Breaking input: removing the lapse leaves the row RUNNING forever, whatever the clock says.
+/// `LOST(host-unsealed)` at any poll or read, or `CANCELLED` when its cancel was requested (#563: a cancelled ticket is never booked again). Breaking input: removing the lapse leaves the row RUNNING forever, whatever the clock says.
 class HostUnsealedBackstopCoreTest {
     private static final long RUN_DEADLINE = 60;
     private static final long ACCEPTED = 10;
@@ -34,12 +34,12 @@ class HostUnsealedBackstopCoreTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void aRunningRow_pastTheRunDeadlinePlusTheGrace_sealsLostHostUnsealed(boolean cancelRequested) {
+    void aRunningRow_pastTheRunDeadlinePlusTheGrace_sealsLostHostUnsealed_orCancelledAfterACancel(boolean cancelRequested) {
         var row = running(Option.some((int) RUN_DEADLINE), cancelRequested, Option.some(ACCEPTED));
 
         assertThat(row.lapsed(clock(0, BOUND)).state()).isInstanceOf(Running.class);
         assertThat(row.lapsed(clock(0, BOUND + 1)).state())
-            .isEqualTo(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_UNSEALED), at(BOUND + 1)));
+            .isEqualTo(Sealed.sealed(cancelRequested ? Verdict.Cancelled.cancelled() : Verdict.Lost.lost(LostReason.HOST_UNSEALED), at(BOUND + 1)));
     }
 
     @Test
