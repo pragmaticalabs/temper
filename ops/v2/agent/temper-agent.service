@@ -25,7 +25,7 @@ Environment=MALLOC_ARENA_MAX=2
 #   %h/.config/systemd/user/temper-agent.service.d/10-limits.conf   [Service] MemoryMax=<derive agent memory_max>   (a drop-in)
 #   %h/.temper/agent-limits.env                                     TEMPER_AGENT_XMX=<derive agent xmx>           (the file below)
 #                                                                   TEMPER_AGENT_GIT_MAX=<derive agent git_max>
-#   %h/.config/systemd/user/temper-git.slice                        [Slice] MemoryMax=<derive agent git_max>
+#   %h/.config/systemd/user/temper-git.slice                        [Slice] MemoryMax=infinity (temper#582: the limit is each scope's)
 # No leading `-` on the EnvironmentFile: without the installer's file the agent does not start, so it never runs on a JVM default heap.
 EnvironmentFile=%h/.temper/agent-limits.env
 MemorySwapMax=0
