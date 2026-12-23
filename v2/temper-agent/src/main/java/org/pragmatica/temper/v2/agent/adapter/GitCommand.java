@@ -44,7 +44,11 @@ public sealed interface GitCommand {
 
     /// The subcommand of a vector [#gitCommand] built, as a cause names it.
     static String step(List<String> argv) {
-        return argv.get(argv.indexOf("-C") + 2);
+        return argv.stream()
+                   .dropWhile(argument -> !argument.equals("-C"))
+                   .skip(2)
+                   .findFirst()
+                   .orElse("command");
     }
 
     record unused() implements GitCommand {}

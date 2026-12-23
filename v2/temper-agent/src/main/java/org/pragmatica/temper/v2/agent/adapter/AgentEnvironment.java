@@ -8,7 +8,7 @@ import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
-import org.pragmatica.lang.parse.Number;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.adapter.AgentConfig.Remote;
 import org.pragmatica.temper.v2.agent.entry.AgentKey;
 import org.pragmatica.temper.v2.agent.entry.ConfigError;
@@ -66,7 +66,7 @@ public sealed interface AgentEnvironment {
     /// The memory limit of `git` in bytes: agent-install's figure (temper-terms `derive agent git_max`), with no default, so an agent without it does not start.
     static Result<Long> gitMax(Map<String, String> env) {
         return present(env, GIT_MAX).toResult(ConfigError.General.MISSING_GIT_MAX)
-                      .flatMap(text -> Number.parseLong(text).mapError(_ -> ConfigError.General.MISSING_GIT_MAX))
+                      .flatMap(text -> HostText.count(GIT_MAX, text).mapError(_ -> ConfigError.General.MISSING_GIT_MAX))
                       .flatMap(bytes -> Verify.ensure(bytes, Verify.Is::positive, ConfigError.General.MISSING_GIT_MAX));
     }
 

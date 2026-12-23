@@ -9,6 +9,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.Environment;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 
 
 /// The git runner of a host (temper#567): every call of `runner` in a transient scope of its own, with git's share of the agent's memory as its limit, so a git peak kills git and
@@ -83,16 +84,13 @@ public record ScopedGit(CommandRunner runner, long limit, String uid) implements
     }
 
     private Result<CommandOutput> answer(String step, CommandOutput output) {
-        var entered = output.output().indexOf(ENTERED + "\n");
+        var printed = output.output();
 
-        return entered < 0
-               ? NotEntered.notEntered(step,
-                                       output.exit(),
-                                       output.output())
-                           .result()
-               : ended(step,
-                       output.exit(),
-                       output.output().substring(entered + ENTERED.length() + 1));
+        return HostText.afterLine(ENTERED, printed).fold(() -> NotEntered.notEntered(step,
+                                                                                     output.exit(),
+                                                                                     printed)
+                                                                         .<CommandOutput> result(),
+                                                         said -> ended(step, output.exit(), said));
     }
 
     private Result<CommandOutput> ended(String step, int exit, String said) {
