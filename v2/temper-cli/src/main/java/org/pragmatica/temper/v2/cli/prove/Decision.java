@@ -220,11 +220,13 @@ public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
                                         .map(verdict -> CauseTable.cause(record, verdict)));
     }
 
-    /// The first passed run that ran its tests makes the job passed.
+    /// The first passed run that ran its tests makes the job passed. A run without a spec matches every job, so it can block or
+    /// fail one and never passes it: nothing says it built what the job asks.
     private static Option<Judged> passed(Matching.Job job) {
         return Option.from(job.runs()
                               .stream()
                               .filter(Decision::isPassedRun)
+                              .filter(Decision::saysWhatWasBuilt)
                               .flatMap(run -> testsRan(job.required(),
                                                        run).stream())
                               .filter(ran -> ran.blockers()
@@ -233,6 +235,11 @@ public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
                                                                      State.passed(),
                                                                      job.runs(),
                                                                      ran.remarks()));
+    }
+
+    private static boolean saysWhatWasBuilt(GroupRun run) {
+        return run.spec()
+                  .isPresent();
     }
 
     private static Option<TestsRan> testsRan(Plan.Required required, GroupRun run) {
@@ -276,6 +283,10 @@ public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
     }
 
     private static Stream<String> details(Plan.Required required, GroupRun run) {
+        if (isPassedRun(run) && !saysWhatWasBuilt(run)) {
+            return Stream.of("the controller did not say what was built");
+        }
+
         if (isPassedRun(run)) {
             return testsRan(required, run).map(TestsRan::blockers)
                            .or(List.of("no record"))
