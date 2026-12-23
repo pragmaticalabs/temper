@@ -28,10 +28,87 @@ record PomSettings(List<Pom> chain, Map<String, String> defined, List<String> pr
                                                               : "true",
                                                       (_, later) -> later));
         var profiles = values(arguments, "-P", "--activate-profiles").flatMap(word -> Stream.of(word.split(",")))
-                             .map(String::strip)
+                             .map(PomSettings::named)
                              .toList();
 
         return new PomSettings(chain, defined, profiles);
+    }
+
+    /// A `-P` word as an id, or `!id` where it switches the profile off.
+    private static String named(String word) {
+        var id = word.strip().replaceFirst("^-", "!").replace("?", "");
+
+        return id.startsWith("+")
+               ? id.substring(1)
+               : id;
+    }
+
+    /// Whether the command built from these arguments activates the profile. `ACTIVE` and `INACTIVE` are said only where the
+    /// arguments settle it; a property the command does not set, `activeByDefault`, `jdk`, `os` and `file` are `UNKNOWN`.
+    ///
+    /// Guess: a profile that only the host's `settings.xml` names is not seen, so it counts by its `<activation>` alone.
+    Activation activation(XmlNode profile) {
+        var id = profile.textOf("id");
+
+        if (profiles.contains("!" + id)) {
+            return Activation.INACTIVE;
+        }
+
+        if (profiles.contains(id)) {
+            return Activation.ACTIVE;
+        }
+
+        return together(profile.path("activation")
+                               .flatMap(node -> node.children()
+                                                    .stream())
+                               .filter(node -> !(node.name()
+                                                     .equals("activeByDefault") && !node.text()
+                                                                                        .strip()
+                                                                                        .equals("true")))
+                               .map(this::condition)
+                               .toList());
+    }
+
+    /// Every condition of an activation has to hold; a profile without one is never activated by itself.
+    private static Activation together(List<Activation> conditions) {
+        if (conditions.isEmpty() || conditions.contains(Activation.INACTIVE)) {
+            return Activation.INACTIVE;
+        }
+
+        return conditions.contains(Activation.UNKNOWN)
+               ? Activation.UNKNOWN
+               : Activation.ACTIVE;
+    }
+
+    private Activation condition(XmlNode condition) {
+        if (!condition.name().equals("property")) {
+            return Activation.UNKNOWN;
+        }
+
+        var name = condition.textOf("name").strip();
+        var absent = name.startsWith("!");
+        var set = Option.option(defined.get(absent
+                                            ? name.substring(1)
+                                            : name));
+        var wanted = condition.textOf("value").strip();
+
+        return set.map(value -> met(!absent && matches(wanted, value)))
+                  .or(Activation.UNKNOWN);
+    }
+
+    private static boolean matches(String wanted, String value) {
+        if (wanted.startsWith("!")) {
+            return ! wanted.substring(1)
+                           .equals(value);
+        }
+
+        return wanted.isEmpty() || wanted.equals(value);
+    }
+
+    private static Activation met(boolean holds) {
+        return holds
+               ? Activation.ACTIVE
+               : Activation.INACTIVE;
     }
 
     private static Stream<String> values(List<String> words, String option, String longOption) {
@@ -149,9 +226,9 @@ record PomSettings(List<Pom> chain, Map<String, String> defined, List<String> pr
                    .toList();
     }
 
-    /// The element as profiles write it, with the profile's id. A profile is part of its own pom before inheritance, so one of a
+    /// The element as profiles write it, with the profile. A profile is part of its own pom before inheritance, so one of a
     /// parent says nothing where a nearer pom writes the element without appending to it.
-    Stream<Map.Entry<String, XmlNode>> profiled(String artifact, String element) {
+    Stream<Map.Entry<XmlNode, XmlNode>> profiled(String artifact, String element) {
         return IntStream.range(0,
                                chain.size())
                         .filter(index -> !written(chain.subList(0, index),
@@ -160,8 +237,7 @@ record PomSettings(List<Pom> chain, Map<String, String> defined, List<String> pr
                         .mapToObj(chain::get)
                         .flatMap(PomSettings::profiles)
                         .flatMap(profile -> plugins(profile, artifact).flatMap(node -> elements(node, element))
-                                                   .map(found -> Map.entry(profile.textOf("id"),
-                                                                           found)));
+                                                   .map(found -> Map.entry(profile, found)));
     }
 
     private static boolean written(List<Pom> nearer, String artifact, String element) {
@@ -186,12 +262,12 @@ record PomSettings(List<Pom> chain, Map<String, String> defined, List<String> pr
                           .flatMap(node -> elements(node, element)));
     }
 
-    /// The properties of that name that profiles set and the arguments do not choose, with the profile's id.
-    Stream<Map.Entry<String, String>> profileProperties(String name) {
+    /// The properties of that name that profiles set and the arguments do not choose, with the profile.
+    Stream<Map.Entry<XmlNode, String>> profileProperties(String name) {
         return chain.stream()
                     .flatMap(PomSettings::profiles)
                     .flatMap(profile -> profile.path("properties", name)
-                                               .map(node -> Map.entry(profile.textOf("id"),
+                                               .map(node -> Map.entry(profile,
                                                                       lenient(node.text()))));
     }
 
@@ -240,5 +316,11 @@ record PomSettings(List<Pom> chain, Map<String, String> defined, List<String> pr
                                ? recessive.text()
                                : dominant.text(),
                                children.toList());
+    }
+
+    enum Activation {
+        ACTIVE,
+        INACTIVE,
+        UNKNOWN
     }
 }
