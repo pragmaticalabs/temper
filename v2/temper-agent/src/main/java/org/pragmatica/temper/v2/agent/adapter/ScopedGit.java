@@ -20,7 +20,7 @@ import org.pragmatica.temper.v2.agent.seam.Environment;
 /// among them, since `runner` reports that as its failure. Each is a failure, which `SourceWorkspace` reads as `NotMade`.
 ///
 /// `limit` is in bytes; `uid` is the user whose manager makes the scope.
-public record ScopedGit(CommandRunner runner, long limit, long uid) implements CommandRunner {
+public record ScopedGit(CommandRunner runner, long limit, String uid) implements CommandRunner {
     /// The line that says git was reached. MARKED GUESS: what `systemd-run` itself writes comes before it, and is dropped.
     private static final String ENTERED = "temper-git-entered";
 
@@ -36,7 +36,7 @@ public record ScopedGit(CommandRunner runner, long limit, long uid) implements C
     private static final int NOT_EXECUTABLE = 126;
     private static final int NOT_FOUND = 127;
 
-    public static ScopedGit scopedGit(CommandRunner runner, long limit, long uid) {
+    public static ScopedGit scopedGit(CommandRunner runner, long limit, String uid) {
         return new ScopedGit(runner, limit, uid);
     }
 

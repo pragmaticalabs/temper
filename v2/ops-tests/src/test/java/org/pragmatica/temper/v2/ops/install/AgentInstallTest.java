@@ -55,7 +55,7 @@ class AgentInstallTest {
         assertThat(host.home().resolve(UNIT_DIR + "/temper-agent.service.d/10-limits.conf")).as("agent-install writes 10-limits.conf").exists();
         assertThat(host.home().resolve(".temper/agent-limits.env")).as("agent-install writes agent-limits.env").exists();
         assertThat(Files.readString(host.home().resolve(UNIT_DIR + "/temper-agent.service.d/10-limits.conf"))).isEqualTo("[Service]\nMemoryMax=" + STUB_MAX + "\n");
-        assertThat(Files.readString(host.home().resolve(".temper/agent-limits.env"))).isEqualTo("TEMPER_AGENT_XMX=" + STUB_XMX + "\n");
+        assertThat(Files.readString(host.home().resolve(".temper/agent-limits.env"))).isEqualTo(limits(STUB_XMX));
     }
 
     @Test
@@ -72,7 +72,7 @@ class AgentInstallTest {
         var xmx = Files.readString(host.home().resolve(".temper/agent-limits.env"));
 
         assertThat(max).matches("\\[Service\\]\nMemoryMax=[1-9][0-9]{6,}\n");
-        assertThat(xmx).matches("TEMPER_AGENT_XMX=[1-9][0-9]{6,}\n");
+        assertThat(xmx).matches("TEMPER_AGENT_XMX=[1-9][0-9]{6,}\nTEMPER_AGENT_GIT_MAX=536870912\n");
         // The program's own answers, asked the same way: the installer neither rounds nor defaults.
         var ask = new ProcessBuilder("python3", "-I", host.home().resolve(".temper/agent-" + TIP + "/temper-terms").toString(), "derive", "agent", "memory_max").start();
 
@@ -108,7 +108,7 @@ class AgentInstallTest {
         var out = host.live(host.bundle(TIP, "jar", stubTerms("1610625081", "1006632960", "603979776"), List.of()), TIP);
 
         assertThat(out.rc()).as("out=%s err=%s", out.out(), out.err()).isZero();
-        assertThat(Files.readString(host.home().resolve(".temper/agent-limits.env"))).isEqualTo("TEMPER_AGENT_XMX=1006632960\n");
+        assertThat(Files.readString(host.home().resolve(".temper/agent-limits.env"))).isEqualTo(limits("1006632960"));
     }
 
     /// C-439 (#439), the boundary: xmx + non-heap == MemoryMax (MiB-aligned 1536 MiB = 960 + 576) is written; one MiB over is refused before any write. Pins `-le` on both sides of equality.
@@ -118,7 +118,28 @@ class AgentInstallTest {
         var out = host.live(host.bundle(TIP, "jar", stubTerms("1610612736", "1006632960", "603979776"), List.of()), TIP);
 
         assertThat(out.rc()).as("out=%s err=%s", out.out(), out.err()).isZero();
-        assertThat(Files.readString(host.home().resolve(".temper/agent-limits.env"))).isEqualTo("TEMPER_AGENT_XMX=1006632960\n");
+        assertThat(Files.readString(host.home().resolve(".temper/agent-limits.env"))).isEqualTo(limits("1006632960"));
+    }
+
+    /// temper#567: the slice of git's scopes carries the one figure the agent gets, so two git processes share one limit.
+    @Test
+    void live_theGitFigureIsWrittenToTheAgentsLimitsAndToTheSliceOfItsScopes(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+        var out = host.live(host.bundle(TIP, "jar"), TIP);
+
+        assertThat(out.rc()).as("out=%s err=%s", out.out(), out.err()).isZero();
+        assertThat(host.home().resolve(UNIT_DIR + "/temper-git.slice")).content().isEqualTo(gitSlice(STUB_GIT_MAX));
+    }
+
+    @Test
+    void live_termsWithoutAGitFigure_areRefusedBeforeAnyWrite(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+        var before = host.snapshot();
+        var stub = stubTerms(STUB_MAX, STUB_XMX, STUB_NON_HEAP).replace("'derive agent git_max'", "'derive agent nothing'");
+        var out = host.live(host.bundle(TIP, "jar", stub, List.of()), TIP);
+
+        refused(out, "derive agent git_max failed");
+        assertThat(host.snapshot()).isEqualTo(before);
     }
 
     @Test
@@ -460,14 +481,23 @@ class AgentInstallTest {
         assertThat(Files.readAllLines(UNIT)).as("the unit reads the owner's file (root:temper 0640), not a temper-owned one").contains("EnvironmentFile=/etc/temper/agent.env");
     }
 
-    /// The three files agent-install writes under the home, each with the bytes it must hold after a live run of a `TIP` bundle with the stub figures.
+    /// The four files agent-install writes under the home, each with the bytes it must hold after a live run of a `TIP` bundle with the stub figures.
     private static Map<Path, String> written(AgentInstallFixture host) throws Exception {
         var map = new LinkedHashMap<Path, String>();
 
         map.put(host.home().resolve(UNIT_DIR + "/temper-agent.service"), Files.readString(UNIT));
         map.put(host.home().resolve(UNIT_DIR + "/temper-agent.service.d/10-limits.conf"), "[Service]\nMemoryMax=" + STUB_MAX + "\n");
-        map.put(host.home().resolve(".temper/agent-limits.env"), "TEMPER_AGENT_XMX=" + STUB_XMX + "\n");
+        map.put(host.home().resolve(".temper/agent-limits.env"), limits(STUB_XMX));
+        map.put(host.home().resolve(UNIT_DIR + "/temper-git.slice"), gitSlice(STUB_GIT_MAX));
         return map;
+    }
+
+    private static String limits(String xmx) {
+        return "TEMPER_AGENT_XMX=" + xmx + "\nTEMPER_AGENT_GIT_MAX=" + STUB_GIT_MAX + "\n";
+    }
+
+    private static String gitSlice(String bytes) {
+        return "[Unit]\nDescription=git of the temper agent (temper#567)\n\n[Slice]\nMemoryMax=" + bytes + "\nMemorySwapMax=0\n";
     }
 
     private static String mode(Path p) throws Exception {

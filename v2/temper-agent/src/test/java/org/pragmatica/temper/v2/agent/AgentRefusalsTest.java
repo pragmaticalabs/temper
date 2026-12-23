@@ -29,6 +29,7 @@ class AgentRefusalsTest {
         env.put("HOME", "/home/temper");
         env.put("TEMPER_AGENT_UID", "1001");
         env.put("TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh");
+        env.put("TEMPER_AGENT_GIT_MAX", "536870912");
         for (int i = 0; i < overrides.length; i += 2) {
             if (overrides[i + 1] == null) {
                 env.remove(overrides[i]);
@@ -144,6 +145,17 @@ class AgentRefusalsTest {
         assertThat(unitRefusal(env("HOME", home.toString(), "TEMPER_AGENT_UID", null))).contains("TEMPER_AGENT_UID");
         assertThat(unitRefusal(env("HOME", home.toString(), "TEMPER_AGENT_JOB_SCRIPT", null))).contains("TEMPER_AGENT_JOB_SCRIPT");
         assertThat(AgentMain.assemble(env("HOME", home.toString(), "TEMPER_AGENT_UID", null), MountFixture.clean(home), AgentSeams.production()).isFailure()).isTrue();
+    }
+
+    /// temper#567: the limit of git's scope is agent-install's figure, never one of the agent's own.
+    @Test
+    void assemble_refusesWithoutTheGitFigure_namingTheVariable(@TempDir Path home) {
+        for (var figure : new String[] {null, "0", "-1", "512M"}) {
+            var assembled = AgentMain.assemble(env("HOME", home.toString(), "TEMPER_AGENT_GIT_MAX", figure), MountFixture.clean(home), AgentSeams.production());
+
+            assertThat(assembled.isFailure()).as("figure " + figure).isTrue();
+            assertThat(assembled.toString()).contains("TEMPER_AGENT_GIT_MAX");
+        }
     }
 
     @Test

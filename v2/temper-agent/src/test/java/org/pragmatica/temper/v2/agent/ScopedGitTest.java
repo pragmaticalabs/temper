@@ -1,14 +1,18 @@
 package org.pragmatica.temper.v2.agent;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.adapter.AgentSeams;
 import org.pragmatica.temper.v2.agent.adapter.GitCommand;
+import org.pragmatica.temper.v2.agent.adapter.HostClock;
 import org.pragmatica.temper.v2.agent.adapter.ScopedGit;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.Environment;
@@ -76,6 +80,16 @@ class ScopedGitTest {
         assertThat(failure(127, ENTERED + "sh: exec: git: not found\n")).contains("could not be executed");
     }
 
+    @Test
+    void theProductionSeamsPutGitIntoTheScope_theSeamsOfATestKeepTheirRunner() {
+        assertThat(AgentSeams.production().gitRunner(LIMIT, "1234")).isInstanceOf(ScopedGit.class);
+
+        var plain = answering(0, ENTERED).runner();
+        var seams = AgentSeams.agentSeams(plain, plain, stop -> stop, alarm -> {}, Option.none(), Duration.ofSeconds(1), Option.none(), HostClock.system());
+
+        assertThat(seams.gitRunner(LIMIT, "1234")).isSameAs(plain);
+    }
+
     private String failure(int exit, String output) {
         var answer = answering(exit, output).run(GIT, GitCommand.ENVIRONMENT);
 
@@ -93,6 +107,6 @@ class ScopedGitTest {
             return Result.success(CommandOutput.commandOutput(exit, output));
         };
 
-        return ScopedGit.scopedGit(inner, LIMIT, 1234);
+        return ScopedGit.scopedGit(inner, LIMIT, "1234");
     }
 }

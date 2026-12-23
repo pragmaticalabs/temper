@@ -97,6 +97,11 @@ public record AgentSeams(CommandRunner runner,
                               probed);
     }
 
+    /// The runner of the workspace maker's `git`: `limit` bytes of memory for it, in a scope of the user manager of `uid`.
+    public CommandRunner gitRunner(long limit, String uid) {
+        return git;
+    }
+
     /// The production seams (images kept, docker probed at a ticket's start: C-T513; the one place that decides it is `DOCKER_PROBED_AT_TICKET_START`): the bounded host runner, the bounded git runner (`SourceWorkspace.GIT_DEADLINE`: a fetch of a bundle outlasts a `systemctl`), the stop undecorated, the alarm on stderr (the unit's journal), the findings from the reports (`AgentMain`).
     public static AgentSeams production() {
         return agentSeams(HostAdapters.boundedRunner(AgentMain.COMMAND_LIMIT),

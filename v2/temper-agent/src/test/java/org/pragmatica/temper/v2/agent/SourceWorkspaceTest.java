@@ -316,7 +316,7 @@ class SourceWorkspaceTest {
                                                        : real.run(argv.subList(argv.lastIndexOf("git"), argv.size()), environment)
                                                              .map(answer -> CommandOutput.commandOutput(answer.exit(), "temper-git-entered\n" + answer.output()));
 
-        return ScopedGit.scopedGit(inner, 512L * 1024 * 1024, 1234);
+        return ScopedGit.scopedGit(inner, 512L * 1024 * 1024, "1234");
     }
 
     private Result<Path> prepareWith(CommandRunner runner, Path workspace) {
