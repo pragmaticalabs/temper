@@ -22,7 +22,8 @@ public record UnreadableRow(String id,
                             long budget,
                             Option<String> pin,
                             String source,
-                            long lastSeq) {
+                            long lastSeq,
+                            Option<String> parent) {
     /// The budget this row still keeps from `host` as an open offer: its `budget` while `OFFERED` there for less than [Ticket#OFFER_LIFETIME]
     /// before `now`, else 0. The state decodes apart from the spec; a state that does not decode has no readable offer time,
     /// so its lifetime runs from the first poll of this process that met it (the caller selected the row by that host or by a reported id).
@@ -60,7 +61,8 @@ public record UnreadableRow(String id,
                           row.getLong("budget"),
                           Parsing.nullable(row, "pin", String.class),
                           row.getString("source"),
-                          row.getLong("last_seq"))
+                          row.getLong("last_seq"),
+                          Parsing.nullable(row, "parent", String.class))
                      .map(UnreadableRow::new);
     }
 

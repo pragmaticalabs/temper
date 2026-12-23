@@ -41,9 +41,10 @@ public sealed interface ControllerError extends Cause {
         }
     }
 
-    /// C-S3-CANCEL: a cancel naming a lane other than the ticket's recorded lane (`409`); the row stays as it was.
+    /// C-S3-CANCEL: a cancel naming a lane that is neither the ticket's recorded lane nor its parent (`409`); the row stays as it
+    /// was. `lane` is the ticket's own.
     record LaneMismatch(TicketId id, String lane, String message) implements ControllerError {
-        static final Fn2<LaneMismatch, TicketId, String> FACTORY = Causes.forTwoValues("Ticket %s is not of lane %s: only its own lane cancels it",
+        static final Fn2<LaneMismatch, TicketId, String> FACTORY = Causes.forTwoValues("Ticket %s is of lane %s: only that lane or its parent lane cancels it",
                                                                                        LaneMismatch::new);
 
         public static LaneMismatch laneMismatch(TicketId id, String lane) {

@@ -96,8 +96,10 @@ public interface Tickets {
 
     /// The command of [#submit]: the lane, the spec as the CLI wrote it (parsed by `Spec.parse`, the only reader), the sha256 of the
     /// source bundle the blob store holds and an optional pin to one host. The agent version VR8's key carries is not the submitter's to
-    /// say: the controller stamps the fleet's (`FLEET_AGENT_VERSION`).
-    record SubmitCommand(String lane, RawSpec spec, String source, Option<String> pin) {
+    /// say: the controller stamps the fleet's (`FLEET_AGENT_VERSION`). `parent` is the lane that asked for the job when `lane` is not it
+    /// (temper#553: `prove` books under a lane of its own): it gives the priority, sees the ticket in its list and may cancel it. It is
+    /// no part of the spec nor of the dedup key, and a dedup answer changes nothing on the row it names.
+    record SubmitCommand(String lane, RawSpec spec, String source, Option<String> pin, Option<String> parent) {
         /// MARKED GUESS: the version of the agent that produced the records, one version fleet-wide under the big bang (C-V226-GUESSES);
         /// it is the agent's own `HostPollSource.AGENT_VERSION`, which `SubmitStampsFleetAgentVersionHttpTest` pins. A poll reports the
         /// agent's version too, but nothing stores it yet; the day fleets mix versions the stamp reads the host row instead.
@@ -118,8 +120,12 @@ public interface Tickets {
         /// MARKED GUESS: the queue deadline (AD8) is a day after the submit; S0 measures the real number (design 4.3).
         private static final Duration QUEUE_DEADLINE = Duration.ofDays(1);
 
-        public static SubmitCommand submitCommand(String lane, RawSpec spec, String source, Option<String> pin) {
-            return new SubmitCommand(lane, spec, source, pin);
+        public static SubmitCommand submitCommand(String lane,
+                                                  RawSpec spec,
+                                                  String source,
+                                                  Option<String> pin,
+                                                  Option<String> parent) {
+            return new SubmitCommand(lane, spec, source, pin, parent);
         }
 
         /// The request body, read as the protocol's JSON; anything else is a `400` naming the body.
@@ -127,7 +133,19 @@ public interface Tickets {
             return ProtocolJson.mapper()
                                .readString(body, SubmitCommand.class)
                                .mapError(cause -> BadRequest.badRequest("body",
-                                                                        cause.message()));
+                                                                        cause.message()))
+                               .flatMap(SubmitCommand::named);
+        }
+
+        /// An empty `lane` or `parent` names no lane: a `400` naming the part, as for the list's `lane`.
+        private Result<SubmitCommand> named() {
+            return Result.all(Verify.ensure(Option.option(lane).or(""),
+                                            Verify.Is::present,
+                                            BadRequest.badRequest("lane", "empty")),
+                              Verify.ensureOption(parent,
+                                                  Verify.Is::present,
+                                                  BadRequest.badRequest("parent", "empty")))
+                         .map((_, _) -> this);
         }
 
         /// The ticket this command makes at `clock.now()`, in `lane`'s `priority`: a new id, the spec parsed, the budget `b`
@@ -179,7 +197,7 @@ public interface Tickets {
         }
     }
 
-    /// The question of [#list], every part parsed: `lane` is the lane the ticket was submitted to, `host` the host a live
+    /// The question of [#list], every part parsed: `lane` is the lane the ticket was submitted to or its parent lane, `host` the host a live
     /// ticket is offered to or runs on (MARKED GUESS: a sealed or ingested ticket has no host here), `state` one of
     /// `WAITING`, `OFFERED`, `RUNNING`, `SEALED`, `INGESTED`, `since` the submit time a ticket is at or after.
     record ListQuery(Option<String> lane, Option<HostName> host, Option<String> state, Option<UtcInstant> since) {
@@ -193,7 +211,9 @@ public interface Tickets {
         /// What the SQL may filter on without decoding a row (#556): lane, `since` and the stored states a ticket shown in the wanted state can
         /// have. A lapsed offer or a passed queue deadline is applied in memory, so the exact state filter stays after the decode.
         ListSql sql() {
-            var clauses = Stream.of(lane.map(wanted -> ListSql.listSql("t.lane = ?", wanted)),
+            var clauses = Stream.of(lane.map(wanted -> ListSql.listSql("(t.lane = ? OR t.parent = ?)",
+                                                                       wanted,
+                                                                       wanted)),
                                     since.map(wanted -> ListSql.listSql("t.submitted_at >= ?",
                                                                         wanted.value().truncatedTo(ChronoUnit.MICROS))),
                                     state.map(wanted -> ListSql.listSql("t.state IN (" + storedStates(wanted) + ")")))
@@ -279,6 +299,7 @@ public interface Tickets {
     record TicketServed(String id,
                         String state,
                         String lane,
+                        Option<String> parent,
                         long lastSeq,
                         int priority,
                         UtcInstant submittedAt,
@@ -297,6 +318,7 @@ public interface Tickets {
         public static TicketServed ticketServed(String id,
                                                 String state,
                                                 String lane,
+                                                Option<String> parent,
                                                 long lastSeq,
                                                 int priority,
                                                 UtcInstant submittedAt,
@@ -313,6 +335,7 @@ public interface Tickets {
             return new TicketServed(id,
                                     state,
                                     lane,
+                                    parent,
                                     lastSeq,
                                     priority,
                                     submittedAt,
@@ -334,6 +357,7 @@ public interface Tickets {
             return ticketServed(id,
                                 state,
                                 lane,
+                                parent,
                                 lastSeq,
                                 priority,
                                 submittedAt,
@@ -354,6 +378,7 @@ public interface Tickets {
         static TicketServed unreadable(UnreadableRow row) {
             return unreadable(row.id(),
                               row.lane(),
+                              row.parent(),
                               row.lastSeq(),
                               row.priority(),
                               row.submittedAt(),
@@ -365,6 +390,7 @@ public interface Tickets {
 
         static TicketServed unreadable(String id,
                                        String lane,
+                                       Option<String> parent,
                                        long lastSeq,
                                        int priority,
                                        UtcInstant submittedAt,
@@ -375,6 +401,7 @@ public interface Tickets {
             return ticketServed(id,
                                 "UNREADABLE",
                                 lane,
+                                parent,
                                 lastSeq,
                                 priority,
                                 submittedAt,
@@ -400,6 +427,7 @@ public interface Tickets {
                           .map(beside -> ticketServed(row.id().text(),
                                                       "SEALED",
                                                       row.lane(),
+                                                      row.parent(),
                                                       0,
                                                       0,
                                                       row.at(),
@@ -463,6 +491,7 @@ public interface Tickets {
 
             return unreadable(stored.ticket().id().text(),
                               stored.lane(),
+                              stored.parent(),
                               stored.ticket().lastSeq(),
                               submission.priority(),
                               submission.submittedAt(),
@@ -478,6 +507,7 @@ public interface Tickets {
             return ticketServed(ticket.id().text(),
                                 displayed,
                                 stored.lane(),
+                                stored.parent(),
                                 ticket.lastSeq(),
                                 submission.priority(),
                                 submission.submittedAt(),
@@ -633,12 +663,12 @@ public interface Tickets {
 
         private Promise<SubmitAnswer> submitted(SqlConnector transaction, SubmitCommand command) {
             return clockAndFleet(transaction).flatMap((clock, fleet) -> priority(transaction,
-                                                                                 command.lane()).flatMap(priority -> command.submission(priority,
-                                                                                                                                        clock)
-                                                                                                                            .async())
+                                                                                 command.parent().or(command.lane())).flatMap(priority -> command.submission(priority,
+                                                                                                                                                             clock)
+                                                                                                                                                 .async())
                                                                                 .flatMap(submission -> decided(transaction,
                                                                                                                submission,
-                                                                                                               command.lane(),
+                                                                                                               command,
                                                                                                                fleet,
                                                                                                                clock)));
         }
@@ -652,14 +682,14 @@ public interface Tickets {
 
         private Promise<SubmitAnswer> decided(SqlConnector transaction,
                                               Submission submission,
-                                              String lane,
+                                              SubmitCommand command,
                                               Fleet fleet,
                                               ReadClock clock) {
             return candidates(transaction, submission, fleet, clock).map(found -> Dedup.target(submission.dedupKey(),
                                                                                                found,
                                                                                                fleet,
                                                                                                clock))
-                             .flatMap(hit -> hit.fold(() -> admitted(transaction, submission, lane, fleet),
+                             .flatMap(hit -> hit.fold(() -> admitted(transaction, submission, command, fleet),
                                                       target -> Promise.success(SubmitAnswer.dedupOf(target))));
         }
 
@@ -715,15 +745,17 @@ public interface Tickets {
 
         private Promise<SubmitAnswer> admitted(SqlConnector transaction,
                                                Submission submission,
-                                               String lane,
+                                               SubmitCommand command,
                                                Fleet fleet) {
             return Admission.admissible(submission, fleet)
                             .async()
-                            .flatMap(admissible -> inserted(transaction, admissible, lane));
+                            .flatMap(admissible -> inserted(transaction, admissible, command));
         }
 
-        private Promise<SubmitAnswer> inserted(SqlConnector transaction, Submission submission, String lane) {
-            return TicketRows.insertParameters(submission, lane)
+        private Promise<SubmitAnswer> inserted(SqlConnector transaction, Submission submission, SubmitCommand command) {
+            return TicketRows.insertParameters(submission,
+                                               command.lane(),
+                                               command.parent())
                              .async()
                              .flatMap(parameters -> transaction.update(TicketRows.INSERT, parameters))
                              .map(_ -> SubmitAnswer.created(submission.id()));
@@ -749,6 +781,7 @@ public interface Tickets {
         private static Result<Stored> transition(Stored stored, String requestLane, ReadClock clock) {
             return stored.ticket()
                          .lapsedThenCancelledBy(stored.lane(),
+                                                stored.parent(),
                                                 requestLane,
                                                 clock)
                          .map(stored::withTicket);
