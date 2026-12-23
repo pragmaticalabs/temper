@@ -88,7 +88,7 @@ record Selection(SortedSet<String> tested,
 
     private static Stream<String> documentReader(Fate fate) {
         return fate instanceof Fate.Document document
-               ? document.reader()
+               ? document.readers()
                          .stream()
                : Stream.empty();
     }
@@ -194,7 +194,8 @@ record Selection(SortedSet<String> tested,
                          uncovered,
                          unused(input, reactor),
                          Jobs.built(input, reactor, jobs),
-                         withoutEffect(input));
+                         withoutEffect(input),
+                         List.of());
     }
 
     private SortedMap<String, SortedMap<String, String>> classesLeft(PlanInput input) {
@@ -259,10 +260,10 @@ record Selection(SortedSet<String> tested,
                           .map(module -> "modules." + module);
         var documents = file.documents()
                             .stream()
-                            .filter(rule -> !rule.reader()
-                                                 .isEmpty())
-                            .map(rule -> ProveFile.Rule.rule(rule.glob(),
-                                                             rule.reader()))
+                            .flatMap(rule -> rule.readers()
+                                                 .stream()
+                                                 .map(reader -> ProveFile.Rule.rule(rule.glob(),
+                                                                                    reader)))
                             .toList();
         var rules = Stream.of(unusedRules("otherFiles",
                                           file.otherFiles(),

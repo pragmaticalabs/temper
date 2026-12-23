@@ -25,7 +25,8 @@ public record ProveFile(List<String> buildFirst,
                         List<Rule> otherFiles,
                         List<Rule> readBy,
                         List<Scope.DocumentRule> documents,
-                        SortedMap<String, String> timings) {
+                        SortedMap<String, String> timings,
+                        List<Rule> readersLeftToCi) {
     public static ProveFile proveFile(List<String> buildFirst,
                                       List<String> arguments,
                                       List<String> skippedTags,
@@ -34,7 +35,8 @@ public record ProveFile(List<String> buildFirst,
                                       List<Rule> otherFiles,
                                       List<Rule> readBy,
                                       List<Scope.DocumentRule> documents,
-                                      SortedMap<String, String> timings) {
+                                      SortedMap<String, String> timings,
+                                      List<Rule> readersLeftToCi) {
         return new ProveFile(List.copyOf(buildFirst),
                              List.copyOf(arguments),
                              List.copyOf(skippedTags),
@@ -43,7 +45,8 @@ public record ProveFile(List<String> buildFirst,
                              List.copyOf(otherFiles),
                              List.copyOf(readBy),
                              List.copyOf(documents),
-                             Collections.unmodifiableSortedMap(new TreeMap<>(timings)));
+                             Collections.unmodifiableSortedMap(new TreeMap<>(timings)),
+                             List.copyOf(readersLeftToCi));
     }
 
     /// No file at the branch point: nothing is left out, and one memory default.
@@ -56,7 +59,8 @@ public record ProveFile(List<String> buildFirst,
                          List.of(),
                          List.of(),
                          List.of(),
-                         new TreeMap<>());
+                         new TreeMap<>(),
+                         List.of());
     }
 
     public Option<ModuleRule> rule(String module) {

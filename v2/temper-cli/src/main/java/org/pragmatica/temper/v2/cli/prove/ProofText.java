@@ -121,9 +121,10 @@ public sealed interface ProofText {
                    ? "document, changes no module: "
                    : "document a pom names, changes " + modules(document.modules()) + ": ";
 
-        return what + path + " (read by " + document.reader()
-                                                    .map(ProofText::named)
-                                                    .or("none") + ")";
+        return what + path + " (read by " + (document.readers()
+                                                     .isEmpty()
+                                             ? "none"
+                                             : modules(document.readers())) + ")";
     }
 
     private static Stream<String> leftOut(Plan plan) {

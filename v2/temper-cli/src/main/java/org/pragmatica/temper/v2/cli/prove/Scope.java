@@ -46,10 +46,10 @@ public record Scope(List<String> changed,
         return new Scope(changed, dependents, everything, otherFiles, fates, doubts, readsAnything);
     }
 
-    /// The paths a glob matches are documents; `reader` is the module that reads them, "" when no module does.
-    public record DocumentRule(String glob, String reader) {
-        public static DocumentRule documentRule(String glob, String reader) {
-            return new DocumentRule(glob, reader);
+    /// The paths a glob matches are documents; `readers` are the modules that read them, none when no module does.
+    public record DocumentRule(String glob, List<String> readers) {
+        public static DocumentRule documentRule(String glob, List<String> readers) {
+            return new DocumentRule(glob, List.copyOf(readers));
         }
     }
 
@@ -156,7 +156,7 @@ public record Scope(List<String> changed,
     /// A document that a pom names stays a document.
     private static Fate selecting(Fate fate, List<String> modules) {
         return fate instanceof Fate.Document document
-               ? Fate.Document.document(document.reader(), modules)
+               ? Fate.Document.document(document.readers(), document.unread(), modules)
                : Fate.Selects.selects(modules);
     }
 
@@ -209,13 +209,18 @@ public record Scope(List<String> changed,
     private static Option<Fate> document(Reactor after, List<DocumentRule> documents, String path) {
         return Option.from(documents.stream()
                                     .filter(_ -> mayBeDocument(path))
-                                    .filter(rule -> rule.reader()
-                                                        .isEmpty() || after.modules()
-                                                                           .containsKey(rule.reader()))
+                                    .filter(rule -> rule.readers()
+                                                        .isEmpty() || rule.readers()
+                                                                          .stream()
+                                                                          .anyMatch(after.modules()::containsKey))
                                     .filter(rule -> Glob.matches(rule.glob(),
                                                                  path))
                                     .findFirst()
-                                    .map(rule -> Fate.Document.document(Option.some(rule.reader()).filter(name -> !name.isEmpty()),
+                                    .map(rule -> Fate.Document.document(rule.readers()
+                                                                            .stream()
+                                                                            .filter(after.modules()::containsKey)
+                                                                            .toList(),
+                                                                        false,
                                                                         List.of())));
     }
 

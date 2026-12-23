@@ -11,7 +11,8 @@ import org.pragmatica.lang.Result;
 /// Every selected module is in a job (with all its shards), in `leftToCi` with its reason, or in `noTestClasses`. `uncovered` are
 /// the changed paths that no module owns and no rule covers, `unusedEntries` what `prove.json` names and the reactor or the module
 /// does not have. `builds` are all the modules any job builds. `noEffect` are the modules whose `leaveToCI` changes nothing, each
-/// with its test classes that are not named.
+/// with its test classes that are not named. `scannersLeftToCi` are the modules that `prove.json` says read sources outside
+/// themselves, which the change reaches and no job tests.
 public record Plan(List<Job> jobs,
                    SortedMap<String, String> leftToCi,
                    SortedMap<String, SortedMap<String, String>> classesLeftToCi,
@@ -19,7 +20,8 @@ public record Plan(List<Job> jobs,
                    List<String> uncovered,
                    List<String> unusedEntries,
                    List<String> builds,
-                   SortedMap<String, List<String>> noEffect) {
+                   SortedMap<String, List<String>> noEffect,
+                   List<String> scannersLeftToCi) {
     static Plan plan(List<Job> jobs,
                      SortedMap<String, String> leftToCi,
                      SortedMap<String, SortedMap<String, String>> classesLeftToCi,
@@ -27,8 +29,17 @@ public record Plan(List<Job> jobs,
                      List<String> uncovered,
                      List<String> unusedEntries,
                      List<String> builds,
-                     SortedMap<String, List<String>> noEffect) {
-        return new Plan(jobs, leftToCi, classesLeftToCi, noTestClasses, uncovered, unusedEntries, builds, noEffect);
+                     SortedMap<String, List<String>> noEffect,
+                     List<String> scannersLeftToCi) {
+        return new Plan(jobs,
+                        leftToCi,
+                        classesLeftToCi,
+                        noTestClasses,
+                        uncovered,
+                        unusedEntries,
+                        builds,
+                        noEffect,
+                        scannersLeftToCi);
     }
 
     public static Result<Plan> plan(PlanInput input, XmlReader reader) {

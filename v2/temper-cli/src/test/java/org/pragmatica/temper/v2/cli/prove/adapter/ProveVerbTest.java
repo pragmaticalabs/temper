@@ -185,7 +185,7 @@ class ProveVerbTest {
 
     @Test
     void aDocument_isPrintedWithItsReader_andNeitherItsModuleNorItsDependentsRun() throws IOException, InterruptedException {
-        start("{\"documents\":{\"*.md\":\"other\"}}");
+        start("{\"documents\":{\"*.md\":[\"other\"]}}");
         testClass("other", "OtherTest");
         commit();
         branch();
@@ -200,7 +200,7 @@ class ProveVerbTest {
 
     @Test
     void aDocumentNobodyReads_isPrinted_andSelectsNothing() throws IOException, InterruptedException {
-        start("{\"documents\":{\"*.md\":\"\"}}");
+        start("{\"documents\":{\"*.md\":[]}}");
         branch();
         write("lib/README.md", "x");
         commit();
@@ -209,8 +209,20 @@ class ProveVerbTest {
     }
 
     @Test
+    void aScannerLeftToCi_andAnUnreadDocument_arePrinted() throws IOException, InterruptedException {
+        start("{\"documents\":{\"*.md\":[\"nope\"]},\"readersLeftToCI\":{\"*.java\":\"other\"}}");
+        branch();
+        write("lib/README.md", "x");
+        write("lib/src/main/java/L.java", "class L {}");
+        commit();
+
+        assertThat(planned(0)).contains("left to CI: other (scans sources outside itself; left to CI)")
+                              .contains("document, changes no module: lib/README.md (no listed reader is in the reactor)");
+    }
+
+    @Test
     void aDocumentAPomNames_selectsThatModule() throws IOException, InterruptedException {
-        start("{\"documents\":{\"*.md\":\"\"}}", "other/pom.xml",
+        start("{\"documents\":{\"*.md\":[]}}", "other/pom.xml",
               "<project><groupId>g</groupId><artifactId>other</artifactId><version>1</version><build><resources><resource>"
               + "<directory>../shared</directory></resource></resources></build></project>");
         testClass("other", "OtherTest");
@@ -223,20 +235,10 @@ class ProveVerbTest {
     }
 
     @Test
-    void aPom_isNeverADocument() throws IOException, InterruptedException {
-        start("{\"documents\":{\"**\":\"\"}}");
-        branch();
-        write("lib/pom.xml", "<project><groupId>g</groupId><artifactId>lib</artifactId><version>2</version></project>");
-        commit();
-
-        assertThat(planned(0)).contains("lib");
-    }
-
-    @Test
     void aChangeToDocuments_isNotUsed_theBranchPointsAre() throws IOException, InterruptedException {
         start("{}");
         branch();
-        write(".temper/prove.json", "{\"documents\":{\"**\":\"\"}}");
+        write(".temper/prove.json", "{\"documents\":{\"*.md\":[]}}");
         write("lib/README.md", "x");
         commit();
 
@@ -304,7 +306,7 @@ class ProveVerbTest {
 
     @Test
     void theBaseMovingOnlyADocumentOfABuiltModule_isNot() throws IOException, InterruptedException {
-        assertThat(movedBase("lib/NOTES.md", "{\"documents\":{\"*.md\":\"\"}}")).doesNotContain("WARN");
+        assertThat(movedBase("lib/NOTES.md", "{\"documents\":{\"*.md\":[]}}")).doesNotContain("WARN");
     }
 
     @Test

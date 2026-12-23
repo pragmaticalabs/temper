@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.cli.prove;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.cli.prove.adapter.ProveJson;
@@ -43,13 +44,24 @@ class ProveFileTest {
         left classes of a sharded one| {"modules": {"m": {"shards": 2, "splitter": "s.py", "leaveToCI": {"A": "r"}}}} | modules.m.leaveToCI: not with shards
         left class without a reason  | {"modules": {"m": {"ownJob": true, "leaveToCI": {"A": ""}}}}        | modules.m.leaveToCI.A: expected a text
         rule target that is a number | {"otherFiles": {"*": 1}}                                            | otherFiles.*: expected a text
-        reader target that is a list | {"readBy": {"*": []}}                                               | readBy.*: expected a text
+        empty reader list            | {"readBy": {"*": []}}                                               | readBy.*: expected at least one module
+        empty scanner list           | {"readersLeftToCI": {"*": []}}                                      | readersLeftToCI.*: expected at least one module
         same field twice             | {"arguments": [], "arguments": []}                                  | not JSON
         text after the value         | {} {}                                                               | not JSON
         seconds of zero              | {"modules": {"m": {"seconds": 0}}}                                  | modules.m.seconds: expected a positive whole number
         seconds as a fraction        | {"modules": {"m": {"seconds": 1.5}}}                                | modules.m.seconds: expected a positive whole number
         seconds as a text            | {"modules": {"m": {"seconds": "9"}}}                                | modules.m.seconds: expected a positive whole number
-        document target as a number  | {"documents": {"*.md": 1}}                                          | documents.*.md: expected a text
+        document target as a number  | {"documents": {"*.md": 1}}                                          | documents.*.md: expected a list
+        document target as a text    | {"documents": {"*.md": "m"}}                                        | documents.*.md: expected a list
+        documents everything         | {"documents": {"**": []}}                                           | documents.**: expected a pattern
+        documents a directory        | {"documents": {"**/changelog.d/**": []}}                            | documents.**/changelog.d/**: expected a pattern
+        documents java               | {"documents": {"*.java": []}}                                       | documents.*.java: expected a pattern
+        documents a build file       | {"documents": {"jbct.toml": []}}                                    | documents.jbct.toml: expected a pattern
+        documents scripts            | {"documents": {"*.sh": []}}                                         | documents.*.sh: expected a pattern
+        documents workflows          | {"documents": {"*.yml": []}}                                        | documents.*.yml: expected a pattern
+        documents under src          | {"documents": {"**/src/**/*.md": []}}                               | documents.**/src/**/*.md: expected a pattern
+        documents under .temper      | {"documents": {".temper/*.md": []}}                                 | documents..temper/*.md: expected a pattern
+        documents under .mvn         | {"documents": {".mvn/*.md": []}}                                    | documents..mvn/*.md: expected a pattern
         not an object                | []                                                                  | prove.json: expected an object
         """)
     void refuses_namingTheField(String name, String text, String expected) {
@@ -65,6 +77,13 @@ class ProveFileTest {
     void reads_noFile_asTheEmptyValue() {
         assertThat(ProveJson.proveJson().read(Option.none()).unwrap()).isEqualTo(ProveFile.empty());
         assertThat(ProveJson.proveJson().read(Option.some("{}")).unwrap()).isEqualTo(ProveFile.empty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"*.md", "*.adoc", "docs/**/*.rst", "CHANGELOG.md"})
+    void reads_aDocumentPattern_ofADocumentSuffix(String glob) {
+        assertThat(ProveFixtures.file("{\"documents\": {\"" + glob + "\": []}}").documents()).extracting(Scope.DocumentRule::glob)
+                                                                                         .containsExactly(glob);
     }
 
     @Test

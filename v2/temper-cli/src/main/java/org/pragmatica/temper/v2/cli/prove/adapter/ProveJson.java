@@ -51,6 +51,7 @@ public sealed interface ProveJson {
                                   "otherFiles",
                                   "readBy",
                                   "documents",
+                                  "readersLeftToCI",
                                   "timings"))
                    .flatMap(object -> Result.all(object.texts("buildFirst"),
                                                  object.texts("arguments"),
@@ -58,18 +59,20 @@ public sealed interface ProveJson {
                                                  object.optional("memoryGiB", ProveJson::memory),
                                                  object.optional("modules", ProveJson::modules),
                                                  object.optional("otherFiles", ProveJson::rules),
-                                                 object.optional("readBy", ProveJson::rules),
+                                                 object.optional("readBy", ProveJson::listRules),
                                                  object.optional("documents", ProveJson::documents),
-                                                 object.optional("timings", ProveJson::timings))
-                                            .map((first, arguments, tags, memory, modules, others, readers, documents, timings) -> assembled(first,
-                                                                                                                                             arguments,
-                                                                                                                                             tags,
-                                                                                                                                             memory,
-                                                                                                                                             modules,
-                                                                                                                                             others,
-                                                                                                                                             readers,
-                                                                                                                                             documents,
-                                                                                                                                             timings)));
+                                                 object.optional("timings", ProveJson::timings),
+                                                 object.optional("readersLeftToCI", ProveJson::listRules))
+                                            .map((first, arguments, tags, memory, modules, others, readers, documents, timings, scanners) -> assembled(first,
+                                                                                                                                                       arguments,
+                                                                                                                                                       tags,
+                                                                                                                                                       memory,
+                                                                                                                                                       modules,
+                                                                                                                                                       others,
+                                                                                                                                                       readers,
+                                                                                                                                                       documents,
+                                                                                                                                                       timings,
+                                                                                                                                                       scanners)));
     }
 
     private static ProveFile assembled(List<String> first,
@@ -80,7 +83,8 @@ public sealed interface ProveJson {
                                        Option<List<ProveFile.Rule>> others,
                                        Option<List<ProveFile.Rule>> readers,
                                        Option<List<Scope.DocumentRule>> documents,
-                                       Option<SortedMap<String, String>> timings) {
+                                       Option<SortedMap<String, String>> timings,
+                                       Option<List<ProveFile.Rule>> scanners) {
         return ProveFile.proveFile(first,
                                    arguments,
                                    tags,
@@ -89,7 +93,8 @@ public sealed interface ProveJson {
                                    others.or(List.of()),
                                    readers.or(List.of()),
                                    documents.or(List.of()),
-                                   timings.or(new TreeMap<>()));
+                                   timings.or(new TreeMap<>()),
+                                   scanners.or(List.of()));
     }
 
     private static Result<SortedMap<String, String>> timings(Field field) {
@@ -256,15 +261,36 @@ public sealed interface ProveJson {
                                                             .toList()));
     }
 
-    /// In file order, as `rules`; "" says that no module reads.
+    /// As `rules`, where a pattern names one module or a list of them.
+    private static Result<List<ProveFile.Rule>> listRules(Field field) {
+        return field.members()
+                    .flatMap(members -> Result.allOf(members.entrySet()
+                                                            .stream()
+                                                            .map(entry -> entry.getValue()
+                                                                               .oneOrMany()
+                                                                               .map(modules -> rulesOf(entry.getKey(),
+                                                                                                       modules)))
+                                                            .toList()))
+                    .map(rules -> rules.stream()
+                                       .flatMap(List::stream)
+                                       .toList());
+    }
+
+    private static List<ProveFile.Rule> rulesOf(String glob, List<String> modules) {
+        return modules.stream()
+                      .map(module -> ProveFile.Rule.rule(glob, module))
+                      .toList();
+    }
+
+    /// In file order: the first pattern that matches a path decides; an empty list says that no module reads it.
     private static Result<List<Scope.DocumentRule>> documents(Field field) {
         return field.members()
                     .flatMap(members -> Result.allOf(members.entrySet()
                                                             .stream()
                                                             .map(entry -> entry.getValue()
-                                                                               .textOrEmpty()
-                                                                               .map(module -> Scope.DocumentRule.documentRule(entry.getKey(),
-                                                                                                                              module)))
+                                                                               .texts()
+                                                                               .map(modules -> Scope.DocumentRule.documentRule(entry.getKey(),
+                                                                                                                               modules)))
                                                             .toList()));
     }
 
@@ -323,10 +349,10 @@ public sealed interface ProveJson {
                    : refused("expected a text");
         }
 
-        Result<String> textOrEmpty() {
-            return node.isString()
-                   ? Result.success(node.asString())
-                   : refused("expected a text");
+        Result<List<String>> oneOrMany() {
+            return node.isArray()
+                   ? texts()
+                   : text().map(single -> List.of(single));
         }
 
         /// A regular expression that has the named groups.

@@ -255,7 +255,7 @@ class PlanTest {
     }
 
     private static final String DOCUMENTS = """
-        {"documents": {"**/.internal/**": "", "*.md": "checks"}, "readBy": {"*.md": "e2e"}, "otherFiles": {"*": "app"}}""";
+        {"documents": {"**/.internal/**/*.md": [], "*.txt.md": [], "*.md": ["checks"]}, "readBy": {"*.md": "e2e"}, "otherFiles": {"*": "app"}}""";
 
     @Test
     void aDocumentInAModule_selectsItsReader_notTheModuleOrItsDependents() {
@@ -267,7 +267,7 @@ class PlanTest {
 
     @Test
     void aDocumentNoModuleReads_selectsNothing() {
-        var planned = plan(input(file(DOCUMENTS), "lib/.internal/notes.md", ".internal/x.txt"));
+        var planned = plan(input(file(DOCUMENTS), "lib/.internal/notes.md", ".internal/x.md"));
 
         assertThat(planned.jobs()).isEmpty();
         assertThat(planned.uncovered()).isEmpty();
@@ -276,30 +276,105 @@ class PlanTest {
     @ParameterizedTest
     @ValueSource(strings = {"lib/src/main/resources/x.md", "lib/src/test/resources/x.md"})
     void aDocumentUnderSrc_selectsItsModule(String path) {
-        var planned = plan(input(file("{\"documents\": {\"*.md\": \"\"}}"), path));
+        var planned = plan(input(file("{\"documents\": {\"*.md\": []}}"), path));
 
         assertThat(planned.jobs()).flatExtracting(Job::modules).contains("lib", "app");
     }
 
-    @Test
-    void documentsThatMatchEverything_doNotSwallowAPomTheMvnDirectoryOrSources() {
-        var all = file("{\"documents\": {\"**\": \"\"}}");
+    @ParameterizedTest
+    @ValueSource(strings = {".temper/notes.md", "lib/.temper/notes.md", ".mvn/notes.md", "lib/.mvn/notes.md",
+                            "lib/src/main/resources/notes.md"})
+    void aPathUnderSrcTemperOrMvn_isNeverADocument(String path) {
+        var planned = input(file("{\"documents\": {\"*.md\": []}}"), path);
 
-        assertThat(input(all, ".mvn/maven.config").scope().everything().isPresent()).isTrue();
-        assertThat(input(all, "lib/pom.xml").scope().fates().get("lib/pom.xml")).isEqualTo(Fate.NoEffect.noEffect());
-        assertThat(input(all, "lib/src/L.java").scope().changed()).containsExactly("lib");
+        assertThat(planned.scope().fates().get(path)).isNotInstanceOf(Fate.Document.class);
     }
 
     @Test
-    void aDocumentEntryNamingNoModule_isListedAndPassedOver() {
-        var planned = plan(input(file("{\"documents\": {\"lib/*.md\": \"nope\", \"*.md\": \"\"}}"), "lib/README.md"));
+    void aFileNoPatternMatches_selectsItsModule() {
+        var planned = input(file("{\"documents\": {\"docs/*.md\": []}}"), "lib/README.md");
+
+        assertThat(planned.scope().changed()).containsExactly("lib");
+    }
+
+    @Test
+    void theFirstPatternThatMatches_namesTheOnlyReaders() {
+        var documents = file("{\"documents\": {\"lib/*.md\": [\"checks\"], \"*.md\": [\"e2e\"]}}");
+
+        assertThat(modulesOf(plan(input(documents, "lib/a.md")))).containsExactly(List.of("checks"));
+        assertThat(modulesOf(plan(input(documents, "app/a.md")))).containsExactly(List.of("e2e"));
+    }
+
+    @Test
+    void aDocumentWithTwoReaders_selectsBoth() {
+        var planned = plan(input(file("{\"documents\": {\"*.md\": [\"checks\", \"top\"]}}"), "lib/a.md"));
+
+        assertThat(planned.jobs()).flatExtracting(Job::modules).contains("checks", "top").doesNotContain("lib", "app");
+    }
+
+    @Test
+    void aNestedChangelog_isReadApartFromTheRootOne() {
+        var documents = file("{\"documents\": {\"*/**/CHANGELOG.md\": [\"checks\"], \"CHANGELOG.md\": []}}");
+
+        assertThat(modulesOf(plan(input(documents, "lib/CHANGELOG.md")))).containsExactly(List.of("checks"));
+        assertThat(plan(input(documents, "CHANGELOG.md")).jobs()).isEmpty();
+    }
+
+    @Test
+    void aReaderNotInTheReactor_isListed_andTheOthersRead() {
+        var planned = plan(input(file("{\"documents\": {\"*.md\": [\"nope\", \"checks\"]}}"), "lib/README.md"));
+
+        assertThat(modulesOf(planned)).containsExactly(List.of("checks"));
+        assertThat(planned.unusedEntries()).containsExactly("documents.*.md: nope");
+        assertThat(planned.uncovered()).isEmpty();
+    }
+
+    @Test
+    void aDocumentWhoseReadersAreAllMissing_isUncovered_andNoLaterPatternIsAsked() {
+        var planned = plan(input(file("{\"documents\": {\"lib/*.md\": [\"nope\"], \"*.md\": [\"checks\"]}}"), "lib/README.md"));
 
         assertThat(planned.jobs()).isEmpty();
+        assertThat(planned.uncovered()).containsExactly("lib/README.md");
         assertThat(planned.unusedEntries()).containsExactly("documents.lib/*.md: nope");
+    }
 
-        var alone = plan(input(file("{\"documents\": {\"*.md\": \"nope\"}}"), "lib/README.md"));
+    @Test
+    void aReaderListOfReadBy_addsEachModule() {
+        var planned = plan(input(file("{\"readBy\": {\"*.md\": [\"checks\", \"top\"]}}"), "lib/src/x.md"));
 
-        assertThat(alone.jobs()).flatExtracting(Job::modules).contains("lib");
+        assertThat(planned.jobs()).flatExtracting(Job::modules).contains("lib", "checks", "top");
+    }
+
+    // ---- scanners left to CI
+
+    private static final String SCANNERS = """
+        {"readersLeftToCI": {"*.java": ["checks", "nope"], "lib/pom.xml": "top"}}""";
+
+    @Test
+    void aScannerThePlanDoesNotTest_isLeftToCi_andAddsNoJob() {
+        var planned = plan(input(file(SCANNERS), "split/src/S.java"));
+
+        assertThat(planned.scannersLeftToCi()).containsExactly("checks");
+        assertThat(planned.jobs()).isEqualTo(plan(input(file("{}"), "split/src/S.java")).jobs());
+        assertThat(planned.unusedEntries()).containsExactly("readersLeftToCI.*.java: nope");
+    }
+
+    @Test
+    void aScannerThatIsTested_isNotNamed() {
+        assertThat(plan(input(file("{\"readersLeftToCI\": {\"*.java\": \"lib\"}}"), "lib/src/L.java")).scannersLeftToCi()).isEmpty();
+    }
+
+    @Test
+    void aPom_isLookedUpForScanners() {
+        assertThat(plan(input(file(SCANNERS), "lib/pom.xml")).scannersLeftToCi()).containsExactly("top");
+    }
+
+    @Test
+    void aDocument_isNotLookedUpForScanners() {
+        var both = file("{\"documents\": {\"*.md\": []}, \"readersLeftToCI\": {\"*\": \"checks\"}}");
+
+        assertThat(plan(input(both, "lib/README.md")).scannersLeftToCi()).isEmpty();
+        assertThat(plan(input(both, "lib/notes.txt")).scannersLeftToCi()).containsExactly("checks");
     }
 
     private static PlanInput splitTimed(List<List<String>> split) {
