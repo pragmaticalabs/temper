@@ -6,6 +6,7 @@ import java.util.Set;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
@@ -159,8 +160,8 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
         var profiled = Stream.concat(alone.stream(),
                                      untested.stream().filter(module -> !profilesOf(module).isEmpty()))
                              .sorted();
-        var groups = Stream.concat(grouped(plain,
-                                           Math.max(1, MAX_JOBS - own.size())).stream(),
+        var groups = Stream.concat(separated(grouped(plain,
+                                                     Math.max(1, MAX_JOBS - own.size()))).stream(),
                                    Stream.concat(profiled, own.stream()).map(List::of));
         var together = groups.map(modules -> job(modules, Option.none(), List.of(), seconds(modules)));
         var split = shards.entrySet().stream().flatMap(entry -> shardJobs(entry.getKey(), entry.getValue()));
@@ -279,7 +280,7 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                    : List.of(modules);
         }
 
-        var longest = Comparator.comparingDouble(this::weight).reversed();
+        var longest = longestFirst();
         var heavy = modules.stream()
                            .filter(module -> weight(module) >= LONG_MODULE_SECONDS)
                            .sorted(longest)
@@ -320,6 +321,89 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                                         .ifPresent(group -> group.add(module)));
 
         return groups;
+    }
+
+    /// Two modules that count one class name never share a job, nor does one that counts it and one that only holds it: a report
+    /// names a class without its module, so either would stand for the other. A module that has to leave its group goes, longest
+    /// first, into the least loaded group that takes it, else into a new one, also above the usual number of jobs. Groups without
+    /// such a pair stay as they are.
+    private List<List<String>> separated(List<List<String>> groups) {
+        var kept = groups.stream().map(this::apart).toList();
+        var staying = kept.stream().flatMap(List::stream).collect(Collectors.toSet());
+
+        return groups.stream()
+                     .flatMap(List::stream)
+                     .filter(module -> !staying.contains(module))
+                     .sorted(longestFirst())
+                     .reduce(kept,
+                             this::placed,
+                             (first, _) -> first);
+    }
+
+    private List<String> apart(List<String> group) {
+        var taken = group.stream()
+                         .sorted(longestFirst())
+                         .reduce(List.<String> of(),
+                                 this::admitted,
+                                 (first, _) -> first);
+
+        return group.stream()
+                    .filter(taken::contains)
+                    .toList();
+    }
+
+    private List<String> admitted(List<String> taken, String module) {
+        return takes(taken, module)
+               ? Stream.concat(taken.stream(),
+                               Stream.of(module))
+                       .toList()
+               : taken;
+    }
+
+    private List<List<String>> placed(List<List<String>> groups, String module) {
+        var into = Option.from(IntStream.range(0,
+                                               groups.size())
+                                        .boxed()
+                                        .filter(index -> takes(groups.get(index),
+                                                               module))
+                                        .min(Comparator.comparingDouble(index -> seconds(groups.get(index)))));
+
+        return into.map(index -> joined(groups, index, module))
+                   .or(() -> Stream.concat(groups.stream(),
+                                           Stream.of(List.of(module)))
+                                   .toList());
+    }
+
+    private static List<List<String>> joined(List<List<String>> groups, int into, String module) {
+        return IntStream.range(0,
+                               groups.size())
+                        .mapToObj(index -> index == into
+                                           ? Stream.concat(groups.get(index).stream(),
+                                                           Stream.of(module))
+                                                   .sorted()
+                                                   .toList()
+                                           : groups.get(index))
+                        .toList();
+    }
+
+    private boolean takes(List<String> group, String module) {
+        return group.stream()
+                    .noneMatch(other -> counts(module, other) || counts(other, module));
+    }
+
+    /// Whether a class name that `counting` counts stands in `holding`.
+    private boolean counts(String counting, String holding) {
+        var held = new HashSet<>(input.standing().getOrDefault(holding, List.of()));
+
+        return input.testNames()
+                    .getOrDefault(counting,
+                                  List.of())
+                    .stream()
+                    .anyMatch(held::contains);
+    }
+
+    private Comparator<String> longestFirst() {
+        return Comparator.comparingDouble(this::weight).reversed();
     }
 
     private List<String> profilesOf(String module) {
