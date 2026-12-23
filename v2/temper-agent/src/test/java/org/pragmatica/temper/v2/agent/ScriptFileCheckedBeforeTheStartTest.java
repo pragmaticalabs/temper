@@ -18,6 +18,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 import org.pragmatica.temper.v2.agent.adapter.HostClock;
 import org.pragmatica.temper.v2.agent.adapter.JobSources;
+import org.pragmatica.temper.v2.agent.adapter.MirrorCare;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
@@ -192,7 +193,7 @@ class ScriptFileCheckedBeforeTheStartTest {
     private PrepareState state(Spec spec, CommandRunner git) throws Exception {
         try (var executor = Executors.newSingleThreadExecutor()) {
             var sources = JobSources.jobSources(_ -> SourceError.NotFetched.notFetched("none", "a sha source has no bundle").result(), git,
-                                                directory.resolve("mirror"), directory.resolve("ws"), directory.resolve("jobs"), Duration.ofMinutes(2), HostClock.system(), executor);
+                                                MirrorCare.untouched(), directory.resolve("mirror"), directory.resolve("ws"), directory.resolve("jobs"), Duration.ofMinutes(2), HostClock.system(), executor);
 
             sources.begin(ID, spec, Option.none()).onFailure(ScriptFileCheckedBeforeTheStartTest::unexpected);
             executor.shutdown();

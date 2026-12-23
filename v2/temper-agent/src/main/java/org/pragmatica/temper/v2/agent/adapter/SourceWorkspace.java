@@ -5,10 +5,12 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.HexFormat;
+import java.util.function.Supplier;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.ThrowingFn0;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.Verify;
@@ -35,28 +37,56 @@ import org.pragmatica.temper.v2.protocol.spec.ScriptFile;
 /// fails fails the preparation (the conservative direction: no silent leftover), after the real outcome has been decided.
 /// All git calls go through the `CommandRunner` seam, as an argument vector built by [GitCommand] and run under its one pinned environment, and the
 /// text git answers is read only by the grammar parser. The production runner is the bounded one: every git call has a deadline.
-public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror) {
+public record SourceWorkspace(SourceFetch fetch,
+                              CommandRunner git,
+                              Path mirror,
+                              MirrorCare care,
+                              String repo,
+                              Option<Path> ticket) {
     /// The deadline of one git call of the production runner (MARKED GUESS: a fetch of a 64 MiB bundle and a checkout finish well inside it).
     public static final Duration GIT_DEADLINE = Duration.ofMinutes(5);
     private static final String SHA = "[0-9a-f]{40}";
 
     /// The workspace maker whose git is the agent's bounded runner (`HostAdapters.boundedRunner`).
     public static SourceWorkspace sourceWorkspace(SourceFetch fetch, Path mirror) {
-        return sourceWorkspace(fetch, HostAdapters.boundedRunner(GIT_DEADLINE), mirror);
+        return sourceWorkspace(fetch,
+                               HostAdapters.boundedRunner(GIT_DEADLINE),
+                               mirror,
+                               MirrorCare.untouched(),
+                               mirror.toString());
     }
 
-    /// The workspace maker over the given runner: the seam a test fills with a runner that counts or answers.
-    public static SourceWorkspace sourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror) {
-        return new SourceWorkspace(fetch, git, mirror);
+    /// One preparation's view of a mirror: `care` holds the exclusion of `mirror` and clears it after a kill, `repo` names it in the alarm.
+    public static SourceWorkspace sourceWorkspace(SourceFetch fetch,
+                                                  CommandRunner git,
+                                                  Path mirror,
+                                                  MirrorCare care,
+                                                  String repo) {
+        return new SourceWorkspace(fetch, git, mirror, care, repo, Option.none());
     }
 
     /// The workspace at `workspace` for the bundle named `bundleSha256` and the commit `headSha`; the path of the workspace.
     public Result<Path> prepare(String bundleSha256, String headSha, Path workspace) {
+        return forTicket(workspace).bundled(bundleSha256, headSha, workspace);
+    }
+
+    private SourceWorkspace forTicket(Path workspace) {
+        return new SourceWorkspace(fetch,
+                                   git,
+                                   mirror,
+                                   care,
+                                   repo,
+                                   Option.some(workspace.toAbsolutePath()));
+    }
+
+    private Result<Path> bundled(String bundleSha256, String headSha, Path workspace) {
         return submitted(headSha).flatMap(_ -> fetch.fetch(bundleSha256))
                         .flatMap(SourceWorkspace::withinCap)
                         .flatMap(content -> named(content, bundleSha256))
+                        .flatMap(content -> readable().map(_ -> content))
                         .flatMap(content -> stored(content).flatMap(file -> cleaned(file,
                                                                                     imported(file, headSha))))
+                        .flatMap(_ -> proven(headSha))
                         .flatMap(_ -> made(headSha,
                                            workspace.toAbsolutePath()));
     }
@@ -66,7 +96,13 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
     /// `SourceError` table applies: a sha that is not 40 lowercase hex is `BadHead` (terminal); a fetch that fails, whether it could not run or git refused it, is `NotMade`
     /// (transient: the host's network or GitHub's answer says nothing about the source), so the ticket is run again.
     public Result<Path> fromSha(String headSha, Path workspace) {
-        return submitted(headSha).flatMap(this::held)
+        return forTicket(workspace).fetched(headSha, workspace);
+    }
+
+    private Result<Path> fetched(String headSha, Path workspace) {
+        return submitted(headSha).flatMap(sha -> readable().map(_ -> sha))
+                        .flatMap(this::held)
+                        .flatMap(_ -> proven(headSha))
                         .flatMap(_ -> made(headSha,
                                            workspace.toAbsolutePath()));
     }
@@ -108,8 +144,9 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
     /// workspace of an id the book does not hold is garbage. A failure to clear is not reported here: the preparation that follows fails at its own add
     /// (`NotMade`), never as a silent success.
     public Result<Unit> discarded(Path workspace) {
-        return removed(workspace.toAbsolutePath()).fold(_ -> Result.success(Unit.unit()),
-                                                        _ -> Result.success(Unit.unit()));
+        return forTicket(workspace).removed(workspace.toAbsolutePath())
+                        .fold(_ -> Result.success(Unit.unit()),
+                              _ -> Result.success(Unit.unit()));
     }
 
     private static Result<String> submitted(String headSha) {
@@ -179,18 +216,74 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
     /// mechanism is that the fetch's failure is dropped for the first verification's cause. `SourceWorkspaceTest` pins it with a mirror that has no remote.
     private Result<Unit> refetched(Cause cause, Path file) {
         return cause instanceof SourceError.BaseMissing
-               ? updated().fold(failure -> cause.<Unit> result(), done -> verification(file))
+               ? updated().flatMap(updated -> updated
+                                              ? verification(file)
+                                              : cause.<Unit> result())
                : cause.<Unit> result();
     }
 
     /// The mirror is a `git clone --mirror`, so `origin` names where it came from (MARKED GUESS: the host's provisioning, the REQUIRED row `SourceMirror.provisioned`).
-    private Result<Unit> updated() {
-        return run(mirror,
-                   detail -> SourceError.NotMade.notMade("mirror fetch", detail),
-                   "fetch",
-                   "--quiet",
-                   "--no-tags",
-                   "origin").map(_ -> Unit.unit());
+    /// Whether origin was fetched, by git's own answer: a fetch that gave none (killed, never in its scope) is the failure itself, never
+    /// a missing base.
+    private Result<Boolean> updated() {
+        return accepted("fetch", "--quiet", "--no-tags", "origin");
+    }
+
+    /// Whether git answered zero; a call that ended without git's own answer is a failure.
+    private Result<Boolean> accepted(String... arguments) {
+        return ran(mirror, arguments).map(output -> output.exit() == 0);
+    }
+
+    /// A clearing still owed is made here, before the preparation stores its bundle in the mirror: made later, it would take that bundle for
+    /// a left one. A mirror that was cleared and not proven since then reads its refs before it is used.
+    private Result<Unit> readable() {
+        return care.settled(mirror, ticket)
+                   .flatMap(_ -> care.unproven(mirror)
+                                 ? repaired(this::refsSound)
+                                 : Result.success(Unit.unit()));
+    }
+
+    /// The proof of a cleared mirror for the commit needed, once it is there: refs, the commit and its tree.
+    private Result<Unit> proven(String headSha) {
+        return care.unproven(mirror)
+               ? repaired(() -> commitSound(headSha)).map(_ -> care.proved(mirror, repo))
+               : Result.success(Unit.unit());
+    }
+
+    private Result<Boolean> refsSound() {
+        return accepted("for-each-ref");
+    }
+
+    private Result<Boolean> commitSound(String headSha) {
+        return refsSound().flatMap(sound -> sound
+                                            ? accepted("cat-file", "-e", headSha + "^{commit}")
+                                            : Result.success(false))
+                        .flatMap(sound -> sound
+                                          ? accepted("cat-file", "-e", headSha + "^{tree}")
+                                          : Result.success(false));
+    }
+
+    /// The proof; if it fails, one refetch of everything (a plain fetch would not bring back an object the refs claim is there) and the
+    /// proof again; still failing, the host's mirror is damaged: alarm, and the ticket is booked again. The mirror is never removed.
+    private Result<Unit> repaired(Supplier<Result<Boolean>> proof) {
+        return proof.get()
+                    .flatMap(sound -> sound
+                                      ? Result.success(Unit.unit())
+                                      : refetchedAll(proof));
+    }
+
+    private Result<Unit> refetchedAll(Supplier<Result<Boolean>> proof) {
+        return accepted("fetch", "--quiet", "--no-tags", "--refetch", "origin").flatMap(_ -> proof.get())
+                       .flatMap(sound -> sound
+                                         ? Result.success(Unit.unit())
+                                         : damaged());
+    }
+
+    private Result<Unit> damaged() {
+        care.damaged(repo);
+
+        return SourceError.NotMade.notMade("mirror proof",
+                                           "the mirror of " + repo + " is damaged and could not be repaired").result();
     }
 
     private Result<Unit> entered(Path file, String headSha) {
@@ -236,17 +329,31 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
     }
 
     private Result<Unit> removed(Path workspace) {
-        return Result.all(run(mirror,
-                              detail -> SourceError.NotMade.notMade("worktree remove", detail),
-                              "worktree",
-                              "remove",
-                              "--force",
-                              workspace.toString()),
+        return Result.all(unregistered(workspace),
                           run(mirror,
                               detail -> SourceError.NotMade.notMade("worktree prune", detail),
                               "worktree",
                               "prune"))
                      .map((_, _) -> Unit.unit());
+    }
+
+    /// A killed `worktree add` leaves its entry locked: forced twice it goes, unless the workspace's `.git` was not written yet; then
+    /// it is unlocked and the directory deleted, and the prune that follows drops the entry.
+    private Result<Unit> unregistered(Path workspace) {
+        return run(mirror,
+                   detail -> SourceError.NotMade.notMade("worktree remove", detail),
+                   "worktree",
+                   "remove",
+                   "--force",
+                   "--force",
+                   workspace.toString()).fold(refusal -> unlocked(workspace, refusal),
+                                              _ -> Result.success(Unit.unit()));
+    }
+
+    private Result<Unit> unlocked(Path workspace, Cause refusal) {
+        return accepted("worktree", "unlock", workspace.toString()).flatMap(wasLocked -> wasLocked
+                                                                                         ? MirrorCare.deleted(workspace)
+                                                                                         : refusal.<Unit> result());
     }
 
     private static Result<Path> parentOf(Path workspace) {
@@ -296,11 +403,26 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
     }
 
     /// The ONE `git.run` call site of the workspace (`GitRunnerRuleTest`): the argument vector and the pinned environment of `GitCommand`; a command that could not RUN is `NotMade`.
+    /// The one git call: under the mirror's exclusion, after a clearing a kill left owing, and followed by the clearing when it ends
+    /// without git's own answer (signal, memory, deadline, never in its scope).
     private Result<CommandOutput> ran(Path directory, String... arguments) {
+        return care.excluded(mirror,
+                             () -> care.settled(mirror, ticket)
+                                       .flatMap(_ -> called(directory, arguments)));
+    }
+
+    private Result<CommandOutput> called(Path directory, String... arguments) {
         return git.run(GitCommand.gitCommand(directory, arguments),
                        GitCommand.ENVIRONMENT)
                   .mapError(cause -> SourceError.NotMade.notMade("git " + arguments[0],
-                                                                 cause.message()));
+                                                                 cause.message()))
+                  .fold(this::clearedAfter, Result::success);
+    }
+
+    private Result<CommandOutput> clearedAfter(Cause cause) {
+        return care.cleared(mirror, ticket)
+                   .fold(Cause::result,
+                         _ -> cause.result());
     }
 
     private static Result<String> succeeded(CommandOutput output, Fn1<Cause, String> refusal) {

@@ -60,6 +60,17 @@ public final class Failures {
         return unit();
     }
 
+    /// A host-level entry of `step` whose text is `text` itself, without the step before it (a damaged mirror's alarm), cut like any other.
+    public synchronized Unit recordHost(String step, String text) {
+        var key = step + " (sweep)";
+
+        byStep.remove(key);
+        byStep.put(key, new Entry(step, Option.none(), cut(text), false));
+        byStep.keySet().stream().limit(Math.max(0, byStep.size() - LIMIT)).toList().forEach(byStep::remove);
+
+        return unit();
+    }
+
     /// The host-level entry of `step` (a failure with no ticket) leaves the list: its cause is gone (`ImagePuller`).
     public synchronized Unit clear(String step) {
         byStep.remove(step + " (sweep)");
