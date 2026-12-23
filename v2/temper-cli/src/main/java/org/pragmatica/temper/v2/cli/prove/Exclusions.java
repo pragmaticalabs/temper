@@ -98,6 +98,7 @@ record Exclusions(Plugin surefire, Plugin failsafe, boolean verifies, List<Strin
 
         return Plugin.plugin(name,
                              written,
+                             settings.nearestUnsettled(artifact(name), "excludedGroups"),
                              value.map(Exclusions::listed).or(List.of()),
                              unresolved,
                              diverging,
@@ -287,18 +288,18 @@ record Exclusions(Plugin surefire, Plugin failsafe, boolean verifies, List<Strin
                     : failsafe;
 
         if (usable(natural) && natural.runs(path)) {
-            return Run.run(Option.none(), natural.tags());
+            return Run.run(Option.none(), natural);
         }
 
         if (usable(other) && other.runs(path)) {
-            return Run.run(Option.none(), other.tags());
+            return Run.run(Option.none(), other);
         }
 
         var meant = natural.skippedBy().isPresent() && usable(other) && matching(other.includes(), path).isPresent()
                     ? other
                     : natural;
 
-        return Run.run(Option.some(reason(meant, path)), natural.tags());
+        return Run.run(Option.some(reason(meant, path)), natural);
     }
 
     /// Why no run takes the class: a plugin the build never reaches is said first, then what it is set to.
@@ -329,17 +330,20 @@ record Exclusions(Plugin surefire, Plugin failsafe, boolean verifies, List<Strin
                                    .findFirst());
     }
 
-    /// `leftOut` is the plugin and setting that leave the class out, `tags` the excluded tags of the plugin that runs it.
-    record Run(Option<String> leftOut, List<String> tags) {
-        static Run run(Option<String> leftOut, List<String> tags) {
-            return new Run(leftOut, tags);
+    /// `leftOut` is the plugin and setting that leave the class out, `tags` the excluded tags of the plugin that runs it,
+    /// `unsettled` the profile they are written in when it is not known whether it is active.
+    record Run(Option<String> leftOut, List<String> tags, Option<String> unsettled) {
+        static Run run(Option<String> leftOut, Plugin plugin) {
+            return new Run(leftOut, plugin.tags(), plugin.unsettled());
         }
     }
 
-    /// `written` is the `excludedGroups` element's text as it stands, `tags` what it resolves to, `unresolved` the text that does
+    /// `written` is the `excludedGroups` element's text as it stands, `unsettled` the profile it stands in when it is not known
+    /// whether that is active, `tags` what it resolves to, `unresolved` the text that does
     /// not resolve, `diverging` that executions differ in it. No `includes` means the plugin's own patterns.
     record Plugin(String name,
                   Option<String> written,
+                  Option<String> unsettled,
                   List<String> tags,
                   Option<String> unresolved,
                   boolean diverging,
@@ -349,6 +353,7 @@ record Exclusions(Plugin surefire, Plugin failsafe, boolean verifies, List<Strin
                   List<String> excludes) {
         static Plugin plugin(String name,
                              Option<String> written,
+                             Option<String> unsettled,
                              List<String> tags,
                              Option<String> unresolved,
                              boolean diverging,
@@ -358,6 +363,7 @@ record Exclusions(Plugin surefire, Plugin failsafe, boolean verifies, List<Strin
                              List<String> excludes) {
             return new Plugin(name,
                               written,
+                              unsettled,
                               List.copyOf(tags),
                               unresolved,
                               diverging,

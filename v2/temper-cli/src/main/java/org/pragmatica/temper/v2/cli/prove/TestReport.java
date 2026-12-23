@@ -77,7 +77,7 @@ public record TestReport(Map<String, List<String>> classes,
                                               found.name()
                                              + ": " + (before.containsKey(found.path())
                                                        ? "counted at the branch point, now "
-                                                       : "") + why(file, found)));
+                                                       : "") + why(exclusions, file, found)));
         var present = now.stream().map(TestClasses.Found::path).collect(Collectors.toSet());
         var gone = before.values()
                          .stream()
@@ -135,7 +135,7 @@ public record TestReport(Map<String, List<String>> classes,
         return relative.substring(0, relative.lastIndexOf('.'));
     }
 
-    private static String why(ProveFile file, TestClasses.Found found) {
+    private static String why(Map<String, Exclusions> exclusions, ProveFile file, TestClasses.Found found) {
         return found.why()
                     .map(why -> switch (why) {
             case ABSTRACT -> "abstract class or interface";
@@ -143,9 +143,18 @@ public record TestReport(Map<String, List<String>> classes,
             case LEFT_OUT -> "left out by " + found.tag().or("");
             case SKIPPED -> skipped(file,
                                     found.module(),
-                                    found.tag().or(""));
+                                    found.tag().or("")) + unsettled(exclusions, found);
         })
                     .or("");
+    }
+
+    /// The tag is taken as excluded also where the profile that says so may be inactive; then the line says it.
+    private static String unsettled(Map<String, Exclusions> exclusions, TestClasses.Found found) {
+        return Option.option(exclusions.get(found.module()))
+                     .flatMap(settings -> settings.run(relative(found.path()))
+                                                  .unsettled())
+                     .map(profile -> " of profile " + profile + ", not known whether active")
+                     .or("");
     }
 
     private static String skipped(ProveFile file, String module, String tag) {
