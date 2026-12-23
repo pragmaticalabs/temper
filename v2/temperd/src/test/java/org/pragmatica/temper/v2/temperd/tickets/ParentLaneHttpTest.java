@@ -62,7 +62,7 @@ class ParentLaneHttpTest extends SubmitTestBase {
         var response = cancel(id, LANE);
 
         assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
-        assertThat(served(id).get("state").asString()).isEqualTo("SEALED");
+        assertThat(served(id).get("state").asString()).isEqualTo("SEALED(CANCELLED)");
     }
 
     @Test
