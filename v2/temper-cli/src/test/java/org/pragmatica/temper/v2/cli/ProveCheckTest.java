@@ -24,6 +24,7 @@ import org.pragmatica.temper.v2.protocol.record.WindowKills;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.FailureKind;
+import org.pragmatica.temper.v2.protocol.verdict.LostReason;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import java.io.IOException;
@@ -190,7 +191,38 @@ class ProveCheckTest {
         var rows = passedAll();
         rows.add("{\"id\":\"t000000000fe\",\"state\":\"UNREADABLE\",\"submitted_at\":\"2026-12-02T09:00:00Z\"}");
 
-        assertThat(check(body(rows)).code()).isEqualTo(20);
+        var answer = check(body(rows));
+
+        assertThat(answer.code()).as(answer.out() + answer.err()).isEqualTo(20);
+        assertThat(answer.out()).contains("t000000000fe could not be read");
+    }
+
+    @Test
+    void aRowWithoutASubmissionTime_isUndecided() {
+        var rows = passedAll();
+        rows.set(0, rows.getFirst().replace("\"submitted_at\":\"2026-12-02T10:00:00Z\",", ""));
+        var answer = check(body(rows));
+
+        assertThat(answer.code()).as(answer.out() + answer.err()).isEqualTo(20);
+        assertThat(answer.out()).contains("could not be read");
+    }
+
+    @Test
+    void aRunLostForTheHostsMemory_isUndecided_withARepeat_thatAReplacementHasSpent() {
+        var rows = passedAll();
+        var first = jobs.getFirst();
+        var verdict = Verdict.Lost.lost(LostReason.HOST_OOM).text();
+        var lost = row(spec(first, proving.commit(), List.of()), record(first, Set.of()), verdict);
+        rows.set(0, lost);
+        var once = check(body(rows));
+
+        rows.set(0, lost.replace("\"state\"", "\"original\":\"t00000000000\",\"state\""));
+        var spent = check(body(rows));
+
+        assertThat(once.code()).as(once.out() + once.err()).isEqualTo(20);
+        assertThat(once.out()).contains("a repeat is possible");
+        assertThat(spent.code()).isEqualTo(20);
+        assertThat(spent.out()).contains("replaces t00000000000").doesNotContain("a repeat is possible");
     }
 
     @Test
