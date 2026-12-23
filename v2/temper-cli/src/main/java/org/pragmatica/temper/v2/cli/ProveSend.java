@@ -3,6 +3,8 @@ package org.pragmatica.temper.v2.cli;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -25,15 +27,17 @@ import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 ///
 /// A job is sent only when two reads, `SECOND_READ_AFTER` apart, both say it is due; every sent run is read back before the
 /// next is sent; after the first failure nothing is sent, and the jobs that run are followed to their end.
+///
+/// `--again` sends once more the jobs that are undecided at the first read, each once by hand over all commands.
 public sealed interface ProveSend {
     Duration ROUND = Duration.ofSeconds(60);
     /// MARKED GUESS.
     int DEFAULT_WAIT_MINUTES = 240;
 
     /// What the command line asked for.
-    record Order(String directory, String base, String lane, Duration limit) {
-        public static Order order(String directory, String base, String lane, Duration limit) {
-            return new Order(directory, base, lane, limit);
+    record Order(String directory, String base, String lane, Duration limit, boolean again) {
+        public static Order order(String directory, String base, String lane, Duration limit, boolean again) {
+            return new Order(directory, base, lane, limit, again);
         }
     }
 
@@ -91,19 +95,21 @@ public sealed interface ProveSend {
         }
     }
 
-    /// What one command remembers: the last decision, the first that said failed, the unchecked ticket, the uploaded bundle and
-    /// whether the lost controller was spoken of.
+    /// What one command remembers: the last decision, the first that said failed, the unchecked ticket, the uploaded bundle,
+    /// whether the lost controller was spoken of, and the jobs to send again by hand, chosen at the first read.
     record Memory(Slot<Option<Decision>> last,
                   Slot<Option<Decision>> failed,
                   Slot<Option<Pending>> pending,
                   Slot<Option<String>> blob,
-                  Slot<Boolean> saidLost) {
+                  Slot<Boolean> saidLost,
+                  Slot<Option<Set<Integer>>> again) {
         static Memory memory() {
             return new Memory(Slot.slot(Option.none()),
                               Slot.slot(Option.none()),
                               Slot.slot(Option.none()),
                               Slot.slot(Option.none()),
-                              Slot.slot(false));
+                              Slot.slot(false),
+                              Slot.slot(Option.none()));
         }
     }
 
@@ -194,7 +200,36 @@ public sealed interface ProveSend {
         private Result<Reading> read() {
             return ProveVerb.matched(proving, repo, env).map(matching -> observed(Reading.reading(matching,
                                                                                                   Decision.decide(matching,
-                                                                                                                  ProveVerb.REPEATS))));
+                                                                                                                  ProveVerb.REPEATS,
+                                                                                                                  again(matching)))));
+        }
+
+        /// Only the jobs undecided when the command starts were seen by the person who asked.
+        private Set<Integer> again(Matching matching) {
+            return memory.again()
+                         .get()
+                         .or(() -> chosen(order.again()
+                                          ? Decision.again(matching)
+                                          : Set.of()));
+        }
+
+        private Set<Integer> chosen(Set<Integer> jobs) {
+            memory.again().set(Option.some(jobs));
+            if (order.again()) {
+                env.progress()
+                   .say(jobs.isEmpty()
+                        ? "--again: no undecided job may be sent again"
+                        : "--again: job " + numbers(jobs) + " may be sent once more");
+            }
+
+            return jobs;
+        }
+
+        private static String numbers(Set<Integer> jobs) {
+            return jobs.stream()
+                       .sorted()
+                       .map(index -> String.valueOf(index + 1))
+                       .collect(Collectors.joining(", "));
         }
 
         /// The first failure is kept, whatever a later read shows, and said at once.
