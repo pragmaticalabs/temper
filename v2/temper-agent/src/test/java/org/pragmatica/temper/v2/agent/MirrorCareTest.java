@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -163,6 +164,24 @@ class MirrorCareTest {
     @Test
     void aSliceThatCannotBeRead_blocksTheRemoval() throws Exception {
         assertNothingRemoved(slice(1, "Failed to connect to bus\n"));
+    }
+
+    @Test
+    void aClearingThatWasRefused_isOwed_andNoGitRunsBeforeIt() throws Exception {
+        var lock = plant(mirror.resolve("HEAD.lock"));
+        var shown = new AtomicReference<>("ActiveState=active\nTasksCurrent=2\n");
+        care = MirrorCare.mirrorCare(argv -> slice(0, shown.get()).run(argv), "1000", failures);
+        prepare(killing("bundle"), directory.resolve("ws/t-10"));
+        gitCommands.clear();
+
+        var refused = prepare(real(), directory.resolve("ws/t-11"));
+
+        assertThat(cause(refused).message()).contains("not empty");
+        assertThat(gitCommands).isEmpty();
+        assertThat(lock).exists();
+        shown.set(EMPTY_SLICE);
+        assertThat(prepare(real(), directory.resolve("ws/t-12")).isSuccess()).isTrue();
+        assertThat(lock).doesNotExist();
     }
 
     @Test
