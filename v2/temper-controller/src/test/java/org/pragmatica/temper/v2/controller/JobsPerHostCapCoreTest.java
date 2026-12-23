@@ -65,15 +65,40 @@ class JobsPerHostCapCoreTest {
         assertThat(offeredIds(offers(jobs(4, 0), head, late))).containsExactly("head00000000");
     }
 
+    /// h2 has free memory and no place, so it does not count as a host that takes the head now: the head reserves, as before on the host with the most free.
     @Test
-    void aHostFullByOpenOffers_isNotTheHostAHeadWaitsFor() {
+    void aHostFullByOpenOffers_doesNotCountAsAHostThatTakesTheHead() {
         var h2 = active("h2", 1000, 1, 0, 1000, 900);
-        var both = Fleet.fleet(List.of(h1, h2));
-        var queue = new ArrayList<>(jobs(5, 0));
-        IntStream.range(0, 5).forEach(i -> queue.add(offered("two" + i + "00000000", "h2", 1, i + 9, NOW)));
+        var queue = fullByOffers("h2");
+        queue.addAll(jobs(5, 0));
         queue.add(waiting("head00000000", 5, 100));
 
-        assertThat(Admission.offers(queue, both, h1.name(), clock(0, NOW)).reservation())
-            .isEqualTo(Option.some(Admission.Reservation.reservation(id("head00000000"), host("h1"))));
+        assertThat(Admission.offers(queue, Fleet.fleet(List.of(h1, h2)), h1.name(), clock(0, NOW)).reservation())
+            .isEqualTo(Option.some(Admission.Reservation.reservation(id("head00000000"), host("h2"))));
+    }
+
+    /// A re-book avoids h1 only while another host could take it, and a host without a place cannot.
+    @Test
+    void aReBookIsOfferedOnTheHostItAvoids_whenTheOtherHostHasNoPlace() {
+        var h2 = active("h2", 1000, 1, 0, 1000, 900);
+        var queue = fullByOffers("h2");
+        queue.add(avoidingH1(waiting("head00000000", 0, 1).submission()));
+
+        assertThat(offeredIds(Admission.offers(queue, Fleet.fleet(List.of(h1, h2)), h1.name(), clock(0, NOW))))
+            .containsExactly("head00000000");
+    }
+
+    private static List<Ticket> fullByOffers(String host) {
+        var rows = new ArrayList<Ticket>();
+        IntStream.range(0, 5).forEach(i -> rows.add(offered("two" + i + "00000000", host, 1, i + 9, NOW)));
+
+        return rows;
+    }
+
+    private static Ticket avoidingH1(Submission base) {
+        var link = RebookLink.rebookLink(id("original0001"), Option.some(host("h1")), false, false);
+
+        return Ticket.waiting(Submission.submission(base.id(), base.spec(), base.priority(), base.submittedAt(), base.deadline(),
+                                                    base.budget(), base.pin(), base.source(), base.dedupKey(), Option.some(link)));
     }
 }
