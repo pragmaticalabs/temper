@@ -54,7 +54,8 @@ class ProductionSealsPassedWhereDockerCannotRunContainersTest {
                               seams.preparations(),
                               seams.clock(),
                               production.dockerChecked(),
-                              production.dockerProbed());
+                              production.dockerProbed(),
+                              seams.gitScoped());
     }
 
     private static WindowSample grantedNow(WindowSample baseline) {
