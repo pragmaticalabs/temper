@@ -27,7 +27,8 @@ public record GroupServedRead(String id,
                               Option<Spec> spec,
                               Option<TicketRecord> record,
                               Option<Verdict> verdict,
-                              Option<String> original) {
+                              Option<String> original,
+                              Option<String> parent) {
     private static final String UNREADABLE = "UNREADABLE";
     private static final String FINDINGS_ABSENT = "findings_absent";
     private static final String NOT_AN_ARRAY = "the list is not a JSON array";
@@ -39,7 +40,8 @@ public record GroupServedRead(String id,
                            Option<Spec> spec,
                            Option<TicketRecord> record,
                            Option<Verdict> verdict,
-                           Option<String> original) {
+                           Option<String> original,
+                           Option<String> parent) {
         this.id = id;
         this.submittedAt = submittedAt;
         this.state = state;
@@ -47,6 +49,7 @@ public record GroupServedRead(String id,
         this.record = record;
         this.verdict = verdict;
         this.original = original;
+        this.parent = parent;
         Components.nonNull(this);
     }
 
@@ -101,7 +104,8 @@ public record GroupServedRead(String id,
                                  verdict,
                                  record,
                                  unreadable(),
-                                 original);
+                                 original,
+                                 parent);
     }
 
     private boolean unreadable() {

@@ -16,7 +16,8 @@ public record Env(Wire wire,
                   ParentSource parents,
                   ResultSink results,
                   Sources sources,
-                  SubmitCodec codec) {
+                  SubmitCodec codec,
+                  Progress progress) {
     public static Env env(Wire wire,
                           Reads reads,
                           InstantSource clock,
@@ -25,6 +26,10 @@ public record Env(Wire wire,
                           ResultSink results,
                           Sources sources,
                           SubmitCodec codec) {
-        return new Env(wire, reads, clock, sleeper, parents, results, sources, codec);
+        return new Env(wire, reads, clock, sleeper, parents, results, sources, codec, Progress.SILENT);
+    }
+
+    public Env withProgress(Progress said) {
+        return new Env(wire, reads, clock, sleeper, parents, results, sources, codec, said);
     }
 }
