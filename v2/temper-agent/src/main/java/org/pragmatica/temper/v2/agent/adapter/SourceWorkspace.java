@@ -46,6 +46,14 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
     }
 
     /// The workspace maker over the given runner: the seam a test fills with a runner that counts or answers.
+    public static SourceWorkspace sourceWorkspace(SourceFetch fetch,
+                                                  CommandRunner git,
+                                                  Path mirror,
+                                                  MirrorCare care,
+                                                  String repo) {
+        return sourceWorkspace(fetch, git, mirror);
+    }
+
     public static SourceWorkspace sourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror) {
         return new SourceWorkspace(fetch, git, mirror);
     }
