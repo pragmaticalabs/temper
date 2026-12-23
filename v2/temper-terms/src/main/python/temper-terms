@@ -442,6 +442,8 @@ def get_value(terms, name):
 AGENT_NON_HEAP_MIB = {"metaspace": 96, "code_cache": 64, "direct": 64, "thread_stacks": 64, "gc": 16, "compiler": 64, "other": 80}
 NON_HEAP_PEAK = {"agent": sum(AGENT_NON_HEAP_MIB.values()) * MIB}
 NON_HEAP_MARGIN = {"agent": 128 * MIB}
+# temper#567: the figures above are of the heap of that time. Today's derived heap is 448 MiB (A less git's 512 MiB less 576 MiB);
+# AgentSealHeapTest reads 50,000 classes twice at once under it.
 # temper#567: terms.A is the share of the agent and its git together (both were charged to the agent's unit until then, so a git peak beside a
 # full heap got the agent killed). git's part is a limit of its own (the scopes' slice); the agent's unit gets the rest.
 AGENT_GIT = 512 * MIB
