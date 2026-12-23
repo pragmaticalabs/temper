@@ -27,6 +27,9 @@ import org.pragmatica.temper.v2.agent.adapter.Failures;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 import org.pragmatica.temper.v2.agent.adapter.MirrorCare;
 import org.pragmatica.temper.v2.agent.source.SourceFetch;
+import org.pragmatica.temper.v2.agent.unit.PrepareExits;
+import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.LostReason;
 import org.pragmatica.temper.v2.agent.adapter.SourceWorkspace;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
@@ -102,7 +105,7 @@ class MirrorCareTest {
     void aLockedHalfWorktree_withItsGitFile_isRemoved_andThePreparationSucceeds() throws Exception {
         var workspace = halfWorktree("t-3");
 
-        assertThat(prepare(real(), workspace).isSuccess()).isTrue();
+        assertThat(discardedThenPrepared(workspace).isSuccess()).isTrue();
     }
 
     @Test
@@ -111,7 +114,7 @@ class MirrorCareTest {
 
         Files.delete(workspace.resolve(".git"));
 
-        assertThat(prepare(real(), workspace).isSuccess()).isTrue();
+        assertThat(discardedThenPrepared(workspace).isSuccess()).isTrue();
     }
 
     @Test
@@ -209,6 +212,7 @@ class MirrorCareTest {
     void aMirrorThatOriginCannotRepair_isNotMade_andAlarmsToDrainTheHost() throws Exception {
         var only = commit("c.txt", "only here\n");
         git(work, "push", "-q", mirror.toString(), only + ":refs/heads/only");
+        git(work, "reset", "-q", "--hard", base);
         remove(git(mirror, "rev-parse", only + "^{tree}"));
         care.cleared(mirror, Option.none());
 
@@ -217,6 +221,7 @@ class MirrorCareTest {
         assertThat(cause(refused)).isInstanceOf(SourceError.NotMade.class);
         assertThat(failures.listed()).containsExactly("the mirror of acme/app on this host is damaged and could not be repaired: drain this host now"
                                                       + " and tell the temper lead; its tickets for acme/app fail one by one until then");
+        assertThat(PrepareExits.exitOf(cause(refused))).isEqualTo(Exit.Lost.lost(LostReason.START_FAILED));
     }
 
     @Test
@@ -252,6 +257,12 @@ class MirrorCareTest {
     private void remove(String object) throws IOException {
         var id = object.strip();
         Files.delete(mirror.resolve("objects/" + id.substring(0, 2) + "/" + id.substring(2)));
+    }
+
+    /// As `JobSources` makes a workspace: what an earlier try left there is discarded first.
+    private Result<?> discardedThenPrepared(Path workspace) {
+        SourceWorkspace.sourceWorkspace(fetch(), real(), mirror, care, REPO).discarded(workspace);
+        return prepare(real(), workspace);
     }
 
     private Result<?> prepare(CommandRunner runner, Path workspace) {
