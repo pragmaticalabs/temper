@@ -163,6 +163,18 @@ class ProveSendTest {
     }
 
     @Test
+    void undecidedOnOneRead_isNoEnding() {
+        passedAllBut(0);
+        add(0, "LOST").original = "t-orphaned";
+        add(0, "PASSED").hiddenAt = 1;
+        var answer = send();
+
+        assertThat(answer.code()).as(answer.out() + answer.err()).isZero();
+        assertThat(reads).isEqualTo(2);
+        assertThat(submits).isEmpty();
+    }
+
+    @Test
     void aRepeatRisesOneMemoryStep_andThereIsNoThird() {
         passedAllBut(0);
         outcome = (job, attempt) -> "OOM_OWN";
