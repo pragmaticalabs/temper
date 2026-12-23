@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.cli.prove;
 
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -15,8 +16,11 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 /// The verdict of `--check` as a person reads it (#553). What was left out is printed by the code `--plan` prints it with.
 /// The last line is the verdict and the commit.
 public sealed interface CheckText {
+    Pattern COMPILER_LINE = Pattern.compile("([^\\s\\[\\]]+\\.java):\\[(\\d+),\\d+\\][ \\t]*([^\\r\\n]*)");
+
     static String checkText(Proving proving, Decision decision) {
-        return Stream.of(ProofText.header(proving),
+        return Stream.of(doesNotCompile(decision),
+                         ProofText.header(proving),
                          jobs(decision),
                          ProofText.leftOut(proving.plan()),
                          ProofText.documents(proving),
@@ -24,10 +28,32 @@ public sealed interface CheckText {
                          footer(proving),
                          noJob(proving,
                                decision.noJob()),
-                         Stream.of(decision.outcome() + " " + proving.commit()))
+                         Stream.of(word(decision.outcome()) + " " + proving.commit()))
                      .flatMap(lines -> lines)
                      .map(line -> line + "\n")
                      .collect(Collectors.joining());
+    }
+
+    /// An open proof that is printed is not decided.
+    private static String word(Decision.Outcome outcome) {
+        return outcome == Decision.Outcome.OPEN
+               ? Decision.Outcome.UNDECIDED.name()
+               : outcome.name();
+    }
+
+    /// The compiler's lines in the first error of the runs that keep the commit from being passed, said first. The verdict is not
+    /// changed by them: the same lines come from a damaged jar. MARKED GUESS: the line is Maven's `File.java:[line,column] message`.
+    private static Stream<String> doesNotCompile(Decision decision) {
+        return decision.against()
+                       .stream()
+                       .flatMap(run -> run.record()
+                                          .stream())
+                       .flatMap(record -> COMPILER_LINE.matcher(record.summary().firstError()).results())
+                       .map(found -> "does not compile: " + found.group(1)
+                                    + ":" + found.group(2)
+                                    + " " + found.group(3)
+                                                 .strip())
+                       .distinct();
     }
 
     private static Stream<String> jobs(Decision decision) {
@@ -102,11 +128,13 @@ public sealed interface CheckText {
              + ": " + what + run.record()
                                 .flatMap(TicketRecord::cause)
                                 .map(cause -> ", cause " + cause)
-                                .or("") + run.original()
-                                             .map(original -> ", replaces " + original)
-                                             .or("") + run.record()
-                                                          .map(record -> ", " + counts(record))
-                                                          .or("");
+                                .or("") + run.parent()
+                                             .map(parent -> ", parent " + parent)
+                                             .or("") + run.original()
+                                                          .map(original -> ", replaces " + original)
+                                                          .or("") + run.record()
+                                                                       .map(record -> ", " + counts(record))
+                                                                       .or("");
     }
 
     private static String counts(TicketRecord record) {
@@ -154,11 +182,13 @@ public sealed interface CheckText {
     private static String why(Proving proving, GroupRun run) {
         return run.spec()
                   .map(spec -> why(proving, spec))
-                  .or("no job asks for it");
+                  .or(Matching.neverRan(run)
+                      ? "the controller refused it, it never ran"
+                      : "no job asks for it");
     }
 
     private static String why(Proving proving, Spec spec) {
-        if (!proving.repository().filter(spec.repo()::equals).isPresent()) {
+        if (!proving.repository().filter(name -> Matching.sameRepository(spec.repo(), name)).isPresent()) {
             return "another repository: " + spec.repo();
         }
 

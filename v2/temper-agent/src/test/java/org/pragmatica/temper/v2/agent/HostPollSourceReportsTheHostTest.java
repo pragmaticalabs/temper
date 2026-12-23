@@ -100,6 +100,23 @@ class HostPollSourceReportsTheHostTest {
         assertThat(body.localAlarms()).isEmpty();
     }
 
+    /// temper#582: at the slice's limit the kernel kills a process while such memory is still there, so it is shown before it is large. It says
+    /// nothing about the next job, so the host goes on offering: the figure is the slice's alone, not a guard's.
+    @Test
+    void kernelMemoryOfTheSlice_isAnAlarmFromTwoGib_andTheHostGoesOnOffering(@TempDir Path root) {
+        var below = poll(withSlab(root, 2 * GIB - (1L << 20)), FakeTickets.empty(), Refusals.refusals(), new ArrayList<>());
+        var at = poll(withSlab(root, 2 * GIB), FakeTickets.empty(), Refusals.refusals(), new ArrayList<>());
+
+        assertThat(below.localAlarms()).as("2047 MiB").isEmpty();
+        assertThat(at.localAlarms()).as("2048 MiB").containsExactly("slab-high: 2048 MiB of kernel memory in temper.slice");
+        assertThat(at.h()).as("the headroom is what it was").isEqualTo(below.h()).isPositive();
+    }
+
+    /// The pinned bytes stay as they are: the slab is on top of them, and `pinned` leaves it out.
+    private static FakeHost withSlab(Path root, long slab) {
+        return withSlices(WiredFixture.quiet(root)).cgroup(Cgroups.QUEUE, 2 * GIB + slab, FakeHost.stat(0, 0, 0, 0, slab));
+    }
+
     @Test
     void anUnreadableHostInput_sendsNoPoll(@TempDir Path root) {
         var host = withSlices(WiredFixture.quiet(root)).unreadable(org.pragmatica.temper.v2.agent.seam.HostPath.MEMINFO.path());

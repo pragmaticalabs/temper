@@ -13,8 +13,8 @@ import org.pragmatica.temper.v2.agent.seam.HostText;
 
 
 /// The git runner of a host (temper#567): every call of `runner` in a transient scope of its own, with git's share of the agent's memory as its limit, so a git peak kills git and
-/// never the agent. The scopes are in `temper-git.slice`, which carries the same limit for all of them together: a `git fetch` detaches its auto-maintenance, so two git processes can
-/// run at once. A scope is bound to the agent's unit, so no git outlives an agent that was killed.
+/// never the agent. The scopes are in `temper-git.slice`, which has no limit of its own (temper#582): the inodes of checked-out files stay charged to it after git has ended, and
+/// the kernel cannot free them while a job uses the files. What bounds all git together is only how many run at once. A scope is bound to the agent's unit, so no git outlives an agent that was killed.
 ///
 /// Nothing but git's own answer is a success here. A short `sh` in the scope prints [#ENTERED] and then becomes git: without that line the answer never came from git (`systemd-run`
 /// exits 1 without a user bus, which is also how git says "no such object" and "missing prerequisite"). A death by signal is no answer either; the runner's own deadline is not

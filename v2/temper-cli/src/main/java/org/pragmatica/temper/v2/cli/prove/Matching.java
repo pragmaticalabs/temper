@@ -10,6 +10,7 @@ import org.pragmatica.temper.v2.cli.SubmitVerbs;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
+import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 
 /// Which runs of the group are a job's: the same repository and commit, an ordinary build, and the same arguments, tests, its,
@@ -17,8 +18,10 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 ///
 /// A run that no job matches is kept apart by type: an ordinary build of this repository and commit, or anything else.
 ///
-/// MARKED GUESS: a run whose spec is not known could be any job's, so it is every job's: it can hold a job back or fail it,
-/// never pass it, and never disappears among the runs that are not counted.
+/// A refused submit is listed without a spec and never ran: it is no job's, or one refusal would hold the commit back for good.
+///
+/// MARKED GUESS: any other run whose spec is not known could be any job's, so it is every job's: it can hold a job back or fail
+/// it, never pass it, and never disappears among the runs that are not counted.
 public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
     /// A run that no job matches.
     public sealed interface Unmatched {
@@ -50,13 +53,6 @@ public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
         return new Matching(List.copyOf(jobs), List.copyOf(unmatched));
     }
 
-    /// The runs that no job matches, oldest first.
-    public List<GroupRun> notCounted() {
-        return unmatched.stream()
-                        .map(Unmatched::run)
-                        .toList();
-    }
-
     public static Result<Matching> matched(List<Plan.Required> jobs, List<GroupRun> runs, String repo, String sha) {
         var oldestFirst = runs.stream()
                               .sorted(Comparator.comparingLong(GroupRun::submittedAtMillis).thenComparing(GroupRun::ticket))
@@ -70,12 +66,13 @@ public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
     }
 
     private static Result<RawSpec> asked(Plan.Job job, String repo, String sha) {
-        return SubmitVerbs.buildSpec(submitted(job), repo, sha);
+        return SubmitVerbs.buildSpec(submitted(job, job.memoryGiB()), repo, sha);
     }
 
-    private static List<String> submitted(Plan.Job job) {
+    /// The flags and the command of a job's submit, at `memoryGiB`: what is matched is what is sent.
+    public static List<String> submitted(Plan.Job job, int memoryGiB) {
         return Stream.concat(Stream.of("--mem",
-                                       String.valueOf(job.memoryGiB()),
+                                       String.valueOf(memoryGiB),
                                        "--deadline",
                                        String.valueOf(job.limitMinutes())),
                              job.arguments().stream())
@@ -115,8 +112,7 @@ public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
 
     private static boolean ordinaryBuild(Spec run, String repo, String sha) {
         return run.kind() == JobKind.BUILD
-               && run.repo()
-                     .equals(repo)
+               && sameRepository(run.repo(), repo)
                && run.sha()
                      .equals(sha);
     }
@@ -124,7 +120,14 @@ public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
     private static boolean mayBe(GroupRun run, RawSpec asked) {
         return run.spec()
                   .map(spec -> same(spec, asked))
-                  .or(true);
+                  .or(() -> !neverRan(run));
+    }
+
+    /// Asked of a run without a spec only: a submit the controller refused, for which none is listed.
+    static boolean neverRan(GroupRun run) {
+        return run.verdict()
+                  .filter(Verdict.Refused.class::isInstance)
+                  .isPresent();
     }
 
     private static boolean same(Spec run, RawSpec asked) {
@@ -132,8 +135,7 @@ public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
     }
 
     private static boolean builds(Spec run, RawSpec asked) {
-        return run.repo()
-                  .equals(asked.repo())
+        return sameRepository(run.repo(), asked.repo())
                && run.sha()
                      .equals(asked.sha())
                && run.kind()
@@ -143,6 +145,12 @@ public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
                      .equals(asked.args())
                && run.bootstrap()
                      .equals(asked.bootstrap());
+    }
+
+    /// An owner/repo name is one repository however it is spelled: a failed run submitted as `Acme/Tool` counts for
+    /// `acme/tool`.
+    static boolean sameRepository(String left, String right) {
+        return left.equalsIgnoreCase(right);
     }
 
     private static boolean selects(Spec run, RawSpec asked) {
