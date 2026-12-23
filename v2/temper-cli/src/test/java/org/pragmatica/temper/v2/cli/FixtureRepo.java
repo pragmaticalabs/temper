@@ -10,11 +10,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// A fixture repository for the submit tests (#451: submit asks the repository whether the submitted sha holds the definitions): committed with real git, configured quiet so no
 /// background git (maintenance, gc --auto) runs in it (#288, `FixtureGitQuietTest`), run without the inherited `GIT_*` variables.
-final class FixtureRepo {
+public final class FixtureRepo {
     private FixtureRepo() {}
 
     /// Everything under `in` committed (the repository is created on first use); the full sha of the commit.
-    static String commitAll(Path in, String message) throws IOException, InterruptedException {
+    public static String commitAll(Path in, String message) throws IOException, InterruptedException {
         if (!Files.isDirectory(in.resolve(".git"))) {
             git(in, "init", "-q", "-b", "main");
         }
@@ -25,7 +25,7 @@ final class FixtureRepo {
         return git(in, "rev-parse", "HEAD").strip();
     }
 
-    private static String git(Path in, String... args) throws IOException, InterruptedException {
+    public static String git(Path in, String... args) throws IOException, InterruptedException {
         var command = new ArrayList<String>(List.of("git", "-C", in.toString(), "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "gc.autoDetach=false"));
 
         command.addAll(List.of(args));

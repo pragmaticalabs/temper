@@ -78,7 +78,7 @@ Evidence: `EV/05-agent.txt`.
 ## 6. The installed CLI
 
 6.1 Install `temper` (v2 CLI) under `~/.temper/cli/` of the operator account on the host (test install, full path used in every later command). GAP-4 (no CLI install step). Check `~/.temper/cli/<path>/temper --version`.
-6.2 Verbs that exist on main: `wait show queue hosts alarms lane cancel build exec`; `log` refuses with a usage line. There is NO `mutate` verb (GAP-6: a precondition PR, step 11). No `gate` verb is needed (GAP-7 RULED, step 12).
+6.2 Verbs that exist on main: `wait show queue hosts alarms lane cancel build exec`; `log` refuses with a usage line. #550 adds `script`: `temper script <the build flags> -- <path in the repository> [args...]` runs that file of the commit under bash, and its exit code is the ticket's. There is NO `mutate` verb (GAP-6: a precondition PR, step 11). No `gate` verb is needed (GAP-7 RULED, step 12).
 
 ## 7. S0's C-checks (C-RUNBOOK-GAPS GAP-8, RULED)
 

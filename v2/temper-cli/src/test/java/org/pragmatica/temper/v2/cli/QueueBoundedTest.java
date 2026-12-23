@@ -63,6 +63,20 @@ class QueueBoundedTest {
         assertThat(run("queue").out()).contains(row("r1", "RUNNING", 59));
     }
 
+    /// #550: a kind added after this verb was written is a row like any other.
+    @Test
+    void aScriptTicket_isPrintedAsServed_byTheDefaultAndTheFullListing() {
+        var script = row("t-s", "QUEUED", 1).replace("}", ",\"spec\":{\"kind\":\"script\",\"args\":[\"ops/check.sh\",\"-pl\"]}}");
+        var env = env(new Serving("[" + script + "]", false));
+
+        for (var args : List.of(List.of("queue"), List.of("queue", "--all"))) {
+            var answer = Cli.run(args, Result.success(env));
+
+            assertThat(answer.code()).as(args + answer.err()).isZero();
+            assertThat(answer.out()).as("" + args).contains(script);
+        }
+    }
+
     @Test
     void allFlag_isTheOldFullListing() {
         var answer = run("queue", "--all");

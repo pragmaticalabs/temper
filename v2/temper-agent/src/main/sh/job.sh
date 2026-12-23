@@ -2,6 +2,7 @@
 # The job's source phase (WP4; the step order is SourcePlan's, every step is traced to <out>/trace).
 #   job.sh --phase prepare|run --ws DIR --out DIR --sha SHA(40 lowercase hex) --mirror DIR [--bundle FILE] --maven-args STR
 #          [--runs N] [--bootstrap MODULES] [--pom-arg TOKEN]... [--mutate-budget BYTES --mutate-need BYTES] -- <mvn args>
+#   job.sh ... --script -- <path in the workspace> <its args>
 # Two phases, ONE verdict authority (lead, 2026-12-04): job.sh reports facts, SourceCheckReader alone decides. `prepare` fetches or
 # unbundles, adds the worktree and writes the facts (<out>/source-head: the `git rev-parse HEAD` line; <out>/source-dirty: how many lines `git status --porcelain` printed; source-status: those lines) and exits
 # 0 whatever they show; the agent reads them with SourceCheckReader and starts `run` only on `ok`. `run` is config-check, the effective-POM step (below), the mvn runs and
@@ -11,7 +12,7 @@
 # same `-Dmaven.repo.local` and repo tail (`--maven-args`) as the main run, so a plugin only the reactor builds resolves from the job's own repo. Its output is <out>/bootstrap.log and its exit <out>/bootstrap-exit, apart from the runs' logs; a failure
 # is exit 8 and the main run never starts. The selection, the effective-POM probe, the reports and the findings are the main run's alone: the launch marker is rewritten when the pre-step is done. It runs in the same unit, so the unit's deadline covers both.
 # Exit: 0 done, 2 usage (incl. a --sha that is not 40 lowercase hex, before any git call), 3 refused (<out>/refused),
-# 4 source failed (<out>/source-failed = fetch-failed), 8 the bootstrap pre-step failed (<out>/bootstrap-exit, <out>/bootstrap.log), 7 toolchain missing (<out>/toolchain-missing names the commands), 6 a run's mvn exited non-zero (after every run and the final status are recorded; the
+# 4 source failed (<out>/source-failed = fetch-failed; no such file when the workspace could not be entered, the script not read or script.log not written), 8 the bootstrap pre-step failed (<out>/bootstrap-exit, <out>/bootstrap.log), 7 toolchain missing (<out>/toolchain-missing names the commands), 6 a run's mvn exited non-zero (after every run and the final status are recorded; the
 # unit's exit is read from the unit alone, so a failed run must not read as exited 0), 9 every mvn exited 0 but its log reports BUILD FAILURE or a FAILURE/SKIPPED reactor row (#404: -fn/-fae; <out>/maven-reported-failure says which); exit 6 also writes that file when the reactor log names FAILURE modules.
 # No gate (CTO 2026-12-12): a job runs exactly the goals its ticket names; the repository's own CI is its gate, and a lane that wants `jbct:check` names it in its spec.
 # The effective-POM step (C-S4H-GC-POM item 2): the agent never runs source-supplied code, so the `mvn help:effective-pom` the manifest is computed from runs here, in the confined unit, as ONE mvn call
@@ -21,12 +22,16 @@
 # the unit's cgroup directory read from TEMPER_PROC_CGROUP (default /proc/self/cgroup) under TEMPER_CGROUP_ROOT (default /sys/fs/cgroup), the budget and the driver's need, `pl` empty, argv `mvn -B <mvn args>`, the fixed definitions path
 # .temper/mutants.json, <out>/mutate.log) and EXECS `temper-agent mutate <job.json>` (TEMPER_MUTATE_CMD overrides the command, `java -Xmx256m -jar <beside job.sh>/agent.jar mutate`; MARKED GUESS: -Xmx), so the unit's main process
 # is the driver and its exit is the unit's. No effective-POM step and no mvn of its own: the driver runs every build, from its own cgroup, and its Gate owns the preflight. Exit 2 when the unit has no cgroup v2 path.
+# A SCRIPT unit (#550; the flag is UnitArgv's, for the `script` wire kind only): after the preflight and the config-check the run phase runs the file `<path>` once, under the bash that runs this script, in the workspace, with the
+# words after it as its arguments, unchanged; its output is <out>/script.log and its exit code is the job's. No effective-POM step, no bootstrap, no mvn of its own and no reports; MAVEN_ARGS is the job's own (`--maven-args`), so a mvn
+# the script calls uses the job's repository. <out>/script.log exists exactly when the script was started: the exit codes below are then the script's own numbers, not these causes, and the agent decides by that file (`ReportFindings`).
+# A child the script left in the background is not waited for: the unit's cgroup ends it (`KillMode=control-group`), at once after a non-zero exit, at the seal's stop of the unit after exit 0.
 # Toolchain preflight (#330): every external command the run phase calls must resolve on the unit's PATH (the provisioner installed it, `Toolchain`/UnitArgv put it there) before any stage runs; one that does not ends the job with
 # exit 7 and its name(s), one per line, in <out>/toolchain-missing: a named cause, never `mvn: command not found` buried in a log. The agent reads exit 7 as a failed job (rc 7), the file names the command.
 # Output files: marker (the run's launch epoch in ns), trace, source-head, source-dirty, source-status, refused, pom-exit, pom.log, tree-changed (true|false), runs/<i>/exit, runs/<i>/reports/<ws path> (the reports of run i, kept before run i+1; the last run's stay in the workspace).
 set -u
 for v in $(compgen -e | grep '^GIT_'); do unset "$v"; done
-phase= ws= out= sha= mirror= bundle= margs= runs=1 pom=() mbudget= mneed= bootstrap=
+phase= ws= out= sha= mirror= bundle= margs= runs=1 pom=() mbudget= mneed= bootstrap= script=
 usage() { echo "job.sh: $1" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -42,6 +47,7 @@ while [ $# -gt 0 ]; do
     --pom-arg) pom+=("${2:?}"); shift 2;;
     --mutate-budget) mbudget=${2:?}; shift 2;;
     --mutate-need) mneed=${2:?}; shift 2;;
+    --script) script=1; shift;;
     --) shift; break;;
     *) usage "unknown argument $1";;
   esac
@@ -51,6 +57,7 @@ done
 if [ -n "$mbudget$mneed" ]; then [[ $mbudget =~ ^[0-9]+$ && $mneed =~ ^[0-9]+$ ]] || usage "--mutate-budget and --mutate-need are both whole numbers of bytes"; fi
 mod='[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*'
 if [ -n "$bootstrap" ]; then [[ $bootstrap =~ ^$mod(,$mod)*$ && $bootstrap != *..* ]] || usage "--bootstrap is not a comma-separated list of relative module paths"; fi
+[ -z "$script" ] || [ $# -gt 0 ] || usage "--script names no file"
 case "$phase" in prepare|run) ;; *) usage "--phase is prepare or run";; esac
 mkdir -p "$out"; [ "$phase" = run ] || : > "$out/trace"
 step() { echo "$1" >> "$out/trace"; }
@@ -82,6 +89,25 @@ mutate_exec() {
   fi
   exec java -XX:+UseCompactObjectHeaders -Xmx256m -jar "$(cd "$(dirname "$0")" && pwd)/agent.jar" mutate "$job"
 }
+# script_run PATH ARGS...: run the file and end the job with its exit code (see the header). Whatever can fail before the script starts fails before script.log exists.
+# The file is always named as ./PATH: a bare `+x` would be read by bash as its own option (and the script's `-c TEXT` as a command), a bare name could be looked up on PATH.
+script_run() {
+  local rc file=./$1
+  shift
+  step script
+  cd "$ws" || exit 4
+  [ -f "$file" ] && [ -r "$file" ] || exit 4
+  : > "$out/script.log" || exit 4
+  MAVEN_ARGS=$margs "$BASH" -- "$file" "$@" > "$out/script.log" 2>&1
+  rc=$?
+  tree_status
+  exit "$rc"
+}
+# tree_status: whether the job changed a file git tracks or left one it does not ignore.
+tree_status() {
+  step status
+  if [ -n "$(git -C "$ws" status --porcelain)" ]; then echo true; else echo false; fi > "$out/tree-changed"
+}
 
 if [ "$phase" = prepare ]; then
   if [ -n "$bundle" ]; then
@@ -100,7 +126,7 @@ if [ "$phase" = prepare ]; then
   exit 0
 fi
 
-rm -f "$out/pom-exit"
+rm -f "$out/pom-exit" "$out/script.log"
 # The run's launch marker (C-V213-R1): the epoch in nanoseconds, as text, before anything of the run; the agent counts only reports written after it. runs/ always exists once the run phase began.
 mkdir -p "$out/runs"; date +%s%N > "$out/marker"
 missing=
@@ -111,6 +137,7 @@ if [ -f "$ws/.mvn/maven.config" ] && grep -q 'maven\.repo\.local' "$ws/.mvn/mave
   echo repo-local-in-config > "$out/refused"; exit 3
 fi
 
+[ -z "$script" ] || script_run "$@"
 [ -z "$mbudget" ] || mutate_exec "$@"
 
 if [ -n "$bootstrap" ]; then
@@ -159,8 +186,7 @@ while [ "$i" -le "$runs" ]; do
   i=$((i + 1))
 done
 
-step status
-if [ -n "$(git -C "$ws" status --porcelain)" ]; then echo true; else echo false; fi > "$out/tree-changed"
+tree_status
 # A non-zero mvn (-fae and a plain failure exit 1) names its FAILURE modules the same way, so a known red reads without the log; none named, no file.
 [ "$failed" = 0 ] || { [ -z "$names" ] || echo "Maven exited non-zero; FAILURE modules: $names" > "$out/maven-reported-failure"; exit 6; }
 [ -z "$said" ] || { echo "Maven reported $said with exit 0 (--fail-never or --fail-at-end)${names:+; FAILURE modules: $names}" > "$out/maven-reported-failure"; exit 9; }

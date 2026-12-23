@@ -14,23 +14,26 @@ import org.pragmatica.lang.parse.Number;
 import org.pragmatica.temper.v2.cli.wait.ReadFailure;
 import org.pragmatica.temper.v2.protocol.spec.BootstrapModules;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
+import org.pragmatica.temper.v2.protocol.spec.ScriptFile;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 
 
-/// `build`, `exec` and `mutate` (C-S5M-VERBS, TK2 D:1119-1121): bundle `<base>..HEAD` of `--src`, upload it, submit a spec that names the
+/// `build`, `exec`, `mutate` and `script` (C-S5M-VERBS, TK2 D:1119-1121): bundle `<base>..HEAD` of `--src`, upload it, submit a spec that names the
 /// `HEAD` sha and the uploaded blob, print the controller's line. Everything the CLI can refuse it refuses first (exit 30), so
 /// nothing is uploaded for a run the CLI already knows is wrong. The Maven arguments (`build`) or the argv (`exec`) follow `--`.
 /// MARKED GUESSES: `--base` defaults to `origin/main`; `--repo` is required; `--deadline` is minutes (as on `wait`) and travels
 /// as seconds; `--sha` (a commit already on GitHub, no bundle) is refused because the controller's `source` names a blob. The CLI sends
 /// no agent version: VR8's key takes the fleet's, which the controller stamps.
 /// `mutate` (C-MUTATE-WIRE) submits kind `mutate`: `--spec` is the definitions file, which must be `.temper/mutants.json` of `--src` (`MutantsFile`); its ids are the spec's `mutantIds`; the Maven arguments follow `--`.
+/// `script` (#550) submits kind `script`: the path of one regular file of the `HEAD` commit and its arguments follow `--`; nothing reads them as Maven arguments, and `--tests`, `--its`, `--bootstrap` and `--full-reason` are not its flags.
 public sealed interface SubmitVerbs {
     long CAP = 64L<< 20;
     String DEFAULT_BASE = "origin/main";
     String SEPARATOR = "--";
     String SHA256 = "[0-9a-f]{64}";
+    Set<String> SELECTIONS = Set.of("--tests", "--its");
 
-    /// What the flags asked for, before the bundle gives the sha: where the code is, the lane and pin, the definitions file of a mutate (`--spec`, none for the other kinds) and the spec as a function
+    /// What the flags asked for, before the bundle gives the sha: where the code is, the lane and pin, the definitions file of a mutate (`--spec`, none for the other kinds), the file of a script (none for the other kinds) and the spec as a function
     /// of the `HEAD` sha and the ids of the definitions.
     record Ask(String src,
                String base,
@@ -38,6 +41,7 @@ public sealed interface SubmitVerbs {
                String lane,
                Option<String> pin,
                Option<String> definitions,
+               Option<String> script,
                Option<String> fullReason,
                Fn2<Result<List<String>>, Sources, String> selection,
                Fn2<RawSpec, String, List<String>> spec) {
@@ -47,10 +51,11 @@ public sealed interface SubmitVerbs {
                               String lane,
                               Option<String> pin,
                               Option<String> definitions,
+                              Option<String> script,
                               Option<String> fullReason,
                               Fn2<Result<List<String>>, Sources, String> selection,
                               Fn2<RawSpec, String, List<String>> spec) {
-            return new Ask(src, base, repo, lane, pin, definitions, fullReason, selection, spec);
+            return new Ask(src, base, repo, lane, pin, definitions, script, fullReason, selection, spec);
         }
     }
 
@@ -79,6 +84,10 @@ public sealed interface SubmitVerbs {
 
     static Cli.Answer exec(List<String> args, Env env) {
         return submit("exec", args, env);
+    }
+
+    static Cli.Answer script(List<String> args, Env env) {
+        return submit("script", args, env);
     }
 
     static Cli.Answer mutate(List<String> args, Env env) {
@@ -118,6 +127,7 @@ public sealed interface SubmitVerbs {
                             "--repeat");
 
         return switch (kind) {
+            case "script" -> common.stream().filter(name -> !SELECTIONS.contains(name)).collect(Collectors.toSet());
             case "mutate" -> Stream.concat(common.stream(), Stream.of("--spec")).collect(Collectors.toSet());
             case "build" -> Stream.concat(common.stream(), Stream.of("--bootstrap", "--full-reason")).collect(Collectors.toSet());
             default -> common;
@@ -146,6 +156,8 @@ public sealed interface SubmitVerbs {
                                                                                                                                                                     lane,
                                                                                                                                                                     flags.value("--host"),
                                                                                                                                                                     file,
+                                                                                                                                                                    scriptOf(kind,
+                                                                                                                                                                             argv),
                                                                                                                                                                     reason,
                                                                                                                                                                     selection(kind,
                                                                                                                                                                               src,
@@ -161,17 +173,20 @@ public sealed interface SubmitVerbs {
     }
 
     /// The reactor check of the arguments, asked once the sha of the submitted commit is known.
+    /// A script's words are its own (#550): a `-pl` among them selects no Maven project.
     private static Fn2<Result<List<String>>, Sources, String> selection(String kind,
                                                                         String src,
                                                                         List<String> argv,
                                                                         Options options) {
-        return (sources, sha) -> ReactorCheck.check(kind,
-                                                    argv,
-                                                    options.bootstrap(),
-                                                    (selected, installed) -> sources.missingUpstream(src,
-                                                                                                     sha,
-                                                                                                     selected,
-                                                                                                     installed));
+        return (sources, sha) -> kind.equals("script")
+                                 ? Result.success(argv)
+                                 : ReactorCheck.check(kind,
+                                                      argv,
+                                                      options.bootstrap(),
+                                                      (selected, installed) -> sources.missingUpstream(src,
+                                                                                                       sha,
+                                                                                                       selected,
+                                                                                                       installed));
     }
 
     /// A commit named by `--sha` has no bundle; for a mutate, whose definitions travel in the bundle of `--src`, the two flags together are refused by name.
@@ -188,6 +203,11 @@ public sealed interface SubmitVerbs {
         return kind.equals("mutate")
                ? required(kind, flags, "--spec").map(Option::some)
                : Result.success(Option.none());
+    }
+
+    /// The file a script runs, the first word after `--` (`commandOf` has checked it), none for any other kind.
+    private static Option<String> scriptOf(String kind, List<String> argv) {
+        return Option.from(argv.stream().findFirst()).filter(_ -> kind.equals("script"));
     }
 
     private static RawSpec spec(String kind,
@@ -233,10 +253,23 @@ public sealed interface SubmitVerbs {
 
     private static Result<List<String>> commandOf(String kind, List<String> command) {
         return command.isEmpty()
-               ? Refusal.usage(kind + (kind.equals("exec")
-                                       ? " needs an argv after --"
-                                       : " needs the Maven arguments after --")).result()
-               : Result.success(List.copyOf(command));
+               ? Refusal.usage(kind + missingCommand(kind)).result()
+               : kind.equals("script")
+                 ? scriptCommand(command)
+                 : Result.success(List.copyOf(command));
+    }
+
+    private static String missingCommand(String kind) {
+        return switch (kind) {
+            case "exec" -> " needs an argv after --";
+            case "script" -> " needs the path of its file after --: temper script --src T --repo R --lane L --mem N --deadline M -- <path> [args...]";
+            default -> " needs the Maven arguments after --";
+        };
+    }
+
+    /// The one rule of `ScriptFile` (the controller applies it to the spec too).
+    private static Result<List<String>> scriptCommand(List<String> command) {
+        return ScriptFile.arguments(List.copyOf(command)).mapError(cause -> Refusal.usage("script: " + cause.message()));
     }
 
     private static Result<Options> options(String kind, Flags flags) {
@@ -251,14 +284,16 @@ public sealed interface SubmitVerbs {
     }
 
     /// `--repeat` (default 1). #524: a mutate builds the control and each mutant once, so a repeat on it is refused here by name, before any upload,
-    /// as `Spec.parse` refuses it for the controller; only a build repeats.
+    /// as `Spec.parse` refuses it for the controller; only a build repeats. #550: a script runs once too.
     private static Result<Integer> repeat(String kind, Flags flags) {
         return positive(flags, "--repeat").map(count -> count.or(1))
                        .filter(Refusal.usage("mutate: --repeat is refused: a mutate builds the control and each mutant once, only a build repeats"),
-                               count -> !kind.equals("mutate") || count == 1);
+                               count -> !kind.equals("mutate") || count == 1)
+                       .filter(Refusal.usage("script: --repeat is refused: a script runs once, only a build repeats"),
+                               count -> !kind.equals("script") || count == 1);
     }
 
-    /// `--mem` in GiB: required for `build` and `mutate` (C-BUILDS-1221 T1: an unset `--mem` wasted 60% of 68 tickets); `exec` keeps the server's 1 GiB default. The server refusal is a later ticket (#502).
+    /// `--mem` in GiB: required for `build`, `mutate` and `script` (C-BUILDS-1221 T1: an unset `--mem` wasted 60% of 68 tickets); `exec` keeps the server's 1 GiB default. The server refusal is a later ticket (#502).
     private static Result<Option<Integer>> mem(String kind, Flags flags) {
         return kind.equals("exec")
                ? positive(flags, "--mem")
@@ -349,8 +384,24 @@ public sealed interface SubmitVerbs {
                   .map(_ -> bundle);
     }
 
-    /// A mutate's definitions must exist at the sha the bundle ends on (#451): the agent reads them from that checkout, and the local file is not evidence of it. The other kinds name no file.
+    /// What the submitted commit must hold, asked of the bundle's own head and before the upload: the one place that keeps a run the commit cannot serve from reaching the controller.
     private static Result<Sources.Bundle> holding(Ask ask, Env env, Sources.Bundle bundle) {
+        return definitionsHeld(ask, env, bundle).flatMap(held -> scriptHeld(ask, env, held));
+    }
+
+    /// A script's path must be a regular file of the commit the bundle ends on (#550): the agent runs it from that checkout.
+    private static Result<Sources.Bundle> scriptHeld(Ask ask, Env env, Sources.Bundle bundle) {
+        return ask.script()
+                  .fold(() -> Result.success(bundle),
+                        path -> env.sources()
+                                   .script(ask.src(),
+                                           bundle.head(),
+                                           path)
+                                   .map(_ -> bundle));
+    }
+
+    /// A mutate's definitions must exist at the sha the bundle ends on (#451): the agent reads them from that checkout, and the local file is not evidence of it. The other kinds name no file.
+    private static Result<Sources.Bundle> definitionsHeld(Ask ask, Env env, Sources.Bundle bundle) {
         return ask.definitions()
                   .fold(() -> Result.success(bundle),
                         _ -> env.sources()

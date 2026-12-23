@@ -5,9 +5,12 @@ import java.time.Duration;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.controller.TicketState.Sealed;
+import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.CauseTable;
 import org.pragmatica.temper.v2.protocol.verdict.Rebook;
 import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 
@@ -16,17 +19,18 @@ import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 /// sealed row and its cause (`TicketCause.rebook`): the cause is computed when read, so it is computed here from the same record or verdict, in the
 /// transaction that writes the seal. A re-book is never re-booked: a second seal with a re-bookable cause is final and `exhausted`.
 /// #553: a run whose record counts a failed testcase is a result, whatever its cause: it is neither re-booked nor `exhausted`, so no later green hides it.
+/// #550: a script counts no testcases, so a script that started and exited non-zero is a result in the same way. One that never started, or was lost, is not.
 public sealed interface Rebooks {
-    /// What a ticket sealed with, as far as a re-book reads it: the cause, unchanged for every reader, and whether the run's record counts a failed testcase.
+    /// What a ticket sealed with, as far as a re-book reads it: the cause, unchanged for every reader, and whether the run is a result that stands: its record counts a failed testcase, or it is a script's own non-zero exit.
     /// `FAILED(tests)` is VR1 rule 6 over that same count, so the count covers it, and covers the `LOST` runs that failed a test before the host lost them.
-    record SealCause(TicketCause cause, boolean testFailed) {
-        static SealCause sealCause(TicketCause cause, boolean testFailed) {
-            return new SealCause(cause, testFailed);
+    record SealCause(TicketCause cause, boolean standing) {
+        static SealCause sealCause(TicketCause cause, boolean standing) {
+            return new SealCause(cause, standing);
         }
 
         /// The one check of #553, and the only way from a seal to a re-book: `replacing` and `exhausted` take a `SealCause`, never a bare cause.
         public Rebook rebook() {
-            return testFailed
+            return standing
                    ? Rebook.NO
                    : cause.rebook();
         }
@@ -35,7 +39,23 @@ public sealed interface Rebooks {
     /// The cause a ticket sealed with through its record (a host seal).
     static Result<SealCause> causeOf(Ticket ticket, TicketRecord record) {
         return Reading.ofRecord(record).map(served -> SealCause.sealCause(served.cause().or(TicketCause.NONE),
-                                                                          record.counts().failed() > 0));
+                                                                          record.counts()
+                                                                                .failed() > 0 || scriptFailed(ticket,
+                                                                                                              record)));
+    }
+
+    /// The agent names a cause for every script job that ended before its script started (`ReportFindings.cause`) and none for one that started, so a script's exit with no cause is the script's own. `CauseTable.jobExited` is no cause: it only repeats the exit.
+    /// It is the script's own also when docker restarted meanwhile (C-T552-R2): the verdict stays `LOST(docker-restart)` and the lane submits again.
+    private static boolean scriptFailed(Ticket ticket, TicketRecord record) {
+        return ticket.submission()
+                     .spec()
+                     .kind() == JobKind.SCRIPT
+               && record.exit() instanceof Exit.Exited(int rc)
+               && rc != 0
+               && record.cause()
+                        .map(CauseTable::leadingReason)
+                        .filter(reason -> !reason.equals(CauseTable.jobExited(rc)))
+                        .isEmpty();
     }
 
     /// The cause of a seal the controller wrote itself (`LOST(agent-unknown | host-retired)`); none for any other state. Such a ticket has no record, and a

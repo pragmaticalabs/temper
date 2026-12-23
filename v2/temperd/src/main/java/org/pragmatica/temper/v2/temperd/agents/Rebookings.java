@@ -25,7 +25,7 @@ import org.pragmatica.temper.v2.temperd.rows.StateCodec;
 /// controller loses), so a seal and its one re-book commit together. The original is claimed with `rebooked_as` first; the partial unique index of V011 and
 /// the claim's `rebooked_as IS NULL` mean a second writer finds the claim taken and inserts nothing. The re-book copies the original's spec, lane and budget
 /// from its row; a re-book never re-books, its own re-bookable seal is marked `rebook_final` for the alarm.
-/// A seal whose record counts a failed testcase writes nothing here (#553, `SealCause.rebook`).
+/// A seal that is a result, by a failed testcase (#553) or by a script's own non-zero exit (#550), writes nothing here (`SealCause.rebook`).
 sealed interface Rebookings {
     String CLAIM = "UPDATE tickets SET rebooked_as = ? WHERE id = ? AND rebooked_as IS NULL";
 

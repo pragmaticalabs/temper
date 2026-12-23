@@ -68,7 +68,7 @@ class JvmOomCauseTest {
     }
 
     private Option<String> cause(int rc) {
-        return ReportFindings.reportFindings(root.resolve("ws"), root.resolve("out"), _ -> {}).cause(RunFindingsFixture.ID, Exit.Exited.exited(rc));
+        return ReportFindings.reportFindings(root.resolve("ws"), root.resolve("out"), _ -> {}).cause(RunFindingsFixture.ID, Option.none(), Exit.Exited.exited(rc));
     }
 
     /// RED at b0538997b: the cause is `Maven exited non-zero; FAILURE modules: app` (exit 6) with no `oom-jvm`.

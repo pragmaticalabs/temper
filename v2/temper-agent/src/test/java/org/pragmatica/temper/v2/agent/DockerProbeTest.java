@@ -263,11 +263,11 @@ class DockerProbeTest {
             }
 
             @Override
-            public Option<String> cause(TicketId id, Exit exit) {
+            public Option<String> cause(TicketId id, Option<Spec> spec, Exit exit) {
                 return Option.some("toolchain-missing: mvn");
             }
         };
 
-        assertThat(ProbedFindings.probedFindings(job, store).cause(ID, Exit.Exited.exited(7)).or("")).isEqualTo("toolchain-missing: mvn");
+        assertThat(ProbedFindings.probedFindings(job, store).cause(ID, Option.none(), Exit.Exited.exited(7)).or("")).isEqualTo("toolchain-missing: mvn");
     }
 }
