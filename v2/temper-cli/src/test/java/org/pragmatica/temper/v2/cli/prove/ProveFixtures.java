@@ -14,24 +14,33 @@ final class ProveFixtures {
     static final String FILE = """
         {"buildFirst": ["tool"],
          "arguments": ["-Dx=1"],
-         "skippedTags": ["Slow"],
+         "skippedTags": {"Slow": "nightly.yml"},
          "memoryGiB": {"default": 4, "severalModules": 6, "manyModules": 16, "using:lib": 8},
          "modules": {
            "split": {"shards": 2, "splitter": "bin/split.py", "goal": "test", "arguments": [], "memoryGiB": 5,
                      "ifOnlyDependent": "leave to CI"},
-           "e2e": {"ownJob": true, "installFirst": "everything", "arguments": ["-De=1"], "skippedTags": ["Heavy"],
-                   "leaveToCI": {"BlueIT": "needs a blueprint"}}},
+           "e2e": {"ownJob": true, "installFirst": "everything", "arguments": ["-De=1"], "skippedTags": {"Heavy": "heavy.yml"}}},
          "otherFiles": {"site/**": "app", "*": "checks"},
          "readBy": {"*.md": "checks", "site/data/**": "e2e"}}
         """;
 
+    /// Both test plugins take their exclusions from their own property; `Slow` is excluded from unit tests.
+    static final String TESTS = "<properties><surefire.excludedGroups>Slow</surefire.excludedGroups>"
+                                + "<failsafe.excludedGroups>quarantine</failsafe.excludedGroups></properties><build><plugins>"
+                                + plugin("surefire") + plugin("failsafe") + "</plugins></build>";
+
     private ProveFixtures() {}
+
+    static String plugin(String name) {
+        return "<plugin><artifactId>maven-" + name + "-plugin</artifactId><configuration><excludedGroups>${" + name
+               + ".excludedGroups}</excludedGroups></configuration></plugin>";
+    }
 
     static Map<String, String> repository() {
         var files = new HashMap<String, String>();
         files.put("pom.xml",
                   ScopeTest.pom("root",
-                                ScopeTest.modules("tool", "lib", "app", "top", "split", "checks")
+                                TESTS + ScopeTest.modules("tool", "lib", "app", "top", "split", "checks")
                                 + "<profiles><profile><id>extra</id>" + ScopeTest.modules("e2e") + "</profile></profiles>"));
         files.put("tool/pom.xml", ScopeTest.child("tool", "root", ""));
         files.put("lib/pom.xml", ScopeTest.child("lib", "root", ""));

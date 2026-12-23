@@ -17,6 +17,7 @@ import org.pragmatica.temper.v2.cli.prove.Proving;
 import org.pragmatica.temper.v2.cli.prove.Scope;
 import org.pragmatica.temper.v2.cli.prove.ScopeInput;
 import org.pragmatica.temper.v2.cli.prove.TestClasses;
+import org.pragmatica.temper.v2.cli.prove.TestReport;
 import org.pragmatica.temper.v2.cli.prove.Timings;
 
 
@@ -74,29 +75,32 @@ public sealed interface ProveSources {
                                          TestClasses::testSource),
                           GitScope.texts(commits.directory(),
                                          commits.point(),
+                                         TestClasses::testSource),
+                          GitScope.texts(commits.directory(),
+                                         commits.point(),
                                          file.timings()::containsKey)
                                   .flatMap(found -> Timings.read(file.timings(),
                                                                  found)))
-                     .flatMap((sources, timings) -> proved(commits,
-                                                           limit,
-                                                           PlanInput.planInput(scope,
-                                                                               input.head(),
-                                                                               file,
-                                                                               TestClasses.byModule(sources,
-                                                                                                    file::skippedTagsOf),
-                                                                               Map.of(),
-                                                                               timings.seconds()),
-                                                           timings.missing()));
+                     .flatMap((sources, before, timings) -> TestReport.testReport(input.head(),
+                                                                                  file,
+                                                                                  sources,
+                                                                                  before,
+                                                                                  PomXml.pomXml())
+                                                                      .flatMap(report -> proved(commits,
+                                                                                                limit,
+                                                                                                PlanInput.planInput(scope,
+                                                                                                                    input.head(),
+                                                                                                                    file,
+                                                                                                                    Map.of(),
+                                                                                                                    Map.of(),
+                                                                                                                    timings.seconds())
+                                                                                                         .read(report),
+                                                                                                timings.missing())));
     }
 
     /// `unsplit` is the plan's input without the splitter's lists.
     private static Result<Proving> proved(Commits commits, Duration limit, PlanInput unsplit, List<String> missing) {
-        return shardLists(commits, limit, unsplit).flatMap(lists -> Plan.plan(PlanInput.planInput(unsplit.scope(),
-                                                                                                  unsplit.head(),
-                                                                                                  unsplit.file(),
-                                                                                                  unsplit.testClasses(),
-                                                                                                  lists,
-                                                                                                  unsplit.seconds()),
+        return shardLists(commits, limit, unsplit).flatMap(lists -> Plan.plan(unsplit.split(lists),
                                                                               PomXml.pomXml()))
                          .flatMap(plan -> moved(commits,
                                                 unsplit.file(),

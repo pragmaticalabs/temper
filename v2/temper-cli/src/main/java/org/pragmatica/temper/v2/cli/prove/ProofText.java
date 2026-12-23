@@ -136,28 +136,15 @@ public sealed interface ProofText {
     }
 
     private static Stream<String> leftOut(Plan plan) {
-        var withoutTests = plan.noTestClasses()
-                               .stream()
-                               .filter(module -> !plan.classesLeftToCi()
-                                                      .containsKey(module))
-                               .toList();
-        var allLeft = plan.noTestClasses().stream().filter(plan.classesLeftToCi()::containsKey).toList();
         var lines = new ArrayList<String>();
 
-        listed("built, has no tests", withoutTests).onPresent(lines::add);
-        listed("built, but every test class is left to CI", allLeft).onPresent(lines::add);
+        listed("built, has no tests", plan.noTestClasses()).onPresent(lines::add);
         plan.leftToCi().forEach((module, why) -> lines.add("left to CI: " + named(module) + " (" + why + ")"));
         plan.scannersLeftToCi()
             .forEach(module -> lines.add("left to CI: " + named(module) + " (scans sources outside itself; left to CI)"));
-        plan.classesLeftToCi()
-            .forEach((module, classes) -> classes.forEach((name, why) -> lines.add("class left to CI: " + named(module)
-                                                                                  + " " + name
-                                                                                  + " (" + why
-                                                                                  + ")")));
-        plan.noEffect()
-            .forEach((module, unnamed) -> lines.add("leaveToCI of " + named(module)
-                                                   + " has no effect, all its tests run: it does not name " + String.join(" ",
-                                                                                                                          unnamed)));
+        plan.gone()
+            .forEach((module, classes) -> listed("counted at the branch point, gone in " + named(module),
+                                                 classes).onPresent(lines::add));
         listed("changed paths that no module owns and no rule covers", plan.uncovered()).onPresent(lines::add);
         listed("prove.json entries that name nothing", plan.unusedEntries()).onPresent(lines::add);
 

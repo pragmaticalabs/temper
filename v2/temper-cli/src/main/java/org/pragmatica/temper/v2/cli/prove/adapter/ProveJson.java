@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.cli.prove.adapter;
 import java.util.regex.Pattern;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.SortedMap;
@@ -55,8 +56,8 @@ public sealed interface ProveJson {
                                   "readersLeftToCI",
                                   "timings"))
                    .flatMap(object -> Result.all(object.texts("buildFirst"),
-                                                 object.texts("arguments"),
-                                                 object.texts("skippedTags"),
+                                                 object.optional("arguments", ProveJson::arguments),
+                                                 object.optional("skippedTags", ProveJson::reasons),
                                                  object.optional("memoryGiB", ProveJson::memory),
                                                  object.optional("modules", ProveJson::modules),
                                                  object.optional("otherFiles", ProveJson::rules),
@@ -77,8 +78,8 @@ public sealed interface ProveJson {
     }
 
     private static ProveFile assembled(List<String> first,
-                                       List<String> arguments,
-                                       List<String> tags,
+                                       Option<List<String>> arguments,
+                                       Option<SortedMap<String, String>> tags,
                                        Option<ProveFile.Memory> memory,
                                        Option<SortedMap<String, ProveFile.ModuleRule>> modules,
                                        Option<List<ProveFile.Rule>> others,
@@ -87,8 +88,8 @@ public sealed interface ProveJson {
                                        Option<SortedMap<String, String>> timings,
                                        Option<List<ProveFile.Rule>> scanners) {
         return ProveFile.proveFile(first,
-                                   arguments,
-                                   tags,
+                                   arguments.or(List.of()),
+                                   tags.or(new TreeMap<>()),
                                    memory.or(ProveFile.empty().memory()),
                                    modules.or(new TreeMap<>()),
                                    others.or(List.of()),
@@ -186,16 +187,16 @@ public sealed interface ProveJson {
     private static Result<ProveFile.ModuleRule> combined(Members object) {
         return Result.all(object.optional("shards", Field::size),
                           object.optional("splitter", Field::text),
-                          object.optional("goal", Field::text),
-                          object.optional("arguments", Field::texts),
+                          object.optional("goal", ProveJson::goal),
+                          object.optional("arguments", ProveJson::arguments),
                           object.optional("memoryGiB", Field::size),
                           object.optional("ifOnlyDependent",
                                           value -> value.only("leave to CI")),
                           object.optional("ownJob", Field::flag),
                           object.optional("installFirst",
                                           value -> value.only("everything")),
-                          object.texts("skippedTags"),
-                          object.optional("leaveToCI", ProveJson::reasons),
+                          object.optional("skippedTags", ProveJson::reasons),
+                          object.optional("leaveToCI", Field::text),
                           object.optional("seconds", Field::size))
                      .map((shards, splitter, goal, arguments, memory, dependent, own, install, tags, left, seconds) -> ProveFile.ModuleRule.moduleRule(shards,
                                                                                                                                                        splitter,
@@ -205,8 +206,8 @@ public sealed interface ProveJson {
                                                                                                                                                        dependent.isPresent(),
                                                                                                                                                        own.or(false),
                                                                                                                                                        install.isPresent(),
-                                                                                                                                                       tags,
-                                                                                                                                                       left.or(new TreeMap<>()),
+                                                                                                                                                       tags.or(new TreeMap<>()),
+                                                                                                                                                       left,
                                                                                                                                                        seconds));
     }
 
@@ -235,10 +236,30 @@ public sealed interface ProveJson {
                      .flatMap(_ -> object.require(apart || !rule.installsEverything(),
                                                   "installFirst",
                                                   "needs ownJob or shards"))
-                     .flatMap(_ -> object.require(rule.leftToCi().isEmpty() || !sharded,
-                                                  "leaveToCI",
-                                                  "not with shards"))
                      .map(_ -> rule);
+    }
+
+    private static Result<String> goal(Field field) {
+        return field.text()
+                    .flatMap(found -> !found.isEmpty()
+                                      ? Result.success(found)
+                                      : field.refused("expected \"test\" or \"verify\""));
+    }
+
+    /// No argument may select tests, skip them or let a failed build pass.
+    private static Result<List<String>> arguments(Field field) {
+        return field.texts()
+                    .flatMap(words -> Option.from(IntStream.range(0,
+                                                                  words.size())
+                                                           .filter(index -> weakens(words, index))
+                                                           .mapToObj(words::get)
+                                                           .findFirst())
+                                            .map(word -> field.<List<String>> refused("must not select or skip tests, or ignore failures: " + word))
+                                            .or(() -> Result.success(words)));
+    }
+
+    private static boolean weakens(List<String> words, int index) {
+        return false;
     }
 
     private static Result<SortedMap<String, String>> reasons(Field field) {

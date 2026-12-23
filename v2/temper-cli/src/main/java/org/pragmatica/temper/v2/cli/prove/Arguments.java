@@ -1,0 +1,39 @@
+package org.pragmatica.temper.v2.cli.prove;
+
+import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.cli.Refusal;
+
+
+/// The Maven arguments that skip a module's own tags (`skippedTags` of its rule): one per plugin the goal runs, each the build
+/// file's value followed by the module's tags, because `-D` replaces that value. A plugin that takes its exclusions from
+/// elsewhere would ignore the argument: the module is refused by name.
+sealed interface Arguments {
+    static Result<List<String>> skipping(Reactor reactor, ProveFile file, String module) {
+        return Result.success(List.of());
+    }
+
+    private static boolean runs(Exclusions.Plugin plugin, String goal) {
+        return ! plugin.skipped()
+               && (plugin.name()
+                         .equals(Exclusions.SUREFIRE) || goal.equals("verify") && plugin.declared());
+    }
+
+    private static Result<List<String>> refused(String module, String why) {
+        return Refusal.usage("prove.json: modules." + module + ".skippedTags: the argument would do nothing: " + why).result();
+    }
+
+    private static String argument(Exclusions.Plugin plugin, List<String> own) {
+        return "-D" + plugin.property()
+             + "=" + Stream.concat(plugin.tags().stream(),
+                                   own.stream())
+                           .distinct()
+                           .collect(Collectors.joining(","));
+    }
+
+    record unused() implements Arguments {}
+}

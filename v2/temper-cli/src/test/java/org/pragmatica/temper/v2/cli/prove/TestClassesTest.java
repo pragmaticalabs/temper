@@ -1,5 +1,9 @@
 package org.pragmatica.temper.v2.cli.prove;
 
+import java.util.stream.Stream;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.ParameterizedTest;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -75,4 +79,61 @@ class TestClassesTest {
 
         assertThat(classes.keySet()).containsExactly("c");
     }
+
+    private static List<TestClasses.Found> read(Map<String, String> sources) {
+        return TestClasses.read(sources, (_, _) -> List.of("Slow"));
+    }
+
+    private static List<String> counted(Map<String, String> sources) {
+        return read(sources).stream().filter(TestClasses.Found::counted).map(TestClasses.Found::name).toList();
+    }
+
+    /// Text that must not hide a class: each of these is counted.
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("notTagged")
+    void counts_aClass_thatCarriesNoTagItself(String name, Map<String, String> sources) {
+        assertThat(counted(sources)).contains("BigTest");
+    }
+
+    static Stream<Arguments> notTagged() {
+        var method = "{\n    @Test\n    void t() {}\n}\n";
+        var path = "m/src/test/java/BigTest.java";
+
+        return Stream.of(Arguments.of("tag on a second top-level class",
+                                      Map.of(path, "class BigTest " + method + "@Tag(\"Slow\")\nclass Other {}\n")),
+                         Arguments.of("nested helper extending a tagged class",
+                                      Map.of(path, "class BigTest {\n    class Helper extends Heavy {}\n    @Test\n    void t() {}\n}\n",
+                                             "m/src/test/java/Heavy.java", "@Tag(\"Slow\")\nclass Heavy {}\n")),
+                         Arguments.of("supertype name tagged in one of two other modules",
+                                      Map.of(path, "class BigTest implements Contract " + method,
+                                             "a/src/test/java/Contract.java", "interface Contract {}\n",
+                                             "b/src/test/java/Contract.java", "@Tag(\"Slow\")\ninterface Contract {}\n")),
+                         Arguments.of("escaped quotes in a text block",
+                                      Map.of(path, "class BigTest {\n    String s = \"\"\"\n        \\\"\"\"\n        abstract class BigTest\n"
+                                                   + "        \"\"\";\n    @Test\n    void t() {}\n}\n")),
+                         Arguments.of("qualified test annotation",
+                                      Map.of(path, "class BigTest {\n    @org.junit.jupiter.api.Test\n    void t() {}\n}\n")),
+                         Arguments.of("tag at column 1 in a block comment",
+                                      Map.of(path, "/*\n@Tag(\"Slow\")\n*/\nclass BigTest " + method)),
+                         Arguments.of("tag at column 1 in a text block",
+                                      Map.of(path, "class BigTest {\n    String s = \"\"\"\n@Tag(\"Slow\")\n\"\"\";\n    @Test\n    void t() {}\n}\n")));
+    }
+
+    @Test
+    void skips_aQualifiedOrIndentedClassTag_andNamesIt() {
+        var found = read(Map.of("m/src/test/java/BigTest.java",
+                                "import x;\n  @org.junit.jupiter.api.Tag(\"Slow\") class BigTest {\n    @Test\n    void t() {}\n}\n"));
+
+        assertThat(found).extracting(test -> test.tag().or("")).containsExactly("Slow");
+    }
+
+    @Test
+    void reports_everySourceNamedAsATest_thatIsNotCounted() {
+        var found = read(Map.of("m/src/test/java/BaseTest.java", "abstract class BaseTest {}\n",
+                                "m/src/test/java/EmptyTest.java", "class EmptyTest {}\n"));
+
+        assertThat(found).extracting(test -> test.name() + " " + test.why().map(Enum::name).or(""))
+                         .containsExactly("BaseTest ABSTRACT", "EmptyTest NO_METHOD");
+    }
 }
+

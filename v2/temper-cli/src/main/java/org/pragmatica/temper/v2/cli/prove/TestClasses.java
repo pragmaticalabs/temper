@@ -1,14 +1,17 @@
 package org.pragmatica.temper.v2.cli.prove;
 
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.regex.MatchResult;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -17,15 +20,17 @@ import org.pragmatica.lang.Option;
 
 
 /// The test classes of each module, read from the sources' text: a file under `src/test/java` with a test's name that is no
-/// abstract class and no interface, and that holds a test method or names, after `extends` or `implements`, a type that does, at
-/// any depth, with no skipped tag on the class or on such a type (JUnit inherits `@Tag`). A class-level tag is one that starts its
-/// line; one on a method is indented.
+/// abstract class and no interface, holds a test method or names, after `extends` or `implements`, a type that does, at any
+/// depth, and carries no excluded tag. Every such name that is not counted is reported with why.
 ///
 /// A supertype is looked up by its simple name: in the class's own module first, else among all modules. One that no test source
-/// holds is ignored, so a test method inherited from main code or from a library is not seen. Every declaration of a file is
-/// followed, a nested one included: that selects more, never less.
+/// holds is ignored, so a test method inherited from main code or from a library is not seen. Methods are followed through every
+/// declaration of a file, which selects more. A tag is taken only from the type the file is named after and, at any depth, from
+/// its supertypes that resolve to exactly one source.
 ///
-/// What this cannot see besides: a tag written any other way than `@Tag("x")` at the start of a line.
+/// Limits, each of which leaves a class counted that Maven may skip: a tag written through a composed annotation (`@SlowTest`),
+/// given as a constant, or held by a supertype that does not resolve to one source. The names that make a file a test are fixed
+/// (`Test*`, `*Test`, `*Tests`, `*TestCase`, `*IT`, `IT*`, `*ITCase`): a build that includes others is not read.
 public sealed interface TestClasses {
     Pattern SOURCE = Pattern.compile("(?:(?<module>.*?)/)??src/test/java/(?:.*/)?"
                                     + "(?<name>Test[^/]*|[^/]*Test|[^/]*Tests|[^/]*TestCase|[^/]*IT|IT[^/]*|[^/]*ITCase)\\.java");
@@ -34,13 +39,17 @@ public sealed interface TestClasses {
 
     Pattern METHOD = Pattern.compile("@(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\\b");
 
-    /// Comments and literals, in one pattern so that a marker inside one of them starts no other.
     Pattern NOT_CODE = Pattern.compile("\"\"\"(?s:.*?)\"\"\""
                                       + "|\"[^\"\\\\\n]*+(?:\\\\.[^\"\\\\\n]*+)*+\""
                                       + "|'(?:\\\\[^'\n]++|[^'\\\\\n])'"
                                       + "|//[^\n]*+"
                                       + "|/\\*[^*]*+\\*++(?:[^/*][^*]*+\\*++)*+/");
 
+    Pattern NAME = Pattern.compile("\"[\\w.-]*+\"");
+
+    Pattern TAG = Pattern.compile("^@Tag\\(\"([\\w.-]*+)\"\\)", Pattern.MULTILINE);
+
+    Pattern MARKED = Pattern.compile("#tag:([\\w.-]*+)#");
     Pattern PARENTHESES = Pattern.compile("\\([^()]*+\\)");
     Pattern GENERICS = Pattern.compile("<[^<>]*+>");
     Pattern DECLARATION = Pattern.compile("(?<![.\\w])(?:class|interface|record|enum)\\s+\\w+(?<header>[^{;]*+)");
@@ -60,73 +69,147 @@ public sealed interface TestClasses {
         return SOURCE.matcher(path).matches();
     }
 
-    /// `sources` are test sources by path; `skipped` the tags that do not count, per module directory.
+    /// `sources` are test sources by path; `excluded` the tags that do not count, per module directory. The counted classes of
+    /// each module.
     static SortedMap<String, List<String>> byModule(Map<String, String> sources,
-                                                    Function<String, List<String>> skipped) {
+                                                    Function<String, List<String>> excluded) {
+        var found = read(sources,
+                         (module, _) -> excluded.apply(module)).stream()
+                        .filter(Found::counted)
+                        .collect(Collectors.groupingBy(Found::module,
+                                                       TreeMap::new,
+                                                       Collectors.mapping(Found::name,
+                                                                          Collectors.toList())));
+
+        return Collections.unmodifiableSortedMap(new TreeMap<>(found));
+    }
+
+    /// Every source named as a test, counted or not; `excluded` gives the tags for a module's class of a name.
+    static List<Found> read(Map<String, String> sources, BiFunction<String, String, List<String>> excluded) {
         var all = sources.entrySet()
                          .stream()
                          .flatMap(entry -> source(entry.getKey(),
                                                   entry.getValue()))
                          .collect(Collectors.groupingBy(Source::name));
-        var found = all.values()
-                       .stream()
-                       .flatMap(List::stream)
-                       .filter(source -> candidate(source.path()) && !source.uninstantiable())
-                       .filter(source -> counts(chain(source,
-                                                      source.module(),
-                                                      all,
-                                                      new LinkedHashSet<>()),
-                                                skipped.apply(source.module())))
-                       .collect(Collectors.groupingBy(Source::module,
-                                                      TreeMap::new,
-                                                      Collectors.mapping(Source::name,
-                                                                         Collectors.toList())));
 
-        return Collections.unmodifiableSortedMap(new TreeMap<>(found));
-    }
-
-    private static boolean counts(Set<Source> chain, List<String> skipped) {
-        return chain.stream()
-                    .anyMatch(source -> METHOD.matcher(source.text()).find()) && chain.stream()
-                                                                                      .noneMatch(source -> tagged(source.text(),
-                                                                                                                  skipped));
-    }
-
-    /// The source and every source it extends or implements, each once: a cycle ends.
-    private static Set<Source> chain(Source source, String module, Map<String, List<Source>> all, Set<Source> seen) {
-        if (seen.add(source)) {
-            source.supertypes()
+        return all.values()
                   .stream()
-                  .flatMap(name -> named(name, module, all))
-                  .forEach(next -> chain(next, module, all, seen));
+                  .flatMap(List::stream)
+                  .filter(source -> candidate(source.path()))
+                  .sorted(Comparator.comparing(Source::path))
+                  .map(source -> found(source,
+                                       all,
+                                       excluded.apply(source.module(),
+                                                      source.name())))
+                  .toList();
+    }
+
+    private static Found found(Source source, Map<String, List<Source>> all, List<String> excluded) {
+        if (source.uninstantiable()) {
+            return Found.found(source, Option.some(Why.ABSTRACT), Option.none());
+        }
+
+        var methods = chain(source, source.module(), all, new LinkedHashSet<>(), false);
+
+        if (methods.stream().noneMatch(Source::tests)) {
+            return Found.found(source, Option.some(Why.NO_METHOD), Option.none());
+        }
+
+        var tags = chain(source,
+                         source.module(),
+                         all,
+                         new LinkedHashSet<>(),
+                         true).stream()
+                        .flatMap(next -> next.tags()
+                                             .stream())
+                        .toList();
+        var skipping = Option.from(tags.stream().filter(excluded::contains).findFirst());
+
+        return Found.found(source, skipping.map(_ -> Why.SKIPPED), skipping);
+    }
+
+    /// The source and every source it extends or implements, each once: a cycle ends. `tagged` follows only what the file's
+    /// own type names, and only where the name is one source.
+    private static Set<Source> chain(Source source,
+                                     String module,
+                                     Map<String, List<Source>> all,
+                                     Set<Source> seen,
+                                     boolean tagged) {
+        if (seen.add(source)) {
+            (tagged
+             ? source.own()
+             : source.supertypes()).stream()
+                                   .map(name -> named(name, module, all))
+                                   .filter(found -> !tagged || found.size() == 1)
+                                   .flatMap(List::stream)
+                                   .forEach(next -> chain(next, module, all, seen, tagged));
         }
 
         return seen;
     }
 
-    private static Stream<Source> named(String name, String module, Map<String, List<Source>> all) {
+    private static List<Source> named(String name, String module, Map<String, List<Source>> all) {
         var found = all.getOrDefault(name, List.of());
         var own = found.stream().filter(source -> source.module()
                                                         .equals(module)).toList();
 
         return own.isEmpty()
-               ? found.stream()
-               : own.stream();
+               ? found
+               : own;
     }
 
     private static Stream<Source> source(String path, String text) {
+        var readable = NOT_CODE.matcher(text).replaceAll(match -> NAME.matcher(match.group()).matches()
+                                                                  ? Matcher.quoteReplacement(match.group())
+                                                                  : " ");
         var code = stripped(PARENTHESES,
-                            NOT_CODE.matcher(text).replaceAll(" "));
+                            TAG.matcher(readable).replaceAll(" #tag:$1# "));
 
         return ANY_SOURCE.matcher(path)
                          .results()
                          .map(match -> Source.source(path,
                                                      Option.option(match.group(1)).or(""),
                                                      match.group(2),
-                                                     text,
+                                                     METHOD.matcher(code).find(),
                                                      supertypes(code),
+                                                     header(match.group(2),
+                                                            code),
                                                      uninstantiable(match.group(2),
                                                                     code)));
+    }
+
+    /// The annotations and the declaration of the type at the top level that the file is named after.
+    private static Header header(String name, String code) {
+        var declared = Option.from(Pattern.compile("(?<![.\\w])(?:class|interface|record|enum)\\s+" + Pattern.quote(name)
+                                                  + "\\b(?<header>[^{;]*+)")
+                                          .matcher(code)
+                                          .results()
+                                          .filter(found -> depth(code.substring(0,
+                                                                                found.start())) == 0)
+                                          .findFirst());
+
+        return declared.map(found -> Header.header(annotations(code.substring(0,
+                                                                              found.start())),
+                                                   named(found.group(1))))
+                       .or(Header.header(List.of(),
+                                         List.of()));
+    }
+
+    private static long depth(String before) {
+        return before.chars()
+                     .filter(found -> found == '{')
+                     .count() - before.chars()
+                                      .filter(found -> found == '}')
+                                      .count();
+    }
+
+    private static List<String> annotations(String before) {
+        var start = Math.max(before.lastIndexOf(';'), before.lastIndexOf('}'));
+
+        return MARKED.matcher(before.substring(start + 1))
+                     .results()
+                     .map(match -> match.group(1))
+                     .toList();
     }
 
     /// The text with every innermost match removed until none is left, so that nested pairs go too.
@@ -141,15 +224,20 @@ public sealed interface TestClasses {
     private static List<String> supertypes(String code) {
         return DECLARATION.matcher(code)
                           .results()
-                          .map(declared -> stripped(GENERICS,
-                                                    declared.group(1)))
-                          .flatMap(header -> SUPERTYPES.matcher(header)
-                                                       .results()
-                                                       .flatMap(clause -> TYPE.matcher(clause.group(1))
-                                                                              .results()
-                                                                              .map(MatchResult::group)))
+                          .flatMap(declared -> named(declared.group(1)).stream())
                           .distinct()
                           .toList();
+    }
+
+    /// The types a declaration's header extends or implements.
+    private static List<String> named(String header) {
+        return SUPERTYPES.matcher(stripped(GENERICS, header))
+                         .results()
+                         .flatMap(clause -> TYPE.matcher(clause.group(1))
+                                                .results()
+                                                .map(MatchResult::group))
+                         .distinct()
+                         .toList();
     }
 
     /// Whether the type the file is named after is an abstract class or an interface.
@@ -159,27 +247,52 @@ public sealed interface TestClasses {
                       .find();
     }
 
-    private static boolean tagged(String text, List<String> tags) {
-        return tags.stream()
-                   .anyMatch(tag -> Pattern.compile("^@Tag\\(\"" + Pattern.quote(tag) + "\"\\)",
-                                                    Pattern.MULTILINE)
-                                           .matcher(text)
-                                           .find());
+    enum Why {
+        SKIPPED,
+        ABSTRACT,
+        NO_METHOD
+    }
+
+    /// A source named as a test: `why` it is not counted, and for a skipped one the `tag`.
+    record Found(String path, String module, String name, Option<Why> why, Option<String> tag) {
+        static Found found(Source source, Option<Why> why, Option<String> tag) {
+            return new Found(source.path(), source.module(), source.name(), why, tag);
+        }
+
+        boolean counted() {
+            return why.isEmpty();
+        }
+    }
+
+    record Header(List<String> tags, List<String> supertypes) {
+        static Header header(List<String> tags, List<String> supertypes) {
+            return new Header(tags, supertypes);
+        }
     }
 
     record Source(String path,
                   String module,
                   String name,
-                  String text,
+                  boolean tests,
                   List<String> supertypes,
+                  Header header,
                   boolean uninstantiable) {
         static Source source(String path,
                              String module,
                              String name,
-                             String text,
+                             boolean tests,
                              List<String> supertypes,
+                             Header header,
                              boolean uninstantiable) {
-            return new Source(path, module, name, text, supertypes, uninstantiable);
+            return new Source(path, module, name, tests, supertypes, header, uninstantiable);
+        }
+
+        List<String> tags() {
+            return header.tags();
+        }
+
+        List<String> own() {
+            return header.supertypes();
         }
     }
 

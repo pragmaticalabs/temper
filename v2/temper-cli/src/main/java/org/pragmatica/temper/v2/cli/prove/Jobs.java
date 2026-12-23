@@ -40,8 +40,50 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                                Reactor reactor,
                                SortedSet<String> tested,
                                List<String> untested,
-                               SortedMap<String, List<List<String>>> shards) {
-        return jobs(input, reactor, untested).all(tested, shards);
+                               SortedMap<String, List<List<String>>> shards,
+                               List<String> compiled) {
+        var planner = jobs(input, reactor, untested);
+
+        return Stream.concat(planner.all(tested, shards).stream(),
+                             Stream.<Plan.Job> empty())
+                     .toList();
+    }
+
+    /// The modules `prove.json` leaves to CI are compiled, their tests not run: those of the default build together, a profile
+    /// module alone. Their upstream is installed, never they themselves.
+    private Stream<Plan.Job> compileJobs(List<String> compiled) {
+        var plain = compiled.stream().filter(module -> profilesOf(module).isEmpty()).toList();
+        var together = plain.isEmpty()
+                       ? Stream.<List<String>> empty()
+                       : Stream.of(plain);
+        var alone = compiled.stream().filter(module -> !profilesOf(module).isEmpty()).map(List::of);
+
+        return Stream.concat(together, alone).map(modules -> compileJob(modules));
+    }
+
+    private Plan.Job compileJob(List<String> modules) {
+        var active = modules.stream().flatMap(module -> profilesOf(module).stream()).distinct().sorted().toList();
+        var closure = reactor.closure(modules);
+        var needed = closure.stream()
+                            .filter(module -> !module.isEmpty()
+                                              && !modules.contains(module)
+                                              && profilesOf(module).isEmpty());
+        var first = input.file().buildFirst().stream().filter(reactor.modules()::containsKey);
+        var bootstrap = Stream.concat(first, needed).map(Jobs::named).distinct().sorted().toList();
+        var selected = active.isEmpty()
+                       ? selectedByList(modules)
+                       : Stream.of("-f",
+                                   reactor.modules().get(modules.getFirst()).file());
+        var words = Stream.of(option("--bootstrap", bootstrap),
+                              Stream.of("--"),
+                              selected,
+                              active.stream().map(profile -> "-P" + profile),
+                              Stream.of("test-compile"),
+                              input.file().arguments().stream())
+                          .flatMap(found -> found)
+                          .toList();
+
+        return Plan.Job.job(modules, Option.none(), memory(modules, Option.none(), closure), MIN_LIMIT_MINUTES, words);
     }
 
     private List<Plan.Job> all(SortedSet<String> tested, SortedMap<String, List<List<String>>> shards) {
@@ -285,7 +327,9 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                                    boolean everything,
                                    Collection<String> closure) {
         var first = modules.getFirst();
-        var its = single.map(rule -> its(first, rule)).or(List.of());
+        var skipping = single.isEmpty()
+                       ? Stream.<String> empty()
+                       : Arguments.skipping(reactor, input.file(), first).or(List.of()).stream();
         var selected = active.isEmpty()
                        ? selectedByList(modules)
                        : Stream.of("-f",
@@ -296,27 +340,14 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
         return Stream.of(option("--bootstrap",
                                 bootstrap(modules, active, everything, closure)),
                          option("--tests", tests),
-                         option("--its", its),
                          Stream.of("--"),
                          selected,
                          active.stream().map(profile -> "-P" + profile),
                          Stream.of(goal),
-                         passed.stream())
+                         passed.stream(),
+                         skipping)
                      .flatMap(words -> words)
                      .toList();
-    }
-
-    /// The classes of a module to run by name, when `prove.json` leaves some of them to CI; none otherwise, which runs all.
-    private List<String> its(String module, ProveFile.ModuleRule rule) {
-        if (!rule.ownJob() || rule.leftToCi().isEmpty()) {
-            return List.of();
-        }
-
-        return Selection.classesOf(input, module)
-                        .stream()
-                        .filter(name -> !rule.leftToCi()
-                                             .containsKey(name))
-                        .toList();
     }
 
     private static Stream<String> option(String name, List<String> values) {

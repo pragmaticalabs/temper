@@ -166,19 +166,43 @@ class ProveVerbTest {
 
     @Test
     void aSkippedTagOnTheClass_isNotATestClass_onAMethodItIs() throws IOException, InterruptedException {
-        start("{\"skippedTags\":[\"Slow\"]}");
+        start("{\"skippedTags\":{\"Slow\":\"nightly.yml\"}}");
+        write("other/pom.xml", "<project><groupId>g</groupId><artifactId>other</artifactId><version>1</version>"
+                               + "<build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><configuration>"
+                               + "<excludedGroups>Slow</excludedGroups></configuration></plugin></plugins></build></project>");
+        commit();
         branch();
         write("other/src/test/java/TaggedTest.java", "import x;\n@Tag(\"Slow\")\nclass TaggedTest {\n    @Test\n    void t() {}\n}\n");
         commit();
 
-        var tagged = planned(20);
+        var tagged = planned(0);
 
-        assertThat(tagged).contains("built, has no tests").contains("other");
+        assertThat(tagged).contains("TaggedTest: skipped by tag Slow (nightly.yml)").doesNotContain("built, has no tests");
 
         write("other/src/test/java/MethodTest.java", "class MethodTest {\n    @Tag(\"Slow\")\n    @Test\n    void t() {}\n}\n");
         commit();
 
-        assertThat(planned(0)).doesNotContain("built, has no tests");
+        assertThat(planned(0)).doesNotContain("MethodTest:");
+    }
+
+    @Test
+    void aClassCountedAtTheBranchPoint_andNotAtHead_isPrintedWithWhy() throws IOException, InterruptedException {
+        start("{}");
+        testClass("other", "GoneTest");
+        testClass("other", "NowAbstractTest");
+        testClass("other", "NowEmptyTest");
+        testClass("other", "StayTest");
+        commit();
+        branch();
+        Files.delete(repo.resolve("other/src/test/java/GoneTest.java"));
+        write("other/src/test/java/NowAbstractTest.java", "abstract class NowAbstractTest {\n    @Test\n    void t() {}\n}\n");
+        write("other/src/test/java/NowEmptyTest.java", "class NowEmptyTest {}\n");
+        commit();
+
+        assertThat(planned(0)).contains("GoneTest: deleted or renamed")
+                              .contains("NowAbstractTest: counted at the branch point, now abstract class or interface")
+                              .contains("NowEmptyTest: counted at the branch point, now no test method seen")
+                              .doesNotContain("StayTest:");
     }
 
     // ---- documents
@@ -248,48 +272,29 @@ class ProveVerbTest {
     // ---- inherited test methods
 
     @Test
-    void aModuleWhoseOnlyTestsAreInherited_isTested_andLeaveToCiNamesTheInheritingClass() throws IOException, InterruptedException {
-        start("{\"modules\":{\"other\":{\"ownJob\":true,\"leaveToCI\":{\"RedisContractTest\":\"needs redis\"}}}}");
+    void aModuleWhoseOnlyTestsAreInherited_isTested() throws IOException, InterruptedException {
+        start("{}");
         branch();
         write("other/src/test/java/AbstractContract.java", "abstract class AbstractContract {\n    @Test\n    void t() {}\n}\n");
         write("other/src/test/java/RedisContractTest.java", "class RedisContractTest extends AbstractContract {}\n");
-        write("other/src/test/java/PlainTest.java", "class PlainTest extends AbstractContract {}\n");
         commit();
 
-        var text = planned(0);
-
-        assertThat(text).contains("--its PlainTest").contains("RedisContractTest (needs redis)")
-                        .doesNotContain("built, has no tests");
+        assertThat(planned(0)).doesNotContain("built, has no tests");
     }
 
-    // ---- leaveToCI without ownJob
+    // ---- leaveToCI
 
     @Test
-    void leaveToCiNamingEveryClass_buildsTheModuleAndListsTheClasses() throws IOException, InterruptedException {
-        start("{\"modules\":{\"other\":{\"leaveToCI\":{\"OneTest\":\"needs a database\"}}}}");
+    void aModuleLeftToCi_isCompiledAndListedWithTheReason() throws IOException, InterruptedException {
+        start("{\"modules\":{\"other\":{\"leaveToCI\":\"needs a database\"}}}");
         branch();
-        write("other/src/main/java/O.java", "class O {}");
         testClass("other", "OneTest");
         commit();
 
         var text = planned(20);
 
-        assertThat(text).contains("temper build").contains("-pl other").doesNotContain("--its")
-                        .contains("OneTest").contains("needs a database").contains("no test is selected");
-    }
-
-    @Test
-    void leaveToCiWithOneClassNotNamed_hasNoEffect_andSaysSo() throws IOException, InterruptedException {
-        start("{\"modules\":{\"other\":{\"leaveToCI\":{\"OneTest\":\"needs a database\"}}}}");
-        branch();
-        testClass("other", "OneTest");
-        testClass("other", "NewTest");
-        commit();
-
-        var text = planned(0);
-
-        assertThat(text).contains("-pl other").doesNotContain("--its").doesNotContain("needs a database")
-                        .contains("no effect").contains("NewTest");
+        assertThat(text).contains("test-compile").contains("left to CI").contains("needs a database")
+                        .doesNotContain("--its");
     }
 
     // ---- the base moved

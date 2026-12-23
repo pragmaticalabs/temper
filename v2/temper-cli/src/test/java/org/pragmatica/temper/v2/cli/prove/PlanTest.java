@@ -211,23 +211,23 @@ class PlanTest {
     }
 
     @Test
-    void namesTheIts_ofAModuleThatLeavesClassesToCi_andInstallsEverythingFirst() {
+    void runsAnOwnJobModule_whole_withItsArguments_andInstallsEverythingFirst() {
         var planned = plan(input(file(FILE), "e2e/src/E.java"));
 
         assertThat(planned.jobs()).containsExactly(
             Job.job(List.of("e2e"), Option.none(), 8, 30,
-                    words("--bootstrap app,checks,lib,split,tool,top --its ViewIT -- -f e2e/pom.xml -Pextra verify -De=1")));
-        assertThat(planned.classesLeftToCi().get("e2e")).containsExactly(Map.entry("BlueIT", "needs a blueprint"));
+                    words("--bootstrap app,checks,lib,split,tool,top -- -f e2e/pom.xml -Pextra verify -De=1 "
+                          + "-Dsurefire.excludedGroups=Slow,Heavy -Dfailsafe.excludedGroups=quarantine,Heavy")));
     }
 
     @Test
-    void leavesAModule_toCi_whenEveryClassOfItIs() {
-        var own = classes();
-        own.put("e2e", List.of("BlueIT"));
-        var planned = plan(input(file(FILE), own, lists(), Map.of(), "e2e/src/E.java"));
+    void compilesAModuleLeftToCi_andRunsNoTestOfIt() {
+        var planned = plan(input(file("""
+            {"modules": {"e2e": {"leaveToCI": "needs a database"}}}"""), "e2e/src/E.java"));
 
-        assertThat(planned.jobs()).isEmpty();
-        assertThat(planned.leftToCi()).containsOnlyKeys("e2e");
+        assertThat(planned.leftToCi()).containsExactly(Map.entry("e2e", "needs a database"));
+        assertThat(planned.jobs()).extracting(Job::arguments)
+                                  .containsExactly(words("--bootstrap app,lib -- -f e2e/pom.xml -Pextra test-compile"));
     }
 
     @Test
@@ -482,7 +482,9 @@ class PlanTest {
                .forEach(job -> job.modules()
                                   .forEach(module -> places.computeIfAbsent(module, _ -> new ArrayList<>())
                                                            .add(job.shard().map(n -> "shard " + n).or("job"))));
-        planned.leftToCi().keySet().forEach(module -> places.computeIfAbsent(module, _ -> new ArrayList<>()).add("left"));
+        planned.leftToCi()
+               .keySet()
+               .forEach(module -> places.computeIfAbsent(module, _ -> new ArrayList<>()).add("left"));
 
         assertThat(places.keySet()).isEqualTo(selected);
         places.values()

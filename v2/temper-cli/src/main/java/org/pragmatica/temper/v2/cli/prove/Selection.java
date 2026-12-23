@@ -17,13 +17,12 @@ import org.pragmatica.temper.v2.cli.Refusal;
 
 
 /// Which modules the change selects, and where each of them ends: built and tested, built with no test to run (`noTestClasses`:
-/// it has no test class, or `prove.json` without `ownJob` names every one), or left to CI.
+/// the text reader saw no test in it), or left to CI. One that `prove.json` leaves to CI is still built.
 record Selection(SortedSet<String> tested,
                  SortedMap<String, String> leftToCi,
                  List<String> noTestClasses,
                  List<String> uncovered) {
     private static final String DEPENDENT_ONLY = "not changed, only depends on a change; prove.json leaves it to CI";
-    private static final String ALL_CLASSES = "prove.json leaves every test class of it to CI";
     private static final int NAMED = 5;
 
     private static Selection selection(SortedSet<String> tested,
@@ -76,14 +75,14 @@ record Selection(SortedSet<String> tested,
                              .flatMap(modules -> modules.stream())
                              .filter(present::contains)
                              .collect(Collectors.toCollection(TreeSet::new));
-        var noTests = selected.stream().filter(module -> classesOf(input, module).isEmpty()).toList();
         var left = new TreeMap<String, String>();
 
         selected.forEach(module -> reason(input, module, targets).onPresent(why -> left.put(module, why)));
         var built = selected.stream()
-                            .filter(module -> noTests.contains(module) || !ownJob(input, module) && allLeft(input,
-                                                                                                            module))
-                            .filter(module -> !left.containsKey(module))
+                            .filter(module -> classesOf(input, module).isEmpty()
+                                              && !input.notRun()
+                                                       .containsKey(module)
+                                              && !left.containsKey(module))
                             .toList();
         var tested = selected.stream()
                              .filter(module -> !built.contains(module) && !left.containsKey(module))
@@ -145,28 +144,7 @@ record Selection(SortedSet<String> tested,
             return Option.some(DEPENDENT_ONLY);
         }
 
-        return ownJob(input, module) && allLeft(input, module)
-               ? Option.some(ALL_CLASSES)
-               : Option.none();
-    }
-
-    private static boolean ownJob(PlanInput input, String module) {
-        return input.file()
-                    .rule(module)
-                    .map(ProveFile.ModuleRule::ownJob)
-                    .or(false);
-    }
-
-    /// `prove.json` names every test class the module has, and it has one.
-    private static boolean allLeft(PlanInput input, String module) {
-        var classes = classesOf(input, module);
-
-        return ! classes.isEmpty() && input.file()
-                                           .rule(module)
-                                           .map(rule -> rule.leftToCi()
-                                                            .keySet()
-                                                            .containsAll(classes))
-                                           .or(false);
+        return rule.flatMap(ProveFile.ModuleRule::leftToCi);
     }
 
     /// The tested modules whose class lists the splitter has to give.
@@ -180,9 +158,16 @@ record Selection(SortedSet<String> tested,
     }
 
     Result<Plan> planned(PlanInput input, Reactor reactor) {
-        return Result.allOf(sharded(input).stream().map(module -> split(input, module)).toList())
-                     .mapError(Refusal::together)
-                     .map(lists -> assembled(input, reactor, lists));
+        var deaf = Result.allOf(reactor.modules()
+                                       .keySet()
+                                       .stream()
+                                       .map(module -> Arguments.skipping(reactor,
+                                                                         input.file(),
+                                                                         module))
+                                       .toList()).mapError(Refusal::together);
+
+        return deaf.flatMap(_ -> Result.allOf(sharded(input).stream().map(module -> split(input, module)).toList()).mapError(Refusal::together))
+                   .map(lists -> assembled(input, reactor, lists));
     }
 
     private Plan assembled(PlanInput input, Reactor reactor, List<Split> splits) {
@@ -191,17 +176,33 @@ record Selection(SortedSet<String> tested,
                                                     Split::lists,
                                                     (first, _) -> first,
                                                     TreeMap::new));
-        var jobs = Jobs.jobs(input, reactor, tested, noTestClasses, lists);
+        var compiled = leftToCi.keySet()
+                               .stream()
+                               .filter(module -> input.file()
+                                                      .rule(module)
+                                                      .flatMap(ProveFile.ModuleRule::leftToCi)
+                                                      .isPresent())
+                               .toList();
+        var jobs = Jobs.jobs(input, reactor, tested, noTestClasses, lists, compiled);
 
         return Plan.plan(jobs,
                          Collections.unmodifiableSortedMap(leftToCi),
-                         classesLeft(input),
                          noTestClasses,
                          uncovered,
                          unused(input, reactor),
                          Jobs.built(input, reactor, jobs),
-                         withoutEffect(input),
-                         scanners(input, reactor));
+                         scanners(input, reactor),
+                         selectedOnly(input.notRun()),
+                         input.gone());
+    }
+
+    /// The lines about modules a job tests or only builds; a module left to CI is named whole.
+    private SortedMap<String, List<String>> selectedOnly(SortedMap<String, List<String>> lines) {
+        var selected = new TreeMap<>(lines);
+
+        selected.keySet().removeIf(module -> !tested.contains(module) && !noTestClasses.contains(module));
+
+        return Collections.unmodifiableSortedMap(selected);
     }
 
     /// The modules `readersLeftToCI` names for a changed path that no job tests; documents are not looked up.
@@ -227,48 +228,6 @@ record Selection(SortedSet<String> tested,
                     .distinct()
                     .sorted()
                     .toList();
-    }
-
-    private SortedMap<String, SortedMap<String, String>> classesLeft(PlanInput input) {
-        var found = new TreeMap<String, SortedMap<String, String>>();
-
-        Stream.concat(tested.stream().filter(module -> ownJob(input, module)),
-                      noTestClasses.stream())
-              .forEach(module -> input.file()
-                                      .rule(module)
-                                      .map(rule -> present(rule.leftToCi(),
-                                                           classesOf(input, module)))
-                                      .filter(left -> !left.isEmpty())
-                                      .onPresent(left -> found.put(module, left)));
-
-        return Collections.unmodifiableSortedMap(found);
-    }
-
-    /// `leaveToCI` without `ownJob` that does not name every test class: all the module's tests run.
-    private SortedMap<String, List<String>> withoutEffect(PlanInput input) {
-        var found = new TreeMap<String, List<String>>();
-
-        tested.stream()
-              .filter(module -> !ownJob(input, module))
-              .forEach(module -> input.file()
-                                      .rule(module)
-                                      .filter(rule -> !rule.leftToCi()
-                                                           .isEmpty())
-                                      .onPresent(rule -> found.put(module,
-                                                                   classesOf(input, module).stream()
-                                                                            .filter(name -> !rule.leftToCi()
-                                                                                                 .containsKey(name))
-                                                                            .toList())));
-
-        return Collections.unmodifiableSortedMap(found);
-    }
-
-    private static SortedMap<String, String> present(SortedMap<String, String> left, List<String> classes) {
-        var found = new TreeMap<>(left);
-
-        found.keySet().retainAll(classes);
-
-        return Collections.unmodifiableSortedMap(found);
     }
 
     private List<String> unused(PlanInput input, Reactor reactor) {
@@ -307,18 +266,22 @@ record Selection(SortedSet<String> tested,
                                           file.readersLeftToCi(),
                                           present))
                           .flatMap(found -> found);
-        var classes = Stream.concat(tested.stream(),
-                                    noTestClasses.stream())
-                            .flatMap(module -> file.rule(module)
-                                                   .map(rule -> rule.leftToCi()
-                                                                    .keySet()
-                                                                    .stream()
-                                                                    .filter(name -> !classesOf(input, module).contains(name))
-                                                                    .map(name -> "modules." + module
-                                                                                + ".leaveToCI." + name))
-                                                   .or(Stream.empty()));
+        var excluded = present.stream()
+                              .flatMap(module -> Exclusions.exclusions(reactor, module)
+                                                           .plugins()
+                                                           .flatMap(plugin -> plugin.tags()
+                                                                                    .stream()))
+                              .collect(Collectors.toCollection(TreeSet::new));
 
-        return Stream.of(first, memory, modules, rules, classes)
+        present.forEach(module -> file.rule(module)
+                                      .onPresent(rule -> excluded.addAll(rule.skippedTags().keySet())));
+        var texts = file.skippedTags()
+                        .keySet()
+                        .stream()
+                        .filter(tag -> !excluded.contains(tag))
+                        .map(tag -> "skippedTags." + tag);
+
+        return Stream.of(first, memory, modules, rules, texts)
                      .flatMap(entries -> entries)
                      .toList();
     }

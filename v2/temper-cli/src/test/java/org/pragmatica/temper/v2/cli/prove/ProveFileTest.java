@@ -1,5 +1,8 @@
 package org.pragmatica.temper.v2.cli.prove;
 
+import java.util.Map;
+import java.util.TreeMap;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -25,7 +28,7 @@ class ProveFileTest {
         unknown module field         | {"modules": {"m": {"shard": 2}}}                                    | modules.m.shard: unknown field
         list that is a string        | {"buildFirst": "tool"}                                              | buildFirst: expected a list
         number in a list             | {"arguments": [1]}                                                  | arguments[0]: expected a text
-        empty text in a list         | {"skippedTags": [""]}                                               | skippedTags[0]: expected a text
+        tag without a text           | {"skippedTags": {"A": ""}}                                          | skippedTags.A: expected a text
         object that is a list        | {"modules": []}                                                     | modules: expected an object
         size as text                 | {"memoryGiB": {"default": "4"}}                                     | memoryGiB.default: expected a positive whole number
         fractional size              | {"memoryGiB": {"default": 4.5}}                                     | memoryGiB.default: expected a positive whole number
@@ -41,9 +44,9 @@ class ProveFileTest {
         goal of a grouped module     | {"modules": {"m": {"goal": "test"}}}                                | modules.m.goal: needs ownJob or shards
         arguments of a grouped module| {"modules": {"m": {"arguments": []}}}                               | modules.m.arguments: needs ownJob or shards
         install of a grouped module  | {"modules": {"m": {"installFirst": "everything"}}}                  | modules.m.installFirst: needs ownJob or shards
-        left classes of a sharded one| {"modules": {"m": {"shards": 2, "splitter": "s.py", "goal": "test", "leaveToCI": {"A": "r"}}}} | modules.m.leaveToCI: not with shards
+        left classes of a sharded one| {"modules": {"m": {"shards": 2, "splitter": "s.py", "goal": "test", "leaveToCI": "r"}}} | modules.m.leaveToCI: no test of the module runs
         shards running integration   | {"modules": {"m": {"shards": 2, "splitter": "s.py"}}}              | modules.m.goal: must be "test" with shards
-        left class without a reason  | {"modules": {"m": {"ownJob": true, "leaveToCI": {"A": ""}}}}        | modules.m.leaveToCI.A: expected a text
+        left class without a reason  | {"modules": {"m": {"leaveToCI": ""}}}                               | modules.m.leaveToCI: expected a text
         rule target that is a number | {"otherFiles": {"*": 1}}                                            | otherFiles.*: expected a text
         empty reader list            | {"readBy": {"*": []}}                                               | readBy.*: expected at least one module
         empty scanner list           | {"readersLeftToCI": {"*": []}}                                      | readersLeftToCI.*: expected at least one module
@@ -63,6 +66,19 @@ class ProveFileTest {
         documents under src          | {"documents": {"**/src/**/*.md": []}}                               | documents.**/src/**/*.md: expected a pattern
         documents under .temper      | {"documents": {".temper/*.md": []}}                                 | documents..temper/*.md: expected a pattern
         documents under .mvn         | {"documents": {".mvn/*.md": []}}                                    | documents..mvn/*.md: expected a pattern
+        left module with own job     | {"modules": {"m": {"ownJob": true, "leaveToCI": "r"}}}              | modules.m.leaveToCI: no test of the module runs
+        tags of a grouped module     | {"modules": {"m": {"skippedTags": {"A": "r"}}}}                     | modules.m.skippedTags: needs ownJob
+        tags as a list               | {"skippedTags": ["A"]}                                              | skippedTags: expected an object
+        classes left one by one      | {"modules": {"m": {"leaveToCI": {"A": "r"}}}}                       | modules.m.leaveToCI: expected a text
+        goal that runs no test       | {"modules": {"m": {"ownJob": true, "goal": "compile"}}}             | modules.m.goal: expected "test" or "verify"
+        groups as an argument        | {"arguments": ["-DexcludedGroups=A"]}                               | arguments: must not select or skip tests
+        groups of another property   | {"arguments": ["-Dfoo.excludedGroups=A"]}                           | arguments: must not select or skip tests
+        groups after a lone -D       | {"arguments": ["-D", "groups=A"]}                                   | arguments: must not select or skip tests
+        test selection               | {"arguments": ["-Dit.test=A"]}                                      | arguments: must not select or skip tests
+        skipped tests                | {"arguments": ["-DskipTests"]}                                      | arguments: must not select or skip tests
+        skipped test compile         | {"arguments": ["--define=maven.test.skip=true"]}                    | arguments: must not select or skip tests
+        ignored failures             | {"arguments": ["--fail-never"]}                                     | arguments: must not select or skip tests
+        ignored failures at the end  | {"modules": {"m": {"ownJob": true, "arguments": ["-fae"]}}}         | modules.m.arguments: must not select or skip tests
         not an object                | []                                                                  | prove.json: expected an object
         """)
     void refuses_namingTheField(String name, String text, String expected) {
@@ -92,8 +108,8 @@ class ProveFileTest {
         var file = ProveFixtures.file(ProveFixtures.FILE);
 
         assertThat(file.otherFiles()).extracting(ProveFile.Rule::glob).containsExactly("site/**", "*");
-        assertThat(file.skippedTagsOf("e2e")).containsExactly("Slow", "Heavy");
-        assertThat(file.skippedTagsOf("lib")).containsExactly("Slow");
+        assertThat(file.skippedTags()).containsExactly(Map.entry("Slow", "nightly.yml"));
+        assertThat(file.rule("e2e").map(rule -> rule.skippedTags()).or(new TreeMap<>())).containsExactly(Map.entry("Heavy", "heavy.yml"));
         assertThat(file.rule("split").flatMap(ProveFile.ModuleRule::splitter)).isEqualTo(Option.some("bin/split.py"));
     }
 }
