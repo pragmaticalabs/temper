@@ -7,94 +7,234 @@ import java.util.stream.Stream;
 import org.pragmatica.lang.Option;
 
 
-/// Which JUnit tags a module's build files exclude, per test plugin: the nearest `<excludedGroups>` of the plugin in the module's
-/// pom chain (build, pluginManagement and profiles), `${...}` resolved from the nearest `<properties>`. A value that cannot be
-/// resolved excludes nothing. Which profiles a build activates is not evaluated.
-record Exclusions(Plugin surefire, Plugin failsafe) {
+/// Which classes of a module a job's test plugins leave out, and by what: `<skip>`, `<skipTests>`, `<skipITs>` (or their
+/// properties), `<includes>`, `<excludes>` and the excluded JUnit tags, read for the arguments the job runs with. Every other
+/// setting that selects classes is a `doubt`: nothing is applied for it and the plan says so.
+///
+/// A class is failsafe's by an `*IT` name and surefire's otherwise; where its own plugin does not run it, the other does when its
+/// patterns take it. `<excludedGroups>` is the nearest one of the plugin, profiles included.
+///
+/// Limits, none of which is printed: `combine.self` on a whole `<configuration>`; which profiles a build activates, beyond the
+/// `-P` of prove.json's arguments; a property that a profile changes under a name of the pom's own; user properties that stand in
+/// for a setting, such as `surefire.includesFile` or `surefire.skip`.
+record Exclusions(Plugin surefire, Plugin failsafe, boolean verifies, List<String> doubts) {
     static final String SUREFIRE = "surefire";
     static final String FAILSAFE = "failsafe";
-    private static final Pattern PROPERTY = Pattern.compile("\\$\\{([^}]*)}");
-    private static final int DEPTH = 8;
+    private static final Pattern EXPRESSION = Pattern.compile("[&|!()]");
 
-    private static Exclusions exclusions(Plugin surefire, Plugin failsafe) {
-        return new Exclusions(surefire, failsafe);
+    private static final Pattern UNDERSTOOD = Pattern.compile("(?:(?:\\*\\*|[A-Za-z0-9_$*?]+)/)+[A-Za-z0-9_$*?]+\\.(?:java|class)"
+                                                             + "|\\*\\*/[A-Za-z0-9_*?]*\\$[A-Za-z0-9_$*?]*");
+
+    private static final Pattern SUFFIX = Pattern.compile("\\.(?:java|class)$");
+    private static final List<String> BOOLEANS = List.of("skip", "skipTests", "skipITs");
+
+    private static final List<String> UNREAD = List.of("groups",
+                                                       "test",
+                                                       "includesFile",
+                                                       "excludesFile",
+                                                       "suiteXmlFiles",
+                                                       "skipExec");
+
+    private static final List<String> SELECTING = Stream.of(BOOLEANS,
+                                                            List.of("includes", "excludes", "excludedGroups"),
+                                                            UNREAD)
+                                                        .flatMap(List::stream)
+                                                        .toList();
+
+    private static Exclusions exclusions(Plugin surefire, Plugin failsafe, boolean verifies, List<String> doubts) {
+        return new Exclusions(surefire, failsafe, verifies, List.copyOf(doubts));
     }
 
-    static Exclusions exclusions(Reactor reactor, String module) {
+    static Exclusions exclusions(Reactor reactor, ProveFile file, String module) {
         var chain = Option.option(reactor.modules().get(module))
                           .map(pom -> reactor.lineage(pom)
                                              .toList())
                           .or(List.of());
+        var rule = file.rule(module);
+        var settings = PomSettings.pomSettings(chain,
+                                               rule.flatMap(ProveFile.ModuleRule::arguments).or(file.arguments()));
+        var surefire = plugin(settings, SUREFIRE);
+        var failsafe = plugin(settings, FAILSAFE);
+        var doubts = Stream.of(doubts(settings, surefire),
+                               failsafe.declared()
+                               ? doubts(settings, failsafe)
+                               : Stream.<String> empty(),
+                               doubts(settings))
+                           .flatMap(found -> found)
+                           .distinct()
+                           .toList();
 
-        return exclusions(plugin(chain, SUREFIRE), plugin(chain, FAILSAFE));
+        return exclusions(surefire,
+                          failsafe,
+                          rule.flatMap(ProveFile.ModuleRule::goal).or("verify").equals("verify"),
+                          doubts);
     }
 
-    private static Plugin plugin(List<Pom> chain, String name) {
-        var artifact = "maven-" + name + "-plugin";
-        var written = setting(chain, artifact, "excludedGroups");
-        var value = written.flatMap(text -> resolved(chain, text, DEPTH));
-        var tags = value.map(Exclusions::listed).or(List.of());
-        var skipped = setting(chain, artifact, "skip").flatMap(text -> resolved(chain, text, DEPTH))
-                             .map("true"::equals)
-                             .or(false);
-        var declared = chain.stream()
-                            .anyMatch(pom -> scopes(pom).flatMap(scope -> scope.path("build", "plugins", "plugin"))
-                                                   .anyMatch(node -> node.textOf("artifactId")
-                                                                         .equals(artifact)));
-        var unresolved = written.filter(_ -> value.isEmpty());
-
-        return Plugin.plugin(name, written, tags, unresolved, skipped, declared);
+    private static String artifact(String name) {
+        return "maven-" + name + "-plugin";
     }
 
-    private static Stream<XmlNode> scopes(Pom pom) {
-        return Stream.concat(Stream.of(pom.project()),
-                             pom.project().path("profiles", "profile"));
+    private static Plugin plugin(PomSettings settings, String name) {
+        var written = settings.nearest(artifact(name), "excludedGroups");
+        var diverging = differs(settings, name, "excludedGroups");
+        var value = written.flatMap(settings::resolved).filter(_ -> !diverging);
+        var unresolved = written.filter(_ -> !diverging && value.isEmpty());
+
+        return Plugin.plugin(name,
+                             written,
+                             value.map(Exclusions::listed).or(List.of()),
+                             unresolved,
+                             diverging,
+                             skippedBy(settings, name),
+                             settings.declares(artifact(name)),
+                             included(settings, name),
+                             read(settings, name, "excludes").stream().filter(Exclusions::understood).toList());
     }
 
-    /// The nearest text of a configuration element of the plugin: of one pom, `build/plugins` before `pluginManagement`,
-    /// the project before its profiles.
-    private static Option<String> setting(List<Pom> chain, String artifact, String element) {
-        return Option.from(chain.stream()
-                                .flatMap(pom -> scopes(pom).flatMap(scope -> Stream.concat(scope.path("build",
-                                                                                                      "plugins",
-                                                                                                      "plugin"),
-                                                                                           scope.path("build",
-                                                                                                      "pluginManagement",
-                                                                                                      "plugins",
-                                                                                                      "plugin"))))
-                                .filter(node -> node.textOf("artifactId")
-                                                    .equals(artifact))
-                                .flatMap(node -> Stream.concat(node.path("configuration", element),
-                                                               node.path("executions",
-                                                                         "execution",
-                                                                         "configuration",
-                                                                         element)))
-                                .map(XmlNode::text)
-                                .findFirst());
+    /// An include that is not understood makes every class a candidate.
+    private static List<String> included(PomSettings settings, String name) {
+        var written = read(settings, name, "includes");
+
+        return written.stream()
+                      .allMatch(Exclusions::understood)
+               ? written
+               : List.of("**");
     }
 
-    private static Option<String> resolved(List<Pom> chain, String text, int depth) {
-        var found = PROPERTY.matcher(text);
+    private static boolean understood(String pattern) {
+        return UNDERSTOOD.matcher(pattern).matches();
+    }
 
-        if (!found.find()) {
-            return Option.some(text);
+    private static boolean differs(PomSettings settings, String name, String element) {
+        var shared = settings.configured(artifact(name), element).map(settings::value).or("");
+        var each = settings.executions(artifact(name),
+                                       element)
+                           .stream()
+                           .map(found -> found.map(settings::value)
+                                              .or(""))
+                           .distinct()
+                           .toList();
+
+        return each.size() > 1 || !shared.isEmpty() && each.stream()
+                                                           .anyMatch(found -> !found.equals(shared));
+    }
+
+    /// The items the plugin runs with; none where its executions do not agree.
+    private static List<String> read(PomSettings settings, String name, String element) {
+        if (differs(settings, name, element)) {
+            return List.of();
         }
 
-        return Option.some(found.group(1))
-                     .filter(_ -> depth > 0)
-                     .flatMap(name -> property(chain, name))
-                     .flatMap(value -> resolved(chain,
-                                                text.replace(found.group(),
-                                                             value),
-                                                depth - 1));
+        return Option.from(settings.executions(artifact(name),
+                                               element).stream().findFirst())
+                     .or(() -> settings.configured(artifact(name),
+                                                   element))
+                     .map(settings::items)
+                     .or(List.of());
     }
 
-    private static Option<String> property(List<Pom> chain, String name) {
-        return Option.from(chain.stream()
-                                .flatMap(pom -> pom.project()
-                                                   .path("properties", name))
-                                .map(XmlNode::text)
-                                .findFirst());
+    private static Option<String> skippedBy(PomSettings settings, String name) {
+        var byElement = name.equals(FAILSAFE)
+                        ? Stream.of(skipped(settings, name, "skip", "maven.test.skip"),
+                                    skipped(settings, name, "skipTests", "skipTests"),
+                                    skipped(settings, name, "skipITs", "skipITs"))
+                        : Stream.of(skipped(settings, name, "skip", "maven.test.skip"),
+                                    skipped(settings, name, "skipTests", "skipTests"));
+
+        return Option.from(byElement.flatMap(Option::stream).findFirst());
+    }
+
+    /// A written element wins over the property that stands for it.
+    private static Option<String> skipped(PomSettings settings, String name, String element, String property) {
+        var written = String.join("", read(settings, name, element));
+
+        if (written.isEmpty()) {
+            return settings.property(property)
+                           .map(settings::lenient)
+                           .filter("true"::equalsIgnoreCase)
+                           .map(_ -> property + "=true");
+        }
+
+        return Option.some("<" + element + ">true</" + element + ">").filter(_ -> written.equalsIgnoreCase("true"));
+    }
+
+    private static Stream<String> doubts(PomSettings settings, Plugin plugin) {
+        var name = plugin.name();
+        var differing = SELECTING.stream()
+                                 .filter(element -> differs(settings, name, element))
+                                 .map(element -> name + " <" + element + "> differs between executions");
+        var unread = UNREAD.stream().flatMap(element -> unread(settings, name, element));
+        var expression = plugin.tags().stream().anyMatch(tag -> EXPRESSION.matcher(tag).find())
+                         ? Stream.of(name + " <excludedGroups> " + String.join(",", plugin.tags()))
+                         : Stream.<String> empty();
+        var patterns = Stream.of("includes", "excludes").flatMap(element -> read(settings, name, element).stream()
+                                                                                .filter(pattern -> !understood(pattern))
+                                                                                .map(pattern -> name
+                                                                                               + " <" + element
+                                                                                               + "> " + pattern));
+        var profiled = SELECTING.stream().flatMap(element -> profiled(settings, plugin, element));
+
+        return Stream.of(differing, expression, unread, patterns, profiled).flatMap(found -> found);
+    }
+
+    private static Stream<String> unread(PomSettings settings, String name, String element) {
+        var value = String.join(", ", read(settings, name, element));
+
+        return Stream.of(value)
+                     .filter(found -> !found.isEmpty()
+                                      && !(element.equals("skipExec") && found.equals("false")))
+                     .map(found -> name + " <" + element + "> " + found);
+    }
+
+    /// A profile's setting that is not the one read here.
+    private static Stream<String> profiled(PomSettings settings, Plugin plugin, String element) {
+        var applied = element.equals("excludedGroups")
+                      ? plugin.written().map(settings::lenient).or("")
+                      : String.join(", ", read(settings, plugin.name(), element));
+
+        return settings.profiled(artifact(plugin.name()),
+                                 element)
+                       .filter(found -> news(element,
+                                             settings.value(found.getValue()),
+                                             applied))
+                       .map(found -> plugin.name() + " <" + element + "> in profile " + found.getKey());
+    }
+
+    private static boolean news(String element, String profiled, String applied) {
+        if (BOOLEANS.contains(element) || element.equals("skipExec")) {
+            return profiled.equalsIgnoreCase("true") && !applied.equalsIgnoreCase("true");
+        }
+
+        return ! profiled.isEmpty() && !profiled.equals(applied);
+    }
+
+    /// The user properties that select classes without a plugin element.
+    private static Stream<String> doubts(PomSettings settings) {
+        var selecting = List.of("groups", "excludedGroups", "test", "it.test");
+        var skipping = List.of("skipTests", "skipITs", "maven.test.skip");
+        var set = selecting.stream()
+                           .filter(name -> !settings.property(name)
+                                                    .map(settings::lenient)
+                                                    .or("")
+                                                    .isEmpty())
+                           .map(name -> "property " + name);
+        var selected = selecting.stream()
+                                .flatMap(name -> settings.profileProperties(name)
+                                                         .filter(found -> !found.getValue()
+                                                                                .isEmpty())
+                                                         .map(found -> "property " + name
+                                                                      + " in profile " + found.getKey()));
+        var skipped = skipping.stream()
+                              .flatMap(name -> settings.profileProperties(name)
+                                                       .filter(found -> news("skip",
+                                                                             found.getValue(),
+                                                                             settings.property(name).or("")))
+                                                       .filter(found -> !settings.profiles()
+                                                                                 .contains(found.getKey()))
+                                                       .map(found -> "property " + name
+                                                                    + " in profile " + found.getKey()));
+
+        return Stream.of(set, selected, skipped).flatMap(found -> found);
     }
 
     private static List<String> listed(String value) {
@@ -104,32 +244,86 @@ record Exclusions(Plugin surefire, Plugin failsafe) {
                      .toList();
     }
 
-    /// The plugin that runs a class of that name: failsafe for `*IT`, `IT*` and `*ITCase`, and for every class where surefire is
-    /// set to skip.
-    Plugin running(String name) {
-        return surefire.skipped() || name.endsWith("IT") || name.startsWith("IT") || name.endsWith("ITCase")
-               ? failsafe
-               : surefire;
+    /// What happens to the class at that path under `src/test/java`, without its suffix.
+    Run run(String path) {
+        var simple = path.substring(path.lastIndexOf('/') + 1);
+        var integration = simple.endsWith("IT") || simple.startsWith("IT") || simple.endsWith("ITCase");
+        var natural = integration
+                      ? failsafe
+                      : surefire;
+        var other = integration
+                    ? surefire
+                    : failsafe;
+
+        if (natural.runs(path)) {
+            return Run.run(Option.none(), natural.tags());
+        }
+
+        if (usable(other) && other.runs(path)) {
+            return Run.run(Option.none(), other.tags());
+        }
+
+        var meant = natural.skippedBy().isPresent() && usable(other) && matching(other.includes(), path).isPresent()
+                    ? other
+                    : natural;
+
+        return Run.run(Option.some(meant.name() + " " + meant.blocker(path)),
+                       natural.tags());
+    }
+
+    /// Whether the goal reaches the plugin at all.
+    boolean usable(Plugin plugin) {
+        return plugin.name()
+                     .equals(SUREFIRE) || verifies && plugin.declared();
     }
 
     Stream<Plugin> plugins() {
         return Stream.of(surefire, failsafe);
     }
 
-    /// `written` is the element's text as it stands, `tags` what it resolves to, `unresolved` the text that does not resolve.
+    private static Option<String> matching(List<String> patterns, String path) {
+        return Option.from(patterns.stream()
+                                   .filter(pattern -> Glob.matches(SUFFIX.matcher(pattern).replaceAll(""),
+                                                                   path))
+                                   .findFirst());
+    }
+
+    /// `leftOut` is the plugin and setting that leave the class out, `tags` the excluded tags of the plugin that runs it.
+    record Run(Option<String> leftOut, List<String> tags) {
+        static Run run(Option<String> leftOut, List<String> tags) {
+            return new Run(leftOut, tags);
+        }
+    }
+
+    /// `written` is the `excludedGroups` element's text as it stands, `tags` what it resolves to, `unresolved` the text that does
+    /// not resolve, `diverging` that executions differ in it. No `includes` means the plugin's own patterns.
     record Plugin(String name,
                   Option<String> written,
                   List<String> tags,
                   Option<String> unresolved,
-                  boolean skipped,
-                  boolean declared) {
+                  boolean diverging,
+                  Option<String> skippedBy,
+                  boolean declared,
+                  List<String> includes,
+                  List<String> excludes) {
         static Plugin plugin(String name,
                              Option<String> written,
                              List<String> tags,
                              Option<String> unresolved,
-                             boolean skipped,
-                             boolean declared) {
-            return new Plugin(name, written, List.copyOf(tags), unresolved, skipped, declared);
+                             boolean diverging,
+                             Option<String> skippedBy,
+                             boolean declared,
+                             List<String> includes,
+                             List<String> excludes) {
+            return new Plugin(name,
+                              written,
+                              List.copyOf(tags),
+                              unresolved,
+                              diverging,
+                              skippedBy,
+                              declared,
+                              List.copyOf(includes),
+                              List.copyOf(excludes));
         }
 
         String property() {
@@ -139,7 +333,31 @@ record Exclusions(Plugin surefire, Plugin failsafe) {
         /// Whether `-D<name>.excludedGroups` replaces what the build file says.
         boolean takesArgument() {
             return written.map(("${" + property() + "}")::equals)
-                          .or(false) && unresolved.isEmpty();
+                          .or(false)
+                   && unresolved.isEmpty()
+                   && !diverging;
+        }
+
+        private boolean runs(String path) {
+            var taken = includes.isEmpty()
+                        ? defaults()
+                        : includes;
+
+            return skippedBy.isEmpty()
+                   && matching(taken, path).isPresent()
+                   && matching(excludes, path).isEmpty();
+        }
+
+        private List<String> defaults() {
+            return name.equals(SUREFIRE)
+                   ? List.of("**/Test*", "**/*Test", "**/*Tests", "**/*TestCase")
+                   : List.of("**/IT*", "**/*IT", "**/*ITCase");
+        }
+
+        /// Why `runs` is false.
+        private String blocker(String path) {
+            return skippedBy.orElse(() -> matching(excludes, path).map(pattern -> "<excludes> " + pattern))
+                            .or("<includes>");
         }
     }
 }

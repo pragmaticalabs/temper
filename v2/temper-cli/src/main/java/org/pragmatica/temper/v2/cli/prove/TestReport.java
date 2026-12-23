@@ -16,15 +16,13 @@ import org.pragmatica.lang.Result;
 /// the classes counted at the branch point whose source is no longer at head (`gone`). Exclusions are the head's, applied to both.
 public record TestReport(Map<String, List<String>> classes,
                          SortedMap<String, List<String>> notRun,
-                         SortedMap<String, List<String>> gone) {
-    public SortedMap<String, List<String>> unread() {
-        return Collections.emptySortedMap();
-    }
-
+                         SortedMap<String, List<String>> gone,
+                         SortedMap<String, List<String>> unread) {
     private static TestReport testReport(Map<String, List<String>> classes,
                                          SortedMap<String, List<String>> notRun,
-                                         SortedMap<String, List<String>> gone) {
-        return new TestReport(classes, notRun, gone);
+                                         SortedMap<String, List<String>> gone,
+                                         SortedMap<String, List<String>> unread) {
+        return new TestReport(classes, notRun, gone, unread);
     }
 
     public static Result<TestReport> testReport(Map<String, String> poms,
@@ -43,10 +41,13 @@ public record TestReport(Map<String, List<String>> classes,
                                 .keySet()
                                 .stream()
                                 .collect(Collectors.toMap(module -> module,
-                                                          module -> Exclusions.exclusions(reactor, module)));
-        var now = TestClasses.read(head, (module, name) -> excluded(exclusions, file, module, name));
+                                                          module -> Exclusions.exclusions(reactor, file, module)));
+        var now = TestClasses.read(head,
+                                   (module, path) -> excluded(exclusions, file, module, path),
+                                   (module, path) -> leftOut(exclusions, module, path));
         var before = TestClasses.read(branchPoint,
-                                      (module, name) -> excluded(exclusions, file, module, name))
+                                      (module, path) -> excluded(exclusions, file, module, path),
+                                      (module, path) -> leftOut(exclusions, module, path))
                                 .stream()
                                 .filter(TestClasses.Found::counted)
                                 .collect(Collectors.toMap(TestClasses.Found::path, found -> found));
@@ -78,15 +79,23 @@ public record TestReport(Map<String, List<String>> classes,
                          .filter(found -> !present.contains(found.path()))
                          .map(found -> Map.entry(found.module(),
                                                  found.name() + ": deleted or renamed"));
+        var unread = now.stream()
+                        .map(TestClasses.Found::module)
+                        .distinct()
+                        .flatMap(module -> Option.option(exclusions.get(module))
+                                                 .map(found -> found.doubts()
+                                                                    .stream()
+                                                                    .map(setting -> Map.entry(module, setting)))
+                                                 .or(Stream.empty()));
 
-        return testReport(classes, grouped(Stream.concat(unresolved, left)), grouped(gone));
+        return testReport(classes, grouped(Stream.concat(unresolved, left)), grouped(gone), grouped(unread));
     }
 
     private static List<String> excluded(Map<String, Exclusions> exclusions,
                                          ProveFile file,
                                          String module,
-                                         String name) {
-        var built = Option.option(exclusions.get(module)).map(found -> found.running(name)
+                                         String path) {
+        var built = Option.option(exclusions.get(module)).map(found -> found.run(relative(path))
                                                                             .tags()).or(List.of());
         var own = file.rule(module).map(rule -> rule.skippedTags()
                                                     .keySet()).or(Collections.emptySet());
@@ -96,11 +105,25 @@ public record TestReport(Map<String, List<String>> classes,
                      .toList();
     }
 
+    private static Option<String> leftOut(Map<String, Exclusions> exclusions, String module, String path) {
+        return Option.option(exclusions.get(module)).flatMap(found -> found.run(relative(path))
+                                                                           .leftOut());
+    }
+
+    /// The path under `src/test/java`, without the suffix.
+    private static String relative(String path) {
+        var root = "src/test/java/";
+
+        return path.substring(path.lastIndexOf(root) + root.length(),
+                              path.lastIndexOf('.'));
+    }
+
     private static String why(ProveFile file, TestClasses.Found found) {
         return found.why()
                     .map(why -> switch (why) {
             case ABSTRACT -> "abstract class or interface";
-            case NO_METHOD -> "no test method seen";
+            case NO_METHOD -> "no test method recognised";
+            case LEFT_OUT -> "left out by " + found.tag().or("");
             case SKIPPED -> skipped(file,
                                     found.module(),
                                     found.tag().or(""));

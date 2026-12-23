@@ -26,10 +26,11 @@ import org.pragmatica.lang.Option;
 /// A supertype is looked up by its simple name: in the class's own module first, else among all modules. One that no test source
 /// holds is ignored, so a test method inherited from main code or from a library is not seen. Methods are followed through every
 /// declaration of a file, which selects more. A tag is taken only from the type the file is named after and, at any depth, from
-/// its supertypes that resolve to exactly one source.
+/// its supertypes that resolve to exactly one source and are named so that it is certain to be that one: unqualified, and
+/// imported from there or in the same package.
 ///
 /// Limits, each of which leaves a class counted that Maven may skip: a tag written through a composed annotation (`@SlowTest`),
-/// given as a constant, or held by a supertype that does not resolve to one source. The names that make a file a test are fixed
+/// given as a constant, or held by a supertype that does not resolve with certainty to one source. The names that make a file a test are fixed
 /// (`Test*`, `*Test`, `*Tests`, `*TestCase`, `*IT`, `IT*`, `*ITCase`): a build that includes others is not read.
 public sealed interface TestClasses {
     Pattern SOURCE = Pattern.compile("(?:(?<module>.*?)/)??src/test/java/(?:.*/)?"
@@ -61,6 +62,9 @@ public sealed interface TestClasses {
                                          Pattern.DOTALL);
 
     Pattern TYPE = Pattern.compile("\\b[A-Z]\\w*+");
+    /// A type written with its package or its outer type: which source it is, the name alone does not say.
+    Pattern QUALIFIED = Pattern.compile("\\b\\w++(?:\\s*+\\.\\s*+\\w++)++");
+    Pattern IMPORT = Pattern.compile("(?m)^\\s*+import\\s++(?!static\\b)([\\w.]++(?:\\*)?+)\\s*+;");
 
     /// Whether a path in the repository is a test source, named as a test or not: what `byModule` reads.
     static boolean testSource(String path) {
@@ -87,8 +91,15 @@ public sealed interface TestClasses {
         return Collections.unmodifiableSortedMap(new TreeMap<>(found));
     }
 
-    /// Every source named as a test, counted or not; `excluded` gives the tags for a module's class of a name.
+    /// Every source named as a test, counted or not; `excluded` gives the tags for a module's class at a path.
     static List<Found> read(Map<String, String> sources, BiFunction<String, String, List<String>> excluded) {
+        return read(sources, excluded, (_, _) -> Option.none());
+    }
+
+    /// `leftOut` gives the setting that leaves a module's class at a path out of its job.
+    static List<Found> read(Map<String, String> sources,
+                            BiFunction<String, String, List<String>> excluded,
+                            BiFunction<String, String, Option<String>> leftOut) {
         var all = sources.entrySet()
                          .stream()
                          .flatMap(entry -> source(entry.getKey(),
@@ -103,11 +114,16 @@ public sealed interface TestClasses {
                   .map(source -> found(source,
                                        all,
                                        excluded.apply(source.module(),
-                                                      source.name())))
+                                                      source.path()),
+                                       leftOut.apply(source.module(),
+                                                     source.path())))
                   .toList();
     }
 
-    private static Found found(Source source, Map<String, List<Source>> all, List<String> excluded) {
+    private static Found found(Source source,
+                               Map<String, List<Source>> all,
+                               List<String> excluded,
+                               Option<String> leftOut) {
         if (source.uninstantiable()) {
             return Found.found(source, Option.some(Why.ABSTRACT), Option.none());
         }
@@ -116,6 +132,10 @@ public sealed interface TestClasses {
 
         if (methods.stream().noneMatch(Source::tests)) {
             return Found.found(source, Option.some(Why.NO_METHOD), Option.none());
+        }
+
+        if (leftOut.isPresent()) {
+            return Found.found(source, Option.some(Why.LEFT_OUT), leftOut);
         }
 
         var tags = chain(source,
@@ -132,7 +152,7 @@ public sealed interface TestClasses {
     }
 
     /// The source and every source it extends or implements, each once: a cycle ends. `tagged` follows only what the file's
-    /// own type names, and only where the name is one source.
+    /// own type names, and only where the name is one source and is certain to be that one.
     private static Set<Source> chain(Source source,
                                      String module,
                                      Map<String, List<Source>> all,
@@ -145,10 +165,50 @@ public sealed interface TestClasses {
                                    .map(name -> named(name, module, all))
                                    .filter(found -> !tagged || found.size() == 1)
                                    .flatMap(List::stream)
+                                   .filter(next -> !tagged || seenBy(source, next))
                                    .forEach(next -> chain(next, module, all, seen, tagged));
         }
 
         return seen;
+    }
+
+    /// A single-type import decides; without one the type is in the same package or in one imported whole.
+    private static boolean seenBy(Source source, Source supertype) {
+        var imported = source.imports().stream().filter(found -> found.endsWith("." + supertype.name())).toList();
+
+        if (!imported.isEmpty()) {
+            return imported.contains(qualified(supertype.packageName(), supertype.name()));
+        }
+
+        return supertype.packageName()
+                        .equals(source.packageName()) || source.imports()
+                                                               .contains(qualified(supertype.packageName(),
+                                                                                   "*"));
+    }
+
+    private static String qualified(String packageName, String name) {
+        return packageName.isEmpty()
+               ? name
+               : packageName + "." + name;
+    }
+
+    /// The package the path under `src/test/java` stands for.
+    private static String packageName(String path) {
+        var root = "src/test/java/";
+        var relative = path.substring(path.indexOf(root) + root.length());
+        var end = relative.lastIndexOf('/');
+
+        return end < 0
+               ? ""
+               : relative.substring(0, end)
+                         .replace('/', '.');
+    }
+
+    private static List<String> imports(String code) {
+        return IMPORT.matcher(code)
+                     .results()
+                     .map(found -> found.group(1))
+                     .toList();
     }
 
     private static List<Source> named(String name, String module, Map<String, List<Source>> all) {
@@ -178,7 +238,9 @@ public sealed interface TestClasses {
                                                      header(match.group(2),
                                                             code),
                                                      uninstantiable(match.group(2),
-                                                                    code)));
+                                                                    code),
+                                                     packageName(path),
+                                                     imports(code)));
     }
 
     /// The annotations and the declaration of the type at the top level that the file is named after.
@@ -193,7 +255,8 @@ public sealed interface TestClasses {
 
         return declared.map(found -> Header.header(annotations(code.substring(0,
                                                                               found.start())),
-                                                   named(found.group(1))))
+                                                   named(QUALIFIED.matcher(stripped(GENERICS,
+                                                                                    found.group(1))).replaceAll(" "))))
                        .or(Header.header(List.of(),
                                          List.of()));
     }
@@ -253,10 +316,11 @@ public sealed interface TestClasses {
     enum Why {
         SKIPPED,
         ABSTRACT,
-        NO_METHOD
+        NO_METHOD,
+        LEFT_OUT
     }
 
-    /// A source named as a test: `why` it is not counted, and for a skipped one the `tag`.
+    /// A source named as a test: `why` it is not counted; `tag` is the tag of a skipped one, the setting of a left-out one.
     record Found(String path, String module, String name, Option<Why> why, Option<String> tag) {
         static Found found(Source source, Option<Why> why, Option<String> tag) {
             return new Found(source.path(), source.module(), source.name(), why, tag);
@@ -279,15 +343,19 @@ public sealed interface TestClasses {
                   boolean tests,
                   List<String> supertypes,
                   Header header,
-                  boolean uninstantiable) {
+                  boolean uninstantiable,
+                  String packageName,
+                  List<String> imports) {
         static Source source(String path,
                              String module,
                              String name,
                              boolean tests,
                              List<String> supertypes,
                              Header header,
-                             boolean uninstantiable) {
-            return new Source(path, module, name, tests, supertypes, header, uninstantiable);
+                             boolean uninstantiable,
+                             String packageName,
+                             List<String> imports) {
+            return new Source(path, module, name, tests, supertypes, header, uninstantiable, packageName, imports);
         }
 
         List<String> tags() {

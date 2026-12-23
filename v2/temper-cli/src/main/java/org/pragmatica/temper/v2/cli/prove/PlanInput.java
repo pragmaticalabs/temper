@@ -16,7 +16,8 @@ public record PlanInput(Scope scope,
                         Map<String, List<List<String>>> shardLists,
                         Map<String, Double> seconds,
                         SortedMap<String, List<String>> notRun,
-                        SortedMap<String, List<String>> gone) {
+                        SortedMap<String, List<String>> gone,
+                        SortedMap<String, List<String>> unread) {
     /// An input without a report of what is not run.
     public static PlanInput planInput(Scope scope,
                                       Map<String, String> head,
@@ -31,6 +32,7 @@ public record PlanInput(Scope scope,
                              Map.copyOf(shardLists),
                              Map.copyOf(seconds),
                              Collections.emptySortedMap(),
+                             Collections.emptySortedMap(),
                              Collections.emptySortedMap());
     }
 
@@ -43,10 +45,11 @@ public record PlanInput(Scope scope,
                              shardLists,
                              seconds,
                              report.notRun(),
-                             report.gone());
+                             report.gone(),
+                             report.unread());
     }
 
     public PlanInput split(Map<String, List<List<String>>> lists) {
-        return new PlanInput(scope, head, file, testClasses, Map.copyOf(lists), seconds, notRun, gone);
+        return new PlanInput(scope, head, file, testClasses, Map.copyOf(lists), seconds, notRun, gone, unread);
     }
 }

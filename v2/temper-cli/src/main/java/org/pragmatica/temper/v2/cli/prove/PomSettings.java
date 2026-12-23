@@ -1,0 +1,244 @@
+package org.pragmatica.temper.v2.cli.prove;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
+
+import org.pragmatica.lang.Option;
+
+
+/// What a module's pom chain (nearest first) says once a job's arguments are given: properties (`-D` of the job, then those of the
+/// profiles `-P` names, then the projects') and plugin configuration merged as Maven merges it (`combine.children`,
+/// `combine.self`, else element by element in order). Profiles' plugin configuration is not merged: it is listed apart.
+record PomSettings(List<Pom> chain, Map<String, String> defined, List<String> profiles) {
+    private static final Pattern PROPERTY = Pattern.compile("\\$\\{([^}]*)}");
+    private static final List<String> BUILT_IN = List.of("env.", "project.", "settings.", "session.");
+    private static final int DEPTH = 8;
+
+    static PomSettings pomSettings(List<Pom> chain, List<String> arguments) {
+        var defined = values(arguments, "-D", "--define").map(word -> word.split("=", 2))
+                            .collect(Collectors.toMap(word -> word[0],
+                                                      word -> word.length > 1
+                                                              ? word[1]
+                                                              : "true",
+                                                      (_, later) -> later));
+        var profiles = values(arguments, "-P", "--activate-profiles").flatMap(word -> Stream.of(word.split(",")))
+                             .map(String::strip)
+                             .toList();
+
+        return new PomSettings(chain, defined, profiles);
+    }
+
+    private static Stream<String> values(List<String> words, String option, String longOption) {
+        return IntStream.range(0,
+                               words.size())
+                        .mapToObj(index -> value(words, index, option, longOption))
+                        .flatMap(Option::stream);
+    }
+
+    private static Option<String> value(List<String> words, int index, String option, String longOption) {
+        var word = words.get(index);
+
+        if (word.equals(option) || word.equals(longOption)) {
+            return Option.from(words.stream().skip(index + 1L).findFirst());
+        }
+
+        if (word.startsWith(longOption + "=")) {
+            return Option.some(word.substring(longOption.length() + 1));
+        }
+
+        return Option.some(word)
+                     .filter(found -> found.startsWith(option))
+                     .map(found -> found.substring(option.length()));
+    }
+
+    Option<String> property(String name) {
+        return Option.option(defined.get(name))
+                     .orElse(() -> first(chain.stream()
+                                              .flatMap(pom -> profiles(pom).filter(profile -> profiles.contains(profile.textOf("id"))))
+                                              .flatMap(profile -> profile.path("properties", name))))
+                     .orElse(() -> first(chain.stream().flatMap(pom -> pom.project()
+                                                                          .path("properties", name))));
+    }
+
+    private static Option<String> first(Stream<XmlNode> nodes) {
+        return Option.from(nodes.map(XmlNode::text).findFirst());
+    }
+
+    /// The text with every `${...}` replaced, empty when one of them has no value.
+    Option<String> resolved(String text) {
+        return resolved(text, DEPTH);
+    }
+
+    private Option<String> resolved(String text, int depth) {
+        var found = PROPERTY.matcher(text);
+
+        if (!found.find()) {
+            return Option.some(text);
+        }
+
+        return Option.some(found.group(1))
+                     .filter(_ -> depth > 0)
+                     .flatMap(this::property)
+                     .flatMap(value -> resolved(text.replace(found.group(),
+                                                             value),
+                                                depth - 1));
+    }
+
+    /// As Maven hands a value to a plugin: a lone property that nothing sets is no value; any other text that does not resolve
+    /// stays as it is.
+    String lenient(String text) {
+        return resolved(text).or(() -> unset(text));
+    }
+
+    private static String unset(String text) {
+        var lone = PROPERTY.matcher(text);
+
+        return lone.matches() && BUILT_IN.stream().noneMatch(prefix -> lone.group(1)
+                                                                           .startsWith(prefix))
+               ? ""
+               : text;
+    }
+
+    /// The text of an element, its items joined.
+    String value(XmlNode node) {
+        return String.join(", ", items(node));
+    }
+
+    List<String> items(XmlNode node) {
+        var written = node.children().isEmpty()
+                      ? Stream.of(node)
+                      : node.children().stream();
+
+        return written.map(XmlNode::text)
+                      .map(this::lenient)
+                      .filter(text -> !text.isEmpty())
+                      .toList();
+    }
+
+    boolean declares(String artifact) {
+        return chain.stream()
+                    .flatMap(PomSettings::scopes)
+                    .flatMap(scope -> scope.path("build", "plugins", "plugin"))
+                    .anyMatch(node -> node.textOf("artifactId")
+                                          .equals(artifact));
+    }
+
+    /// The plugin's configuration element of that name outside profiles and executions.
+    Option<XmlNode> configured(String artifact, String element) {
+        return merged(declarations(artifact).flatMap(node -> node.path("configuration", element)));
+    }
+
+    /// The element as each execution of the plugin sees it; a plugin that declares none has none.
+    List<Option<XmlNode>> executions(String artifact, String element) {
+        var shared = configured(artifact, element);
+        var byId = declarations(artifact).flatMap(node -> node.path("executions", "execution"))
+                               .collect(Collectors.groupingBy(node -> node.textOf("id"),
+                                                              LinkedHashMap::new,
+                                                              Collectors.toList()));
+
+        return byId.values()
+                   .stream()
+                   .map(same -> merged(Stream.concat(same.stream().flatMap(node -> node.path("configuration", element)),
+                                                     shared.stream())))
+                   .toList();
+    }
+
+    /// The element as profiles write it, with the profile's id. A profile is part of its own pom before inheritance, so one of a
+    /// parent says nothing where a nearer pom writes the element without appending to it.
+    Stream<Map.Entry<String, XmlNode>> profiled(String artifact, String element) {
+        return IntStream.range(0,
+                               chain.size())
+                        .filter(index -> !written(chain.subList(0, index),
+                                                  artifact,
+                                                  element))
+                        .mapToObj(chain::get)
+                        .flatMap(PomSettings::profiles)
+                        .flatMap(profile -> plugins(profile, artifact).flatMap(node -> elements(node, element))
+                                                   .map(found -> Map.entry(profile.textOf("id"),
+                                                                           found)));
+    }
+
+    private static boolean written(List<Pom> nearer, String artifact, String element) {
+        return nearer.stream()
+                     .flatMap(pom -> plugins(pom.project(),
+                                             artifact))
+                     .flatMap(node -> elements(node, element))
+                     .anyMatch(found -> !"append".equals(found.attributes().get("combine.children")));
+    }
+
+    private static Stream<XmlNode> elements(XmlNode plugin, String element) {
+        return Stream.concat(plugin.path("configuration", element),
+                             plugin.path("executions", "execution", "configuration", element));
+    }
+
+    /// The first text of the element in the plugin's declarations, profiles and executions included: of one pom, `build/plugins`
+    /// before `pluginManagement`, the project before its profiles.
+    Option<String> nearest(String artifact, String element) {
+        return first(chain.stream()
+                          .flatMap(PomSettings::scopes)
+                          .flatMap(scope -> plugins(scope, artifact))
+                          .flatMap(node -> elements(node, element)));
+    }
+
+    /// The properties of that name that profiles set and the arguments do not choose, with the profile's id.
+    Stream<Map.Entry<String, String>> profileProperties(String name) {
+        return chain.stream()
+                    .flatMap(PomSettings::profiles)
+                    .flatMap(profile -> profile.path("properties", name)
+                                               .map(node -> Map.entry(profile.textOf("id"),
+                                                                      lenient(node.text()))));
+    }
+
+    private Stream<XmlNode> declarations(String artifact) {
+        return chain.stream()
+                    .flatMap(pom -> plugins(pom.project(),
+                                            artifact));
+    }
+
+    private static Stream<XmlNode> plugins(XmlNode scope, String artifact) {
+        return Stream.concat(scope.path("build", "plugins", "plugin"),
+                             scope.path("build", "pluginManagement", "plugins", "plugin"))
+                     .filter(node -> node.textOf("artifactId")
+                                         .equals(artifact));
+    }
+
+    private static Stream<XmlNode> profiles(Pom pom) {
+        return pom.project()
+                  .path("profiles", "profile");
+    }
+
+    private static Stream<XmlNode> scopes(Pom pom) {
+        return Stream.concat(Stream.of(pom.project()),
+                             profiles(pom));
+    }
+
+    /// The dominant element first.
+    private static Option<XmlNode> merged(Stream<XmlNode> nodes) {
+        return Option.from(nodes.reduce(PomSettings::merged));
+    }
+
+    private static XmlNode merged(XmlNode dominant, XmlNode recessive) {
+        if ("override".equals(dominant.attributes().get("combine.self"))) {
+            return dominant;
+        }
+
+        var children = "append".equals(dominant.attributes().get("combine.children"))
+                       ? Stream.concat(recessive.children().stream(),
+                                       dominant.children().stream())
+                       : Stream.concat(dominant.children().stream(),
+                                       recessive.children().stream().skip(dominant.children().size()));
+
+        return XmlNode.xmlNode(dominant.name(),
+                               dominant.attributes(),
+                               dominant.text().isEmpty()
+                               ? recessive.text()
+                               : dominant.text(),
+                               children.toList());
+    }
+}

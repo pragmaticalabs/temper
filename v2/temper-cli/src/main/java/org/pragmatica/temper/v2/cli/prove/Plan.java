@@ -22,7 +22,8 @@ public record Plan(List<Job> jobs,
                    List<String> builds,
                    List<String> scannersLeftToCi,
                    SortedMap<String, List<String>> notRun,
-                   SortedMap<String, List<String>> gone) {
+                   SortedMap<String, List<String>> gone,
+                   SortedMap<String, List<String>> unread) {
     static Plan plan(List<Job> jobs,
                      SortedMap<String, String> leftToCi,
                      List<String> noTestClasses,
@@ -31,8 +32,18 @@ public record Plan(List<Job> jobs,
                      List<String> builds,
                      List<String> scannersLeftToCi,
                      SortedMap<String, List<String>> notRun,
-                     SortedMap<String, List<String>> gone) {
-        return new Plan(jobs, leftToCi, noTestClasses, uncovered, unusedEntries, builds, scannersLeftToCi, notRun, gone);
+                     SortedMap<String, List<String>> gone,
+                     SortedMap<String, List<String>> unread) {
+        return new Plan(jobs,
+                        leftToCi,
+                        noTestClasses,
+                        uncovered,
+                        unusedEntries,
+                        builds,
+                        scannersLeftToCi,
+                        notRun,
+                        gone,
+                        unread);
     }
 
     public static Result<Plan> plan(PlanInput input, XmlReader reader) {

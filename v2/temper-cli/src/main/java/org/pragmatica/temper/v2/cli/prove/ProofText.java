@@ -136,7 +136,15 @@ public sealed interface ProofText {
     }
 
     static List<String> unread(Plan plan) {
-        return List.of();
+        return plan.unread()
+                   .entrySet()
+                   .stream()
+                   .flatMap(entry -> entry.getValue()
+                                          .stream()
+                                          .map(setting -> named(entry.getKey())
+                                                         + ": test selection in the pom not understood: " + setting
+                                                         + "; only the result shows which classes ran"))
+                   .toList();
     }
 
     private static Stream<String> leftOut(Plan plan) {
@@ -147,6 +155,7 @@ public sealed interface ProofText {
         plan.scannersLeftToCi()
             .forEach(module -> lines.add("left to CI: " + named(module) + " (scans sources outside itself; left to CI)"));
         plan.notRun().forEach((module, classes) -> listed("not run in " + named(module), classes).onPresent(lines::add));
+        lines.addAll(unread(plan));
         plan.gone()
             .forEach((module, classes) -> listed("counted at the branch point, gone in " + named(module),
                                                  classes).onPresent(lines::add));

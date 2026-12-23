@@ -22,25 +22,28 @@ sealed interface Arguments {
         }
 
         var goal = rule.flatMap(ProveFile.ModuleRule::goal).or("verify");
-        var exclusions = Exclusions.exclusions(reactor, module);
-        var running = exclusions.plugins().filter(plugin -> runs(plugin, goal)).toList();
+        var exclusions = Exclusions.exclusions(reactor, file, module);
+        var running = exclusions.plugins()
+                                .filter(plugin -> plugin.skippedBy()
+                                                        .isEmpty() && exclusions.usable(plugin))
+                                .toList();
         var deaf = Option.from(running.stream().filter(plugin -> !plugin.takesArgument()).findFirst());
 
         return deaf.map(plugin -> refused(module,
-                                          plugin.name()
-                                         + " takes its exclusions from " + plugin.written()
-                                                                                 .or("no excludedGroups element")
-                                         + ", not from ${" + plugin.property()
-                                         + "}"))
+                                          deafness(plugin)))
                    .or(() -> running.isEmpty()
                              ? refused(module, "no test plugin runs under goal " + goal)
                              : Result.success(running.stream().map(plugin -> argument(plugin, own)).toList()));
     }
 
-    private static boolean runs(Exclusions.Plugin plugin, String goal) {
-        return ! plugin.skipped()
-               && (plugin.name()
-                         .equals(Exclusions.SUREFIRE) || goal.equals("verify") && plugin.declared());
+    private static String deafness(Exclusions.Plugin plugin) {
+        return plugin.diverging()
+               ? plugin.name() + " has different excludedGroups in its executions"
+               : plugin.name()
+                + " takes its exclusions from " + plugin.written()
+                                                        .or("no excludedGroups element")
+                + ", not from ${" + plugin.property()
+                + "}";
     }
 
     private static Result<List<String>> refused(String module, String why) {

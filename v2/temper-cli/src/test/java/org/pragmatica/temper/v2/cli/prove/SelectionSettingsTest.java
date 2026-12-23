@@ -213,4 +213,27 @@ class SelectionSettingsTest {
         assertThat(ProofText.unread(ProveFixtures.plan(input))).containsExactly(
             "lib: test selection in the pom not understood: surefire <groups> Heavy; only the result shows which classes ran");
     }
+
+    /// Maven puts a profile's settings into its own pom before inheritance, so what a nearer pom writes wins over them.
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("parentProfile")
+    void says_aParentProfileSetting_onlyWhereTheModuleDoesNotWriteItsOwn(String name, String lib, List<String> lines) {
+        var files = ProveFixtures.repository();
+        var profile = "<profile><id>tags</id>" + build(config("surefire", "<excludedGroups>Slow</excludedGroups>")) + "</profile>";
+        files.put("pom.xml", files.get("pom.xml").replace("<profiles>", "<profiles>" + profile));
+        files.put("lib/pom.xml", ScopeTest.child("lib", "root", lib));
+
+        var found = TestReport.testReport(files, file("{}"), classes("ATest"), Map.of(), PomXml.pomXml()).unwrap();
+
+        assertThat(found.unread().getOrDefault("lib", List.of())).containsExactlyElementsOf(lines);
+    }
+
+    static Stream<Arguments> parentProfile() {
+        return Stream.of(Arguments.of("its own wins", build(config("surefire", "<excludedGroups>Heavy</excludedGroups>")), List.of()),
+                         Arguments.of("none of its own", "", List.of()),
+                         Arguments.of("appends to the parent's",
+                                      build(config("surefire",
+                                                   "<excludedGroups combine.children=\"append\">Heavy</excludedGroups>")),
+                                      List.of("surefire <excludedGroups> in profile tags")));
+    }
 }

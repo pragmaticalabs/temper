@@ -193,7 +193,8 @@ record Selection(SortedSet<String> tested,
                          Jobs.built(input, reactor, jobs),
                          scanners(input, reactor),
                          selectedOnly(input.notRun()),
-                         input.gone());
+                         input.gone(),
+                         selectedOnly(input.unread()));
     }
 
     /// The lines about modules a job tests or only builds; a module left to CI is named whole.
@@ -268,7 +269,9 @@ record Selection(SortedSet<String> tested,
                                           present))
                           .flatMap(found -> found);
         var excluded = present.stream()
-                              .flatMap(module -> Exclusions.exclusions(reactor, module)
+                              .flatMap(module -> Exclusions.exclusions(reactor,
+                                                                       input.file(),
+                                                                       module)
                                                            .plugins()
                                                            .flatMap(plugin -> plugin.tags()
                                                                                     .stream()))
