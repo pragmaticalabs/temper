@@ -536,7 +536,7 @@ class AgentInstallTest {
     @Test
     void anExistingUnitOrLimitsFileWithTheWrongMode_isReplacedByA0644File(@TempDir Path dir) throws Exception {
         var host = new AgentInstallFixture(dir);
-        var modes = List.of("rwxr-xr-x", "rw-rw-rw-", "rw-------");
+        var modes = List.of("rwxr-xr-x", "rw-rw-rw-", "rw-------", "rwxrwxr-x");
         var i = 0;
 
         for (var e : written(host).entrySet()) {
