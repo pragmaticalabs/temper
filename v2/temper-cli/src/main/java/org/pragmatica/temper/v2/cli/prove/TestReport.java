@@ -77,7 +77,7 @@ public record TestReport(Map<String, List<String>> classes,
                                               found.name()
                                              + ": " + (before.containsKey(found.path())
                                                        ? "counted at the branch point, now "
-                                                       : "") + why(file, found)));
+                                                       : "") + why(exclusions, file, found)));
         var present = now.stream().map(TestClasses.Found::path).collect(Collectors.toSet());
         var gone = before.values()
                          .stream()
@@ -105,15 +105,14 @@ public record TestReport(Map<String, List<String>> classes,
 
     private static Map<String, List<String>> fullNames(Stream<TestClasses.Found> found) {
         return found.collect(Collectors.groupingBy(TestClasses.Found::module,
-                                                   Collectors.mapping(one -> relative(one.path()).replace('/', '.'),
-                                                                      Collectors.toList())));
+                                                   Collectors.mapping(TestClasses.Found::fullName, Collectors.toList())));
     }
 
     private static List<String> excluded(Map<String, Exclusions> exclusions,
                                          ProveFile file,
                                          String module,
                                          String path) {
-        var built = Option.option(exclusions.get(module)).map(found -> found.run(relative(path))
+        var built = Option.option(exclusions.get(module)).map(found -> found.run(path)
                                                                             .tags()).or(List.of());
         var own = file.rule(module).map(rule -> rule.skippedTags()
                                                     .keySet()).or(Collections.emptySet());
@@ -124,18 +123,11 @@ public record TestReport(Map<String, List<String>> classes,
     }
 
     private static Option<String> leftOut(Map<String, Exclusions> exclusions, String module, String path) {
-        return Option.option(exclusions.get(module)).flatMap(found -> found.run(relative(path))
+        return Option.option(exclusions.get(module)).flatMap(found -> found.run(path)
                                                                            .leftOut());
     }
 
-    /// The path under `src/test/java`, without the suffix.
-    private static String relative(String path) {
-        var relative = TestClasses.underRoot(path);
-
-        return relative.substring(0, relative.lastIndexOf('.'));
-    }
-
-    private static String why(ProveFile file, TestClasses.Found found) {
+    private static String why(Map<String, Exclusions> exclusions, ProveFile file, TestClasses.Found found) {
         return found.why()
                     .map(why -> switch (why) {
             case ABSTRACT -> "abstract class or interface";
@@ -143,9 +135,18 @@ public record TestReport(Map<String, List<String>> classes,
             case LEFT_OUT -> "left out by " + found.tag().or("");
             case SKIPPED -> skipped(file,
                                     found.module(),
-                                    found.tag().or(""));
+                                    found.tag().or("")) + unsettled(exclusions, found);
         })
                     .or("");
+    }
+
+    /// The tag is taken as excluded also where the profile that says so may be inactive; then the line says it.
+    private static String unsettled(Map<String, Exclusions> exclusions, TestClasses.Found found) {
+        return Option.option(exclusions.get(found.module()))
+                     .flatMap(settings -> settings.run(found.classFile())
+                                                  .unsettled())
+                     .map(profile -> " of profile " + profile + ", not known whether active")
+                     .or("");
     }
 
     private static String skipped(ProveFile file, String module, String tag) {

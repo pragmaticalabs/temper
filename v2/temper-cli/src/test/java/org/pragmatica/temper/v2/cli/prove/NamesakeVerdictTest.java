@@ -51,29 +51,66 @@ class NamesakeVerdictTest {
                              "p.XTest stands in lib and app: the report does not say which of them ran");
     }
 
-    @Test
-    void names_aModuleThatIsNeitherSelectedNorCounting() {
-        var sources = Map.of("lib/src/test/java/p/XTest.java", "class XTest" + METHOD,
-                             "checks/src/test/java/p/XTest.java", "@Tag(\"Slow\")\nclass XTest" + METHOD);
+    /// The plan for a change in lib, where lib and checks hold these test sources.
+    private static Plan planned(Map<String, String> sources) {
         var report = TestReport.testReport(ProveFixtures.repository(), ProveFixtures.noFile(), sources, Map.of(),
                                            PomXml.pomXml())
                                .unwrap();
-        var input = ProveFixtures.input(ProveFixtures.noFile(), "lib/src/main/java/A.java").read(report);
-        var plan = ProveFixtures.plan(input);
-        var lib = plan.required()
-                      .stream()
-                      .filter(job -> job.counted().containsKey("lib"))
-                      .findFirst()
-                      .orElseThrow();
+
+        return ProveFixtures.plan(ProveFixtures.input(ProveFixtures.noFile(), "lib/src/main/java/A.java").read(report));
+    }
+
+    private static Plan.Required ofLib(Plan plan) {
+        return plan.required()
+                   .stream()
+                   .filter(job -> job.counted().containsKey("lib"))
+                   .findFirst()
+                   .orElseThrow();
+    }
+
+    @Test
+    void names_aModuleThatIsNeitherSelectedNorCounting() {
+        var plan = planned(Map.of("lib/src/test/java/p/XTest.java", "class XTest" + METHOD,
+                                  "checks/src/test/java/p/XTest.java", "@Tag(\"Slow\")\nclass XTest" + METHOD));
 
         assertThat(plan.jobs()).noneMatch(job -> job.modules().contains("checks"));
-        assertThat(lib.namesakes()).containsExactly(Map.entry("p.XTest", new TreeSet<>(Set.of("checks", "lib"))));
+        assertThat(ofLib(plan).namesakes()).containsExactly(Map.entry("p.XTest", new TreeSet<>(Set.of("checks", "lib"))));
+    }
+
+    /// Both full names come from the package line: two folders, one name.
+    @Test
+    void names_aClassInAnotherFolder_thatDeclaresTheSamePackage() {
+        var plan = planned(Map.of("lib/src/test/java/old/XTest.java", "package p;\nclass XTest" + METHOD,
+                                  "checks/src/test/java/p/XTest.java", "package p;\nclass XTest" + METHOD));
+
+        assertThat(ofLib(plan).namesakes()).containsExactly(Map.entry("p.XTest", new TreeSet<>(Set.of("checks", "lib"))));
+    }
+
+    /// The same folder is no namesake where the packages differ.
+    @Test
+    void namesNone_whereOnlyTheFoldersAreTheSame() {
+        var plan = planned(Map.of("lib/src/test/java/p/XTest.java", "package q;\nclass XTest" + METHOD,
+                                  "checks/src/test/java/p/XTest.java", "package p;\nclass XTest" + METHOD));
+
+        assertThat(ofLib(plan).namesakes()).isEmpty();
     }
 
     @Test
     void blocks_whenTheOtherModuleRanTests() {
         assertThat(blockers(List.of(row("lib", 1), row("app", 3))))
             .containsExactly("p.XTest stands in lib and app: the report does not say which of them ran");
+    }
+
+    @Test
+    void blocks_whenTheOtherModulesNameBeginsWithThisOnes() {
+        var required = Plan.Required.required(Plan.Job.job(List.of("lib"), Option.none(), 4, 30, List.of()),
+                                              new TreeMap<>(Map.of("lib", List.of("p.XTest"))),
+                                              new TreeSet<>(),
+                                              new TreeMap<>(Map.of("p.XTest", new TreeSet<>(Set.of("lib", "lib-more")))));
+        var run = record(clean().reported("p.XTest").rows(List.of(row("lib", 1), row("lib-more", 1))));
+
+        assertThat(TestsRan.of(required, run).blockers())
+            .containsExactly("p.XTest stands in lib and lib-more: the report does not say which of them ran");
     }
 
     @Test
