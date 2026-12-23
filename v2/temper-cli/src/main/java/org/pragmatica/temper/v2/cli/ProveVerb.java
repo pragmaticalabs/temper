@@ -71,7 +71,10 @@ public sealed interface ProveVerb {
         var base = flags.value("--base").or(BASE);
         var head = flags.value("--head").or("HEAD");
 
-        return lane(flags).flatMap(lane -> waiting(flags).map(limit -> ProveSend.Order.order(directory, base, lane, limit)))
+        return lane(flags).flatMap(lane -> waiting(flags).map(limit -> ProveSend.Order.order(directory,
+                                                                                             base,
+                                                                                             lane,
+                                                                                             limit)))
                    .flatMap(order -> proofs.read(directory, base, head)
                                            .flatMap(proving -> sent(proving, order, env)));
     }
