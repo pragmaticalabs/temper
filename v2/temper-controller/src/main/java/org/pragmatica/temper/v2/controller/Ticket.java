@@ -105,7 +105,7 @@ public record Ticket(Submission submission,
         return state instanceof Running && lapsed.state() instanceof Sealed
                ? (mayCancel(ticketLane, parentLane, requestLane)
                   ? Result.success(lapsed)
-                  : LaneMismatch.laneMismatch(id(), ticketLane).result())
+                  : LaneMismatch.laneMismatch(id(), ticketLane, requestLane).result())
                : lapsed.cancelledBy(ticketLane, parentLane, requestLane, clock.now());
     }
 
@@ -249,7 +249,7 @@ public record Ticket(Submission submission,
     public Result<Ticket> cancelledBy(String ticketLane, Option<String> parentLane, String requestLane, UtcInstant at) {
         return mayCancel(ticketLane, parentLane, requestLane)
                ? cancelledByRole(at)
-               : LaneMismatch.laneMismatch(id(), ticketLane).result();
+               : LaneMismatch.laneMismatch(id(), ticketLane, requestLane).result();
     }
 
     private static boolean mayCancel(String ticketLane, Option<String> parentLane, String requestLane) {

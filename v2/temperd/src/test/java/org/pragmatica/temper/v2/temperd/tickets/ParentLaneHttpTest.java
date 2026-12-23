@@ -104,7 +104,8 @@ class ParentLaneHttpTest extends SubmitTestBase {
 
     /// `body` with `lane` and, when given, the JSON text of `parent`.
     private static String under(String body, String lane, Option<String> parent) {
-        var moved = body.replace("\"lane\":\"" + LANE + "\"", "\"lane\":\"" + lane + "\"");
+        var moved = body.replace("\"lane\":\"" + LANE + "\"", "\"lane\":\"" + lane + "\"")
+                        .replace(",\"parent\":null", "");
 
         return parent.map(value -> "{\"parent\":" + value + "," + moved.substring(1))
                      .or(moved);

@@ -42,13 +42,13 @@ public sealed interface ControllerError extends Cause {
     }
 
     /// C-S3-CANCEL: a cancel naming a lane that is neither the ticket's recorded lane nor its parent (`409`); the row stays as it
-    /// was. `lane` is the ticket's own.
-    record LaneMismatch(TicketId id, String lane, String message) implements ControllerError {
-        static final Fn2<LaneMismatch, TicketId, String> FACTORY = Causes.forTwoValues("Ticket %s is of lane %s: only that lane or its parent lane cancels it",
-                                                                                       LaneMismatch::new);
+    /// was. `lane` is the ticket's own, `requested` the one the request named.
+    record LaneMismatch(TicketId id, String lane, String requested, String message) implements ControllerError {
+        static final Fn3<LaneMismatch, TicketId, String, String> FACTORY = Causes.forThreeValues("Ticket %s is of lane %s, not %s: only its lane or its parent lane cancels it",
+                                                                                                 LaneMismatch::new);
 
-        public static LaneMismatch laneMismatch(TicketId id, String lane) {
-            return FACTORY.apply(id, lane);
+        public static LaneMismatch laneMismatch(TicketId id, String lane, String requested) {
+            return FACTORY.apply(id, lane, requested);
         }
     }
 
