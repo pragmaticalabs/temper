@@ -130,6 +130,16 @@ class PlanTest {
     }
 
     @Test
+    void buildsAModuleWithoutTestsAndWithoutUpstream_inAJobTheBuildAccepts() {
+        var classes = classes();
+        classes.remove("lib");
+
+        var planned = plan(input(file(FILE), classes, lists(), Map.of(), "lib/src/A.java"));
+
+        assertThat(planned.noTestClasses()).containsExactly("lib");
+    }
+
+    @Test
     void leavesADependentOnlyModule_withoutTests_toCi() {
         var planned = plan(input(file(FILE), without("split"), lists(), Map.of(), "lib/src/L.java"));
 

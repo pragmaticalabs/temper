@@ -80,7 +80,7 @@ final class ProveFixtures {
     }
 
     static Plan plan(PlanInput input) {
-        return Plan.plan(input, PomXml.pomXml()).unwrap();
+        return BuildChecks.accepted(input.head(), Plan.plan(input, PomXml.pomXml()).unwrap());
     }
 
     static String refusal(PlanInput input) {
