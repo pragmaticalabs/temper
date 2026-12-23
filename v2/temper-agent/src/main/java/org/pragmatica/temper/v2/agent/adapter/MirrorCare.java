@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent.adapter;
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -38,7 +39,8 @@ import static org.pragmatica.lang.Unit.unit;
 ///
 /// The clearing ([#cleared]) removes a lock only when both hold: this process runs no git on the mirror (the exclusion) and
 /// `temper-git.slice`, stopped, reads as empty (a fetch's detached maintenance is outside the exclusion). Never the age of a file. A clearing
-/// that is refused, whatever the step, stays owed.
+/// that is refused, whatever the step, stays owed. A mirror that is not on this host has nothing to clear and nothing to prove; a link that
+/// points nowhere is still refused.
 ///
 /// MARKED GUESSES: the slice is shared by every mirror, so stopping it ends git of other mirrors too; all preparations run on one thread,
 /// and a caller on another thread (temper#568) calls before preparations begin. A stopped slice reads `ActiveState=inactive` and
@@ -190,6 +192,10 @@ public final class MirrorCare {
 
     private Result<Unit> clearing(Slice known, Path mirror, Option<Path> worktree) {
         var state = state(mirror);
+
+        if (Files.notExists(mirror, LinkOption.NOFOLLOW_LINKS)) {
+            return made(state, mirror);
+        }
 
         state.uncleared = true;
 
