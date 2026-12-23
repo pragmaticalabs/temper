@@ -17,8 +17,8 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 ///
 /// A run that no job matches is kept apart by type: an ordinary build of this repository and commit, or anything else.
 ///
-/// MARKED GUESS: a run whose spec is not known could be any job's, so it is every job's: it can hold a job back and never
-/// disappears among the runs that are not counted.
+/// MARKED GUESS: a run whose spec is not known could be any job's, so it is every job's: it can hold a job back or fail it,
+/// never pass it, and never disappears among the runs that are not counted.
 public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
     /// A run that no job matches.
     public sealed interface Unmatched {
