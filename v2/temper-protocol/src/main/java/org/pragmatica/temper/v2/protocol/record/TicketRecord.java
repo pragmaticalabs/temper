@@ -213,6 +213,39 @@ public record TicketRecord(TicketId id,
                                 none());
     }
 
+    /// This record as the ticket's row reads it: a cancel the row holds counts although the agent sealed before it heard of it (#563). The stored bytes and their hash stay the agent's.
+    public TicketRecord cancelledWhen(boolean askedOnRow) {
+        return askedOnRow && !cancelRequested
+               ? new TicketRecord(id,
+                                  spec,
+                                  host,
+                                  epoch,
+                                  agentVersion,
+                                  submittedAt,
+                                  startedAt,
+                                  endedAt,
+                                  ingestedAt,
+                                  diskFreeEnd,
+                                  exit,
+                                  rc,
+                                  true,
+                                  window,
+                                  deltas,
+                                  counts,
+                                  manifest,
+                                  summary,
+                                  mutate,
+                                  archive,
+                                  findingsAbsent,
+                                  cause,
+                                  memPeakBytes,
+                                  memAnonEndBytes,
+                                  memPinnedMaxBytes,
+                                  memSampledSeconds,
+                                  memOwnOomKills)
+               : this;
+    }
+
     public boolean exitedZero() {
         return exit.exitedZero();
     }
