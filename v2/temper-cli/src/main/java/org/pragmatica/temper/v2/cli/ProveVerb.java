@@ -6,6 +6,7 @@ import java.util.Set;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.parse.Number;
 import org.pragmatica.temper.v2.cli.prove.CheckText;
 import org.pragmatica.temper.v2.cli.prove.Decision;
 import org.pragmatica.temper.v2.cli.prove.Matching;
@@ -28,19 +29,30 @@ public sealed interface ProveVerb {
     Duration SECOND_READ_AFTER = Duration.ofSeconds(10);
     String LANE = "prove-";
     String BASE = "origin/HEAD";
-    String SYNOPSIS = "usage: temper prove <dir> (--plan | --check) [--base REF] [--head REF]";
+
+    String SYNOPSIS = "usage: temper prove <dir> [--plan | --check] [--base REF] [--head REF]; without --plan or --check it sends: --lane L [--wait MIN]";
 
     static Cli.Answer run(List<String> args, Result<Env> env, ProofSources proofs) {
         return Flags.parse(args,
-                           Set.of("--base", "--head"),
+                           Set.of("--base", "--head", "--lane", "--wait"),
                            Set.of("--plan", "--check"))
                     .flatMap(flags -> proved(flags, env, proofs))
                     .fold(ProveVerb::refused, answer -> answer);
     }
 
     private static Result<Cli.Answer> proved(Flags flags, Result<Env> env, ProofSources proofs) {
-        if (flags.positional().size() != 1 || flags.has("--plan") == flags.has("--check")) {
+        if (flags.positional().size() != 1 || flags.has("--plan") && flags.has("--check")) {
             return Refusal.usage(SYNOPSIS).result();
+        }
+
+        return flags.has("--plan") || flags.has("--check")
+               ? reading(flags, env, proofs)
+               : sending(flags, env, proofs);
+    }
+
+    private static Result<Cli.Answer> reading(Flags flags, Result<Env> env, ProofSources proofs) {
+        if (flags.value("--lane").isPresent() || flags.value("--wait").isPresent()) {
+            return Refusal.usage("prove: --lane and --wait belong to the sending form; " + SYNOPSIS).result();
         }
 
         var directory = flags.positional().getFirst();
@@ -52,6 +64,42 @@ public sealed interface ProveVerb {
         return flags.has("--plan")
                ? read.map(proving -> planned(proving, directory, base))
                : read.flatMap(proving -> checkable(proving, env));
+    }
+
+    private static Result<Cli.Answer> sending(Flags flags, Result<Env> env, ProofSources proofs) {
+        var directory = flags.positional().getFirst();
+        var base = flags.value("--base").or(BASE);
+        var head = flags.value("--head").or("HEAD");
+
+        return lane(flags).flatMap(lane -> waiting(flags).map(wait -> ProveSend.Order.order(directory, base, lane, wait)))
+                   .flatMap(order -> proofs.read(directory, base, head)
+                                           .flatMap(proving -> sent(proving, order, env)));
+    }
+
+    private static Result<String> lane(Flags flags) {
+        return flags.value("--lane")
+                    .filter(lane -> !lane.isBlank())
+                    .toResult(Refusal.usage("prove: sending needs --lane, the lane the jobs are sent for; " + SYNOPSIS));
+    }
+
+    private static Result<Duration> waiting(Flags flags) {
+        return flags.value("--wait")
+                    .map(ProveVerb::minutes)
+                    .or(Result.success(Duration.ofMinutes(ProveSend.DEFAULT_WAIT_MINUTES)));
+    }
+
+    private static Result<Duration> minutes(String text) {
+        return Number.parseInt(text)
+                     .filter(Refusal.usage("prove: --wait takes minutes above zero, not " + text),
+                             minutes -> minutes > 0)
+                     .map(Duration::ofMinutes);
+    }
+
+    private static Result<Cli.Answer> sent(Proving proving, ProveSend.Order order, Result<Env> env) {
+        return proving.repository()
+                      .toResult(Refusal.usage("prove: sending needs an origin remote that names owner/repo"))
+                      .map(repo -> env.fold(Cli::failed,
+                                            present -> ProveSend.send(proving, repo, order, present)));
     }
 
     private static Result<Cli.Answer> checkable(Proving proving, Result<Env> env) {
@@ -79,12 +127,12 @@ public sealed interface ProveVerb {
     }
 
     private static boolean awaitsAJob(Decision decision) {
-        return decision.outcome() == Decision.Outcome.UNDECIDED && decision.jobs()
-                                                                           .stream()
-                                                                           .anyMatch(job -> job.state() instanceof Decision.State.NotSent);
+        return decision.outcome() == Decision.Outcome.OPEN && decision.jobs()
+                                                                      .stream()
+                                                                      .anyMatch(job -> job.state() instanceof Decision.State.NotSent);
     }
 
-    private static Result<Matching> matched(Proving proving, String repo, Env env) {
+    static Result<Matching> matched(Proving proving, String repo, Env env) {
         return env.wire()
                   .lane(LANE + proving.commit())
                   .flatMap(env.codec()::group)
@@ -100,11 +148,11 @@ public sealed interface ProveVerb {
         return Cli.Answer.answer(code(decision.outcome()), CheckText.checkText(proving, decision), "");
     }
 
-    private static int code(Decision.Outcome outcome) {
+    static int code(Decision.Outcome outcome) {
         return switch (outcome) {
             case PASSED -> PASSED;
             case FAILED -> FAILED;
-            case UNDECIDED -> UNDECIDED;
+            case OPEN, UNDECIDED -> UNDECIDED;
         };
     }
 

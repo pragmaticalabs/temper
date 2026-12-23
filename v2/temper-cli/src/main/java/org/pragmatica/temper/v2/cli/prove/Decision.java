@@ -40,9 +40,12 @@ public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
         }
     }
 
+    /// `OPEN` is not an ending: a run is not finished, or a job has no run yet or may be repeated. Without a loop to go on, it
+    /// is printed and exits as undecided.
     public enum Outcome {
         PASSED,
         FAILED,
+        OPEN,
         UNDECIDED
     }
 
@@ -131,9 +134,36 @@ public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
             return Outcome.FAILED;
         }
 
-        return allPassed(jobs) && anyHasTests(jobs) && !any(noJob, Effect.HOLDS_OPEN)
-               ? Outcome.PASSED
+        if (allPassed(jobs) && anyHasTests(jobs) && !any(noJob, Effect.HOLDS_OPEN)) {
+            return Outcome.PASSED;
+        }
+
+        return jobs.stream()
+                   .anyMatch(Decision::goesOn) || noJob.stream()
+                                                       .anyMatch(Decision::goesOn)
+               ? Outcome.OPEN
                : Outcome.UNDECIDED;
+    }
+
+    private static boolean goesOn(Judged job) {
+        return job.state() instanceof State.NotSent || job.state() instanceof State.Open || job.state() instanceof State.Repeat;
+    }
+
+    /// MARKED GUESS: an ordinary build that cannot be read does not keep the loop waiting; nothing `prove` does changes it.
+    private static boolean goesOn(NoJob run) {
+        return run.effect() == Effect.HOLDS_OPEN && !run.run()
+                                                        .unreadable();
+    }
+
+    /// The tickets of the jobs' runs that are not finished, the ones still followed after a failure.
+    public List<String> running() {
+        return jobs.stream()
+                   .flatMap(job -> job.runs()
+                                      .stream())
+                   .filter(Decision::isUnfinished)
+                   .map(GroupRun::ticket)
+                   .distinct()
+                   .toList();
     }
 
     private static boolean any(List<NoJob> noJob, Effect effect) {

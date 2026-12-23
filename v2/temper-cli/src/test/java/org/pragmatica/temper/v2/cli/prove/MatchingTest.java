@@ -100,7 +100,7 @@ class MatchingTest {
                                      SHA)
                             .unwrap();
 
-        assertThat(found.notCounted()).extracting(GroupRun::ticket).containsExactly("t2");
+        assertThat(found.unmatched().stream().map(Matching.Unmatched::run).toList()).extracting(GroupRun::ticket).containsExactly("t2");
     }
 
     @Test
@@ -111,7 +111,7 @@ class MatchingTest {
                             run("t0", 4, Option.none()));
 
         assertThat(found.jobs().getFirst().runs()).extracting(GroupRun::ticket).containsExactly("t1", "t2", "t0");
-        assertThat(found.notCounted()).extracting(GroupRun::ticket).containsExactly("t9");
+        assertThat(found.unmatched().stream().map(Matching.Unmatched::run).toList()).extracting(GroupRun::ticket).containsExactly("t9");
     }
 
     @Test

@@ -50,13 +50,6 @@ public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
         return new Matching(List.copyOf(jobs), List.copyOf(unmatched));
     }
 
-    /// The runs that no job matches, oldest first.
-    public List<GroupRun> notCounted() {
-        return unmatched.stream()
-                        .map(Unmatched::run)
-                        .toList();
-    }
-
     public static Result<Matching> matched(List<Plan.Required> jobs, List<GroupRun> runs, String repo, String sha) {
         var oldestFirst = runs.stream()
                               .sorted(Comparator.comparingLong(GroupRun::submittedAtMillis).thenComparing(GroupRun::ticket))
@@ -70,12 +63,13 @@ public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
     }
 
     private static Result<RawSpec> asked(Plan.Job job, String repo, String sha) {
-        return SubmitVerbs.buildSpec(submitted(job), repo, sha);
+        return SubmitVerbs.buildSpec(submitted(job, job.memoryGiB()), repo, sha);
     }
 
-    private static List<String> submitted(Plan.Job job) {
+    /// The flags and the command of a job's submit, at `memoryGiB`: what is matched is what is sent.
+    public static List<String> submitted(Plan.Job job, int memoryGiB) {
         return Stream.concat(Stream.of("--mem",
-                                       String.valueOf(job.memoryGiB()),
+                                       String.valueOf(memoryGiB),
                                        "--deadline",
                                        String.valueOf(job.limitMinutes())),
                              job.arguments().stream())

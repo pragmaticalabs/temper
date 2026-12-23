@@ -439,14 +439,14 @@ public sealed interface SubmitVerbs {
                                 .map(_ -> bundle));
     }
 
-    private static Result<Sources.Bundle> withinCap(Sources.Bundle bundle) {
+    static Result<Sources.Bundle> withinCap(Sources.Bundle bundle) {
         return bundle.content().length > CAP
                ? Refusal.usage("the bundle of the source is " + bundle.content().length
                               + " bytes, above the 64 MiB cap; narrow --base").<Sources.Bundle> result()
                : Result.success(bundle);
     }
 
-    private static Result<String> uploaded(Sources.Bundle bundle, Env env) {
+    static Result<String> uploaded(Sources.Bundle bundle, Env env) {
         return env.wire()
                   .upload(bundle.content())
                   .map(String::strip)
