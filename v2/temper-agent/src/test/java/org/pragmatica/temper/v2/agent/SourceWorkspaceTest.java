@@ -16,6 +16,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
+import org.pragmatica.temper.v2.agent.adapter.MirrorCare;
+import org.pragmatica.temper.v2.agent.adapter.ScopedGit;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.source.SourceError;
@@ -87,7 +89,7 @@ class SourceWorkspaceTest {
         git(directory, "init", "-q", "--bare", empty.toString());
 
         var workspace = directory.resolve("ws/t-3");
-        var refused = SourceWorkspace.sourceWorkspace(fetching(bundle), counting(), empty).prepare(sha256(bundle), head, workspace);
+        var refused = unguarded(fetching(bundle), counting(), empty).prepare(sha256(bundle), head, workspace);
 
         assertThat(cause(refused)).isInstanceOf(SourceError.BaseMissing.class);
         assertThat(((SourceError) cause(refused)).reason()).isEqualTo("base-missing");
@@ -103,7 +105,7 @@ class SourceWorkspaceTest {
         git(behind, "remote", "add", "origin", work.toString());
         var workspace = directory.resolve("ws/t-3b");
         var counted = counting();
-        var made = SourceWorkspace.sourceWorkspace(fetching(bundle), counted, behind).prepare(sha256(bundle), head, workspace);
+        var made = unguarded(fetching(bundle), counted, behind).prepare(sha256(bundle), head, workspace);
 
         assertThat(made.isSuccess()).as(describe(made)).isTrue();
         assertThat(git(workspace, "rev-parse", "HEAD").strip()).isEqualTo(head);
@@ -144,7 +146,7 @@ class SourceWorkspaceTest {
 
     @Test
     void aFetchThatFails_isRefusedNamed() {
-        var refused = SourceWorkspace.sourceWorkspace(sha -> SourceError.NotFetched.notFetched(sha, "404").result(), counting(), mirror)
+        var refused = unguarded(sha -> SourceError.NotFetched.notFetched(sha, "404").result(), counting(), mirror)
                                      .prepare("a".repeat(64), head, directory.resolve("ws/t-7"));
 
         assertThat(cause(refused)).isInstanceOf(SourceError.NotFetched.class);
@@ -271,8 +273,55 @@ class SourceWorkspaceTest {
         assertThat(cause(again)).as("the leftover worktree is never a silent success").isInstanceOf(SourceError.NotMade.class);
     }
 
+    /// temper#567: each way a scoped call can end without an answer of git, at the three steps whose non-zero exit is itself an answer.
+    @Test
+    void catFileThatNeverAnswered_isNotMade_neverAnAbsentCommit() {
+        for (var end : NO_ANSWERS) {
+            var workspace = directory.resolve("ws/t-20-" + end.exit());
+            var refused = unguarded(fetching(bundle), scopedExcept("cat-file", end), mirror).fromSha(head, workspace);
+
+            assertNotMade(refused, end);
+        }
+    }
+
+    @Test
+    void bundleVerifyThatNeverAnswered_isNotMade_neverAMissingPrerequisite() {
+        for (var end : NO_ANSWERS) {
+            assertNotMade(prepareWith(scopedExcept("verify", end), directory.resolve("ws/t-21-" + end.exit())), end);
+        }
+    }
+
+    @Test
+    void worktreeAddThatNeverAnswered_isNotMade() {
+        for (var end : NO_ANSWERS) {
+            assertNotMade(prepareWith(scopedExcept("add", end), directory.resolve("ws/t-22-" + end.exit())), end);
+        }
+    }
+
+    private record NoAnswer(int exit, String output, String named) {}
+
+    private static final List<NoAnswer> NO_ANSWERS = List.of(new NoAnswer(1, "Failed to connect to bus\n", "was not started in its scope"),
+                                                             new NoAnswer(137, "temper-git-entered\n", "ran out of its memory limit of 512 MiB"),
+                                                             new NoAnswer(139, "temper-git-entered\n", "was killed by signal 11"));
+
+    private static void assertNotMade(Result<Path> refused, NoAnswer end) {
+        assertThat(cause(refused)).isInstanceOf(SourceError.NotMade.class);
+        assertThat(cause(refused).message()).contains(end.named());
+    }
+
+    /// A scoped runner over real git (the scope's own vector is stripped and the marker printed for it), except that the call holding `verb` ends as `end`.
+    private ScopedGit scopedExcept(String verb, NoAnswer end) {
+        var real = counting();
+        SeenEnvironment inner = (argv, environment) -> argv.contains(verb)
+                                                       ? Result.success(CommandOutput.commandOutput(end.exit(), end.output()))
+                                                       : real.run(argv.subList(argv.lastIndexOf("git"), argv.size()), environment)
+                                                             .map(answer -> CommandOutput.commandOutput(answer.exit(), "temper-git-entered\n" + answer.output()));
+
+        return ScopedGit.scopedGit(inner, 512L * 1024 * 1024, "1234");
+    }
+
     private Result<Path> prepareWith(CommandRunner runner, Path workspace) {
-        return SourceWorkspace.sourceWorkspace(fetching(bundle), runner, mirror).prepare(sha256(bundle), head, workspace);
+        return unguarded(fetching(bundle), runner, mirror).prepare(sha256(bundle), head, workspace);
     }
 
     /// The real runner, except that the call whose argv holds `verb` answers `lie` after it ran for real (so a worktree add still adds).
@@ -303,7 +352,7 @@ class SourceWorkspaceTest {
     }
 
     private Result<Path> prepare(byte[] content, String named, String submitted, Path workspace) {
-        return SourceWorkspace.sourceWorkspace(fetching(content), counting(), mirror).prepare(named, submitted, workspace);
+        return unguarded(fetching(content), counting(), mirror).prepare(named, submitted, workspace);
     }
 
     private SourceFetch fetching(byte[] content) {
@@ -387,5 +436,10 @@ class SourceWorkspaceTest {
         } catch (java.security.NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
         }
+    }
+
+    /// A workspace maker that neither excludes nor clears (`MirrorCareTest` pins those).
+    private static SourceWorkspace unguarded(SourceFetch fetch, CommandRunner git, Path mirror) {
+        return SourceWorkspace.sourceWorkspace(fetch, git, mirror, MirrorCare.untouched(), mirror.toString());
     }
 }

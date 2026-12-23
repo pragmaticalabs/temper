@@ -113,7 +113,7 @@ class ArchiveStreamsWithinHeapTest {
         assertThat(new String(members.get("reports.xml"), StandardCharsets.UTF_8)).as("the failing report is inside what the bound keeps").contains("<failure message=\"m\">boom</failure>");
     }
 
-    /// The incident of 2026-12-15 (bigboy, agent 444e029f): 3972 report files of 253 MiB, the largest 98 MB, 31 MB and 10 MB, under the agent's real `-Xmx1006632960` (960 MiB since #439; 1152 MiB when it ran out). It ran out of heap on every start.
+    /// The incident of 2026-12-15 (bigboy, agent 444e029f): 3972 report files of 253 MiB, the largest 98 MB, 31 MB and 10 MB, under the agent's real `-Xmx` of that day (1152 MiB). It ran out of heap on every start. Replayed under today's derived heap, 448 MiB (#567).
     @Test
     void theIncidentsTreeIsArchivedUnderTheAgentsRealHeap(@TempDir Path root) throws Exception {
         var ws = root.resolve("ws");
@@ -129,7 +129,7 @@ class ArchiveStreamsWithinHeapTest {
         var files = ReportTreeFixture.reports(ws.resolve(ID), specs);
 
         ReportTreeFixture.run(out.resolve(ID));
-        var ended = child("assemble", "1006632960", root.resolve("tickets"), ws, out);
+        var ended = child("assemble", "469762048", root.resolve("tickets"), ws, out);
         var document = root.resolve("tickets").resolve(ID).resolve(UploadPaths.REPORTS);
 
         assertThat(files).as("the incident's file count").hasSize(3972);

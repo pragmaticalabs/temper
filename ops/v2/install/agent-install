@@ -13,7 +13,7 @@
 #
 # Refusals worth knowing (each pinned by AgentInstallTest): root; a bundle not named agent-<40 hex>.tar; a sha256 that differs; a member other than
 # agent.jar, job.sh, temper-terms (a flat tar of regular files); /etc/temper/agent.env absent or not root:temper 0640 (K2's file: only stat'ed and
-# tested here, NEVER opened, so its key cannot reach this script's output, I2/I3); `temper-terms derive agent memory_max|xmx` failing or not a
+# tested here, NEVER opened, so its key cannot reach this script's output, I2/I3); `temper-terms derive agent memory_max|xmx|git_max` failing or not a
 # decimal count (the limits come ONLY from it, I5: this file names no figure); `LIB/install/temper-keys check agent` failing or absent (the key set is
 # not one generation, C-V268-R1 (b); the unit's ExecStartPre makes the same call); ~/.temper/agent being a real directory.
 # The derive runs the bundle's temper-terms as `python3 -I FILE` (what its shebang says), so a noexec /tmp does not matter.
@@ -93,7 +93,10 @@ xmx=$(derive xmx) || exit $?
 nonheap=$(derive non_heap) || exit $?
 [ $((xmx + nonheap)) -le "$max" ] || refuse "heap $xmx plus non-heap budget $nonheap exceeds MemoryMax $max (nothing written)"
 printf '[Service]\nMemoryMax=%s\n' "$max" > "$work/10-limits.conf" || refuse "cannot stage the limits"
-printf 'TEMPER_AGENT_XMX=%s\n' "$xmx" > "$work/agent-limits.env" || refuse "cannot stage the limits"
+# temper#567: git's limit, the same figure for each scope (from the env file) and for the slice that holds all of them.
+gitmax=$(derive git_max) || exit $?
+printf 'TEMPER_AGENT_XMX=%s\nTEMPER_AGENT_GIT_MAX=%s\n' "$xmx" "$gitmax" > "$work/agent-limits.env" || refuse "cannot stage the limits"
+printf '[Unit]\nDescription=git of the temper agent (temper#567)\n\n[Slice]\nMemoryMax=%s\nMemorySwapMax=0\n' "$gitmax" > "$work/temper-git.slice" || refuse "cannot stage the limits"
 [ -f "$UNIT_SRC" ] || refuse "unit file $UNIT_SRC is missing"
 
 D=$T/agent-$tip
@@ -107,6 +110,7 @@ UD=$HOME/.config/systemd/user
 UNIT_DST=$UD/$UNIT_NAME
 DROP=$UD/$UNIT_NAME.d/10-limits.conf
 ENVF=$T/agent-limits.env
+SLICE=$UD/temper-git.slice
 installed_before=0; { [ -L "$A" ] || [ -e "$UNIT_DST" ]; } && installed_before=1
 reload=0 restart=0
 
@@ -140,6 +144,7 @@ fi
 put "$UNIT_DST" "$UNIT_SRC"; [ $changed = 1 ] && reload=1
 put "$DROP" "$work/10-limits.conf"; [ $changed = 1 ] && { reload=1; restart=1; }
 put "$ENVF" "$work/agent-limits.env"; [ $changed = 1 ] && restart=1
+put "$SLICE" "$work/temper-git.slice"; [ $changed = 1 ] && reload=1
 
 cur=$(readlink "$A" 2>/dev/null || true)
 if [ "$cur" != "agent-$tip" ]; then

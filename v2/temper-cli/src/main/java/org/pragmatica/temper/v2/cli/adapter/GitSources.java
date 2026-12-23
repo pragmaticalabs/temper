@@ -11,12 +11,16 @@ import java.util.regex.Pattern;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.ThrowingFn0;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.cli.MutantsFile;
 import org.pragmatica.temper.v2.cli.Refusal;
 import org.pragmatica.temper.v2.cli.Sources;
+import org.pragmatica.temper.v2.cli.prove.Upstream;
+import org.pragmatica.temper.v2.cli.prove.adapter.GitScope;
+import org.pragmatica.temper.v2.cli.prove.adapter.PomXml;
 import org.pragmatica.temper.v2.protocol.spec.ScriptFile;
 import org.pragmatica.temper.v2.protocol.spec.WorkspaceConfinement;
 
@@ -46,6 +50,20 @@ public sealed interface GitSources {
         public Result<Sources.Bundle> bundle(String directory, String base, String repo) {
             return clean(directory).flatMap(_ -> head(directory))
                         .flatMap(head -> bundled(directory, base, repo, head));
+        }
+
+        @Override
+        public Result<Option<String>> missingUpstream(String directory,
+                                                      String sha,
+                                                      List<String> selected,
+                                                      List<String> installed) {
+            return GitScope.texts(directory,
+                                  sha,
+                                  path -> path.endsWith(".xml"))
+                           .flatMap(poms -> Upstream.missing(poms,
+                                                             PomXml.pomXml(),
+                                                             selected,
+                                                             installed));
         }
 
         @Override

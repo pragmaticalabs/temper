@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.cli.adapter;
 
 import java.util.List;
 
+import org.pragmatica.temper.v2.cli.prove.GroupRun;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.cli.Bounded;
 import org.pragmatica.temper.v2.cli.MutantsFile;
@@ -48,6 +49,11 @@ public sealed interface ProtocolSubmitCodec {
         @Override
         public Result<Bounded> bounded(List<String> live, String sealed, int keep) {
             return QueueBound.bounded(live, sealed, keep);
+        }
+
+        @Override
+        public Result<List<GroupRun>> group(String body) {
+            return GroupServedRead.group(body);
         }
     };
 

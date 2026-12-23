@@ -13,6 +13,7 @@ final class Commands {
     static final List<String> GET_TERMS = List.of("memtotal", "L", "t_L", "S", "S_min", "C", "P", "A", "m_ppm", "arc_cap", "reserve",
                                                   "watermark", "min_free_kbytes", "watermark_scale_factor", "disk_floor", "provisional_count");
     static final List<String> DERIVE = List.of("q", "bmax", "h_nominal", "headroom_base", "agent memory_max", "agent xmx", "agent non_heap",
+                                               "agent git_max",
                                                "temperd memory_max", "temperd memory_min", "temperd xmx");
     static final List<String> LIVE = List.of("total", "free", "kreclaimable");
     static final String SHA256 = "sha256";

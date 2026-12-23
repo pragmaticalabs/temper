@@ -28,6 +28,15 @@ public record Environment(Map<String, String> variables, boolean exact) {
         return environment(variables, true);
     }
 
+    /// This one with `name` set to `value`, as exact as it was.
+    public Environment with(String name, String value) {
+        var merged = new LinkedHashMap<String, String>(variables);
+
+        merged.put(name, value);
+
+        return environment(merged, exact);
+    }
+
     /// The environment of the child, given the one the agent has: this one's variables over it, or alone when `exact`.
     public Map<String, String> over(Map<String, String> inherited) {
         var child = new LinkedHashMap<String, String>(exact
