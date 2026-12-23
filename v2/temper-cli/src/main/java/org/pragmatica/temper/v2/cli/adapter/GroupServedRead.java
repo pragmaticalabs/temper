@@ -19,7 +19,7 @@ import tools.jackson.databind.JsonNode;
 
 /// A CLI-local MIRROR of one row of temperd's lane list, as `temper prove --check` reads it (#553). Nothing that is not
 /// understood may help a PASSED: a row that does not decode, that the controller cannot decode (`UNREADABLE`), that has no
-/// submission time, or that says PASSED without saying what ran, is kept as an unreadable run of every job; none is dropped.
+/// submission time, whose record lacks `findings_absent`, or that says PASSED without saying what ran, is kept as an unreadable run of every job; none is dropped.
 public record GroupServedRead(String id,
                               Option<UtcInstant> submittedAt,
                               Option<String> state,
@@ -28,6 +28,7 @@ public record GroupServedRead(String id,
                               Option<Verdict> verdict,
                               Option<String> original) {
     private static final String UNREADABLE = "UNREADABLE";
+    private static final String FINDINGS_ABSENT = "findings_absent";
     private static final String NOT_AN_ARRAY = "the list is not a JSON array";
 
     /// A constructor has no failure channel but an exception; the JSON read turns it into a failed read of this row.
@@ -64,6 +65,18 @@ public record GroupServedRead(String id,
     }
 
     private static GroupRun run(JsonNode row) {
+        return lacksFindings(row.path("record"))
+               ? unread(row)
+               : decoded(row);
+    }
+
+    /// The protocol mapper reads a missing `findings_absent` as none, and none says the class list is complete. So a record
+    /// that does not carry the key is not understood; the key with `null` is the ordinary way to say none.
+    private static boolean lacksFindings(JsonNode record) {
+        return record.isObject() && !record.has(FINDINGS_ABSENT);
+    }
+
+    private static GroupRun decoded(JsonNode row) {
         return ProtocolJson.mapper()
                            .readString(row.toString(),
                                        GroupServedRead.class)
