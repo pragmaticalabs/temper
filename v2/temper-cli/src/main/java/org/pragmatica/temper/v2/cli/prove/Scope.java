@@ -73,7 +73,7 @@ public record Scope(List<String> changed,
         var reach = reach(after);
         var fates = new TreeMap<String, Fate>();
 
-        paths.forEach(path -> fates.put(path, owned(fate(before, after, documents, path), owners(reach, path))));
+        paths.forEach(path -> fates.put(path, reached(after, reach, path, fate(before, after, documents, path))));
         var everything = Option.from(fates.entrySet()
                                           .stream()
                                           .filter(entry -> entry.getValue() instanceof Fate.Everything)
@@ -145,7 +145,28 @@ public record Scope(List<String> changed,
                     .toList();
     }
 
-    /// The fate with the modules added that reach the path from outside their directory.
+    /// The fate with the modules added whose poms name the path: from outside their directory, and for a document the module it
+    /// lies in too.
+    private static Fate reached(Reactor after, SortedMap<String, PomPaths> reach, String path, Fate fate) {
+        var own = fate instanceof Fate.Document
+                  ? holder(after, path).stream()
+                  : Stream.<String> empty();
+
+        return owned(fate,
+                     Stream.concat(owners(reach, path).stream(), own).toList());
+    }
+
+    /// The module the path lies in, when its own pom names a directory that holds it; one that only aggregates owns its `src/`
+    /// and nothing else.
+    private static Option<String> holder(Reactor after, String path) {
+        var directory = nearest(after, path);
+
+        return Option.option(after.modules().get(directory))
+                     .filter(module -> !module.aggregates() && PomPaths.namedInside(module, path))
+                     .map(_ -> directory);
+    }
+
+    /// The fate with the modules added that reach the path.
     private static Fate owned(Fate fate, List<String> owners) {
         return fate instanceof Fate.Everything || owners.isEmpty()
                ? fate
@@ -259,15 +280,19 @@ public record Scope(List<String> changed,
                : Fate.Selects.selects(modules);
     }
 
-    /// The nearest module directory above the path; a module that only aggregates owns its `src/` and nothing else.
-    private static Fate fileFate(Reactor after, String path) {
+    private static String nearest(Reactor after, String path) {
         var directory = RepoPaths.directory(path);
 
         while (!directory.isEmpty() && !after.modules().containsKey(directory)) {
             directory = RepoPaths.directory(directory);
         }
 
-        var owner = directory;
+        return directory;
+    }
+
+    /// The nearest module directory above the path; a module that only aggregates owns its `src/` and nothing else.
+    private static Fate fileFate(Reactor after, String path) {
+        var owner = nearest(after, path);
         var sources = path.startsWith(RepoPaths.join(owner, "src/"));
 
         return Option.option(after.modules().get(owner))
