@@ -94,14 +94,42 @@ public sealed interface SubmitVerbs {
         return submit("mutate", args, env);
     }
 
-    private static Cli.Answer submit(String kind, List<String> args, Env env) {
+    /// The spec `temper build` makes of those flags and Maven arguments for that repository and sha, by the code that submits it.
+    /// `arguments` carries `--mem` and `--deadline` as a submit needs them; nothing is bundled, uploaded or sent.
+    static Result<RawSpec> buildSpec(List<String> arguments, String repo, String sha) {
+        var command = after(arguments);
+
+        return Flags.parse(before(arguments),
+                           valued("build"),
+                           Set.of("--exclusive", "--fresh"))
+                    .flatMap(flags -> options("build", flags).flatMap(options -> buildChecked("build", command, options).map(argv -> spec("build",
+                                                                                                                                          repo,
+                                                                                                                                          sha,
+                                                                                                                                          argv,
+                                                                                                                                          List.of(),
+                                                                                                                                          flags,
+                                                                                                                                          options))));
+    }
+
+    private static List<String> before(List<String> args) {
         var split = args.indexOf(SEPARATOR);
-        var flagArgs = split < 0
-                       ? args
-                       : args.subList(0, split);
-        var command = split < 0
-                      ? List.<String> of()
-                      : args.subList(split + 1, args.size());
+
+        return split < 0
+               ? args
+               : args.subList(0, split);
+    }
+
+    private static List<String> after(List<String> args) {
+        var split = args.indexOf(SEPARATOR);
+
+        return split < 0
+               ? List.of()
+               : args.subList(split + 1, args.size());
+    }
+
+    private static Cli.Answer submit(String kind, List<String> args, Env env) {
+        var flagArgs = before(args);
+        var command = after(args);
 
         return Flags.parse(flagArgs,
                            valued(kind),

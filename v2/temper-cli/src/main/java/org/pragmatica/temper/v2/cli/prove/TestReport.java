@@ -13,16 +13,21 @@ import org.pragmatica.lang.Result;
 
 
 /// What the test sources say: the counted classes per module, the lines about what a module's job does not run (`notRun`), and
-/// the classes counted at the branch point whose source is no longer at head (`gone`). Exclusions are the head's, applied to both.
+/// the classes counted at the branch point whose source is no longer at head (`gone`), the full names of the counted classes (`names`) and of
+/// every class of a module that is named as a test, counted or not (`standing`). Exclusions are the head's, applied to both.
 public record TestReport(Map<String, List<String>> classes,
                          SortedMap<String, List<String>> notRun,
                          SortedMap<String, List<String>> gone,
-                         SortedMap<String, List<String>> unread) {
+                         SortedMap<String, List<String>> unread,
+                         Map<String, List<String>> names,
+                         Map<String, List<String>> standing) {
     private static TestReport testReport(Map<String, List<String>> classes,
                                          SortedMap<String, List<String>> notRun,
                                          SortedMap<String, List<String>> gone,
-                                         SortedMap<String, List<String>> unread) {
-        return new TestReport(classes, notRun, gone, unread);
+                                         SortedMap<String, List<String>> unread,
+                                         Map<String, List<String>> names,
+                                         Map<String, List<String>> standing) {
+        return new TestReport(classes, notRun, gone, unread, names, standing);
     }
 
     public static Result<TestReport> testReport(Map<String, String> poms,
@@ -87,8 +92,21 @@ public record TestReport(Map<String, List<String>> classes,
                                                                     .stream()
                                                                     .map(setting -> Map.entry(module, setting)))
                                                  .or(Stream.empty()));
+        var names = fullNames(now.stream().filter(TestClasses.Found::counted));
+        var standing = fullNames(now.stream());
 
-        return testReport(classes, grouped(Stream.concat(unresolved, left)), grouped(gone), grouped(unread));
+        return testReport(classes,
+                          grouped(Stream.concat(unresolved, left)),
+                          grouped(gone),
+                          grouped(unread),
+                          names,
+                          standing);
+    }
+
+    private static Map<String, List<String>> fullNames(Stream<TestClasses.Found> found) {
+        return found.collect(Collectors.groupingBy(TestClasses.Found::module,
+                                                   Collectors.mapping(one -> relative(one.path()).replace('/', '.'),
+                                                                      Collectors.toList())));
     }
 
     private static List<String> excluded(Map<String, Exclusions> exclusions,
@@ -112,10 +130,9 @@ public record TestReport(Map<String, List<String>> classes,
 
     /// The path under `src/test/java`, without the suffix.
     private static String relative(String path) {
-        var root = "src/test/java/";
+        var relative = TestClasses.underRoot(path);
 
-        return path.substring(path.lastIndexOf(root) + root.length(),
-                              path.lastIndexOf('.'));
+        return relative.substring(0, relative.lastIndexOf('.'));
     }
 
     private static String why(ProveFile file, TestClasses.Found found) {

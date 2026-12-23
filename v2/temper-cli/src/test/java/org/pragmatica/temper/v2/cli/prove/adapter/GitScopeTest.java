@@ -83,6 +83,17 @@ class GitScopeTest {
     }
 
     @Test
+    void mavenConfig_isReadWithThePoms() throws IOException, InterruptedException {
+        var base = start();
+        write(".mvn/maven.config", "-T\n1C\n");
+        var head = commit();
+
+        var input = GitScope.read(repo.toString(), base, head).unwrap();
+
+        assertThat(input.head().get(".mvn/maven.config")).isEqualTo("-T\n1C\n");
+    }
+
+    @Test
     void aMissingRef_isRefusedNamingIt() throws IOException, InterruptedException {
         var base = start();
 

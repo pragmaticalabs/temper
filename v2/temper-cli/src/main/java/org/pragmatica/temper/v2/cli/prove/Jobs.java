@@ -1,8 +1,12 @@
 package org.pragmatica.temper.v2.cli.prove;
 
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.Set;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
@@ -49,6 +53,83 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                      .toList();
     }
 
+    /// What each job's verdict compares. A module without tests, or one that is only compiled, has no counted class.
+    static List<Plan.Required> required(PlanInput input,
+                                        List<Plan.Job> jobs,
+                                        List<String> untested,
+                                        List<String> compiled) {
+        var notTested = Stream.concat(untested.stream(), compiled.stream()).collect(Collectors.toSet());
+
+        return jobs.stream()
+                   .map(job -> required(input, job, notTested))
+                   .toList();
+    }
+
+    private static Plan.Required required(PlanInput input, Plan.Job job, Set<String> notTested) {
+        var listed = job.shard().flatMap(shard -> shardList(input, job.modules(), shard));
+        var counted = job.modules()
+                         .stream()
+                         .filter(module -> !notTested.contains(module))
+                         .flatMap(module -> Option.option(input.testNames().get(module))
+                                                  .stream()
+                                                  .map(names -> Map.entry(module,
+                                                                          own(names, listed))))
+                         .filter(entry -> !entry.getValue()
+                                                .isEmpty())
+                         .collect(Collectors.toMap(Map.Entry::getKey,
+                                                   Map.Entry::getValue,
+                                                   (first, _) -> first,
+                                                   TreeMap::new));
+        var unread = job.modules()
+                        .stream()
+                        .filter(input.unread()::containsKey)
+                        .collect(Collectors.toCollection(TreeSet::new));
+
+        return Plan.Required.required(job, counted, unread, namesakes(input, counted));
+    }
+
+    /// The counted names that stand in more than one module, with those modules. Every module of the repository is looked at,
+    /// selected or not: what runs in a job is not known from the selection alone.
+    private static SortedMap<String, SortedSet<String>> namesakes(PlanInput input,
+                                                                  SortedMap<String, List<String>> counted) {
+        var names = counted.values().stream().flatMap(List::stream).collect(Collectors.toSet());
+        var standing = input.standing()
+                            .entrySet()
+                            .stream()
+                            .flatMap(module -> module.getValue()
+                                                     .stream()
+                                                     .filter(names::contains)
+                                                     .map(name -> Map.entry(name,
+                                                                            module.getKey())))
+                            .collect(Collectors.groupingBy(Map.Entry::getKey,
+                                                           TreeMap::new,
+                                                           Collectors.mapping(Map.Entry::getValue,
+                                                                              Collectors.toCollection(TreeSet::new))));
+        var shared = new TreeMap<String, SortedSet<String>>(standing);
+
+        shared.values().removeIf(modules -> modules.size() < 2);
+
+        return shared;
+    }
+
+    private static Option<List<String>> shardList(PlanInput input, List<String> modules, int shard) {
+        return Option.from(modules.stream()
+                                  .flatMap(module -> Option.option(input.shardLists().get(module)).stream())
+                                  .flatMap(lists -> lists.stream()
+                                                         .skip(shard - 1L)
+                                                         .limit(1))
+                                  .findFirst());
+    }
+
+    /// The names a job runs: all of them, or those whose simple name its shard lists.
+    private static List<String> own(List<String> names, Option<List<String>> listed) {
+        return names.stream()
+                    .filter(name -> listed.map(list -> list.contains(name.substring(name.lastIndexOf('.') + 1)))
+                                          .or(true))
+                    .sorted()
+                    .toList();
+    }
+
     /// The modules `prove.json` leaves to CI are compiled, their tests not run: those of the default build together, a profile
     /// module alone. Their upstream is installed, never they themselves.
     private Stream<Plan.Job> compileJobs(List<String> compiled) {
@@ -72,8 +153,7 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
         var bootstrap = Stream.concat(first, needed).map(Jobs::named).distinct().sorted().toList();
         var selected = active.isEmpty()
                        ? selectedByList(modules)
-                       : Stream.of("-f",
-                                   reactor.modules().get(modules.getFirst()).file());
+                       : builtAlone(modules.getFirst());
         var words = Stream.of(option("--bootstrap", bootstrap),
                               Stream.of("--"),
                               selected,
@@ -103,8 +183,8 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
         var profiled = Stream.concat(alone.stream(),
                                      untested.stream().filter(module -> !profilesOf(module).isEmpty()))
                              .sorted();
-        var groups = Stream.concat(grouped(plain,
-                                           Math.max(1, MAX_JOBS - own.size())).stream(),
+        var groups = Stream.concat(separated(grouped(plain,
+                                                     Math.max(1, MAX_JOBS - own.size()))).stream(),
                                    Stream.concat(profiled, own.stream()).map(List::of));
         var together = groups.map(modules -> job(modules, Option.none(), List.of(), seconds(modules)));
         var split = shards.entrySet().stream().flatMap(entry -> shardJobs(entry.getKey(), entry.getValue()));
@@ -223,7 +303,7 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                    : List.of(modules);
         }
 
-        var longest = Comparator.comparingDouble(this::weight).reversed();
+        var longest = longestFirst();
         var heavy = modules.stream()
                            .filter(module -> weight(module) >= LONG_MODULE_SECONDS)
                            .sorted(longest)
@@ -264,6 +344,89 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                                         .ifPresent(group -> group.add(module)));
 
         return groups;
+    }
+
+    /// Two modules that count one class name never share a job, nor does one that counts it and one that only holds it: a report
+    /// names a class without its module, so either would stand for the other. A module that has to leave its group goes, longest
+    /// first, into the least loaded group that takes it, else into a new one, also above the usual number of jobs. Groups without
+    /// such a pair stay as they are.
+    private List<List<String>> separated(List<List<String>> groups) {
+        var kept = groups.stream().map(this::apart).toList();
+        var staying = kept.stream().flatMap(List::stream).collect(Collectors.toSet());
+
+        return groups.stream()
+                     .flatMap(List::stream)
+                     .filter(module -> !staying.contains(module))
+                     .sorted(longestFirst())
+                     .reduce(kept,
+                             this::placed,
+                             (first, _) -> first);
+    }
+
+    private List<String> apart(List<String> group) {
+        var taken = group.stream()
+                         .sorted(longestFirst())
+                         .reduce(List.<String> of(),
+                                 this::admitted,
+                                 (first, _) -> first);
+
+        return group.stream()
+                    .filter(taken::contains)
+                    .toList();
+    }
+
+    private List<String> admitted(List<String> taken, String module) {
+        return takes(taken, module)
+               ? Stream.concat(taken.stream(),
+                               Stream.of(module))
+                       .toList()
+               : taken;
+    }
+
+    private List<List<String>> placed(List<List<String>> groups, String module) {
+        var into = Option.from(IntStream.range(0,
+                                               groups.size())
+                                        .boxed()
+                                        .filter(index -> takes(groups.get(index),
+                                                               module))
+                                        .min(Comparator.comparingDouble(index -> seconds(groups.get(index)))));
+
+        return into.map(index -> joined(groups, index, module))
+                   .or(() -> Stream.concat(groups.stream(),
+                                           Stream.of(List.of(module)))
+                                   .toList());
+    }
+
+    private static List<List<String>> joined(List<List<String>> groups, int into, String module) {
+        return IntStream.range(0,
+                               groups.size())
+                        .mapToObj(index -> index == into
+                                           ? Stream.concat(groups.get(index).stream(),
+                                                           Stream.of(module))
+                                                   .sorted()
+                                                   .toList()
+                                           : groups.get(index))
+                        .toList();
+    }
+
+    private boolean takes(List<String> group, String module) {
+        return group.stream()
+                    .noneMatch(other -> counts(module, other) || counts(other, module));
+    }
+
+    /// Whether a class name that `counting` counts stands in `holding`.
+    private boolean counts(String counting, String holding) {
+        var held = new HashSet<>(input.standing().getOrDefault(holding, List.of()));
+
+        return input.testNames()
+                    .getOrDefault(counting,
+                                  List.of())
+                    .stream()
+                    .anyMatch(held::contains);
+    }
+
+    private Comparator<String> longestFirst() {
+        return Comparator.comparingDouble(this::weight).reversed();
     }
 
     private List<String> profilesOf(String module) {
@@ -332,8 +495,7 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                        : Arguments.skipping(reactor, input.file(), first).or(List.of()).stream();
         var selected = active.isEmpty()
                        ? selectedByList(modules)
-                       : Stream.of("-f",
-                                   reactor.modules().get(first).file());
+                       : builtAlone(first);
         var goal = single.flatMap(ProveFile.ModuleRule::goal).or("verify");
         var passed = single.flatMap(ProveFile.ModuleRule::arguments).or(input.file().arguments());
 
@@ -348,6 +510,15 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                          skipping)
                      .flatMap(words -> words)
                      .toList();
+    }
+
+    /// A profile module is built from its own pom. Where that pom lists modules, `-N` keeps their tests out of the job.
+    private Stream<String> builtAlone(String module) {
+        var pom = reactor.modules().get(module);
+
+        return pom.aggregates()
+               ? Stream.of("-f", pom.file(), "-N")
+               : Stream.of("-f", pom.file());
     }
 
     private static Stream<String> option(String name, List<String> values) {

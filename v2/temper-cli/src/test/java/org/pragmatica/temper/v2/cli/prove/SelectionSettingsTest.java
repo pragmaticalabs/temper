@@ -129,6 +129,43 @@ class SelectionSettingsTest {
         assertThat(found.classes().getOrDefault("lib", List.of())).containsExactlyElementsOf(kept.isEmpty() ? List.of() : List.of(kept));
     }
 
+    static Stream<Arguments> unreached() {
+        var goal = "{\"modules\": {\"lib\": {\"ownJob\": true, \"goal\": \"test\"}}}";
+
+        return Stream.of(Arguments.of("goal test", goal, ProveFixtures.TESTS, "failsafe: goal test does not reach it"),
+                         Arguments.of("no failsafe",
+                                      "{}",
+                                      ProveFixtures.TESTS.replace(ProveFixtures.plugin("failsafe"), ""),
+                                      "failsafe: not declared"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("unreached")
+    void leaves_anIntegrationTestTheBuildNeverReaches(String name, String prove, String root, String why) {
+        var files = ProveFixtures.repository();
+        files.put("pom.xml", files.get("pom.xml").replace(ProveFixtures.TESTS, root));
+        var found = TestReport.testReport(files, file(prove), classes("ATest", "BIT"), Map.of(), PomXml.pomXml())
+                              .unwrap();
+
+        assertThat(found.notRun().get("lib")).containsExactly("BIT: left out by " + why);
+        assertThat(found.classes().get("lib")).containsExactly("ATest");
+    }
+
+    @Test
+    void matches_aPatternFromTheFirstSourceRoot() {
+        var files = ProveFixtures.repository();
+        files.put("lib/pom.xml",
+                  ScopeTest.child("lib", "root", build(config("surefire", "<excludes><exclude>p/**/*.java</exclude></excludes>"))));
+        var found = TestReport.testReport(files,
+                                          file("{}"),
+                                          Map.of("lib/src/test/java/p/src/test/java/ATest.java", "class ATest" + METHOD),
+                                          Map.of(),
+                                          PomXml.pomXml())
+                              .unwrap();
+
+        assertThat(found.classes().get("lib")).isNull();
+    }
+
     static Stream<Arguments> runs() {
         return Stream.of(Arguments.of("surefire excludes what failsafe runs by its name",
                                       build(config("surefire", "<excludes><exclude>**/*IT.java</exclude></excludes>")),
@@ -185,9 +222,9 @@ class SelectionSettingsTest {
                                       properties("<excludedGroups>Heavy</excludedGroups>"),
                                       "property excludedGroups"),
                          Arguments.of("profile",
-                                      "<profiles><profile><id>fray</id>" + build(config("surefire", "<groups>FrayTest</groups>"))
+                                      "<profiles><profile><id>fray</id><activation><jdk>25</jdk></activation>" + build(config("surefire", "<groups>FrayTest</groups>"))
                                       + "</profile></profiles>",
-                                      "surefire <groups> in profile fray"),
+                                      "surefire <groups> in profile fray (not known whether the command activates it)"),
                          Arguments.of("test", build(config("surefire", "<test>ATest</test>")), "surefire <test> ATest"));
     }
 
@@ -219,7 +256,7 @@ class SelectionSettingsTest {
     @MethodSource("parentProfile")
     void says_aParentProfileSetting_onlyWhereTheModuleDoesNotWriteItsOwn(String name, String lib, List<String> lines) {
         var files = ProveFixtures.repository();
-        var profile = "<profile><id>tags</id>" + build(config("surefire", "<excludedGroups>Slow</excludedGroups>")) + "</profile>";
+        var profile = "<profile><id>tags</id><activation><jdk>25</jdk></activation>" + build(config("surefire", "<excludedGroups>Slow</excludedGroups>")) + "</profile>";
         files.put("pom.xml", files.get("pom.xml").replace("<profiles>", "<profiles>" + profile));
         files.put("lib/pom.xml", ScopeTest.child("lib", "root", lib));
 
@@ -234,6 +271,6 @@ class SelectionSettingsTest {
                          Arguments.of("appends to the parent's",
                                       build(config("surefire",
                                                    "<excludedGroups combine.children=\"append\">Heavy</excludedGroups>")),
-                                      List.of("surefire <excludedGroups> in profile tags")));
+                                      List.of("surefire <excludedGroups> in profile tags (not known whether the command activates it)")));
     }
 }

@@ -192,10 +192,16 @@ public sealed interface TestClasses {
                : packageName + "." + name;
     }
 
+    /// The path under its test source root: the first `src/test/java/`, where the module's directory ends in SOURCE too.
+    static String underRoot(String path) {
+        var root = "src/test/java/";
+
+        return path.substring(path.indexOf(root) + root.length());
+    }
+
     /// The package the path under `src/test/java` stands for.
     private static String packageName(String path) {
-        var root = "src/test/java/";
-        var relative = path.substring(path.indexOf(root) + root.length());
+        var relative = underRoot(path);
         var end = relative.lastIndexOf('/');
 
         return end < 0

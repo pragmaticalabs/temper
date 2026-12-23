@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.cli.prove;
 
+import java.util.Set;
 import java.util.Collections;
 import java.util.List;
 import java.util.SortedMap;
@@ -126,5 +127,12 @@ public record ProveFile(List<String> buildFirst,
         public static Rule rule(String glob, String module) {
             return new Rule(glob, module);
         }
+    }
+
+    /// Whether a word of a build's command line chooses the modules that are built: a job builds the modules it names and no other.
+    public static boolean choosesModules(String word) {
+        return Set.of("-am", "--also-make", "-amd", "--also-make-dependents").contains(word) || word.startsWith("-pl") || word.startsWith("--projects") || word.startsWith("--file") || word.startsWith("-f") && !Set.of("-fae",
+                                                                                                                                                                                                                         "-ff",
+                                                                                                                                                                                                                         "-fn").contains(word);
     }
 }

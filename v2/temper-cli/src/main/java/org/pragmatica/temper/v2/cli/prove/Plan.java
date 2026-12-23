@@ -1,5 +1,9 @@
 package org.pragmatica.temper.v2.cli.prove;
 
+import java.util.TreeSet;
+import java.util.TreeMap;
+import java.util.SortedSet;
+import java.util.Collections;
 import java.util.List;
 import java.util.SortedMap;
 
@@ -23,7 +27,8 @@ public record Plan(List<Job> jobs,
                    List<String> scannersLeftToCi,
                    SortedMap<String, List<String>> notRun,
                    SortedMap<String, List<String>> gone,
-                   SortedMap<String, List<String>> unread) {
+                   SortedMap<String, List<String>> unread,
+                   List<Required> required) {
     static Plan plan(List<Job> jobs,
                      SortedMap<String, String> leftToCi,
                      List<String> noTestClasses,
@@ -33,7 +38,8 @@ public record Plan(List<Job> jobs,
                      List<String> scannersLeftToCi,
                      SortedMap<String, List<String>> notRun,
                      SortedMap<String, List<String>> gone,
-                     SortedMap<String, List<String>> unread) {
+                     SortedMap<String, List<String>> unread,
+                     List<Required> required) {
         return new Plan(jobs,
                         leftToCi,
                         noTestClasses,
@@ -43,7 +49,8 @@ public record Plan(List<Job> jobs,
                         scannersLeftToCi,
                         notRun,
                         gone,
-                        unread);
+                        unread,
+                        required);
     }
 
     public static Result<Plan> plan(PlanInput input, XmlReader reader) {
@@ -67,6 +74,28 @@ public record Plan(List<Job> jobs,
                    .allMatch(module -> noTestClasses.contains(module) || leftToCi.containsKey(module))
                ? Option.some("no test is selected")
                : Option.none();
+    }
+
+    /// A job with what the verdict compares: the full names of the classes counted in it, by module (a shard: its own), and its
+    /// modules with a "not understood" line. `namesakes` are the counted names that stand in more than one module of the
+    /// repository, selected or not, each with all of those modules. Never printed.
+    public record Required(Job job,
+                           SortedMap<String, List<String>> counted,
+                           SortedSet<String> unread,
+                           SortedMap<String, SortedSet<String>> namesakes) {
+        public static Required required(Job job, SortedMap<String, List<String>> counted, SortedSet<String> unread) {
+            return required(job, counted, unread, Collections.emptySortedMap());
+        }
+
+        public static Required required(Job job,
+                                        SortedMap<String, List<String>> counted,
+                                        SortedSet<String> unread,
+                                        SortedMap<String, SortedSet<String>> namesakes) {
+            return new Required(job,
+                                Collections.unmodifiableSortedMap(new TreeMap<>(counted)),
+                                Collections.unmodifiableSortedSet(new TreeSet<>(unread)),
+                                Collections.unmodifiableSortedMap(new TreeMap<>(namesakes)));
+        }
     }
 
     /// One build. `arguments` is all of `temper build` after `--lane`; memory and time limit are not part of what identifies it.
