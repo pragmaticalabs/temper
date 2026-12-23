@@ -85,7 +85,31 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                         .filter(input.unread()::containsKey)
                         .collect(Collectors.toCollection(TreeSet::new));
 
-        return Plan.Required.required(job, counted, unread);
+        return Plan.Required.required(job, counted, unread, namesakes(input, counted));
+    }
+
+    /// The counted names that stand in more than one module, with those modules. Every module of the repository is looked at,
+    /// selected or not: what runs in a job is not known from the selection alone.
+    private static SortedMap<String, SortedSet<String>> namesakes(PlanInput input,
+                                                                  SortedMap<String, List<String>> counted) {
+        var names = counted.values().stream().flatMap(List::stream).collect(Collectors.toSet());
+        var standing = input.standing()
+                            .entrySet()
+                            .stream()
+                            .flatMap(module -> module.getValue()
+                                                     .stream()
+                                                     .filter(names::contains)
+                                                     .map(name -> Map.entry(name,
+                                                                            module.getKey())))
+                            .collect(Collectors.groupingBy(Map.Entry::getKey,
+                                                           TreeMap::new,
+                                                           Collectors.mapping(Map.Entry::getValue,
+                                                                              Collectors.toCollection(TreeSet::new))));
+        var shared = new TreeMap<String, SortedSet<String>>(standing);
+
+        shared.values().removeIf(modules -> modules.size() < 2);
+
+        return shared;
     }
 
     private static Option<List<String>> shardList(PlanInput input, List<String> modules, int shard) {
