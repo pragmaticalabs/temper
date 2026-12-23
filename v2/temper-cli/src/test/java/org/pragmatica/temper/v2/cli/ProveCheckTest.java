@@ -23,6 +23,8 @@ import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.FailureKind;
+import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -154,7 +156,7 @@ class ProveCheckTest {
     void aRedRun_andALaterGreenOne_isFailed() {
         var rows = passedAll();
         var first = jobs.getFirst();
-        rows.add(0, row(spec(first, proving.commit(), List.of()), failedRecord(first), "FAILED(1)", "2026-12-01T09:00:00Z"));
+        rows.add(0, row(spec(first, proving.commit(), List.of()), failedRecord(first), Verdict.Failed.failed(FailureKind.RC).text(), "2026-12-01T09:00:00Z"));
         var answer = check(body(rows));
 
         assertThat(answer.code()).as(answer.out() + answer.err()).isEqualTo(10);
@@ -394,6 +396,10 @@ class ProveCheckTest {
                                .flatMap(List::stream)
                                .filter(name -> !missing.contains(name))
                                .collect(Collectors.toSet());
+        // another class is reported, so the manifest is there and lacks exactly the missing names
+        if (!missing.isEmpty()) {
+            reported.add("OtherTest");
+        }
         var modules = required.counted()
                               .keySet()
                               .stream()
