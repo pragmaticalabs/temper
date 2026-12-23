@@ -22,6 +22,7 @@ import org.pragmatica.temper.v2.protocol.spec.DedupKey;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.spec.Selection;
+import org.pragmatica.temper.v2.protocol.spec.ScriptFile;
 import org.pragmatica.temper.v2.protocol.spec.SpecError;
 import org.pragmatica.temper.v2.protocol.verdict.CauseTable;
 import org.pragmatica.temper.v2.protocol.verdict.NoRuleMatches;
@@ -48,6 +49,7 @@ class ComponentsNonNullTest {
         samples.put(DedupKey.class, List.of(new DedupKey("o/r", "sha", "spec", "agent")));
         samples.put(Selection.class, List.of(new Selection(Option.some("A#b"), Option.none())));
         samples.put(SpecError.Refused.class, List.of(new SpecError.Refused(RefusalReason.RAW_SELECTOR, "refused")));
+        samples.put(ScriptFile.Unusable.class, List.of(new ScriptFile.Unusable(ScriptFile.Problem.ABSENT, "ops/x.sh", "message")));
         samples.put(SpecError.Malformed.class, List.of(new SpecError.Malformed("field", "reason", "message")));
         samples.put(NoRuleMatches.class, List.of(new NoRuleMatches(ID, "no rule")));
         samples.put(VerdictRules.Rule.class, List.of(new VerdictRules.Rule(1, ticket -> Option.none())));

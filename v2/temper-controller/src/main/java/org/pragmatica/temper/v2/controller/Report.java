@@ -1,9 +1,11 @@
 package org.pragmatica.temper.v2.controller;
 
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 
@@ -17,6 +19,8 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// poll that OBSERVES the lift, so a `slot-unfilled` alarm may open up to one poll period late, never early (C-V277-R2). `reserving` (stored as `reservingStored`, absent in a report stored before it existed: the codec reads an absent `Option` as none, an absent
 /// primitive as an error) is set while the
 /// latest poll was held by a reservation; the next poll that is not clears it and takes its own time as `reservedAt`.
+/// `kinds` (#550) are the job kinds the latest poll said its agent runs, only those this controller knows, each once, so a poll cannot grow the row; absent when the
+/// poll named none and in a report stored before it existed.
 public record Report(long h,
                      long free,
                      List<String> localAlarms,
@@ -24,12 +28,14 @@ public record Report(long h,
                      Option<UtcInstant> releasedAt,
                      Option<UtcInstant> reservedAt,
                      Option<Boolean> reservingStored,
-                     Option<String> agentVersion) {
+                     Option<String> agentVersion,
+                     Option<List<String>> kinds) {
     public static Report report(long h, long free, List<String> localAlarms, List<TicketId> revokedHeld) {
         return new Report(h,
                           free,
                           List.copyOf(localAlarms),
                           List.copyOf(revokedHeld),
+                          Option.none(),
                           Option.none(),
                           Option.none(),
                           Option.none(),
@@ -51,7 +57,8 @@ public record Report(long h,
                           released(free, previous, at),
                           previous.flatMap(Report::reservedAt),
                           previous.flatMap(Report::reservingStored),
-                          Option.some(agentVersion));
+                          Option.some(agentVersion),
+                          Option.none());
     }
 
     private static Option<UtcInstant> released(long free, Option<Report> previous, UtcInstant at) {
@@ -69,13 +76,22 @@ public record Report(long h,
                           releasedAt,
                           Option.some(at),
                           Option.some(true),
-                          agentVersion);
+                          agentVersion,
+                          kinds);
     }
 
     /// The poll at `at` found no reservation holding the host: if the poll before was held, this poll observes the lift.
     public Report unreserved(UtcInstant at) {
         return reserving()
-               ? new Report(h, free, localAlarms, revokedHeld, releasedAt, Option.some(at), Option.none(), agentVersion)
+               ? new Report(h,
+                            free,
+                            localAlarms,
+                            revokedHeld,
+                            releasedAt,
+                            Option.some(at),
+                            Option.none(),
+                            agentVersion,
+                            kinds)
                : this;
     }
 
@@ -93,7 +109,34 @@ public record Report(long h,
                           releasedAt,
                           reservedAt,
                           reservingStored,
-                          Option.some(version));
+                          Option.some(version),
+                          kinds);
+    }
+
+    /// This report with the kinds a poll named.
+    public Report withKinds(Option<List<String>> named) {
+        return new Report(h,
+                          free,
+                          localAlarms,
+                          revokedHeld,
+                          releasedAt,
+                          reservedAt,
+                          reservingStored,
+                          agentVersion,
+                          named.map(Report::known));
+    }
+
+    private static List<String> known(List<String> named) {
+        return Stream.of(JobKind.values())
+                     .map(JobKind::text)
+                     .filter(named::contains)
+                     .toList();
+    }
+
+    /// Whether the latest poll named `kind` among the kinds its agent runs.
+    public boolean names(JobKind kind) {
+        return kinds.filter(named -> named.contains(kind.text()))
+                    .isPresent();
     }
 
     public boolean bookEmpty() {

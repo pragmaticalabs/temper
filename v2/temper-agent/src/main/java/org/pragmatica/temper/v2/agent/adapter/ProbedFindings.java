@@ -35,12 +35,12 @@ public record ProbedFindings(FindingsSource delegate, ProbeStore probes) impleme
 
     /// Only an `exited(0)` could be `PASSED`, so only it is gated: a ticket that ended any other way keeps the job's own cause, which the verdict reads for what it is.
     @Override
-    public Option<String> cause(TicketId id, Exit exit) {
+    public Option<String> cause(TicketId id, Option<Spec> spec, Exit exit) {
         return exit instanceof Exit.Exited exited && exited.rc() == 0
                ? failed(id).map(outcome -> named(outcome,
-                                                 delegate.cause(id, exit)))
-                       .orElse(() -> delegate.cause(id, exit))
-               : delegate.cause(id, exit);
+                                                 delegate.cause(id, spec, exit)))
+                       .orElse(() -> delegate.cause(id, spec, exit))
+               : delegate.cause(id, spec, exit);
     }
 
     /// PASSED needs a probe that passed (C-414-1): an outcome that is not `passed`, none recorded, and one that cannot be read all keep the ticket from it; the last two are `infra` (the host is not proven bad, the probe is missing).

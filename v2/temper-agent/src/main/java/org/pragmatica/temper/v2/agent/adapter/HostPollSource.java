@@ -30,6 +30,7 @@ import org.pragmatica.temper.v2.protocol.poll.PollBody.Accepted;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Partitions;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Sealed;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.wire.WireName;
 
 import static org.pragmatica.lang.Result.success;
@@ -42,6 +43,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// reports `H=0` and lists `partition-drift`, a foreign child of the queue slice lists `foreign-in-queue`, and a drift read that cannot
 /// be made reports `H=0` and lists `partition-drift` too (the partitions cannot be shown to equal the terms). A guard alarm is raised to the sink at every poll it is open and listed in
 /// `localAlarms`; a host input that cannot be read sends no poll (the next period tries again) and is never read as a quiet guard.
+/// `kinds` names every job kind of this build (#550): a kind the controller must see announced is offered to no agent that did not name it.
 /// MARKED GUESS G5: `accepted[]` lists the book's entries that have an `accept.json`; `held[]` lists the entries held under a grant (the
 /// controller states each, IB1 step 3, and alarms `revoked-held` for one it revoked); `unknown[]` is `Unknowns`' (the last answer's running
 /// ids that have no directory, IB2); `sealed[]` is `SealedHashes`' (each durable record with the hash of its bytes, D1005).
@@ -207,7 +209,7 @@ public record HostPollSource(HostFiles files,
                                       restarts.alarms(),
                                       failures.listed())
                                   .flatMap(List::stream)
-                                  .toList());
+                                  .toList()).withKinds(List.of(JobKind.values()));
     }
 
     private static long free(Capacity capacity, long h) {

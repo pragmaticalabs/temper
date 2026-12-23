@@ -175,4 +175,17 @@ class ToolchainPreflightTest {
         assertThat(root.resolve("driver.ran")).doesNotExist();
         assertNoStageStarted(fx);
     }
+
+    /// #550: exit 7 with no `script.log` is job.sh's, so the agent names the missing command.
+    @Test
+    void thePreflightPrecedesTheScript() throws Exception {
+        var fx = new JobFixture(root, Map.of("run.sh", ": > \"$RAN\"\n")).bundled();
+
+        var done = runWithout(fx, Map.of("RAN", root.resolve("script.ran").toString()), List.of("mvn"), "--bundle", fx.bundle.toString(), "--script", "--", "run.sh");
+
+        assertThat(done.exit()).as(done.output()).isEqualTo(7);
+        assertThat(root.resolve("script.ran")).doesNotExist();
+        assertThat(fx.out.resolve("script.log")).doesNotExist();
+        assertNoStageStarted(fx);
+    }
 }

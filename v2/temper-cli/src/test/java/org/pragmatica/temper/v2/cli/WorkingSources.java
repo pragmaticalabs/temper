@@ -24,6 +24,11 @@ final class WorkingSources {
             public Result<Unit> holds(String directory, String sha, String path) {
                 return GitSources.GIT.holds(directory, sha, path);
             }
+
+            @Override
+            public Result<String> script(String directory, String sha, String path) {
+                return GitSources.GIT.script(directory, sha, path);
+            }
         };
     }
 }

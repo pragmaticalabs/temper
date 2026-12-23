@@ -87,7 +87,10 @@ class RefusingVerbsTest {
         var table = new LinkedHashMap<String, List<String>>();
 
         table.put("build", List.of("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--full-reason", "CI cannot run it", "--", "verify"));
-        table.put("mutate", mutateRow());
+        var mutate = mutateRow();
+
+        table.put("mutate", mutate);
+        table.put("script", scriptRow(mutate.get(mutate.indexOf("--src") + 1)));
         table.put("exec", List.of("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "true"));
         table.put("wait", List.of("wait", "ticket:t10000000000", "--deadline", "1", "--result", "r.json"));
         table.put("show", List.of("show", "t10000000000"));
@@ -99,6 +102,11 @@ class RefusingVerbsTest {
         table.put("lane", List.of("lane", "lane-a"));
         table.put("lane --close", List.of("lane", "lane-a", "--close"));
         return table;
+    }
+
+    /// A well-formed `script`: its file is one the commit of the `mutate` row's repository holds, since the bundle of this test names that commit.
+    private static List<String> scriptRow(String work) {
+        return List.of("script", "--src", work, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", ".temper/mutants.json");
     }
 
     /// A well-formed `mutate`: its definitions file is the one `.temper/mutants.json` of a source directory that exists (the CLI reads it before it asks anything).

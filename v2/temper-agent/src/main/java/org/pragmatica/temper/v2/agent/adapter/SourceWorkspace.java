@@ -19,6 +19,7 @@ import org.pragmatica.temper.v2.agent.seam.Grammar;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.source.SourceError;
 import org.pragmatica.temper.v2.agent.source.SourceFetch;
+import org.pragmatica.temper.v2.protocol.spec.ScriptFile;
 
 
 /// The workspace of one job from its source bundle (D:1126-1129, TK3), made or refused before anything of the job runs. The
@@ -68,6 +69,16 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
         return submitted(headSha).flatMap(this::held)
                         .flatMap(_ -> made(headSha,
                                            workspace.toAbsolutePath()));
+    }
+
+    /// #550: whether the commit `headSha` holds a regular file at `file`, asked of git in the made workspace; anything else there is `ScriptFile.Unusable`, which names it (terminal, `PrepareExits`). A listing git could not print says nothing about
+    /// the commit, whose tree the workspace was just made from, so it is `NotMade` (transient). The listing is read by `ScriptFile`, not by the grammar parser: the CLI reads the same text by the same rule at submit.
+    public Result<Unit> holdsScript(String headSha, String file, Path workspace) {
+        return run(workspace,
+                   detail -> SourceError.NotMade.notMade("script", detail),
+                   ScriptFile.listingCommand(headSha, file).toArray(String[]::new)).flatMap(printed -> ScriptFile.listing(file,
+                                                                                                                          printed))
+                  .map(_ -> Unit.unit());
     }
 
     /// FER (degrade forward): a commit the mirror lacks is asked of `origin` by name; the guarantee is that a commit absent from the mirror is either fetched or the

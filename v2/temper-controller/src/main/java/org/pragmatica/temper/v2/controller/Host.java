@@ -4,6 +4,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.controller.ControllerError.HostTransitionRefused;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 
@@ -72,12 +73,19 @@ public record Host(HostName name,
                                                   statement.revokedHeld(),
                                                   report,
                                                   at,
-                                                  poll.agentVersion())));
+                                                  poll.agentVersion())
+                                          .withKinds(poll.kinds())));
     }
 
     /// The agent version of the host's latest poll; none for a host that never polled or whose report was stored before the version was kept (#352).
     public Option<String> agentVersion() {
         return report.flatMap(Report::agentVersion);
+    }
+
+    /// Whether the host's agent runs `kind` (#550): an announced kind only when the host's latest poll named it, any other always, so a host whose agent names no kinds keeps every kind it had.
+    public boolean runs(JobKind kind) {
+        return ! kind.announced() || report.filter(last -> last.names(kind))
+                                           .isPresent();
     }
 
     /// This host as a poll that names `version` leaves it: the version a refusal in that same poll is judged at.
