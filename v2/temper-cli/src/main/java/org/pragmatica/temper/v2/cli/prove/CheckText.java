@@ -41,20 +41,19 @@ public sealed interface CheckText {
                : outcome.name();
     }
 
-    /// The compiler's lines in the install step's first error, said first. The verdict is not changed by them: the same lines
-    /// come from a damaged jar. MARKED GUESS: the line is Maven's `File.java:[line,column] message`.
+    /// The compiler's lines in the first error of the runs that keep the commit from being passed, said first. The verdict is not
+    /// changed by them: the same lines come from a damaged jar. MARKED GUESS: the line is Maven's `File.java:[line,column] message`.
     private static Stream<String> doesNotCompile(Decision decision) {
-        return Stream.concat(decision.jobs().stream().flatMap(job -> job.runs()
-                                                                        .stream()),
-                             decision.noJob().stream().map(Decision.NoJob::run))
-                     .flatMap(run -> run.record()
-                                        .stream())
-                     .flatMap(record -> COMPILER_LINE.matcher(record.summary().firstError()).results())
-                     .map(found -> "does not compile: " + found.group(1)
-                                  + ":" + found.group(2)
-                                  + " " + found.group(3)
-                                               .strip())
-                     .distinct();
+        return decision.against()
+                       .stream()
+                       .flatMap(run -> run.record()
+                                          .stream())
+                       .flatMap(record -> COMPILER_LINE.matcher(record.summary().firstError()).results())
+                       .map(found -> "does not compile: " + found.group(1)
+                                    + ":" + found.group(2)
+                                    + " " + found.group(3)
+                                                 .strip())
+                       .distinct();
     }
 
     private static Stream<String> jobs(Decision decision) {
@@ -183,7 +182,9 @@ public sealed interface CheckText {
     private static String why(Proving proving, GroupRun run) {
         return run.spec()
                   .map(spec -> why(proving, spec))
-                  .or("no job asks for it");
+                  .or(Matching.neverRan(run)
+                      ? "the controller refused it, it never ran"
+                      : "no job asks for it");
     }
 
     private static String why(Proving proving, Spec spec) {

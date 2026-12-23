@@ -40,7 +40,7 @@ public sealed interface ProveSend {
     static Cli.Answer send(Proving proving, String repo, Order order, Env env) {
         return ProofText.noTest(proving)
                         .map(why -> Cli.Answer.answer(ProveVerb.NO_TEST, "no test is selected: " + why + "\n", ""))
-                        .or(() -> bundled(proving, repo, order, env).fold(Cli::failed,
+                        .or(() -> bundled(proving, repo, order, env).fold(ProveVerb::refused,
                                                                           bundle -> Session.session(proving,
                                                                                                     repo,
                                                                                                     order,
@@ -66,12 +66,14 @@ public sealed interface ProveSend {
             return new Reading(matching, decision);
         }
 
+        /// A run that no job asks for, or one that does not say what was built, is not a job's run.
         boolean hasNoRun() {
-            return matching.unmatched()
-                           .isEmpty() && matching.jobs()
-                                                 .stream()
-                                                 .allMatch(job -> job.runs()
-                                                                     .isEmpty());
+            return matching.jobs()
+                           .stream()
+                           .flatMap(job -> job.runs()
+                                              .stream())
+                           .allMatch(run -> run.spec()
+                                               .isEmpty());
         }
     }
 
@@ -102,6 +104,18 @@ public sealed interface ProveSend {
                               Slot.slot(Option.none()),
                               Slot.slot(Option.none()),
                               Slot.slot(false));
+        }
+    }
+
+    /// A sent run that is not in the group as it was sent.
+    record SelfCheck(String ticket, String message) implements Cause {
+        public static SelfCheck selfCheck(String ticket, String finding) {
+            return new SelfCheck(ticket, "prove: ticket " + ticket + finding + "; nothing more is sent");
+        }
+
+        @Override
+        public Option<Cause> source() {
+            return Option.none();
         }
     }
 
@@ -343,9 +357,10 @@ public sealed interface ProveSend {
                                                : run.parent().filter(order.lane()::equals).isPresent());
 
             if (!carried) {
-                return stop("ticket " + pending.ticket()
-                           + " does not carry the parent lane " + order.lane()
-                           + ": the controller does not keep it").result();
+                return SelfCheck.selfCheck(pending.ticket(),
+                                           " does not carry the parent lane " + order.lane()
+                                          + ": the controller does not keep it")
+                                .result();
             }
 
             memory.pending().set(Option.none());
@@ -360,14 +375,10 @@ public sealed interface ProveSend {
                                    .anyMatch(other -> isTicket(other.run(),
                                                                pending.ticket()));
 
-            return stop("ticket " + pending.ticket() + (unmatched
-                                                        ? " does not match the job it was sent for"
-                                                        : " was sent and is not in the group"));
-        }
-
-        /// MARKED GUESS: a failed self-check exits as undecided.
-        private static Refusal stop(String why) {
-            return new Refusal(ProveVerb.UNDECIDED, "prove: " + why + "; nothing more is sent");
+            return SelfCheck.selfCheck(pending.ticket(),
+                                       (unmatched
+                                        ? " does not match the job it was sent for"
+                                        : " was sent and is not in the group"));
         }
 
         /// An unreachable controller is tried again; anything else ends the command. A failure already seen stays the answer.
@@ -386,7 +397,18 @@ public sealed interface ProveSend {
                                      .map(seen -> Cli.Answer.answer(ProveVerb.FAILED,
                                                                     CheckText.checkText(proving, seen),
                                                                     cause.message() + "\n"))
-                                     .or(() -> Cli.failed(cause)));
+                                     .or(() -> ended(cause)));
+        }
+
+        /// MARKED GUESS: a failed self-check exits as undecided, since the sent run goes on; anything else is a refusal.
+        private Cli.Answer ended(Cause cause) {
+            return cause instanceof SelfCheck
+                   ? Cli.Answer.answer(ProveVerb.UNDECIDED, undecided(), cause.message() + "\n")
+                   : ProveVerb.refused(cause);
+        }
+
+        private String undecided() {
+            return "UNDECIDED " + proving.commit() + "\n";
         }
 
         /// The verdict of the last read, or of the first failed one when the last no longer shows it.
@@ -405,17 +427,18 @@ public sealed interface ProveSend {
                          .get()
                          .map(this::unfinished)
                          .or(() -> Cli.Answer.answer(ProveVerb.UNDECIDED,
-                                                     "UNDECIDED " + proving.commit() + "\n",
+                                                     undecided(),
                                                      "the controller was not read within --wait\n"));
         }
 
         private Cli.Answer unfinished(Decision decision) {
             var answer = ending(decision);
             var running = decision.running().isEmpty()
-                          ? "no run of a job"
-                          : String.join(" ", decision.running());
+                          ? "no run of a job is running"
+                          : "the jobs go on, they are not cancelled; still running: " + String.join(" ",
+                                                                                                    decision.running());
 
-            return Cli.Answer.answer(answer.code(), answer.out(), "--wait ended; still running: " + running + "\n");
+            return Cli.Answer.answer(answer.code(), answer.out(), "--wait ended; " + running + "\n");
         }
     }
 

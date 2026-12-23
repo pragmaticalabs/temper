@@ -18,7 +18,8 @@ import org.pragmatica.temper.v2.cli.prove.Proving;
 /// `temper prove <dir> --plan|--check [--base REF] [--head REF]` (temper#553). `--plan` prints what proving the commit takes and
 /// sends nothing, so it needs no controller and no key: exit 0 when there are tests to run, 20 when none is selected. `--check`
 /// reads the commit's lane `prove-<sha>` and prints the verdict; it sends and writes nothing: exit 0 PASSED, 10 FAILED, 20
-/// UNDECIDED. A refusal is 2; a controller that cannot be read is `Cli.failed`'s code, never one of 0, 10 and 20.
+/// UNDECIDED. A refusal is 2; in `--check` a controller that cannot be read is `Cli.failed`'s code, never one of 0, 10 and 20. In
+/// the sending form everything that stops it before a verdict is 2, but for a sent run that is not found as it was sent: 20.
 public sealed interface ProveVerb {
     int REFUSED = 2;
     int PASSED = 0;
@@ -101,7 +102,7 @@ public sealed interface ProveVerb {
     private static Result<Cli.Answer> sent(Proving proving, ProveSend.Order order, Result<Env> env) {
         return proving.repository()
                       .toResult(Refusal.usage("prove: sending needs an origin remote that names owner/repo"))
-                      .map(repo -> env.fold(Cli::failed,
+                      .map(repo -> env.fold(ProveVerb::refused,
                                             present -> ProveSend.send(proving, repo, order, present)));
     }
 
@@ -167,7 +168,7 @@ public sealed interface ProveVerb {
                         .or(() -> Cli.Answer.answer(0, text, ""));
     }
 
-    private static Cli.Answer refused(Cause cause) {
+    static Cli.Answer refused(Cause cause) {
         return Cli.Answer.answer(REFUSED, "", cause.message() + "\n");
     }
 

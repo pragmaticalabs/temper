@@ -166,6 +166,26 @@ public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
                    .toList();
     }
 
+    /// The runs that keep the commit from being passed: the failed ones of a failed job, the one an undecided job names, and a
+    /// failed run that no job asks for.
+    public List<GroupRun> against() {
+        return Stream.concat(jobs.stream().flatMap(Decision::against),
+                             noJob.stream().filter(run -> run.effect() == Effect.FAILED).map(NoJob::run))
+                     .toList();
+    }
+
+    private static Stream<GroupRun> against(Judged job) {
+        return switch (job.state()) {
+            case State.Failed _ -> job.runs().stream().filter(run -> hasFailedTest(run) || isProductRed(run));
+            case State.Undecided _, State.Repeat _ -> Stream.of(named(job.runs()));
+            case State.NotSent _, State.Open _, State.Passed _ -> Stream.empty();
+        };
+    }
+
+    private static GroupRun named(List<GroupRun> runs) {
+        return Option.from(runs.stream().filter(GroupRun::unreadable).findFirst()).or(runs::getLast);
+    }
+
     private static boolean any(List<NoJob> noJob, Effect effect) {
         return noJob.stream()
                     .anyMatch(run -> run.effect() == effect);

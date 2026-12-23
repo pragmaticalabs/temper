@@ -10,6 +10,7 @@ import org.pragmatica.temper.v2.cli.SubmitVerbs;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
+import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 
 /// Which runs of the group are a job's: the same repository and commit, an ordinary build, and the same arguments, tests, its,
@@ -17,8 +18,10 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 ///
 /// A run that no job matches is kept apart by type: an ordinary build of this repository and commit, or anything else.
 ///
-/// MARKED GUESS: a run whose spec is not known could be any job's, so it is every job's: it can hold a job back or fail it,
-/// never pass it, and never disappears among the runs that are not counted.
+/// A refused submit is listed without a spec and never ran: it is no job's, or one refusal would hold the commit back for good.
+///
+/// MARKED GUESS: any other run whose spec is not known could be any job's, so it is every job's: it can hold a job back or fail
+/// it, never pass it, and never disappears among the runs that are not counted.
 public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
     /// A run that no job matches.
     public sealed interface Unmatched {
@@ -117,7 +120,15 @@ public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
     private static boolean mayBe(GroupRun run, RawSpec asked) {
         return run.spec()
                   .map(spec -> same(spec, asked))
-                  .or(true);
+                  .or(() -> !neverRan(run));
+    }
+
+    /// A submit the controller refused: no spec is listed for it.
+    static boolean neverRan(GroupRun run) {
+        return run.spec()
+                  .isEmpty() && run.verdict()
+                                   .filter(Verdict.Refused.class::isInstance)
+                                   .isPresent();
     }
 
     private static boolean same(Spec run, RawSpec asked) {
