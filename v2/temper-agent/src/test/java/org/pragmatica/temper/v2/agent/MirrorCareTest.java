@@ -219,7 +219,7 @@ class MirrorCareTest {
         assertThat(PrepareExits.exitOf(cause(refused))).isEqualTo(Exit.Lost.lost(LostReason.START_FAILED));
         assertThat(afterOne).as("one ticket may meet a slice that is still ending").isEmpty();
         assertThat(failures.listed()).singleElement(STRING)
-                                     .contains("drain this host now", mirror.getFileName().toString());
+                                     .contains("drain this host now", mirror.getFileName().toString(), "config.lock");
         Files.delete(unknown);
         assertThat(prepare(real(), directory.resolve("ws/t-22")).isSuccess()).isTrue();
         assertThat(failures.listed()).isEmpty();
