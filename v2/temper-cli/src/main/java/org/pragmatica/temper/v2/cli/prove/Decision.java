@@ -10,6 +10,7 @@ import org.pragmatica.temper.v2.protocol.record.ModuleCount;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.verdict.CauseTable;
+import org.pragmatica.temper.v2.protocol.verdict.FailureKind;
 import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
@@ -161,10 +162,17 @@ public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
         return Option.from(job.runs().stream().filter(applies).findFirst());
     }
 
+    /// The verdict alone says it (a run without a record), or the record names one.
     private static boolean hasFailedTest(GroupRun run) {
-        return run.record()
-                  .map(Decision::namesFailedTest)
-                  .or(false);
+        return saysTestsFailed(run) || run.record()
+                                          .map(Decision::namesFailedTest)
+                                          .or(false);
+    }
+
+    private static boolean saysTestsFailed(GroupRun run) {
+        return run.verdict()
+                  .filter(verdict -> verdict instanceof Verdict.Failed failed && failed.kind() == FailureKind.TESTS)
+                  .isPresent();
     }
 
     private static boolean namesFailedTest(TicketRecord record) {
