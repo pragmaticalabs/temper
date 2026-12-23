@@ -38,8 +38,10 @@ import static org.pragmatica.lang.Unit.unit;
 /// alarmed twice, `upload-overdue` after [GcPlan#T_UPLOAD] and `result-lost` at the collection, each once per process (the alarm sink keeps it on the poll's `localAlarms`). FER (degrade forward): a collection that fails is the local alarm
 /// `gc`: a refused name deletes nothing (`GcRun` checks every name first) and the next poll collects again. The worker is ONE thread of its own, one per kind of work.
 public final class GcWorker {
-    /// How long a workspace is kept after the acknowledgement. [guess: six hours, the figure the collector's tests have always used; settle: CTO]
-    public static final Duration KEEP = Duration.ofHours(6);
+    /// How long a workspace is kept after the acknowledgement. Nothing reads it after that: the reports and the log are in the uploaded archive. While it is there the
+    /// kernel keeps the inodes of its files, about 35 MB each, in `temper.slice` and in no booking (temper#582, `SlabWatch`). It holds for every verdict: the acknowledgement
+    /// deletes the record, so the disk does not say which one it was. [guess: half an hour; settle: CTO]
+    public static final Duration KEEP = Duration.ofMinutes(30);
     private static final String COLLECTION = "gc";
 
     private final Path root;
