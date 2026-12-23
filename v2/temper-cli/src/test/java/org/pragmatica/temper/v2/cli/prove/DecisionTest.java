@@ -137,7 +137,7 @@ class DecisionTest {
     @Test
     void isNotSent_withoutARun() {
         assertThat(words(state())).isEqualTo("NotSent");
-        assertThat(decide(JOB).outcome()).isEqualTo(Decision.Outcome.UNDECIDED);
+        assertThat(decide(JOB).outcome()).isEqualTo(Decision.Outcome.OPEN);
     }
 
     @Test
@@ -292,7 +292,7 @@ class DecisionTest {
         Option<TicketRecord> none = Option.none();
         var green = Decision.Outcome.PASSED;
         var red = Decision.Outcome.FAILED;
-        var held = Decision.Outcome.UNDECIDED;
+        var held = Decision.Outcome.OPEN;
 
         return Stream.of(Arguments.of("failed test", Option.some(rc), failed, Decision.Effect.FAILED, red),
                          Arguments.of("tests verdict, no record", Option.some(tests), none, Decision.Effect.FAILED, red),
@@ -388,9 +388,9 @@ class DecisionTest {
     static Stream<Arguments> secondJobs() {
         var lost = Verdict.Lost.lost(LostReason.HOST_OOM);
 
-        return Stream.of(Arguments.of("NotSent", List.of(), Decision.Outcome.UNDECIDED),
-                         Arguments.of("Open", List.of(running("t2")), Decision.Outcome.UNDECIDED),
-                         Arguments.of("Repeat 4", List.of(finished("t2", lost, record(clean()))), Decision.Outcome.UNDECIDED),
+        return Stream.of(Arguments.of("NotSent", List.of(), Decision.Outcome.OPEN),
+                         Arguments.of("Open", List.of(running("t2")), Decision.Outcome.OPEN),
+                         Arguments.of("Repeat 4", List.of(finished("t2", lost, record(clean()))), Decision.Outcome.OPEN),
                          Arguments.of("Failed", List.of(finished("t2", Verdict.Failed.failed(FailureKind.TESTS), record(clean().failedTest()))),
                                       Decision.Outcome.FAILED),
                          Arguments.of("Undecided", List.of(unreadable("t2")), Decision.Outcome.UNDECIDED),

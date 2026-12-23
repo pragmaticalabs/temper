@@ -14,7 +14,8 @@ public record GroupRun(String ticket,
                        Option<Verdict> verdict,
                        Option<TicketRecord> record,
                        boolean unreadable,
-                       Option<String> original) {
+                       Option<String> original,
+                       Option<String> parent) {
     public static GroupRun groupRun(String ticket,
                                     long submittedAtMillis,
                                     Option<Spec> spec,
@@ -32,6 +33,18 @@ public record GroupRun(String ticket,
                                     Option<TicketRecord> record,
                                     boolean unreadable,
                                     Option<String> original) {
-        return new GroupRun(ticket, submittedAtMillis, spec, verdict, record, unreadable, original);
+        return groupRun(ticket, submittedAtMillis, spec, verdict, record, unreadable, original, Option.none());
+    }
+
+    /// `parent` is the lane that sent the run.
+    public static GroupRun groupRun(String ticket,
+                                    long submittedAtMillis,
+                                    Option<Spec> spec,
+                                    Option<Verdict> verdict,
+                                    Option<TicketRecord> record,
+                                    boolean unreadable,
+                                    Option<String> original,
+                                    Option<String> parent) {
+        return new GroupRun(ticket, submittedAtMillis, spec, verdict, record, unreadable, original, parent);
     }
 }
