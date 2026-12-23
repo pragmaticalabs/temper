@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.controller;
 
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -11,6 +12,8 @@ import org.pragmatica.temper.v2.protocol.record.Counts.PluginCount;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
+import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
+import org.pragmatica.temper.v2.protocol.record.MutateBlock;
 import org.pragmatica.temper.v2.protocol.record.Summary;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
@@ -64,9 +67,13 @@ class RebookUnderBookedOomCoreTest {
     }
 
     private static TicketRecord record(Exit exit, Option<Integer> rc, WindowKills kills, WindowDeltas deltas, Option<String> cause, Counts counts, boolean cancelled) {
+        return record(exit, rc, kills, deltas, cause, counts, cancelled, Option.none());
+    }
+
+    private static TicketRecord record(Exit exit, Option<Integer> rc, WindowKills kills, WindowDeltas deltas, Option<String> cause, Counts counts, boolean cancelled, Option<MutateBlock> mutate) {
         return TicketRecord.ticketRecord(id("t00000000001"), Option.none(), "h1", 1, "v1", at(0), Option.some(at(1)), Option.some(at(2)), Option.some(at(3)),
                                          Option.none(), exit, rc, cancelled, kills, deltas, counts, ManifestResult.unspecified(),
-                                         Summary.empty(), Option.none(), Option.none(), Option.none(), cause, Option.none(), Option.none(), Option.none(),
+                                         Summary.empty(), mutate, Option.none(), Option.none(), cause, Option.none(), Option.none(), Option.none(),
                                          Option.none(), Option.none())
                            .unwrap();
     }
@@ -100,6 +107,16 @@ class RebookUnderBookedOomCoreTest {
         assertThat(rebookedBudget(under(kind), ownKill())).isEqualTo(Option.some(4 * GIB));
         assertThat(Rebooks.causeOf(under(kind), jvmOome()).unwrap().cause()).as("control").isEqualTo(TicketCause.OOM_JVM);
         assertThat(rebookedBudget(under(kind), jvmOome())).isEqualTo(Option.some(4 * GIB));
+    }
+
+    /// C-T-MEMBOOK am1 item 2: the driver ends INCOMPLETE (15) with the killed mutant's row `OOM` (no verdict), and the counts are the green control's.
+    @Test
+    void aMutateWithAMutantKilledAtALimit_isBookedAgainAtAsked() {
+        var block = Option.some(MutateBlock.mutateBlock(Map.of("m1", MutantOutcome.OOM)));
+        var killed = record(Exit.Exited.exited(15), Option.some(15), WindowKills.OWN, OWN_KILL, Option.none(), Counts.counts(GREEN, GREEN), false, block);
+
+        assertThat(rebookedBudget(under("mutate"), killed)).isEqualTo(Option.some(4 * GIB));
+        assertThat(rebookedBudget(ticket("mutate", Option.none(), 4 * GIB, Option.none()), killed)).isEqualTo(Option.none());
     }
 
     @Test
