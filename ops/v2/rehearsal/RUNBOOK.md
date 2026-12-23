@@ -90,7 +90,7 @@ Evidence: `EV/05-agent.txt`.
   5. Expected: the four files have the figures of step 1, the link names `<OLD>`, `MemoryMax` of the agent is the old figure, one start, `temper hosts` lists the host with a fresh poll, `systemctl --user cat temper-git.slice` finds no file, and a pinned build is `PASSED`.
   6. The same with `<TIP>`'s agent dead: `systemctl --user stop temper-agent.service`, make the installed `agent.jar` of `<TIP>` unreadable to Java (link `~/.temper/agent` to an empty directory), start it, see it fail; then steps 3 to 5. Expected: the same.
   7. To `<TIP>` again with `LIB`'s own `agent-install`: the figures of (e), and a pinned build is `PASSED`.
-  `LIB` itself stays at `<TIP>` in all of this: the agent does not read it. Going back with `LIB` too is the provisioner's `--rollback` with `--tip <OLD>` from the checkout of `<OLD>` (root, one step only); after it `LIB.prev` holds `<TIP>`.
+  `LIB` itself stays at `<TIP>` in all of this: the agent does not read it. Going back with `LIB` too is the provisioner's `--rollback` with `--tip <OLD>` from a full clone at `<OLD>` (a linked worktree is refused; root, one step only); after it `LIB.prev` holds `<TIP>`, and by the ledger's rule the host then takes only a newer tip, not `<TIP>` again.
   Red: the old agent does not start, or one of the four files differs.
 Never create a slice of your own at the top of the control groups on an agent host: the agent then reports `partition-drift` and takes no ticket.
 Evidence: `EV/05-memory-split.txt`.
