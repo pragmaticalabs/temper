@@ -1,6 +1,8 @@
 package org.pragmatica.temper.v2.cli.prove;
 
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
 
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 
@@ -12,7 +14,88 @@ record TestsRan(List<String> blockers, List<String> remarks) {
         return new TestsRan(List.copyOf(blockers), List.copyOf(remarks));
     }
 
+    static boolean counts(Plan.Required required) {
+        return required.counted()
+                       .values()
+                       .stream()
+                       .anyMatch(classes -> !classes.isEmpty());
+    }
+
     static TestsRan of(Plan.Required required, TicketRecord record) {
-        return testsRan(List.of(), List.of());
+        var manifest = record.manifest();
+        var absent = counts(required) && manifest.expected().isEmpty() && manifest.reported().isEmpty();
+        var silent = absent
+                     ? List.<Map.Entry<String, String>> of()
+                     : silent(required, record);
+        var blockers = Stream.of(named(absent, "no manifest").stream(),
+                                 named(record.summary().reportsCutBytes() > 0,
+                                       "reports were cut").stream(),
+                                 idle(required, record),
+                                 silent.stream()
+                                       .filter(missing -> !required.unread()
+                                                                   .contains(missing.getKey()))
+                                       .map(Map.Entry::getValue))
+                             .flatMap(found -> found);
+        var remarks = silent.stream()
+                            .filter(missing -> required.unread()
+                                                       .contains(missing.getKey()))
+                            .map(Map.Entry::getValue);
+
+        return testsRan(blockers.toList(), remarks.toList());
+    }
+
+    private static List<String> named(boolean applies, String blocker) {
+        return applies
+               ? List.of(blocker)
+               : List.of();
+    }
+
+    /// The modules with counted classes in which no test ran.
+    private static Stream<String> idle(Plan.Required required, TicketRecord record) {
+        return required.counted()
+                       .entrySet()
+                       .stream()
+                       .filter(module -> !module.getValue()
+                                                .isEmpty())
+                       .map(Map.Entry::getKey)
+                       .map(TestsRan::reportedAs)
+                       .filter(module -> ran(record, module) < 1)
+                       .map(module -> module + " ran no test");
+    }
+
+    private static String reportedAs(String module) {
+        return module.isEmpty()
+               ? "."
+               : module;
+    }
+
+    private static long ran(TicketRecord record, String module) {
+        return record.summary()
+                     .modules()
+                     .stream()
+                     .filter(count -> count.module()
+                                           .equals(module))
+                     .mapToLong(count -> count.testcases() - count.skipped())
+                     .sum();
+    }
+
+    /// The counted classes that did not report, each with its module.
+    private static List<Map.Entry<String, String>> silent(Plan.Required required, TicketRecord record) {
+        return required.counted()
+                       .entrySet()
+                       .stream()
+                       .flatMap(module -> module.getValue()
+                                                .stream()
+                                                .filter(name -> !reported(record, name))
+                                                .map(name -> Map.entry(module.getKey(),
+                                                                       name)))
+                       .toList();
+    }
+
+    private static boolean reported(TicketRecord record, String name) {
+        var reported = record.manifest().reported();
+
+        return reported.contains(name) || reported.stream()
+                                                  .anyMatch(other -> other.startsWith(name + "$"));
     }
 }
