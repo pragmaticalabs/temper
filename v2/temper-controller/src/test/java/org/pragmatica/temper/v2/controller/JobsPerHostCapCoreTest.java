@@ -73,6 +73,7 @@ class JobsPerHostCapCoreTest {
         IntStream.range(0, 5).forEach(i -> queue.add(offered("two" + i + "00000000", "h2", 1, i + 9, NOW)));
         queue.add(waiting("head00000000", 5, 100));
 
-        assertThat(Admission.offers(queue, both, h1.name(), clock(0, NOW)).reservation()).isPresent();
+        assertThat(Admission.offers(queue, both, h1.name(), clock(0, NOW)).reservation())
+            .isEqualTo(Option.some(Admission.Reservation.reservation(id("head00000000"), host("h1"))));
     }
 }
