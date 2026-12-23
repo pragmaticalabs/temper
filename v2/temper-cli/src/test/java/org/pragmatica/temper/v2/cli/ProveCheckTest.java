@@ -208,6 +208,20 @@ class ProveCheckTest {
     }
 
     @Test
+    void aPassedRowWhoseRecordLacksTheFindingsAbsentKey_isUndecided() {
+        var rows = passedAll();
+        var whole = rows.getFirst();
+        var lacking = whole.replace("\"findings_absent\":null,", "").replace(",\"findings_absent\":null", "");
+        assertThat(lacking).isNotEqualTo(whole).doesNotContain("findings_absent");
+        rows.set(0, lacking);
+
+        var answer = check(body(rows));
+
+        assertThat(answer.code()).as(answer.out() + answer.err()).isEqualTo(20);
+        assertThat(answer.out()).contains("could not be read");
+    }
+
+    @Test
     void aRunLostForTheHostsMemory_isUndecided_withARepeat_thatAReplacementHasSpent() {
         var rows = passedAll();
         var first = jobs.getFirst();
