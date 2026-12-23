@@ -7,6 +7,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.cli.SubmitVerbs;
+import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
+import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 
@@ -100,7 +102,7 @@ class MatchingTest {
                                      SHA)
                             .unwrap();
 
-        assertThat(found.notCounted()).extracting(GroupRun::ticket).containsExactly("t2");
+        assertThat(found.unmatched().stream().map(Matching.Unmatched::run).toList()).extracting(GroupRun::ticket).containsExactly("t2");
     }
 
     @Test
@@ -111,7 +113,19 @@ class MatchingTest {
                             run("t0", 4, Option.none()));
 
         assertThat(found.jobs().getFirst().runs()).extracting(GroupRun::ticket).containsExactly("t1", "t2", "t0");
-        assertThat(found.notCounted()).extracting(GroupRun::ticket).containsExactly("t9");
+        assertThat(found.unmatched().stream().map(Matching.Unmatched::run).toList()).extracting(GroupRun::ticket).containsExactly("t9");
+    }
+
+    @Test
+    void takes_aRefusedSubmitForNoRun_andOnlyThat() {
+        var refused = Option.<Verdict> some(Verdict.Refused.refused(RefusalReason.BUDGET_OVER_SCORE_BOUND));
+        var own = Option.some(spec(submitted(FLAGS + MAVEN, REPO, SHA)));
+        var found = matched(GroupRun.groupRun("t1", 1, Option.none(), refused, Option.none(), false),
+                            GroupRun.groupRun("t2", 2, Option.none(), Option.some(Verdict.Cancelled.cancelled()), Option.none(), false),
+                            GroupRun.groupRun("t3", 3, own, refused, Option.none(), false));
+
+        assertThat(found.jobs().getFirst().runs()).extracting(GroupRun::ticket).containsExactly("t2", "t3");
+        assertThat(found.unmatched()).singleElement().isInstanceOf(Matching.Unmatched.Other.class);
     }
 
     @Test
