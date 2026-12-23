@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.cli.prove;
 
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -15,6 +16,8 @@ record Pom(String file, Coordinate coordinate, Option<Coordinate> parent, XmlNod
                                                      "pluginManagement",
                                                      "exclusions",
                                                      "exclusion");
+
+    private static final Pattern WRITTEN = Pattern.compile("([\\w.${}-]+):([\\w.${}-]+):[\\w.${}:-]+");
 
     static Pom pom(String file, XmlNode project) {
         var parent = Option.from(project.children("parent").findFirst()).map(node -> Coordinate.coordinate(node.textOf("groupId"),
@@ -81,11 +84,25 @@ record Pom(String file, Coordinate coordinate, Option<Coordinate> parent, XmlNod
 
         var deeper = node.children().stream().flatMap(child -> named(child, own));
 
+        if (node.children().isEmpty()) {
+            return written(node.text());
+        }
+
         return node.textOf("groupId")
                    .isEmpty() || node.textOf("artifactId")
                                      .isEmpty()
                ? deeper
                : Stream.concat(Stream.of(named(node)), deeper);
+    }
+
+    /// A coordinate written as text, `groupId:artifactId:version` and on.
+    private static Stream<Coordinate> written(String text) {
+        return WRITTEN.matcher(text)
+                      .results()
+                      .filter(found -> found.group()
+                                            .equals(text))
+                      .map(found -> Coordinate.coordinate(found.group(1),
+                                                          found.group(2)));
     }
 
     Stream<Coordinate> imports() {
