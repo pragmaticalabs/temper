@@ -422,7 +422,7 @@ class PlanTest {
 
     @Test
     void theSecondsOfAShardedModule_areDividedAmongShards_whenNoClassIsTimed() {
-        var planned = plan(input(file("{\"modules\": {\"split\": {\"shards\": 2, \"splitter\": \"s\", \"seconds\": 6000}}}"),
+        var planned = plan(input(file("{\"modules\": {\"split\": {\"shards\": 2, \"splitter\": \"s\", \"goal\": \"test\", \"seconds\": 6000}}}"),
                                  "split/src/S.java"));
 
         assertThat(planned.jobs()).extracting(Job::limitMinutes).containsExactly(116, 116);

@@ -1,5 +1,8 @@
 package org.pragmatica.temper.v2.cli;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,9 +13,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.cli.adapter.GitSources;
 import org.pragmatica.temper.v2.cli.adapter.ProtocolSubmitCodec;
 import org.pragmatica.temper.v2.cli.prove.Upstream;
 import org.pragmatica.temper.v2.cli.prove.adapter.PomXml;
@@ -215,6 +220,29 @@ class ReactorCheckTest {
         assertThat(answer.code()).isEqualTo(30);
         assertThat(answer.err()).contains("add -am").contains("--bootstrap");
         assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void thePomsAreThoseOfTheSubmittedCommit(@TempDir Path directory) throws IOException, InterruptedException {
+        for (var file : reactor().entrySet()) {
+            Files.createDirectories(directory.resolve(file.getKey()).getParent());
+            Files.writeString(directory.resolve(file.getKey()), file.getValue());
+        }
+        git(directory, "init", "-q");
+        git(directory, "add", ".");
+        git(directory, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c");
+        Files.writeString(directory.resolve("app/pom.xml"), child("app", ""));
+
+        var missing = GitSources.GIT.missingUpstream(directory.toString(), "HEAD", List.of("app"), List.of());
+
+        assertThat(missing.unwrap()).isEqualTo(Option.some("lib"));
+    }
+
+    private static void git(Path directory, String... command) throws IOException, InterruptedException {
+        var process = new ProcessBuilder(Stream.concat(Stream.of("git", "-C", directory.toString()), Stream.of(command)).toList()).inheritIO();
+        process.environment().keySet().removeIf(name -> name.startsWith("GIT_"));
+
+        assertThat(process.start().waitFor()).isZero();
     }
 
     private static List<String> withExtra(List<String> selection, String extra) {

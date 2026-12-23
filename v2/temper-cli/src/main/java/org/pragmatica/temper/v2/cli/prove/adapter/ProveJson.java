@@ -223,6 +223,9 @@ public sealed interface ProveJson {
                      .flatMap(_ -> object.require(sharded || rule.splitter().isEmpty(),
                                                   "shards",
                                                   "required with splitter"))
+                     .flatMap(_ -> object.require(!sharded || rule.goal().map("test"::equals).or(false),
+                                                  "goal",
+                                                  "must be \"test\" with shards: a shard is selected by --tests, which selects unit tests only"))
                      .flatMap(_ -> object.require(apart || rule.goal().isEmpty(),
                                                   "goal",
                                                   "needs ownJob or shards"))

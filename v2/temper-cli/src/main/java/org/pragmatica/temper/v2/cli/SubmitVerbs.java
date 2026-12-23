@@ -39,6 +39,7 @@ public sealed interface SubmitVerbs {
                Option<String> pin,
                Option<String> definitions,
                Option<String> fullReason,
+               Fn2<Result<List<String>>, Sources, String> selection,
                Fn2<RawSpec, String, List<String>> spec) {
         public static Ask ask(String src,
                               String base,
@@ -47,8 +48,9 @@ public sealed interface SubmitVerbs {
                               Option<String> pin,
                               Option<String> definitions,
                               Option<String> fullReason,
+                              Fn2<Result<List<String>>, Sources, String> selection,
                               Fn2<RawSpec, String, List<String>> spec) {
-            return new Ask(src, base, repo, lane, pin, definitions, fullReason, spec);
+            return new Ask(src, base, repo, lane, pin, definitions, fullReason, selection, spec);
         }
     }
 
@@ -130,16 +132,12 @@ public sealed interface SubmitVerbs {
                             required(kind, flags, "--repo"),
                             required(kind, flags, "--lane"),
                             commandOf(kind, command),
-                            options(kind, flags)).flatMap((src, repo, lane, argv, options) -> ReactorCheck.check(kind,
-                                                                                                                 argv,
-                                                                                                                 options.bootstrap())
-                                                                                                          .flatMap(reactor -> buildChecked(kind,
-                                                                                                                                           argv,
-                                                                                                                                           options))
-                                                                                                          .flatMap(checked -> fullReason(kind,
-                                                                                                                                         flags,
-                                                                                                                                         argv,
-                                                                                                                                         options))
+                            options(kind, flags)).flatMap((src, repo, lane, argv, options) -> buildChecked(kind,
+                                                                                                           argv,
+                                                                                                           options).flatMap(_ -> fullReason(kind,
+                                                                                                                                            flags,
+                                                                                                                                            argv,
+                                                                                                                                            options))
                                                                                                           .flatMap(reason -> definitions(kind,
                                                                                                                                          flags).map(file -> Ask.ask(src,
                                                                                                                                                                     flags.value("--base")
@@ -149,6 +147,10 @@ public sealed interface SubmitVerbs {
                                                                                                                                                                     flags.value("--host"),
                                                                                                                                                                     file,
                                                                                                                                                                     reason,
+                                                                                                                                                                    selection(kind,
+                                                                                                                                                                              src,
+                                                                                                                                                                              argv,
+                                                                                                                                                                              options),
                                                                                                                                                                     (sha, ids) -> spec(kind,
                                                                                                                                                                                        repo,
                                                                                                                                                                                        sha,
@@ -156,6 +158,20 @@ public sealed interface SubmitVerbs {
                                                                                                                                                                                        ids,
                                                                                                                                                                                        flags,
                                                                                                                                                                                        options)))));
+    }
+
+    /// The reactor check of the arguments, asked once the sha of the submitted commit is known.
+    private static Fn2<Result<List<String>>, Sources, String> selection(String kind,
+                                                                        String src,
+                                                                        List<String> argv,
+                                                                        Options options) {
+        return (sources, sha) -> ReactorCheck.check(kind,
+                                                    argv,
+                                                    options.bootstrap(),
+                                                    (selected, installed) -> sources.missingUpstream(src,
+                                                                                                     sha,
+                                                                                                     selected,
+                                                                                                     installed));
     }
 
     /// A commit named by `--sha` has no bundle; for a mutate, whose definitions travel in the bundle of `--src`, the two flags together are refused by name.
@@ -304,6 +320,7 @@ public sealed interface SubmitVerbs {
                                                              ask.base(),
                                                              ask.repo())
                                                      .flatMap(SubmitVerbs::withinCap)
+                                                     .flatMap(bundle -> selected(ask, env, bundle))
                                                      .flatMap(bundle -> holding(ask, env, bundle))
                                                      .flatMap(bundle -> uploaded(bundle, env).flatMap(blob -> body(ask,
                                                                                                                    bundle.head(),
@@ -323,6 +340,13 @@ public sealed interface SubmitVerbs {
                                                 spec)
                                    .flatMap(env.codec()::definitions)
                                    .flatMap(MutantsFile::ids));
+    }
+
+    private static Result<Sources.Bundle> selected(Ask ask, Env env, Sources.Bundle bundle) {
+        return ask.selection()
+                  .apply(env.sources(),
+                         bundle.head())
+                  .map(_ -> bundle);
     }
 
     /// A mutate's definitions must exist at the sha the bundle ends on (#451): the agent reads them from that checkout, and the local file is not evidence of it. The other kinds name no file.

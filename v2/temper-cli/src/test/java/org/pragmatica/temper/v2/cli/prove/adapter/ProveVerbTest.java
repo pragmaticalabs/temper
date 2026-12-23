@@ -86,7 +86,7 @@ class ProveVerbTest {
 
     @Test
     void uncommittedEditsOfTheFileTheSplitterAndTheTimings_changeNothing() throws IOException, InterruptedException {
-        start("{\"modules\":{\"lib\":{\"shards\":2,\"splitter\":\"tools/split.py\"}},"
+        start("{\"modules\":{\"lib\":{\"shards\":2,\"splitter\":\"tools/split.py\",\"goal\":\"test\"}},"
               + "\"timings\":{\"tools/times.txt\":\"^(?<name>\\\\S+) (?<seconds>\\\\d+)$\"}}", "tools/times.txt", "lib 3000\n");
         branch();
         write("lib/src/main/java/L.java", "class L {}");
