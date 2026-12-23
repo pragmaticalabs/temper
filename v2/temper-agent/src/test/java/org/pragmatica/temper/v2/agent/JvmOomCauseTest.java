@@ -100,6 +100,19 @@ class JvmOomCauseTest {
         assertThat(cause(16).or("")).startsWith("oom-jvm");
     }
 
+    /// C-T-MEMBOOK am2: a mutate run below asked in which a mutant's JVM ran out of heap ends INCOMPLETE (15); the driver's marker, not the log, says so, because the log of a run at asked holds the same line under a RED that counts.
+    @Test
+    void aMutateExit15LeadsTheCauseWithOomJvmOnlyByTheDriversMarker() {
+        var fx = mutateLog(javacOome());
+
+        assertThat(cause(15)).as("the log alone").isEqualTo(Option.none());
+
+        ReportFixture.text(fx.out.resolve("oom-jvm"), "m1\n");
+
+        assertThat(cause(15).or("")).startsWith("oom-jvm");
+        assertThat(cause(0)).as("exit 0 reads no marker").isEqualTo(Option.none());
+    }
+
     /// MUST-NOT (passes at base, pins the CTO ruling): the same log under exit 0 carries no cause at all; a passing run that asserts on OOME text keeps its verdict and cause.
     @Test
     void theSameLogUnderExit0CarriesNoCause() {

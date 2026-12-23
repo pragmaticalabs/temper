@@ -24,7 +24,7 @@ class OwnMemoryCopyTest {
 
         Files.writeString(workspace.resolve("mutants.json"), mutants);
         var job = new JobFile(workspace.toString(), root.resolve("out/rows").toString(), root.resolve("unit").toString(), 8L << 30, 1L << 29, "", List.of("mvn"),
-                              "mutants.json", root.resolve("out/mutate.log").toString());
+                              "mutants.json", root.resolve("out/mutate.log").toString(), false);
         Files.createDirectories(root.resolve("out"));
         var file = Files.writeString(root.resolve("job.json"), ProtocolJson.mapper().writeAsString(job).unwrap());
 

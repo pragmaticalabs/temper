@@ -31,7 +31,7 @@
 # Output files: marker (the run's launch epoch in ns), trace, source-head, source-dirty, source-status, refused, pom-exit, pom.log, tree-changed (true|false), runs/<i>/exit, runs/<i>/reports/<ws path> (the reports of run i, kept before run i+1; the last run's stay in the workspace).
 set -u
 for v in $(compgen -e | grep '^GIT_'); do unset "$v"; done
-phase= ws= out= sha= mirror= bundle= margs= runs=1 pom=() mbudget= mneed= bootstrap= script=
+phase= ws= out= sha= mirror= bundle= margs= runs=1 pom=() mbudget= mneed= munder=false bootstrap= script=
 usage() { echo "job.sh: $1" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -89,8 +89,8 @@ mutate_exec() {
   [ -n "$rel" ] || usage "mutate: no cgroup v2 path in $proc"
   argv="$(jstr mvn),$(jstr -B)"
   for a in "$@"; do argv="$argv,$(jstr "$a")"; done
-  printf '{"workspace":%s,"rows":%s,"cgroup":%s,"budget":%s,"driver_need":%s,"pl":"","argv":[%s],"mutants":".temper/mutants.json","log":%s}\n' \
-    "$(jstr "$ws")" "$(jstr "$out/rows")" "$(jstr "$root$rel")" "$mbudget" "$mneed" "$argv" "$(jstr "$out/mutate.log")" > "$job"
+  printf '{"workspace":%s,"rows":%s,"cgroup":%s,"budget":%s,"driver_need":%s,"pl":"","argv":[%s],"mutants":".temper/mutants.json","log":%s,"under_booked":%s}\n' \
+    "$(jstr "$ws")" "$(jstr "$out/rows")" "$(jstr "$root$rel")" "$mbudget" "$mneed" "$argv" "$(jstr "$out/mutate.log")" "$munder" > "$job"
   step mutate
   cd "$ws" || exit 4
   export MAVEN_ARGS=$margs

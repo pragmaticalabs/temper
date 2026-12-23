@@ -87,7 +87,11 @@ class RebookUnderBookedOomCoreTest {
     }
 
     private static TicketRecord jvmOome() {
-        return record(Exit.Exited.exited(1), Option.some(1), WindowKills.NONE, WindowDeltas.quiet(), Option.some("oom-jvm; java.lang.OutOfMemoryError: Java heap space"), Counts.none(), false);
+        return jvmOome(Counts.none(), false);
+    }
+
+    private static TicketRecord jvmOome(Counts counts, boolean cancelled) {
+        return record(Exit.Exited.exited(1), Option.some(1), WindowKills.NONE, WindowDeltas.quiet(), Option.some("oom-jvm; java.lang.OutOfMemoryError: Java heap space"), counts, cancelled);
     }
 
     private static Option<Long> rebookedBudget(Ticket ticket, TicketRecord record) {
@@ -140,6 +144,19 @@ class RebookUnderBookedOomCoreTest {
     void aFailedTestcase_isNeverRebooked() {
         assertThat(rebookedBudget(under("build"), ownKill(Counts.counts(ONE_FAILED, GREEN), false))).isEqualTo(Option.none());
         assertThat(rebookedBudget(under("build"), ownKill(Counts.counts(GREEN, ONE_FAILED), false))).isEqualTo(Option.none());
+    }
+
+    /// C-T-MEMBOOK am2 (CTO): a JVM takes its default heap from the booked limit, so a test that fails under a JVM's OutOfMemoryError below asked is no result of the product: one repeat at asked. At asked it is a result.
+    @ParameterizedTest
+    @CsvSource({"build", "mutate"})
+    void aTestThatFailedUnderAJvmOomBelowAsked_isBookedAgainAtAsked_once(String kind) {
+        var failed = jvmOome(Counts.counts(ONE_FAILED, GREEN), false);
+
+        assertThat(Rebooks.causeOf(under(kind), failed).unwrap().cause()).as("control").isEqualTo(TicketCause.OOM_JVM);
+        assertThat(rebookedBudget(under(kind), failed)).isEqualTo(Option.some(4 * GIB));
+        assertThat(rebookedBudget(ticket(kind, Option.none(), 4 * GIB, Option.none()), failed)).as("at asked it stands").isEqualTo(Option.none());
+        assertThat(rebookedBudget(ticket(kind, Option.none(), 2 * GIB, link()), failed)).as("never twice").isEqualTo(Option.none());
+        assertThat(rebookedBudget(under(kind), jvmOome(Counts.counts(ONE_FAILED, GREEN), true))).as("cancelled").isEqualTo(Option.none());
     }
 
     @Test
