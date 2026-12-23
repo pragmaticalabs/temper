@@ -226,6 +226,7 @@ class ProveSendTest {
 
         assertThat(answer.code()).isEqualTo(20);
         assertThat(answer.err()).contains("does not carry the parent lane L1");
+        assertThat(answer.out()).isEqualTo("UNDECIDED " + proving.commit() + "\n");
         assertThat(submits).hasSize(1);
     }
 
@@ -298,7 +299,7 @@ class ProveSendTest {
         var answer = run(env(), "--lane", "L1", "--base", "main", "--wait", "5");
 
         assertThat(answer.code()).as(answer.out() + answer.err()).isEqualTo(20);
-        assertThat(answer.err()).contains("still running: " + running.id);
+        assertThat(answer.err()).contains("still running: " + running.id).contains("go on").contains("not cancelled");
         assertThat(answer.out()).endsWith("UNDECIDED " + proving.commit() + "\n");
         assertThat(sleeps).hasSize(5);
     }
@@ -317,25 +318,24 @@ class ProveSendTest {
     @Test
     void anotherHead_orATreeWithChanges_sendsNothing() {
         bundle = Result.success(Sources.Bundle.bundle("0".repeat(40), new byte[]{1}));
-        assertThat(send().err()).contains("--head is not it");
+        assertThat(send()).satisfies(answer -> assertThat(answer.err()).contains("--head is not it"))
+                          .extracting(Cli.Answer::code)
+                          .isEqualTo(2);
         bundle = Refusal.usage("1 changed path in the working tree").result();
-        assertThat(send().err()).contains("changed path");
+        assertThat(send()).satisfies(answer -> assertThat(answer.err()).contains("changed path"))
+                          .extracting(Cli.Answer::code)
+                          .isEqualTo(2);
         assertThat(submits).isEmpty();
         assertThat(reads).isZero();
     }
 
     @Test
     void aBaseThatMovedUnderABuiltModule_isRefusedOnlyWhileTheGroupIsEmpty() throws IOException, InterruptedException {
-        git("switch", "main");
-        write("lib/src/main/java/M.java", "class M {}");
-        commit();
-        git("switch", "work");
-        proving = proofs.read(repo.toString(), "main", "HEAD").unwrap();
-        jobs = proving.plan().required();
-        assertThat(proving.baseMoved()).isNotEmpty();
+        moveTheBase();
 
         var refused = send();
 
+        assertThat(refused.code()).isEqualTo(2);
         assertThat(refused.err()).contains("the base moved");
         assertThat(submits).isEmpty();
 
@@ -355,6 +355,153 @@ class ProveSendTest {
         assertThat(run(env(), "--check", "--base", "main").out()).startsWith("does not compile: ");
     }
 
+    /// The row is what `temper show q3lfnomvskz9` printed on 2026-12-23, but for the id and the lane.
+    @Test
+    void aRefusedSubmit_exitsTwoWithTheReason_andTheNextCallSendsAgain() {
+        refuses = 1;
+        var refused = send();
+
+        assertThat(refused.code()).as(refused.out() + refused.err()).isEqualTo(2);
+        assertThat(refused.err()).contains("(422)").contains("budget exceeds every host");
+        assertThat(submits).isEmpty();
+        assertThat(run(env(), "--check", "--base", "main").out()).contains(refusedRows.getFirst() + ": not counted; the controller refused it, it never ran")
+                                                              .contains("NOT SENT")
+                                                              .endsWith("UNDECIDED " + proving.commit() + "\n");
+
+        var answer = send();
+
+        assertThat(answer.code()).as(answer.out() + answer.err()).isZero();
+        assertThat(submits).hasSize(jobs.size());
+    }
+
+    @Test
+    void aRefusedRepeat_exitsTwo_andTheNextCallRepeats() {
+        passedAllBut(0);
+        add(0, "LOST");
+        refuses = 1;
+
+        assertThat(send().code()).isEqualTo(2);
+        assertThat(send().code()).isZero();
+        assertThat(submits).hasSize(1);
+    }
+
+    @Test
+    void whateverStopsTheSending_exitsTwo() {
+        for (var cause : List.of(ReadFailure.Auth.auth(401, "the key is refused"),
+                                 ReadFailure.Protocol.protocol("status 302", "a status this CLI does not read"),
+                                 ReadFailure.Missing.missing("/x", "no such path"))) {
+            fatal = cause;
+            fatalAt = reads + 1;
+            var answer = send();
+
+            assertThat(answer.code()).as(cause.message()).isEqualTo(2);
+            assertThat(answer.err()).contains(cause.message());
+        }
+
+        fatal = null;
+        uploaded = "not a sha256";
+        assertThat(send().code()).isEqualTo(2);
+        assertThat(submits).isEmpty();
+    }
+
+    @Test
+    void withoutAKey_theSendingIsRefused() {
+        var args = List.of("prove", repo.toString(), "--lane", "L1", "--base", "main");
+        var answer = Cli.run(args, Refusal.auth("no key").<Env> result(), Fallback.NONE, proofs);
+
+        assertThat(answer.code()).isEqualTo(2);
+        assertThat(answer.err()).contains("no key");
+    }
+
+    @Test
+    void anErrorAfterASeenFailure_staysFailed() {
+        passedAllBut(0, 1);
+        add(0, "FAILED");
+        add(1, "RUNNING");
+        fatal = ReadFailure.Auth.auth(401, "the key is refused");
+        fatalAt = 2;
+        var answer = send();
+
+        assertThat(answer.code()).as(answer.out() + answer.err()).isEqualTo(10);
+        assertThat(answer.out()).endsWith("FAILED " + proving.commit() + "\n");
+        assertThat(answer.err()).contains("the key is refused");
+    }
+
+    @Test
+    void aFailureSeenOnTheSecondRead_stopsTheSend() {
+        passedAllBut(0, 1);
+        add(1, "FAILED").hiddenAt = 1;
+        var answer = send();
+
+        assertThat(answer.code()).as(answer.out() + answer.err()).isEqualTo(10);
+        assertThat(submits).isEmpty();
+    }
+
+    @Test
+    void aFailureOfTheJobJustSent_stopsTheNextSend() {
+        outcome = (job, attempt) -> "FAILED";
+
+        assertThat(send().code()).isEqualTo(10);
+        assertThat(submits).hasSize(1);
+    }
+
+    @Test
+    void aRunWithAnotherBootstrapList_isNotTheJobs() {
+        passedAllBut(0);
+        var other = add(0, "PASSED");
+        other.spec = withBootstrap(other.spec, "[\"other\"]");
+
+        assertThat(send().code()).isZero();
+        assertThat(submits).hasSize(1);
+    }
+
+    @Test
+    void aPassedCommit_isNotHeadedByACompileError() {
+        passedAllBut();
+        add(0, "BOOTSTRAP").spec = spec(jobs.getFirst(), proving.commit(), List.of("-DskipTests"));
+        add(1, "BOOTSTRAP");
+
+        for (var answer : List.of(send(), run(env(), "--check", "--base", "main"))) {
+            assertThat(answer.code()).as(answer.out() + answer.err()).isZero();
+            assertThat(answer.out()).doesNotContain("does not compile");
+        }
+    }
+
+    @Test
+    void aCompileErrorOfARunThatDecidesNothing_isNotSaid() {
+        passedAllBut(0, 1);
+        add(0, "FAILED");
+        add(1, "BOOTSTRAP");
+        add(1, "PASSED");
+        add(2, "BOOTSTRAP").spec = spec(jobs.get(2), proving.commit(), List.of("-DskipTests"));
+        var answer = run(env(), "--check", "--base", "main");
+
+        assertThat(answer.code()).as(answer.out() + answer.err()).isEqualTo(10);
+        assertThat(answer.out()).doesNotContain("does not compile");
+    }
+
+    @Test
+    void aBaseThatMoved_isRefused_whateverElseTheLaneHolds() throws IOException, InterruptedException {
+        moveTheBase();
+        add(0, "PASSED").spec = spec(jobs.getFirst(), proving.commit(), List.of("-DskipTests"));
+        refusedRows.add("r00000000001");
+        var answer = send();
+
+        assertThat(answer.code()).as(answer.out() + answer.err()).isEqualTo(2);
+        assertThat(answer.err()).contains("the base moved");
+        assertThat(submits).isEmpty();
+    }
+
+    private void moveTheBase() throws IOException, InterruptedException {
+        git("switch", "main");
+        write("lib/src/main/java/M.java", "class M {}");
+        commit();
+        git("switch", "work");
+        proving = proofs.read(repo.toString(), "main", "HEAD").unwrap();
+        jobs = proving.plan().required();
+        assertThat(proving.baseMoved()).isNotEmpty();
+    }
+
     // ---- the controller in memory
 
     private BiFunction<Integer, Integer, String> outcome = (job, attempt) -> "PASSED";
@@ -364,6 +511,11 @@ class ProveSendTest {
     private int killAtSubmit;
     private Duration killAtSleep;
     private boolean unreachable;
+    private ReadFailure fatal;
+    private int fatalAt;
+    private int refuses;
+    private String uploaded = "a".repeat(64);
+    private final List<String> refusedRows = new ArrayList<>();
 
     private static final class Killed extends RuntimeException {}
 
@@ -489,15 +641,20 @@ class ProveSendTest {
 
             reads++;
 
-            return Result.success("[" + runs.stream()
-                                            .filter(run -> run.hiddenAt != reads && reads < run.hiddenFrom)
-                                            .map(ProveSendTest.this::served)
-                                            .collect(Collectors.joining(",")) + "]");
+            if (fatal != null && reads == fatalAt) {
+                return fatal.result();
+            }
+
+            return Result.success(Stream.concat(refusedRows.stream().map(ProveSendTest::refusedRow),
+                                                runs.stream()
+                                                    .filter(run -> run.hiddenAt != reads && reads < run.hiddenFrom)
+                                                    .map(ProveSendTest.this::served))
+                                        .collect(Collectors.joining(",", "[", "]")));
         }
 
         @Override
         public Result<String> upload(byte[] content) {
-            return Result.success("a".repeat(64));
+            return Result.success(uploaded);
         }
 
         @Override
@@ -506,6 +663,13 @@ class ProveSendTest {
 
             if (killAtSubmit == submits.size() + 1) {
                 throw new Killed();
+            }
+
+            if (refuses > 0) {
+                refuses--;
+                refusedRows.add("r%011d".formatted(++issued));
+
+                return Refusal.usage("the controller refused the request (422): budget exceeds every host (ticket " + refusedRows.getLast() + ")").result();
             }
 
             var job = IntStream.range(0, jobs.size())
@@ -578,6 +742,21 @@ class ProveSendTest {
     }
 
     // ---- rows
+
+    private static String refusedRow(String id) {
+        return "{\"id\":\"" + id + "\",\"state\":\"SEALED\",\"lane\":\"prove\",\"last_seq\":0,\"priority\":0,"
+               + "\"submitted_at\":\"2026-12-10T18:28:22.962661Z\",\"deadline\":\"2026-12-10T18:28:22.962661Z\",\"budget\":0,\"pin\":null,"
+               + "\"source\":\"d350578b294f566c70bd7b8db53c0f211d234f0ed7f8dda6eebb6616d3259432\",\"spec\":null,\"record\":null,"
+               + "\"verdict\":\"REFUSED(budget-over-score-bound)\",\"cause\":\"refused\",\"original\":null,\"rebooked_as\":null}";
+    }
+
+    private static String withBootstrap(String spec, String modules) {
+        var tree = (tools.jackson.databind.node.ObjectNode) ProtocolJson.mapper().readTree(spec).unwrap();
+
+        tree.set("bootstrap", ProtocolJson.mapper().readTree(modules).unwrap());
+
+        return tree.toString();
+    }
 
     private static String spec(Plan.Required required, String sha, List<String> extra) {
         var job = required.job();
