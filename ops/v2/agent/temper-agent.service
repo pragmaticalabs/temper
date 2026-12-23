@@ -19,10 +19,13 @@ Environment=TEMPER_AGENT_JOB_SCRIPT=%h/.temper/agent/job.sh
 # GC, compiler and other memory are budgets the JVM does not enforce. Serial GC is named so the GC structures do not depend on the host's ergonomics.
 # MALLOC_ARENA_MAX bounds glibc's per-thread malloc arenas, which no JVM flag caps. temper-terms derives -Xmx as what the bound leaves, and agent-install refuses a pair that does not fit.
 Environment=MALLOC_ARENA_MAX=2
+# temper#567: terms.A is the share of agent and git together. This unit's MemoryMax is A less git's limit; git runs in scopes of its own under temper-git.slice.
 # No host-derived memory figure lives in this file (D1065-1066, C-AG4): MemoryMax and -Xmx come only from `temper-terms derive agent memory_max|xmx`,
 # which agent-install runs and writes, as bytes, into two files this unit names.
 #   %h/.config/systemd/user/temper-agent.service.d/10-limits.conf   [Service] MemoryMax=<derive agent memory_max>   (a drop-in)
 #   %h/.temper/agent-limits.env                                     TEMPER_AGENT_XMX=<derive agent xmx>           (the file below)
+#                                                                   TEMPER_AGENT_GIT_MAX=<derive agent git_max>
+#   %h/.config/systemd/user/temper-git.slice                        [Slice] MemoryMax=<derive agent git_max>
 # No leading `-` on the EnvironmentFile: without the installer's file the agent does not start, so it never runs on a JVM default heap.
 EnvironmentFile=%h/.temper/agent-limits.env
 MemorySwapMax=0
@@ -35,6 +38,8 @@ MemorySwapMax=0
 ExecStartPre=/usr/local/lib/temper-v2/install/temper-keys check agent
 ExecStartPre=/bin/sh -c 'm=$$(systemctl --user show -p MemoryMax --value %n) && case "$$m" in ""|*[!0-9]*) exit 1;; esac'
 ExecStart=/usr/bin/java -XX:+UseCompactObjectHeaders -XX:+UseSerialGC -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=64m -XX:MaxDirectMemorySize=64m -Xss512k -Xmx${TEMPER_AGENT_XMX} -jar %h/.temper/agent/agent.jar
+# temper#567: how this run ended (`oom-kill` for a memory kill), for the next start to list once as `agent-oom-killed` (`Restarts`).
+ExecStopPost=/bin/sh -c 'printf %%s "$$SERVICE_RESULT" > %h/.temper/agent-last-stop'
 # The job units (temper-job-<id>) survive the agent, so a restart adopts them from the book; IB1 makes every state restartable.
 Restart=always
 # GUESS: 5 s between restarts, matching the poll period.

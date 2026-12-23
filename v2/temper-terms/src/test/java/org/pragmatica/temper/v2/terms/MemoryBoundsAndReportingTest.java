@@ -57,11 +57,11 @@ class MemoryBoundsAndReportingTest {
 
     @Test
     void theSmallestBounds_areStillPrinted(@TempDir Path dir) {
-        var agent = Fixtures.setField(Fixtures.CONTROLLER, "terms.A", "value", "value = 1398102");
+        var agent = Fixtures.setField(Fixtures.CONTROLLER, "terms.A", "value", "value = 1141899264");
         var terms = Fixtures.write(dir, "terms", agent);
         var meminfo = Fixtures.write(dir, "meminfo", Fixtures.liveMeminfo());
 
-        assertThat(Commands.run("derive agent memory_max", terms, meminfo).stdout()).isEqualTo("1398102\n");
+        assertThat(Commands.run("derive agent memory_max", terms, meminfo).stdout()).isEqualTo("605028352\n");
 
         var exactly = Fixtures.write(dir, "exact", Fixtures.setField(Fixtures.CONTROLLER, "terms.C", "value", "value = " + MIB));
 
