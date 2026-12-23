@@ -1,5 +1,8 @@
 package org.pragmatica.temper.v2.cli;
 
+import java.util.List;
+
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 
@@ -26,6 +29,16 @@ public interface Sources {
     /// A source that reads no repository refuses; the adapter that reads the working directory overrides this.
     default Result<Unit> holds(String directory, String sha, String path) {
         return Refusal.usage("mutate: this source reads no repository").result();
+    }
+
+    /// The first reactor module that an entry of `selected` depends on, directly or not, and that is neither in `selected` nor in `installed`
+    /// or what `installed` depends on; none when there is no such module. The poms are those of the commit `sha` of the repository at
+    /// `directory`. A failure means the graph is not certain, and the caller keeps its strict rule; a source that reads no poms always fails.
+    default Result<Option<String>> missingUpstream(String directory,
+                                                   String sha,
+                                                   List<String> selected,
+                                                   List<String> installed) {
+        return Refusal.usage("this source reads no poms").result();
     }
 
     /// `path`, when the commit `sha` of the repository at `directory` holds a regular file there (`temper script`, #550): the agent runs the file from the checkout of the submitted sha, so an absent path, a symlink, a directory or a submodule is refused here by name, before the ticket exists.

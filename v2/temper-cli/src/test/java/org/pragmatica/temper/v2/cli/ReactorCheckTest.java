@@ -1,18 +1,26 @@
 package org.pragmatica.temper.v2.cli;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.cli.adapter.GitSources;
 import org.pragmatica.temper.v2.cli.adapter.ProtocolSubmitCodec;
+import org.pragmatica.temper.v2.cli.prove.Upstream;
+import org.pragmatica.temper.v2.cli.prove.adapter.PomXml;
 import org.pragmatica.temper.v2.cli.wait.Reads;
 import org.pragmatica.temper.v2.cli.wait.TicketReading;
 
@@ -25,6 +33,112 @@ class ReactorCheckTest {
     private static final String BLOB = "b".repeat(64);
 
     private final List<String> calls = new ArrayList<>();
+    private Map<String, String> poms = Map.of();
+
+    /// `app` depends on `lib`, `top` on `app`; `tool` depends on nothing.
+    private static Map<String, String> reactor() {
+        return Map.of("pom.xml", pom("root", "<modules><module>lib</module><module>app</module><module>top</module><module>tool</module></modules>"),
+                      "lib/pom.xml", child("lib", ""),
+                      "app/pom.xml", child("app", "lib"),
+                      "top/pom.xml", child("top", "app"),
+                      "tool/pom.xml", child("tool", ""));
+    }
+
+    private static String pom(String artifact, String body) {
+        return "<project><groupId>g</groupId><artifactId>" + artifact + "</artifactId><version>1</version>" + body + "</project>";
+    }
+
+    private static String child(String artifact, String dependency) {
+        var parent = "<parent><groupId>g</groupId><artifactId>root</artifactId><version>1</version></parent>";
+
+        return pom(artifact,
+                   parent + (dependency.isEmpty()
+                             ? ""
+                             : "<dependencies><dependency><groupId>g</groupId><artifactId>" + dependency
+                               + "</artifactId></dependency></dependencies>"));
+    }
+
+    static Stream<Arguments> lacking() {
+        return Stream.of(Arguments.of(List.of("-pl", "app"), "lib"),
+                         Arguments.of(List.of("-pl", "top,app"), "lib"),
+                         Arguments.of(List.of("-pl", "top"), "app"),
+                         Arguments.of(List.of("-pl", "top", "-pl", "lib"), "app"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("lacking")
+    void aSelectionThatLacksAnUpstreamModule_isRefusedNamingIt(List<String> selection, String missing) {
+        poms = reactor();
+
+        var answer = build(withExtra(selection, "test"));
+
+        assertThat(answer.code()).isEqualTo(30);
+        assertThat(answer.err()).contains("add -am").contains("neither -pl nor --bootstrap").contains(" " + missing + ",");
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void aBootstrapListThatLacksAnUpstreamModule_isRefusedNamingIt() {
+        poms = reactor();
+
+        var answer = run("build", List.of("--bootstrap", "lib"), withExtra(List.of("-pl", "top"), "test"));
+
+        assertThat(answer.code()).isEqualTo(30);
+        assertThat(answer.err()).contains(" app,");
+        assertThat(calls).isEmpty();
+    }
+
+    static Stream<Arguments> complete() {
+        return Stream.of(Arguments.of(List.of(), List.of("-pl", "tool")),
+                         Arguments.of(List.of(), List.of("-pl", "lib,app")),
+                         Arguments.of(List.of(), List.of("-f", "pom.xml", "-pl", "tool")),
+                         Arguments.of(List.of("--bootstrap", "app"), List.of("-pl", "top")),
+                         Arguments.of(List.of("--bootstrap", "lib"), List.of("-pl", "app,top")),
+                         Arguments.of(List.of("--bootstrap", "lib"), List.of("-pl", "tool")));
+    }
+
+    @ParameterizedTest
+    @MethodSource("complete")
+    void aSelectionWhoseUpstreamIsSelectedOrBootstrapped_passes(List<String> flags, List<String> selection) {
+        poms = reactor();
+
+        var answer = run("build", flags, withExtra(selection, "test"));
+
+        assertThat(answer.code()).as(answer.err()).isZero();
+        assertThat(calls).containsExactly("upload", "submit");
+    }
+
+    static Stream<Arguments> uncertain() {
+        return Stream.of(List.of("-pl", "nope"),
+                         List.of("-pl", "tool,"),
+                         List.of("-pl", ":tool"),
+                         List.of("-pl", "!lib"),
+                         List.of("-f", "v2/pom.xml", "-pl", "tool"),
+                         List.of("-pl", "tool", "-amd"),
+                         List.of("-pl", "tool", "-rf", "tool"),
+                         List.of("-pl", "tool", "--nonsense"))
+                     .map(Arguments::of);
+    }
+
+    @ParameterizedTest
+    @MethodSource("uncertain")
+    void anUncertainGraph_keepsTheStrictRule(List<String> selection) {
+        poms = reactor();
+
+        var answer = build(withExtra(selection, "test"));
+
+        assertThat(answer.code()).isEqualTo(30);
+        assertThat(answer.err()).contains("add -am");
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void unreadablePoms_keepTheStrictRule() {
+        poms = Map.of("pom.xml", "<project>");
+
+        assertThat(build(List.of("-pl", "tool", "test")).code()).isEqualTo(30);
+        assertThat(calls).isEmpty();
+    }
 
     static Stream<Arguments> selections() {
         return Stream.of(List.of("-pl", "x"),
@@ -117,6 +231,31 @@ class ReactorCheckTest {
         assertThat(answer.code()).isEqualTo(30);
         assertThat(answer.err()).contains("add -am").contains("--bootstrap");
         assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void thePomsAreThoseOfTheSubmittedCommit(@TempDir Path directory) throws IOException, InterruptedException {
+        for (var file : reactor().entrySet()) {
+            Files.createDirectories(directory.resolve(file.getKey()).getParent());
+            Files.writeString(directory.resolve(file.getKey()), file.getValue());
+        }
+        git(directory, "init", "-q");
+        git(directory, "add", ".");
+        git(directory, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c");
+        Files.writeString(directory.resolve("app/pom.xml"), child("app", ""));
+
+        var missing = GitSources.GIT.missingUpstream(directory.toString(), "HEAD", List.of("app"), List.of());
+
+        assertThat(missing.unwrap()).isEqualTo(Option.some("lib"));
+    }
+
+    private static void git(Path directory, String... command) throws IOException, InterruptedException {
+        var process = new ProcessBuilder(Stream.concat(Stream.of("git", "-C", directory.toString(), "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                                                                  "-c", "gc.autoDetach=false"),
+                                                        Stream.of(command)).toList()).inheritIO();
+        process.environment().keySet().removeIf(name -> name.startsWith("GIT_"));
+
+        assertThat(process.start().waitFor()).isZero();
     }
 
     private static List<String> withExtra(List<String> selection, String extra) {
@@ -224,6 +363,14 @@ class ReactorCheckTest {
                                return sources.definitions(directory, spec);
                            }
 
+                           @Override
+                           public Result<Option<String>> missingUpstream(String directory,
+                                                                         String sha,
+                                                                         List<String> selected,
+                                                                         List<String> installed) {
+                               assertThat(sha).isEqualTo(HEAD);
+                               return Upstream.missing(poms, PomXml.pomXml(), selected, installed);
+                           }
                        },
                        ProtocolSubmitCodec.PROTOCOL);
     }
