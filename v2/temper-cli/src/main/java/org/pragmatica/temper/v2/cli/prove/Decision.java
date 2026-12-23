@@ -22,7 +22,20 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 /// last run's cause allows another (repeat); otherwise undecided.
 ///
 /// MARKED GUESS: a module that ran no tests (`EMPTY`) is undecided, not failed.
-public record Decision(Outcome outcome, List<Judged> jobs) {
+public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
+    public enum Effect {
+        FAILED,
+        HOLDS_OPEN,
+        NONE
+    }
+
+    /// A run that no job matched, and what it did to the verdict.
+    public record NoJob(GroupRun run, Effect effect) {
+        public static NoJob noJob(GroupRun run, Effect effect) {
+            return new NoJob(run, effect);
+        }
+    }
+
     public enum Outcome {
         PASSED,
         FAILED,
@@ -77,14 +90,14 @@ public record Decision(Outcome outcome, List<Judged> jobs) {
         }
     }
 
-    public static Decision decision(Outcome outcome, List<Judged> jobs) {
-        return new Decision(outcome, List.copyOf(jobs));
+    public static Decision decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
+        return new Decision(outcome, List.copyOf(jobs), List.copyOf(noJob));
     }
 
     public static Decision decide(Matching matching, int repeatsAllowed) {
         var jobs = matching.jobs().stream().map(job -> stated(job, repeatsAllowed)).toList();
 
-        return decision(outcome(jobs), jobs);
+        return decision(outcome(jobs), jobs, List.of());
     }
 
     private static Outcome outcome(List<Judged> jobs) {

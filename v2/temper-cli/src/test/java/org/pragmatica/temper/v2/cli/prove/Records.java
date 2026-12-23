@@ -7,6 +7,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.FindingsAbsent;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
 import org.pragmatica.temper.v2.protocol.record.ModuleCount;
 import org.pragmatica.temper.v2.protocol.record.Summary;
@@ -26,6 +27,7 @@ final class Records {
         private long ownOom = 0;
         private long cut = 0;
         private Option<String> cause = Option.none();
+        private Option<FindingsAbsent> absent = Option.none();
         private Set<String> reported = Set.of("p.ATest", "p.BTest");
         private ModuleCount module = ModuleCount.moduleCount("lib", "surefire", 2, 0, 0);
 
@@ -46,6 +48,12 @@ final class Records {
 
         Builder cut() {
             cut = 1;
+            return this;
+        }
+
+        /// The record says its findings were not read: counts, manifest and summary are the empty ones.
+        Builder findingsAbsent(FindingsAbsent said) {
+            absent = Option.some(said);
             return this;
         }
 
@@ -96,12 +104,12 @@ final class Records {
                                          false,
                                          WindowKills.NONE,
                                          deltas,
-                                         counts,
-                                         manifest,
-                                         summary,
+                                         built.absent.isPresent() ? Counts.none() : counts,
+                                         built.absent.isPresent() ? ManifestResult.unspecified() : manifest,
+                                         built.absent.isPresent() ? Summary.empty() : summary,
                                          Option.none(),
                                          Option.none(),
-                                         Option.none(),
+                                         built.absent,
                                          built.cause,
                                          Option.none(),
                                          Option.none(),
