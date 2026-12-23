@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.temperd.agents;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.controller.LearnedBooking;
 import org.pragmatica.temper.v2.controller.ShapeKey;
 import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Exit;
@@ -30,7 +31,7 @@ class RunEvidenceHttpTest extends AgentsTestBase {
         assertThat(column("run_own_limit")).isEqualTo("false");
         assertThat(column("run_below_asked")).isEqualTo("false");
         assertThat(column("run_ended_at")).isNotEqualTo("none");
-        assertThat(column("run_asked")).isEqualTo(column("budget"));
+        assertThat(column("run_asked")).isEqualTo("" + LearnedBooking.asked(spec()));
         assertThat(column("run_sampled_max")).isEqualTo("" + 3 * GIB);
     }
 
