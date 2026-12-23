@@ -72,6 +72,84 @@ class LearnedBookingHttpTest extends SubmitTestBase {
         assertThat(column(idOf(submit(exec)), "budget_learned")).isEqualTo("none");
     }
 
+    @Test
+    void modeOn_booksTheLearnedValue() throws Exception {
+        host("h1", "ACTIVE", 64, "now()");
+        pastRun("past00000001", raw(8), "" + 3 * GIB, "now()");
+        mode("on");
+
+        var id = idOf(submit(raw(8)));
+
+        assertThat(column(id, "budget")).isEqualTo("" + LEARNED);
+        assertThat(column(id, "budget_learned")).isEqualTo("" + LEARNED);
+        assertThat(harness.get("/api/v1/tickets/" + id, TemperdHarness.SUBMIT_KEY).body()).contains("\"asked\":" + 8 * GIB);
+    }
+
+    @Test
+    void modeShadow_booksAsked_andStoresTheLearnedValue() throws Exception {
+        host("h1", "ACTIVE", 64, "now()");
+        pastRun("past00000001", raw(8), "" + 3 * GIB, "now()");
+        mode("shadow");
+
+        var id = idOf(submit(raw(8)));
+
+        assertThat(column(id, "budget")).isEqualTo("" + 8 * GIB);
+        assertThat(column(id, "budget_learned")).isEqualTo("" + LEARNED);
+        assertThat(harness.get("/api/v1/tickets/" + id, TemperdHarness.SUBMIT_KEY).body()).doesNotContain("\"asked\":" + 8 * GIB);
+    }
+
+    @Test
+    void modeOff_booksAsked_andStoresNothing() throws Exception {
+        host("h1", "ACTIVE", 64, "now()");
+        pastRun("past00000001", raw(8), "" + 3 * GIB, "now()");
+        mode("off");
+
+        var id = idOf(submit(raw(8)));
+
+        assertThat(column(id, "budget")).isEqualTo("" + 8 * GIB);
+        assertThat(column(id, "budget_learned")).isEqualTo("none");
+    }
+
+    @Test
+    void anUnreadableMode_booksAsked_andTheSubmitSucceeds() throws Exception {
+        host("h1", "ACTIVE", 64, "now()");
+        pastRun("past00000001", raw(8), "" + 3 * GIB, "now()");
+        mode("on");
+        harness.executeInSchema("ALTER TABLE booking_mode RENAME COLUMN mode TO mode_gone");
+
+        assertThat(column(idOf(submit(raw(8))), "budget")).isEqualTo("" + 8 * GIB);
+    }
+
+    /// What was asked is what admission checks: a learned booking lets no ticket in that no host could run again at asked.
+    @Test
+    void modeOn_aTicketAskingMoreThanEveryHost_isStillRefused() throws Exception {
+        host("h1", "ACTIVE", 6, "now()");
+        pastRun("past00000001", raw(8), "" + 3 * GIB, "now()");
+        mode("on");
+
+        submit(raw(8));
+
+        assertThat(harness.queryString("SELECT count(*) FROM tickets WHERE state <> 'PAST'")).isEqualTo("0");
+    }
+
+    @Test
+    void submit_twice_withAChangedMode_stillDedups() throws Exception {
+        host("h1", "ACTIVE", 64, "now()");
+        pastRun("past00000001", raw(8), "" + 3 * GIB, "now()");
+        var first = idOf(submit(raw(8)));
+        running(first, "h1");
+        mode("on");
+
+        var second = submit(raw(8));
+
+        assertThat(isDedup(second)).isTrue();
+        assertThat(idOf(second)).isEqualTo(first);
+    }
+
+    private void mode(String mode) throws Exception {
+        harness.executeInSchema("INSERT INTO booking_mode(mode, set_at) VALUES ('" + mode + "', now())");
+    }
+
     /// A finished run of `spec`'s shape as the ingest leaves it: `use` and `endedAt` are SQL expressions.
     private void pastRun(String id, RawSpec spec, String use, String endedAt) throws Exception {
         var shape = ShapeKey.shapeKey(Spec.parse(spec, 1L << 50).unwrap()).text();

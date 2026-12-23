@@ -113,6 +113,16 @@ abstract class AdminTestBase {
                 authorization_role = "VIEWER"
                 """.formatted(OPS, OPS_KEY, GATE, GATE_KEY, HOST_A, KEY_A, HOST_B, KEY_B, SUBMIT_KEY));
         Files.writeString(directory.resolve("resources.toml"), "[database]\njdbc_url = \"" + jdbcUrl + "\"\n");
+        start();
+    }
+
+    /// The controller stopped and started again over the same database.
+    void restart() throws Exception {
+        server.close().await(timeSpan(10).seconds()).unwrap();
+        start();
+    }
+
+    private void start() throws Exception {
         server = TerraLaunchPlan.load(directory)
                                 .await(timeSpan(15).seconds())
                                 .unwrap()

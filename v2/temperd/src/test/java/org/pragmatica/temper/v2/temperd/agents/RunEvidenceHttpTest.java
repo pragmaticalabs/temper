@@ -2,7 +2,6 @@ package org.pragmatica.temper.v2.temperd.agents;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
-import org.pragmatica.temper.v2.controller.LearnedBooking;
 import org.pragmatica.temper.v2.controller.ShapeKey;
 import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Exit;
@@ -31,7 +30,7 @@ class RunEvidenceHttpTest extends AgentsTestBase {
         assertThat(column("run_own_limit")).isEqualTo("false");
         assertThat(column("run_below_asked")).isEqualTo("false");
         assertThat(column("run_ended_at")).isNotEqualTo("none");
-        assertThat(column("run_asked")).isEqualTo("" + LearnedBooking.asked(spec()));
+        assertThat(column("run_asked")).isEqualTo("" + spec().asked());
         assertThat(column("run_sampled_max")).isEqualTo("" + 3 * GIB);
     }
 
@@ -66,6 +65,74 @@ class RunEvidenceHttpTest extends AgentsTestBase {
                          + " p.run_ended_at < t.submitted_at) AS with_history FROM tickets t WHERE t.run_use IS NOT NULL AND"
                          + " t.budget_learned IS NOT NULL) SELECT count(*) FILTER (WHERE run_own_limit OR run_use > budget_learned)"
                          + " || '/' || count(*) FROM ended WHERE with_history")).isEqualTo("1/1");
+    }
+
+    /// 2 kills in 51 runs are more than 2 %: the mode is off, with its cause, and the alarm names it.
+    @Test
+    void moreThanTwoPercentKills_ofFiftyRuns_switchTheModeOff() throws Exception {
+        modeOn("now() - interval '1 minute'");
+        pastRuns(49, false, "now()");
+        pastRuns(1, true, "now()");
+
+        ingest(2 * GIB, Exit.Exited.exited(1), Option.some(GIB), Option.some(1L));
+
+        assertThat(query("SELECT mode FROM booking_mode")).isEqualTo("off");
+        assertThat(query("SELECT off_cause FROM booking_mode")).isEqualTo("2 of 51 runs booked below asked hit their own limit");
+        assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).contains("booking-switched-off");
+    }
+
+    @Test
+    void twoKillsInFortyNineRuns_leaveTheModeOn() throws Exception {
+        modeOn("now() - interval '1 minute'");
+        pastRuns(47, false, "now()");
+        pastRuns(1, true, "now()");
+
+        ingest(2 * GIB, Exit.Exited.exited(1), Option.some(GIB), Option.some(1L));
+
+        assertThat(query("SELECT mode FROM booking_mode")).isEqualTo("on");
+        assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).doesNotContain("booking-switched-off");
+    }
+
+    @Test
+    void killsFromBeforeTheModeWasSet_doNotCount() throws Exception {
+        modeOn("now() - interval '1 minute'");
+        pastRuns(60, true, "now() - interval '2 minutes'");
+        pastRuns(50, false, "now()");
+
+        ingest(2 * GIB, Exit.Exited.exited(1), Option.some(GIB), Option.some(1L));
+
+        assertThat(query("SELECT mode FROM booking_mode")).isEqualTo("on");
+    }
+
+    @Test
+    void killsFromBeforeTheUtcDay_doNotCount() throws Exception {
+        modeOn("now() - interval '3 days'");
+        pastRuns(60, true, "now() - interval '25 hours'");
+
+        ingest(2 * GIB, Exit.Exited.exited(1), Option.some(GIB), Option.some(1L));
+
+        assertThat(query("SELECT mode FROM booking_mode")).isEqualTo("on");
+    }
+
+    /// #577's re-book, pinned for the mode: a learned booking that was too small is booked again at what was asked.
+    @Test
+    void modeOn_aRunBookedBelowAskedAndKilledByItsOwnLimit_isBookedAgainAtAsked() throws Exception {
+        modeOn("now()");
+
+        ingest(2 * GIB, Exit.Exited.exited(1), Option.some(GIB), Option.some(1L));
+
+        assertThat(query("SELECT budget::text FROM tickets WHERE rebook_of = '" + TICKET + "'")).isEqualTo("" + spec().asked());
+    }
+
+    private void modeOn(String setAt) throws Exception {
+        sql("INSERT INTO booking_mode(mode, set_at) VALUES ('on', " + setAt + ")");
+    }
+
+    /// `count` ended runs that were booked below asked.
+    private void pastRuns(int count, boolean killed, String endedAt) throws Exception {
+        sql("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state, state_detail, run_own_limit,"
+            + " run_below_asked, run_ended_at) SELECT 'r" + killed + "' || n, '{}'::jsonb, 5, now(), now(), 1, 'source', 0, 'PAST',"
+            + " '{}'::jsonb, " + killed + ", true, " + endedAt + " FROM generate_series(1, " + count + ") n");
     }
 
     /// A ticket booked `budget`, sealed by HOST_A with a record of `exit` carrying `pinned` and `ownKills`.
