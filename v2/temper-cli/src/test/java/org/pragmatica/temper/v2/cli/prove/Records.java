@@ -28,6 +28,7 @@ final class Records {
         private long cut = 0;
         private Option<String> cause = Option.none();
         private Option<FindingsAbsent> absent = Option.none();
+        private boolean emptied = false;
         private Set<String> reported = Set.of("p.ATest", "p.BTest");
         private ModuleCount module = ModuleCount.moduleCount("lib", "surefire", 2, 0, 0);
 
@@ -53,6 +54,13 @@ final class Records {
 
         /// The record says its findings were not read: counts, manifest and summary are the empty ones.
         Builder findingsAbsent(FindingsAbsent said) {
+            absent = Option.some(said);
+            emptied = true;
+            return this;
+        }
+
+        /// The same statement on a record that still carries full counts and class lists.
+        Builder findingsAbsentBesideFindings(FindingsAbsent said) {
             absent = Option.some(said);
             return this;
         }
@@ -104,9 +112,9 @@ final class Records {
                                          false,
                                          WindowKills.NONE,
                                          deltas,
-                                         built.absent.isPresent() ? Counts.none() : counts,
-                                         built.absent.isPresent() ? ManifestResult.unspecified() : manifest,
-                                         built.absent.isPresent() ? Summary.empty() : summary,
+                                         built.emptied ? Counts.none() : counts,
+                                         built.emptied ? ManifestResult.unspecified() : manifest,
+                                         built.emptied ? Summary.empty() : summary,
                                          Option.none(),
                                          Option.none(),
                                          built.absent,

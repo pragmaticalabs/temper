@@ -244,6 +244,16 @@ class DecisionTest {
     }
 
     @Test
+    void blocks_aRecordThatSaysFindingsAbsent_besideFullCountsAndClassLists() {
+        var full = record(clean().findingsAbsentBesideFindings(FindingsAbsent.unreadable("torn file")));
+
+        assertThat(full.counts().surefire().testcases()).isPositive();
+        assertThat(full.manifest().reported()).containsExactlyInAnyOrder("p.ATest", "p.BTest");
+        assertThat(reason(decide(JOB, finished("t1", Verdict.Passed.passed(), full)).jobs().getFirst()))
+            .contains("unreadable: torn file");
+    }
+
+    @Test
     void isUndecided_byAPassWithoutASpec_andSaysWhy() {
         var bare = GroupRun.groupRun("t1", 1, Option.none(), Option.some(Verdict.Passed.passed()), Option.some(record(clean())), false);
 
