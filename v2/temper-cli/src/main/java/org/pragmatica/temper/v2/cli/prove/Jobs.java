@@ -129,8 +129,7 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
         var bootstrap = Stream.concat(first, needed).map(Jobs::named).distinct().sorted().toList();
         var selected = active.isEmpty()
                        ? selectedByList(modules)
-                       : Stream.of("-f",
-                                   reactor.modules().get(modules.getFirst()).file());
+                       : builtAlone(modules.getFirst());
         var words = Stream.of(option("--bootstrap", bootstrap),
                               Stream.of("--"),
                               selected,
@@ -472,8 +471,7 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                        : Arguments.skipping(reactor, input.file(), first).or(List.of()).stream();
         var selected = active.isEmpty()
                        ? selectedByList(modules)
-                       : Stream.of("-f",
-                                   reactor.modules().get(first).file());
+                       : builtAlone(first);
         var goal = single.flatMap(ProveFile.ModuleRule::goal).or("verify");
         var passed = single.flatMap(ProveFile.ModuleRule::arguments).or(input.file().arguments());
 
@@ -488,6 +486,15 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                          skipping)
                      .flatMap(words -> words)
                      .toList();
+    }
+
+    /// A profile module is built from its own pom. Where that pom lists modules, `-N` keeps their tests out of the job.
+    private Stream<String> builtAlone(String module) {
+        var pom = reactor.modules().get(module);
+
+        return pom.aggregates()
+               ? Stream.of("-f", pom.file(), "-N")
+               : Stream.of("-f", pom.file());
     }
 
     private static Stream<String> option(String name, List<String> values) {

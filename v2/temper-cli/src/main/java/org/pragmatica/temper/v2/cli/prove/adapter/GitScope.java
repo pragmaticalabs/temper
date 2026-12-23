@@ -53,8 +53,8 @@ public sealed interface GitScope {
 
     /// The scope input of the changes between two commits.
     static Result<ScopeInput> input(String directory, String point, String head) {
-        return Result.all(texts(directory, point, GitScope::xml),
-                          texts(directory, head, GitScope::xml),
+        return Result.all(texts(directory, point, GitScope::planned),
+                          texts(directory, head, GitScope::planned),
                           changed(directory, point, head)).map(ScopeInput::scopeInput);
     }
 
@@ -72,6 +72,11 @@ public sealed interface GitScope {
 
     private static boolean xml(String path) {
         return path.endsWith(".xml");
+    }
+
+    /// What the plan reads of a commit: the poms, and what Maven adds to every command line.
+    private static boolean planned(String path) {
+        return xml(path) || path.equals(".mvn/maven.config");
     }
 
     private static List<String> records(byte[] output) {

@@ -24,6 +24,15 @@ record Reactor(Map<String, Pom> modules, Map<String, Pom> parents) {
         return new Reactor(modules, parents);
     }
 
+    static final String MAVEN_CONFIG = ".mvn/maven.config";
+
+    /// The words Maven adds to every command line run in the repository.
+    static List<String> configWords(Map<String, String> files) {
+        return Stream.of(files.getOrDefault(MAVEN_CONFIG, "").split("\\s+"))
+                     .filter(word -> !word.isEmpty())
+                     .toList();
+    }
+
     static Result<Reactor> load(Map<String, String> files, XmlReader reader) {
         return modules(files, reader).flatMap(modules -> parents(files, modules, reader).map(parents -> reactor(modules,
                                                                                                                 parents)));
