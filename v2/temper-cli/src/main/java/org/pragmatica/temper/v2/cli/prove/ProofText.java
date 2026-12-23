@@ -142,6 +142,7 @@ public sealed interface ProofText {
         plan.leftToCi().forEach((module, why) -> lines.add("left to CI: " + named(module) + " (" + why + ")"));
         plan.scannersLeftToCi()
             .forEach(module -> lines.add("left to CI: " + named(module) + " (scans sources outside itself; left to CI)"));
+        plan.notRun().forEach((module, classes) -> listed("not run in " + named(module), classes).onPresent(lines::add));
         plan.gone()
             .forEach((module, classes) -> listed("counted at the branch point, gone in " + named(module),
                                                  classes).onPresent(lines::add));

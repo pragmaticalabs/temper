@@ -35,9 +35,47 @@ public record TestReport(Map<String, List<String>> classes,
                                        ProveFile file,
                                        Map<String, String> head,
                                        Map<String, String> branchPoint) {
-        return testReport(TestClasses.byModule(head, _ -> List.of()),
-                          Collections.emptySortedMap(),
-                          Collections.emptySortedMap());
+        var exclusions = reactor.modules()
+                                .keySet()
+                                .stream()
+                                .collect(Collectors.toMap(module -> module,
+                                                          module -> Exclusions.exclusions(reactor, module)));
+        var now = TestClasses.read(head, (module, name) -> excluded(exclusions, file, module, name));
+        var before = TestClasses.read(branchPoint,
+                                      (module, name) -> excluded(exclusions, file, module, name))
+                                .stream()
+                                .filter(TestClasses.Found::counted)
+                                .collect(Collectors.toMap(TestClasses.Found::path, found -> found));
+        var classes = now.stream()
+                         .filter(TestClasses.Found::counted)
+                         .collect(Collectors.groupingBy(TestClasses.Found::module,
+                                                        Collectors.mapping(TestClasses.Found::name,
+                                                                           Collectors.toList())));
+        var unresolved = exclusions.entrySet()
+                                   .stream()
+                                   .flatMap(entry -> entry.getValue()
+                                                          .plugins()
+                                                          .flatMap(plugin -> plugin.unresolved()
+                                                                                   .stream())
+                                                          .distinct()
+                                                          .map(text -> Map.entry(entry.getKey(),
+                                                                                 "excludedGroups " + text
+                                                                                + " does not resolve: nothing is excluded")));
+        var left = now.stream()
+                      .filter(found -> !found.counted())
+                      .map(found -> Map.entry(found.module(),
+                                              found.name()
+                                             + ": " + (before.containsKey(found.path())
+                                                       ? "counted at the branch point, now "
+                                                       : "") + why(file, found)));
+        var present = now.stream().map(TestClasses.Found::path).collect(Collectors.toSet());
+        var gone = before.values()
+                         .stream()
+                         .filter(found -> !present.contains(found.path()))
+                         .map(found -> Map.entry(found.module(),
+                                                 found.name() + ": deleted or renamed"));
+
+        return testReport(classes, grouped(Stream.concat(unresolved, left)), grouped(gone));
     }
 
     private static List<String> excluded(Map<String, Exclusions> exclusions,
