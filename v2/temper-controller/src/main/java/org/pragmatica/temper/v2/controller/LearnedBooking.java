@@ -72,12 +72,13 @@ public sealed interface LearnedBooking {
     /// a run that is lost, cancelled or refused, or has neither a pinned peak nor an own kill. A run that hit its own limit
     /// (`FAILED(oom)`, or an own OOM kill) counts with the limit it ran under when that is higher, so the next booking rises.
     static Option<Long> use(Verdict verdict, Option<Long> pinned, Option<Long> ownKills, long limit) {
-        return switch (verdict) {
-            case Verdict.Lost _, Verdict.Cancelled _, Verdict.Refused _ -> Option.none();
-            default -> hitOwnLimit(verdict, ownKills)
-                       ? Option.some(Math.max(pinned.or(0L), limit))
-                       : pinned;
-        };
+        if (Ticket.saysNothingAboutItsUse(verdict)) {
+            return Option.none();
+        }
+
+        return hitOwnLimit(verdict, ownKills)
+               ? Option.some(Math.max(pinned.or(0L), limit))
+               : pinned;
     }
 
     static boolean hitOwnLimit(Verdict verdict, Option<Long> ownKills) {
