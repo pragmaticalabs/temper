@@ -66,6 +66,8 @@ import org.pragmatica.temper.v2.protocol.spec.JobKind;
 public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reservation> reservation) {
     /// C-AD4-1: clock skew between controller and agent.
     static final Duration MARGIN = Duration.ofSeconds(60);
+    /// At most this many jobs per host (temper#576): RUNNING rows, open offers and this poll's offers together. A host at the cap is offered nothing.
+    static final int MAX_JOBS_PER_HOST = 5;
 
     /// The one end-time function (C-AD4-1 amendment 3), for running rows and candidates alike: the controller's backstop bound from the accept
     /// (`Ticket#runBound`: `SealBound.PREPARE` + run deadline) plus the skew `MARGIN`. Every bound it gives is an overestimate (the unit starts at most
@@ -239,17 +241,19 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                                                   && !ticket.submission()
                                                             .pinnedElsewhere(other.name())
                                                   && ticket.runnableOn(other)
+                                                  && hasPlace(other, 0)
                                                   && other.hNominal() >= ticket.submission()
                                                                                .budget());
         }
 
         boolean fitsOther(Ticket ticket, Host host) {
             return ! ticket.submission()
-                           .pinnedElsewhere(host.name()) && !softAvoided(ticket, host) && ticket.runnableOn(host) && (ticket.submission()
-                                                                                                                            .exclusive()
-                                                                                                                      ? bookEmpty(host)
-                                                                                                                      : ticket.submission()
-                                                                                                                              .budget() <= free(host));
+                           .pinnedElsewhere(host.name()) && !softAvoided(ticket, host) && ticket.runnableOn(host) && hasPlace(host,
+                                                                                                                              0) && (ticket.submission()
+                                                                                                                                           .exclusive()
+                                                                                                                                     ? bookEmpty(host)
+                                                                                                                                     : ticket.submission()
+                                                                                                                                             .budget() <= free(host));
         }
 
         Option<Host> reservable(Ticket ticket) {
@@ -266,6 +270,11 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         Option<Ticket> row(TicketId id) {
             return Option.from(rows.stream().filter(ticket -> ticket.id()
                                                                     .equals(id)).findFirst());
+        }
+
+        /// Whether `host` takes one more job beside its bookings and `offeredNow` offers of this poll. Another host's RUNNING rows are not in the queue, so only its open offers count there.
+        boolean hasPlace(Host host, int offeredNow) {
+            return bookingsOn(host).size() + offeredNow < MAX_JOBS_PER_HOST;
         }
 
         /// The rows holding `host`'s budget: its `RUNNING` rows and open offers.
@@ -423,11 +432,12 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
 
         private boolean fitsHere(Ticket ticket, Host host) {
             return ! ticket.submission()
-                           .pinnedElsewhere(host.name()) && !field.softAvoided(ticket, host) && ticket.runnableOn(host) && (ticket.submission()
-                                                                                                                                  .exclusive()
-                                                                                                                            ? !offeredHere && field.bookEmpty(host)
-                                                                                                                            : ticket.submission()
-                                                                                                                                    .budget() <= free);
+                           .pinnedElsewhere(host.name()) && !field.softAvoided(ticket, host) && ticket.runnableOn(host) && field.hasPlace(host,
+                                                                                                                                          offered.size()) && (ticket.submission()
+                                                                                                                                                                    .exclusive()
+                                                                                                                                                              ? !offeredHere && field.bookEmpty(host)
+                                                                                                                                                              : ticket.submission()
+                                                                                                                                                                      .budget() <= free);
         }
 
         private Option<Walk> offeredOn(Ticket ticket, Host host) {
