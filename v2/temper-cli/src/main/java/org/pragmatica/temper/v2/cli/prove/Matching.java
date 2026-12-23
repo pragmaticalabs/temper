@@ -7,6 +7,7 @@ import java.util.stream.Stream;
 
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.cli.SubmitVerbs;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 
@@ -14,9 +15,30 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// Which runs of the group are a job's: the same repository and commit, an ordinary build, and the same arguments, tests, its,
 /// repeat count, network and bootstrap list. Memory, time limit and host are not compared.
 ///
+/// A run that no job matches is kept apart by type: an ordinary build of this repository and commit, or anything else.
+///
 /// MARKED GUESS: a run whose spec is not known could be any job's, so it is every job's: it can hold a job back and never
 /// disappears among the runs that are not counted.
-public record Matching(List<Job> jobs, List<GroupRun> notCounted) {
+public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
+    /// A run that no job matches.
+    public sealed interface Unmatched {
+        GroupRun run();
+
+        /// An ordinary build of this repository and commit, with other arguments, tests or settings than every job's.
+        record OrdinaryBuild(GroupRun run) implements Unmatched {}
+
+        /// A mutant, script or exec run, a run of another commit or repository, or one that does not say what was built.
+        record Other(GroupRun run) implements Unmatched {}
+
+        static Unmatched ordinaryBuild(GroupRun run) {
+            return new OrdinaryBuild(run);
+        }
+
+        static Unmatched other(GroupRun run) {
+            return new Other(run);
+        }
+    }
+
     /// A job and its runs, oldest first.
     public record Job(Plan.Required required, List<GroupRun> runs) {
         public static Job job(Plan.Required required, List<GroupRun> runs) {
@@ -24,8 +46,15 @@ public record Matching(List<Job> jobs, List<GroupRun> notCounted) {
         }
     }
 
-    public static Matching matching(List<Job> jobs, List<GroupRun> notCounted) {
-        return new Matching(List.copyOf(jobs), List.copyOf(notCounted));
+    public static Matching matching(List<Job> jobs, List<Unmatched> unmatched) {
+        return new Matching(List.copyOf(jobs), List.copyOf(unmatched));
+    }
+
+    /// The runs that no job matches, oldest first.
+    public List<GroupRun> notCounted() {
+        return unmatched.stream()
+                        .map(Unmatched::run)
+                        .toList();
     }
 
     public static Result<Matching> matched(List<Plan.Required> jobs, List<GroupRun> runs, String repo, String sha) {
@@ -35,7 +64,9 @@ public record Matching(List<Job> jobs, List<GroupRun> notCounted) {
 
         return Result.allOf(jobs.stream().map(required -> asked(required.job(), repo, sha)).toList()).map(asked -> assigned(jobs,
                                                                                                                             asked,
-                                                                                                                            oldestFirst));
+                                                                                                                            oldestFirst,
+                                                                                                                            repo,
+                                                                                                                            sha));
     }
 
     private static Result<RawSpec> asked(Plan.Job job, String repo, String sha) {
@@ -51,7 +82,11 @@ public record Matching(List<Job> jobs, List<GroupRun> notCounted) {
                      .toList();
     }
 
-    private static Matching assigned(List<Plan.Required> jobs, List<RawSpec> asked, List<GroupRun> runs) {
+    private static Matching assigned(List<Plan.Required> jobs,
+                                     List<RawSpec> asked,
+                                     List<GroupRun> runs,
+                                     String repo,
+                                     String sha) {
         var matched = IntStream.range(0,
                                       jobs.size())
                                .mapToObj(index -> Job.job(jobs.get(index),
@@ -60,13 +95,30 @@ public record Matching(List<Job> jobs, List<GroupRun> notCounted) {
                                                                                    asked.get(index)))
                                                               .toList()))
                                .toList();
-        var notCounted = runs.stream()
-                             .filter(run -> matched.stream()
-                                                   .noneMatch(job -> job.runs()
-                                                                        .contains(run)))
-                             .toList();
+        var unmatched = runs.stream()
+                            .filter(run -> matched.stream()
+                                                  .noneMatch(job -> job.runs()
+                                                                       .contains(run)))
+                            .map(run -> unmatched(run, repo, sha))
+                            .toList();
 
-        return matching(matched, notCounted);
+        return matching(matched, unmatched);
+    }
+
+    private static Unmatched unmatched(GroupRun run, String repo, String sha) {
+        return run.spec()
+                  .filter(spec -> ordinaryBuild(spec, repo, sha))
+                  .isPresent()
+               ? Unmatched.ordinaryBuild(run)
+               : Unmatched.other(run);
+    }
+
+    private static boolean ordinaryBuild(Spec run, String repo, String sha) {
+        return run.kind() == JobKind.BUILD
+               && run.repo()
+                     .equals(repo)
+               && run.sha()
+                     .equals(sha);
     }
 
     private static boolean mayBe(GroupRun run, RawSpec asked) {

@@ -22,6 +22,9 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 /// is not finished (open); no run (not sent); a run could not be read (undecided); a run passed and ran its tests (passed); the
 /// last run's cause allows another (repeat); otherwise undecided.
 ///
+/// A run that no job matches changes nothing, except an ordinary build of this repository and commit: a failed test in it
+/// fails the commit, and one that is not finished keeps the verdict from being passed.
+///
 /// MARKED GUESS: a module that ran no tests (`EMPTY`) is undecided, not failed.
 public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
     public enum Effect {
@@ -97,18 +100,45 @@ public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
 
     public static Decision decide(Matching matching, int repeatsAllowed) {
         var jobs = matching.jobs().stream().map(job -> stated(job, repeatsAllowed)).toList();
+        var noJob = matching.unmatched().stream().map(Decision::noJob).toList();
 
-        return decision(outcome(jobs), jobs, List.of());
+        return decision(outcome(jobs, noJob), jobs, noJob);
     }
 
-    private static Outcome outcome(List<Judged> jobs) {
-        if (jobs.stream().anyMatch(job -> job.state() instanceof State.Failed)) {
+    private static NoJob noJob(Matching.Unmatched unmatched) {
+        return NoJob.noJob(unmatched.run(), effect(unmatched));
+    }
+
+    private static Effect effect(Matching.Unmatched unmatched) {
+        return switch (unmatched) {
+            case Matching.Unmatched.OrdinaryBuild build -> effectOfBuild(build.run());
+            case Matching.Unmatched.Other _ -> Effect.NONE;
+        };
+    }
+
+    private static Effect effectOfBuild(GroupRun run) {
+        if (hasFailedTest(run)) {
+            return Effect.FAILED;
+        }
+
+        return isUnfinished(run)
+               ? Effect.HOLDS_OPEN
+               : Effect.NONE;
+    }
+
+    private static Outcome outcome(List<Judged> jobs, List<NoJob> noJob) {
+        if (jobs.stream().anyMatch(job -> job.state() instanceof State.Failed) || any(noJob, Effect.FAILED)) {
             return Outcome.FAILED;
         }
 
-        return allPassed(jobs) && anyHasTests(jobs)
+        return allPassed(jobs) && anyHasTests(jobs) && !any(noJob, Effect.HOLDS_OPEN)
                ? Outcome.PASSED
                : Outcome.UNDECIDED;
+    }
+
+    private static boolean any(List<NoJob> noJob, Effect effect) {
+        return noJob.stream()
+                    .anyMatch(run -> run.effect() == effect);
     }
 
     private static boolean allPassed(List<Judged> jobs) {
