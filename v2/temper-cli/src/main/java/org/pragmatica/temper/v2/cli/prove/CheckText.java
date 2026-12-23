@@ -158,7 +158,7 @@ public sealed interface CheckText {
     }
 
     private static String why(Proving proving, Spec spec) {
-        if (!proving.repository().filter(spec.repo()::equals).isPresent()) {
+        if (!proving.repository().filter(name -> Matching.sameRepository(spec.repo(), name)).isPresent()) {
             return "another repository: " + spec.repo();
         }
 

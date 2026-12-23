@@ -115,8 +115,7 @@ public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
 
     private static boolean ordinaryBuild(Spec run, String repo, String sha) {
         return run.kind() == JobKind.BUILD
-               && run.repo()
-                     .equals(repo)
+               && sameRepository(run.repo(), repo)
                && run.sha()
                      .equals(sha);
     }
@@ -132,8 +131,7 @@ public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
     }
 
     private static boolean builds(Spec run, RawSpec asked) {
-        return run.repo()
-                  .equals(asked.repo())
+        return sameRepository(run.repo(), asked.repo())
                && run.sha()
                      .equals(asked.sha())
                && run.kind()
@@ -143,6 +141,12 @@ public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
                      .equals(asked.args())
                && run.bootstrap()
                      .equals(asked.bootstrap());
+    }
+
+    /// An owner/repo name is one repository however it is spelled: a failed run submitted as `Acme/Tool` counts for
+    /// `acme/tool`.
+    static boolean sameRepository(String left, String right) {
+        return left.equalsIgnoreCase(right);
     }
 
     private static boolean selects(Spec run, RawSpec asked) {
