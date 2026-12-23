@@ -17,8 +17,8 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// `memory.max = b - D` (`D` the driver's measured need) and its processes at `oom_score_adj` -700 under the driver's -800, so an
 /// overrunning build is killed there and never the driver (N8). A mutant is ended by writing `cgroup.kill` of ITS cgroup, never
 /// the unit's: the unit's would take the driver with it. Marked guesses: `cgroup.subtree_control` is written `+memory +cpu`
-/// once the driver has left the unit root (cgroup v2's no-internal-process rule), and an OOM is the `oom` counter of the
-/// mutant's `memory.events.local` as the design words it (`oom_kill` is not read). Both unverified until the host step (C10).
+/// once the driver has left the unit root (cgroup v2's no-internal-process rule), and an OOM is the `oom` or the `oom_kill` counter of
+/// the mutant's `memory.events.local`. Both unverified until the host step (C10).
 public record CgroupTree(CgroupFs fs, long budget, long driverNeed) {
     private static final String DRIVER = "driver";
     private static final int MUTANT_OOM_SCORE_ADJ = -700;
@@ -100,9 +100,10 @@ public record CgroupTree(CgroupFs fs, long budget, long driverNeed) {
         return counter(mid, "cpu.stat", Grammar.CPU_STAT, "usage_usec");
     }
 
-    /// Whether the mutant's build was killed at its limit: the `oom` counter of its `memory.events.local` is above 0.
+    /// Whether the mutant lost a process to memory: the `oom` counter of its `memory.events.local` (its own limit) or the `oom_kill` counter (#577: a kill by a limit above it, the unit's or the host's, leaves `oom` 0) is above 0.
     public Result<Boolean> oomed(String mid) {
-        return counter(mid, "memory.events.local", Grammar.MEMORY_EVENTS_LOCAL, "oom").map(count -> count > 0);
+        return Result.all(counter(mid, "memory.events.local", Grammar.MEMORY_EVENTS_LOCAL, "oom"),
+                          counter(mid, "memory.events.local", Grammar.MEMORY_EVENTS_LOCAL, "oom_kill")).map((oom, killed) -> oom > 0 || killed > 0);
     }
 
     private Result<Long> counter(String mid, String file, Grammar grammar, String key) {
