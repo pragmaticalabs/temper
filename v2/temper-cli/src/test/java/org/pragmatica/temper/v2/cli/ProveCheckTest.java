@@ -154,6 +154,29 @@ class ProveCheckTest {
     }
 
     @Test
+    void aFailedTest_inABuildThatNoJobAsksFor_isFailed_andSaysSo() {
+        var rows = passedAll();
+        var first = jobs.getFirst();
+        rows.add(row(spec(first, proving.commit(), List.of("-DskipTests")), failedRecord(first), Verdict.Failed.failed(FailureKind.TESTS).text()));
+        var answer = check(body(rows));
+
+        assertThat(answer.code()).as(answer.out() + answer.err()).isEqualTo(10);
+        assertThat(answer.out()).contains("t%011d: fails the commit".formatted(issued)).doesNotContain("not counted");
+    }
+
+    @Test
+    void anUnfinishedBuild_thatNoJobAsksFor_holdsTheVerdictOpen_andSaysSo() {
+        var rows = passedAll();
+        rows.add("{\"id\":\"t000000000fd\",\"state\":\"RUNNING\",\"submitted_at\":\"2026-12-02T10:00:00Z\",\"spec\":%s}"
+                         .formatted(spec(jobs.getFirst(), proving.commit(), List.of("-DskipTests"))));
+        var answer = check(body(rows));
+
+        assertThat(answer.code()).as(answer.out() + answer.err()).isEqualTo(20);
+        assertThat(answer.out()).contains("t000000000fd: holds the verdict open").doesNotContain("not counted");
+        assertThat(sleeps).isEmpty();
+    }
+
+    @Test
     void aRedRun_andALaterGreenOne_isFailed() {
         var rows = passedAll();
         var first = jobs.getFirst();
