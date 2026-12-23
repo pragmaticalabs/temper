@@ -38,6 +38,7 @@ import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.source.SourceError;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.InstanceOfAssertFactories.STRING;
 
 
 /// temper#567 2b: what a killed git leaves in the mirror, and the clearing and proof that follow. Real git; the two `systemctl` calls on the slice
@@ -119,13 +120,33 @@ class MirrorCareTest {
     }
 
     @Test
+    void theFilesOfAKilledMaintenance_areRemoved() throws Exception {
+        var left = new ArrayList<Path>();
+        for (var name : List.of("packed-refs.new",
+                                "gc.pid",
+                                "gc.pid.lock",
+                                "gc.log.lock",
+                                "objects/info/commit-graph.lock",
+                                "objects/info/commit-graphs/commit-graph-chain.lock",
+                                "objects/pack/multi-pack-index.lock")) {
+            left.add(plant(mirror.resolve(name)));
+        }
+
+        var cleared = care.cleared(mirror, Option.none());
+
+        assertThat(cleared.isSuccess()).isTrue();
+        assertThat(left).noneMatch(Files::exists);
+        assertThat(failures.listed()).isEmpty();
+    }
+
+    @Test
     void anUnknownLock_staysAndIsNamed() throws Exception {
-        var unknown = plant(mirror.resolve("objects/info/commit-graph.lock"));
+        var unknown = plant(mirror.resolve("config.lock"));
         var headLock = plant(mirror.resolve("HEAD.lock"));
 
         var refused = care.cleared(mirror, Option.none());
 
-        assertThat(cause(refused).message()).contains("objects/info/commit-graph.lock");
+        assertThat(cause(refused).message()).contains("config.lock");
         assertThat(unknown).exists();
         assertThat(headLock).doesNotExist();
     }
@@ -158,6 +179,7 @@ class MirrorCareTest {
     @Test
     void aSliceThatIsNotEmpty_blocksTheRemoval() throws Exception {
         assertNothingRemoved(slice(0, "ActiveState=active\nTasksCurrent=2\n"));
+        assertNothingRemoved(slice(0, "ActiveState=active\nTasksCurrent=0\n"));
         assertNothingRemoved(slice(0, "ActiveState=inactive\nTasksCurrent=1\n"));
     }
 
@@ -182,6 +204,68 @@ class MirrorCareTest {
         shown.set(EMPTY_SLICE);
         assertThat(prepare(real(), directory.resolve("ws/t-12"))).as("the owed clearing leaves the bundle of this preparation alone")
                                                                  .matches(Result::isSuccess);
+        assertThat(lock).doesNotExist();
+    }
+
+    @Test
+    void aClearingRefusedForTwoTickets_alarmsToDrainTheHost_andTheAlarmGoesWithTheClearing() throws Exception {
+        var unknown = plant(mirror.resolve("config.lock"));
+        prepare(killing("bundle"), directory.resolve("ws/t-20"));
+        var afterOne = failures.listed();
+
+        var refused = prepare(real(), directory.resolve("ws/t-21"));
+
+        assertThat(cause(refused).message()).contains("config.lock");
+        assertThat(PrepareExits.exitOf(cause(refused))).isEqualTo(Exit.Lost.lost(LostReason.START_FAILED));
+        assertThat(afterOne).as("one ticket may meet a slice that is still ending").isEmpty();
+        assertThat(failures.listed()).singleElement(STRING)
+                                     .contains("drain this host now", mirror.getFileName().toString());
+        Files.delete(unknown);
+        assertThat(prepare(real(), directory.resolve("ws/t-22")).isSuccess()).isTrue();
+        assertThat(failures.listed()).isEmpty();
+    }
+
+    @Test
+    void refusedClearings_withASuccessBetweenThem_doNotAlarm() {
+        var shown = new AtomicReference<>("ActiveState=active\nTasksCurrent=2\n");
+        care = MirrorCare.mirrorCare(argv -> slice(0, shown.get()).run(argv), "1000", failures);
+        care.cleared(mirror, Option.some(directory.resolve("ws/t-23")));
+        shown.set(EMPTY_SLICE);
+        care.cleared(mirror, Option.some(directory.resolve("ws/t-24")));
+        shown.set("ActiveState=active\nTasksCurrent=2\n");
+
+        care.cleared(mirror, Option.some(directory.resolve("ws/t-25")));
+
+        assertThat(failures.listed()).isEmpty();
+    }
+
+    @Test
+    void aMirrorThatIsASymbolicLink_isClearedWhereItPoints() throws Exception {
+        var real = mirror.resolveSibling("real.git");
+        Files.move(mirror, real);
+        Files.createSymbolicLink(mirror, real);
+        var lock = plant(real.resolve("HEAD.lock"));
+
+        var cleared = care.cleared(mirror, Option.none());
+
+        assertThat(cleared.isSuccess()).isTrue();
+        assertThat(lock).doesNotExist();
+    }
+
+    @Test
+    void theClearingOfAnInterruptedPreparation_isMadeInFull_andTheInterruptStays() throws Exception {
+        var lock = plant(mirror.resolve("HEAD.lock"));
+        care = MirrorCare.mirrorCare(argv -> Thread.currentThread().isInterrupted()
+                                             ? HostError.NotRun.notRun("systemctl", "interrupted").result()
+                                             : slice(0, EMPTY_SLICE).run(argv),
+                                     "1000",
+                                     failures);
+        Thread.currentThread().interrupt();
+
+        var cleared = care.cleared(mirror, Option.none());
+
+        assertThat(Thread.interrupted()).isTrue();
+        assertThat(cleared.isSuccess()).isTrue();
         assertThat(lock).doesNotExist();
     }
 
@@ -229,6 +313,30 @@ class MirrorCareTest {
     }
 
     @Test
+    void aClearedMirrorWhoseRefLostItsCommit_isRepairedBeforeTheBundleIsRead() throws Exception {
+        remove(base);
+        care.cleared(mirror, Option.none());
+
+        var made = prepare(real(), directory.resolve("ws/t-26"));
+
+        assertThat(made.isSuccess()).isTrue();
+        assertThat(called("--refetch")).isLessThan(called("bundle"));
+    }
+
+    @Test
+    void aClearedMirrorWithARefThatCannotBeRepaired_isNotMade_andTheBundleIsNeverBlamed() throws Exception {
+        Files.writeString(mirror.resolve("refs/heads/gone"), "1".repeat(40) + "\n");
+        care.cleared(mirror, Option.none());
+
+        var refused = prepare(real(), directory.resolve("ws/t-27"));
+
+        assertThat(cause(refused)).isInstanceOf(SourceError.NotMade.class);
+        assertThat(cause(refused).message()).contains("damaged");
+        assertThat(gitCommands).noneMatch(argv -> argv.contains("bundle"));
+        assertThat(failures.listed()).singleElement(STRING).contains("drain this host now");
+    }
+
+    @Test
     void aMirrorThatOriginCannotRepair_isNotMade_andAlarmsToDrainTheHost() throws Exception {
         var only = commit("c.txt", "only here\n");
         git(work, "push", "-q", mirror.toString(), only + ":refs/heads/only");
@@ -242,6 +350,11 @@ class MirrorCareTest {
         assertThat(failures.listed()).containsExactly("the mirror of acme/app on this host is damaged and could not be repaired: drain this host now"
                                                       + " and tell the temper lead; its tickets for acme/app fail one by one until then");
         assertThat(PrepareExits.exitOf(cause(refused))).isEqualTo(Exit.Lost.lost(LostReason.START_FAILED));
+        git(work, "branch", "found", only);
+        assertThat(SourceWorkspace.sourceWorkspace(fetch(), real(), mirror, care, REPO)
+                                  .fromSha(only, directory.resolve("ws/t-8"))
+                                  .isSuccess()).isTrue();
+        assertThat(failures.listed()).as("a proven mirror ends its alarm").isEmpty();
     }
 
     @Test
@@ -265,6 +378,11 @@ class MirrorCareTest {
 
         assertThat(cause(refused)).isInstanceOf(SourceError.NotMade.class);
         assertThat(lock).exists();
+    }
+
+    /// The place of the first git call that holds `word`.
+    private int called(String word) {
+        return gitCommands.stream().takeWhile(argv -> !argv.contains(word)).toList().size();
     }
 
     private Path halfWorktree(String name) throws Exception {
