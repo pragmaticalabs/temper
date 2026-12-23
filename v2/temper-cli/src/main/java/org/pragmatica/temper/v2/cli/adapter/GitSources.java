@@ -21,6 +21,7 @@ import org.pragmatica.temper.v2.cli.Sources;
 import org.pragmatica.temper.v2.cli.prove.Upstream;
 import org.pragmatica.temper.v2.cli.prove.adapter.GitScope;
 import org.pragmatica.temper.v2.cli.prove.adapter.PomXml;
+import org.pragmatica.temper.v2.protocol.spec.ScriptFile;
 import org.pragmatica.temper.v2.protocol.spec.WorkspaceConfinement;
 
 
@@ -75,6 +76,14 @@ public sealed interface GitSources {
         public Result<Unit> holds(String directory, String sha, String path) {
             return known(directory, sha).flatMap(_ -> present(directory, sha, path));
         }
+
+        @Override
+        public Result<String> script(String directory, String sha, String path) {
+            return git(directory,
+                       ScriptFile.listingCommand(sha, path).toArray(String[]::new)).flatMap(printed -> listed(sha,
+                                                                                                              path,
+                                                                                                              printed));
+        }
     }
 
     /// `git cat-file -e <sha>^{commit}`: a sha the local repository does not hold cannot be asked for the file, and that is its own refusal, never a pass (#451).
@@ -91,6 +100,13 @@ public sealed interface GitSources {
                                                                                              + " does not exist at the submitted sha " + sha
                                                                                              + ": commit it (an ignored or untracked file is not in the bundle), the agent reads the definitions from that commit"))
                   .map(_ -> Unit.unit());
+    }
+
+    /// The commit's own entry at `path` (read by the protocol's `ScriptFile`), never the working file: an ignored file is on the disk and not in the bundle (#550).
+    private static Result<String> listed(String sha, String path, byte[] printed) {
+        return ScriptFile.listing(path, new String(printed, StandardCharsets.UTF_8)).mapError(cause -> Refusal.usage("script: " + cause.message()
+                                                                                                                    + ": the submitted commit " + sha
+                                                                                                                    + " holds no regular file there; name a committed file by its path from the root of the repository"));
     }
 
     private static Result<Path> fixed(String directory, String spec) {

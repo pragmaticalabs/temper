@@ -7,7 +7,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 
 
-/// Where the code of a `build` or `exec` comes from (D:1119-1121, TK2): the commit at `HEAD` of a working directory, as a git
+/// Where the code of a submitted ticket comes from (D:1119-1121, TK2): the commit at `HEAD` of a working directory, as a git
 /// bundle of `<base>..HEAD`. The adapter runs git; the verbs never do. A failure is a `Refusal` naming what git said.
 public interface Sources {
     /// The bundle of `<base>..HEAD` of the repository at `directory`, with the full sha of its `HEAD`.
@@ -39,6 +39,12 @@ public interface Sources {
                                                    List<String> selected,
                                                    List<String> installed) {
         return Refusal.usage("this source reads no poms").result();
+    }
+
+    /// `path`, when the commit `sha` of the repository at `directory` holds a regular file there (`temper script`, #550): the agent runs the file from the checkout of the submitted sha, so an absent path, a symlink, a directory or a submodule is refused here by name, before the ticket exists.
+    /// A source that reads no repository refuses; the adapter that reads the working directory overrides this.
+    default Result<String> script(String directory, String sha, String path) {
+        return Refusal.usage("script: this source reads no repository").result();
     }
 
     /// The commit the bundle ends on and the bundle's bytes.

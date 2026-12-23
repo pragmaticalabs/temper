@@ -36,3 +36,6 @@ ops/v2/provision/* RootIoGateTest
 - ProveFixtures holds a made prove.json with an .md glob; it opens no file
 - ProveVerbTest names .md paths in temporary git repositories it makes; it reads no file of this tree
 - ProveFileTest names an .md glob in made prove.json text; it opens no file
+- CheckRowsStubTest runs ops/v2/release/check-rows and lists its own temp dir
+- CheckRowsEndToEndTest runs ops/v2/release/check-rows and lists temperd/target
+- CheckRowsCopyTest runs ops/v2/release/check-rows and lists its own temp dir

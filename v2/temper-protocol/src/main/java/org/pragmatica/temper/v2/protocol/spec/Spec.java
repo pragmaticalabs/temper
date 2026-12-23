@@ -36,6 +36,7 @@ import static org.pragmatica.temper.v2.protocol.spec.SpecError.Refused.refused;
 /// S1.1: `exclusive` (D402, D774), `net` (D1351, D1354) and `runDeadlineSeconds`, the run's bound that feeds `RuntimeMaxSec`
 /// (D784). #379: `bootstrap` is the module list of `--bootstrap` (`BootstrapModules`), the one validated list of the pre-step `install -DskipTests -pl <modules> -am`; it is not part of `mavenArguments()`, which is the main run's alone. The design never says the Offer's `deadline` is the same value (it reads as the queue's expiry, D773, D934), so the
 /// run deadline is a field of its own (MARKED GUESSES: seconds, optional, positive; the design names no unit, default or bound).
+/// #550: the `args` of a `script` are not Maven's: the first is the file's path in the commit (`ScriptFile`), the rest its argv, so no rule that reads Maven arguments reads them.
 public record Spec(String repo,
                    String sha,
                    JobKind kind,
@@ -194,13 +195,22 @@ public record Spec(String repo,
     /// THE rule for whether a ticket's findings are required (C-SEAL-FINDINGS-A): the spec expects them when its unit writes reports, that is when its
     /// arguments run the test phase or a test goal (`Arguments.runsTests`), whatever its kind, or when it is a mutate (a mutate's verdict is its
     /// tests'; MARKED GUESS: always, so a mutate never passes by omission). A ticket whose spec is not known expects them: nothing passes by omission.
+    /// A `script` (#550) expects none, whatever its arguments read like: its exit code is its whole result.
     /// The one function every reader calls: `Sealer.expected` (what the seal records) and `TicketRecord.lacksRequiredFindings` (what the verdict reads).
     public static boolean expectsFindings(Option<Spec> spec) {
-        return spec.map(known -> known.kind == JobKind.MUTATE || Arguments.arguments(known.args).runsTests())
+        return spec.map(Spec::writesFindings)
                    .or(true);
     }
 
-    /// This spec, if a command line may still be made of it (#556): the argument, selection, bootstrap and run-deadline refusals.
+    private boolean writesFindings() {
+        return switch (kind) {
+            case MUTATE -> true;
+            case BUILD, EXEC -> Arguments.arguments(args).runsTests();
+            case SCRIPT -> false;
+        };
+    }
+
+    /// This spec, if a command line may still be made of it (#556): the argument, selection, bootstrap and run-deadline refusals, and a script's own (#550).
     /// A stored spec is read without them, so the reader that runs one asks here. Two submit rules are not
     /// part of it: mutant ids reach no command line, and `repeat` reaches one (`--runs`) only as a positive number, which every spec holds.
     public Result<Spec> commandChecked() {
@@ -220,18 +230,21 @@ public record Spec(String repo,
                             bootstrap)).flatMap(found -> Result.all(selectionList("tests", tests),
                                                                     selectionList("its", its),
                                                                     bootstrapModules(found),
-                                                                    runDeadline(runDeadlineSeconds)).map((_, _, _, _) -> this));
+                                                                    runDeadline(runDeadlineSeconds),
+                                                                    scriptFits(kind, found)).map((_, _, _, _, _) -> this));
     }
 
     public Selection selection() {
         return Selection.selection(tests, its);
     }
 
-    /// The Maven arguments of the job: the caller's `args`, then the selection of each plugin written by the one writer.
+    /// The Maven arguments of the job: the caller's `args`, then the selection of each plugin written by the one writer. A `script` has none (#550).
     public List<String> mavenArguments() {
-        return Stream.concat(args.stream(),
-                             selection().arguments().stream())
-                     .toList();
+        return kind == JobKind.SCRIPT
+               ? List.of()
+               : Stream.concat(args.stream(),
+                               selection().arguments().stream())
+                       .toList();
     }
 
     /// VR8's key: `none` for `--fresh`, `--repeat`, `mutate` and `exec`, which never dedup. The normal form of the spec sorts
@@ -270,11 +283,22 @@ public record Spec(String repo,
     /// The refusals that need nothing from the host, in VR4's order. Every way into a `Spec` makes them. A token with whitespace
     /// is no token, and a token the table does not classify is no option, value, phase or goal: both are refused before any rule
     /// reads a definition, a phase or a goal, so no rule ever reads an argument list it could not classify. A build that names no phase and no goal runs nothing and is refused last.
+    /// The arguments of a `script` are its own (#550), so only the whitespace rule reads them.
     private static Result<RawSpec> hostFree(RawSpec raw) {
         return success(raw).filter(refused(WHITESPACE_ARGUMENT),
                                    Spec::noWhitespace)
-                      .filter(refused(UNKNOWN_ARGUMENT),
-                              r -> Arguments.arguments(r.args()).allClassified())
+                      .flatMap(Spec::ownOrMavenArguments);
+    }
+
+    private static Result<RawSpec> ownOrMavenArguments(RawSpec raw) {
+        return JobKind.SCRIPT.text().equals(raw.kind())
+               ? success(raw)
+               : mavenArgumentsFit(raw);
+    }
+
+    private static Result<RawSpec> mavenArgumentsFit(RawSpec raw) {
+        return success(raw).filter(refused(UNKNOWN_ARGUMENT),
+                                   r -> Arguments.arguments(r.args()).allClassified())
                       .filter(refused(RAW_SELECTOR),
                               r -> !Arguments.arguments(r.args()).defines(SELECTOR_PROPERTIES))
                       .filter(refused(RAW_REPO_LOCAL),
@@ -397,7 +421,34 @@ public record Spec(String repo,
                                                                                            "a mutate spec lists its distinct mutant ids without whitespace; no other kind lists any"))
                                                                          .flatMap(_ -> repeatFits(kind,
                                                                                                   raw.repeat()))
+                                                                         .flatMap(_ -> scriptFits(kind, raw))
                                                                          .map(_ -> kind));
+    }
+
+    private static Result<RawSpec> scriptFits(JobKind kind, RawSpec raw) {
+        return kind == JobKind.SCRIPT
+               ? scriptShape(raw)
+               : success(raw);
+    }
+
+    /// #550: a script names its file first and runs it once, with a budget and a run deadline of its own; it runs no Maven, so it has no test selection.
+    /// MARKED GUESS: the server refuses all of it too, not the CLI alone.
+    private static Result<RawSpec> scriptShape(RawSpec raw) {
+        return ScriptFile.arguments(raw.args())
+                         .map(_ -> raw)
+                         .filter(malformed("tests", "a script has no test selection"),
+                                 r -> r.tests()
+                                       .isEmpty() && r.its()
+                                                      .isEmpty())
+                         .filter(malformed("repeat",
+                                           "a script runs once, so --repeat is refused on it; only a build repeats"),
+                                 r -> r.repeat() == 1)
+                         .filter(malformed("mem", "a script names its memory"),
+                                 r -> r.memGiB()
+                                       .isPresent())
+                         .filter(malformed("runDeadlineSeconds", "a script names its run deadline"),
+                                 r -> r.runDeadlineSeconds()
+                                       .isPresent());
     }
 
     /// #524: a mutate builds the control and each mutant once, so a repeat above one would claim evidence the run does not hold; refused by name

@@ -41,6 +41,9 @@ import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.entry.PollReply;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
+import org.pragmatica.temper.v2.protocol.spec.NetMode;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 
 import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
@@ -212,8 +215,20 @@ final class ProductionWiringFixture {
         accepting(id, accept -> accept);
     }
 
-    private void accepting(TicketId id, Fn1<AcceptRecord, AcceptRecord> source) throws IOException {
+    /// The same ticket of a sha source whose spec is a `script` (#550) with `args`: the file's path, then its argv.
+    void grantedScript(TicketId id, List<String> args) throws IOException {
         var spec = BookFixture.offer(id.value(), B, false, Option.some(3600)).spec();
+
+        accepting(id,
+                  Spec.spec(spec.repo(), spec.sha(), JobKind.SCRIPT, args, List.of(), List.of(), Option.some(2), 1, false, List.of(), false, NetMode.HOST, Option.some(3600), Option.none()).unwrap(),
+                  accept -> accept);
+    }
+
+    private void accepting(TicketId id, Fn1<AcceptRecord, AcceptRecord> source) throws IOException {
+        accepting(id, BookFixture.offer(id.value(), B, false, Option.some(3600)).spec(), source);
+    }
+
+    private void accepting(TicketId id, Spec spec, Fn1<AcceptRecord, AcceptRecord> source) throws IOException {
         var now = WindowSample.windowSample(UtcInstant.utcInstant(Instant.now()).unwrap(), BASELINE.vmstat(), BASELINE.roots(), BASELINE.queueOomLocal(), BASELINE.docker(), BASELINE.beside());
 
         Files.createDirectories(ticket(id));

@@ -30,6 +30,7 @@ import org.pragmatica.temper.v2.protocol.record.ArchiveRef;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
@@ -63,6 +64,7 @@ class ProtocolWireRoundTripTest {
                                                                       Map.entry("ExitCodes", "a function table, no value"),
                                                                       Map.entry("CauseTable", "a function table, no value"),
                                                                       Map.entry("BootstrapModules", "the --bootstrap module rule, a function table, no value"),
+                                                                      Map.entry("ScriptFile", "the script file rule and its in-process failure (#550)"),
                                                                       Map.entry("VerdictRules", "a function table, no value"),
                                                                       Map.entry("ProtocolJson", "the mapper holder"),
                                                                       Map.entry("Components", "the one non-null check, no value"),
@@ -141,7 +143,7 @@ class ProtocolWireRoundTripTest {
         samples.put(WaitResult.class, List.of(waitResult()));
         samples.put(org.pragmatica.temper.v2.protocol.wait.WaitSubject.class, List.of(Subjects.ticket("t00000000001", WaitOutcome.LOST, Verdict.Lost.lost(LostReason.HOST_OOM)),
                                                                                     Subjects.terminal("pr:7", WaitOutcome.OK)));
-        samples.put(PollBody.class, List.of(poll()));
+        samples.put(PollBody.class, List.of(poll(), poll().withKinds(List.of(JobKind.values()))));
         samples.put(PollBody.Partitions.class, List.of(PollBody.Partitions.partitions(1, 2, 3)));
         samples.put(PollBody.Accepted.class, List.of(PollBody.Accepted.accepted(ID, 5)));
         samples.put(PollBody.Refused.class, List.of(PollBody.Refused.refused(ID, "raw-selector")));

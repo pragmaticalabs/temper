@@ -25,6 +25,7 @@ import org.pragmatica.temper.v2.agent.unit.Preparations;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.unit.UnitError;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 
 import static org.pragmatica.lang.Result.success;
@@ -171,11 +172,29 @@ public final class JobSources implements Preparations {
     }
 
     private Result<Unit> prepared(TicketId id, Spec spec, Option<String> bundleSha256) {
-        return mirrorOf(spec).flatMap(mirror -> made(SourceWorkspace.sourceWorkspace(fetch, git, mirror),
+        return mirrorOf(spec).map(mirror -> SourceWorkspace.sourceWorkspace(fetch, git, mirror))
+                       .flatMap(workspace -> sourced(workspace,
+                                                     spec,
                                                      bundleSha256,
-                                                     spec.sha(),
                                                      workspaces.resolve(id.value())))
                        .flatMap(_ -> tempMade(id));
+    }
+
+    /// The workspace at `path`, made and, for a `script` ticket, holding the file it runs (#550).
+    private static Result<Unit> sourced(SourceWorkspace workspace, Spec spec, Option<String> bundleSha256, Path path) {
+        return made(workspace, bundleSha256, spec.sha(), path).flatMap(_ -> scriptHeld(workspace, spec, path));
+    }
+
+    /// #550, the check that keeps the promise of a script ticket: only a regular file in the tree of the submitted sha is ever run. It is made here, before the preparation is ready, because no unit starts
+    /// without a ready preparation; the workspace was just read back clean at that sha, so the file the unit opens is the one the commit holds. The other kinds name no file.
+    private static Result<Unit> scriptHeld(SourceWorkspace workspace, Spec spec, Path path) {
+        return spec.kind() == JobKind.SCRIPT
+               ? Option.from(spec.args().stream().findFirst())
+                       .toResult(SourceError.NotMade.notMade("script", "the spec names no file"))
+                       .flatMap(file -> workspace.holdsScript(spec.sha(),
+                                                              file,
+                                                              path))
+               : success(unit());
     }
 
     /// The job's own temp dir `<jobs>/<id>/tmp` (#471), made with the workspace and before the unit starts, so the first JVM finds it; the collector removes `<jobs>/<id>` with the workspace.

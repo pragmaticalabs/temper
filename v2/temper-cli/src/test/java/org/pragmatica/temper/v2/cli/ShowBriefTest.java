@@ -55,6 +55,40 @@ class ShowBriefTest {
         assertThat(answer.out()).isEqualTo("t10000000000 SEALED PASSED sf 120/0/3 fs 8/0/0\n");
     }
 
+    private static String sealedOfKind(String kind, String verdict, String record) {
+        return sealed(verdict, "none", record).replace("\"spec\":null", "\"spec\":{\"kind\":\"" + kind + "\",\"args\":[\"ops/check.sh\"]}");
+    }
+
+    /// #550: a script reports no tests, so zero counts would read as a run that tested nothing.
+    @Test
+    void passedScript_saysNoTestCountsAreExpected() {
+        var answer = brief(sealedOfKind("script", "PASSED", record(0, "", 0, ",\"rc\":0")));
+
+        assertThat(answer.out()).isEqualTo("t10000000000 SEALED PASSED (script: no test counts expected)\n");
+    }
+
+    @Test
+    void failedScript_namesItsExitCode_andSaysNoTestCountsAreExpected() {
+        var answer = brief(sealedOfKind("script", "FAILED(rc)", record(0, "", 0, ",\"rc\":37")));
+
+        assertThat(answer.out()).isEqualTo("t10000000000 SEALED FAILED(rc) exit 37 (script: no test counts expected)\n");
+    }
+
+    @Test
+    void aScriptThatNeverExited_namesNoExitCode() {
+        var answer = brief(sealedOfKind("script", "FAILED(timeout)", record(0, "", 0, ",\"rc\":null")));
+
+        assertThat(answer.out()).isEqualTo("t10000000000 SEALED FAILED(timeout) (script: no test counts expected)\n");
+    }
+
+    @Test
+    void theOtherKinds_keepTheirCounts_andNameNoExitCode() {
+        for (var kind : List.of("build", "mutate", "exec")) {
+            assertThat(brief(sealedOfKind(kind, "FAILED(rc)", record(0, "", 0, ",\"rc\":37"))).out()).as(kind)
+                                                                                              .isEqualTo("t10000000000 SEALED FAILED(rc) sf 120/0/3 fs 8/0/0\n");
+        }
+    }
+
     @Test
     void failedWithFiveFailures_showsThreeAndCountsTheRest() {
         var details = IntStream.rangeClosed(1, 5)

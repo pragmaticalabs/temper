@@ -271,6 +271,7 @@ public record Sealer(CommandRunner runner,
                           neverRan(facts.exit())
                           ? Option.none()
                           : findings.cause(job.builder().id(),
+                                           job.builder().spec(),
                                            facts.exit()));
     }
 
