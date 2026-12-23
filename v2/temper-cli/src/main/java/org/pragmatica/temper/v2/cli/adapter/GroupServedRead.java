@@ -19,7 +19,8 @@ import tools.jackson.databind.JsonNode;
 
 /// A CLI-local MIRROR of one row of temperd's lane list, as `temper prove --check` reads it (#553). Nothing that is not
 /// understood may help a PASSED: a row that does not decode, that the controller cannot decode (`UNREADABLE`), that has no
-/// submission time, whose record lacks `findings_absent`, or that says PASSED without saying what ran, is kept as an unreadable run of every job; none is dropped.
+/// submission time, or whose record lacks `findings_absent`, is kept as an unreadable run of every job; none is dropped. A run
+/// that says PASSED without saying what ran is the verdict rule's to refuse.
 public record GroupServedRead(String id,
                               Option<UtcInstant> submittedAt,
                               Option<String> state,
@@ -105,11 +106,6 @@ public record GroupServedRead(String id,
 
     private boolean unreadable() {
         return submittedAt.isEmpty() || state.filter(UNREADABLE::equals)
-                                             .isPresent() || passedOfNothing();
-    }
-
-    private boolean passedOfNothing() {
-        return spec.isEmpty() && verdict.filter(Verdict.Passed.class::isInstance)
-                                        .isPresent();
+                                             .isPresent();
     }
 }

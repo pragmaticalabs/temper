@@ -223,7 +223,9 @@ class ProveCheckTest {
     @Test
     void aRowWithoutASubmissionTime_isUndecided() {
         var rows = passedAll();
-        rows.set(0, rows.getFirst().replace("\"submitted_at\":\"2026-12-02T10:00:00Z\",", ""));
+        rows.set(0, rows.getFirst().replaceFirst("\"submitted_at\":\"[^\"]*\",", ""));
+        assertThat(rows.getFirst()).as("the record keeps its own").contains("\"submitted_at\"");
+
         var answer = check(body(rows));
 
         assertThat(answer.code()).as(answer.out() + answer.err()).isEqualTo(20);
