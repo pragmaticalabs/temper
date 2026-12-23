@@ -65,9 +65,7 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
     }
 
     private static Plan.Required required(PlanInput input, Plan.Job job, Set<String> notTested) {
-        var listed = job.shard().map(shard -> input.shardLists()
-                                                   .get(job.modules().getFirst())
-                                                   .get(shard - 1));
+        var listed = job.shard().flatMap(shard -> shardList(input, job.modules(), shard));
         var counted = job.modules()
                          .stream()
                          .filter(module -> !notTested.contains(module))
@@ -87,6 +85,15 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                         .collect(Collectors.toCollection(TreeSet::new));
 
         return Plan.Required.required(job, counted, unread);
+    }
+
+    private static Option<List<String>> shardList(PlanInput input, List<String> modules, int shard) {
+        return Option.from(modules.stream()
+                                  .flatMap(module -> Option.option(input.shardLists().get(module)).stream())
+                                  .flatMap(lists -> lists.stream()
+                                                         .skip(shard - 1L)
+                                                         .limit(1))
+                                  .findFirst());
     }
 
     /// The names a job runs: all of them, or those whose simple name its shard lists.
