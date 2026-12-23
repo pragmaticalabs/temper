@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.mutate.adapter.JobFile;
 import org.pragmatica.temper.v2.agent.mutate.adapter.MutateProcess;
-import org.pragmatica.temper.v2.protocol.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
