@@ -81,4 +81,25 @@ class OverdueRowHttpTest extends AgentsTestBase {
         assertThat(query("SELECT state_detail::text FROM tickets WHERE id = '" + ID + "'")).isEqualTo(before);
         assertThat(query("SELECT state FROM tickets WHERE id = '" + ID + "'")).isEqualTo("SEALED");
     }
+
+    /// #563: the host polls on but never seals the cancelled ticket. Its bound ends the row; the lane asked for that end, so nothing is booked again.
+    @Test
+    void thePollThatEndsACancelledOverdueRow_sealsCancelled_andBooksNothing() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        overdueRow();
+        sql("UPDATE tickets SET state_detail = state_detail || '{\"cancel_requested\":true}'::jsonb WHERE id = '" + ID + "'");
+
+        assertThat(post(HOST_A, poll(1, List.of())).statusCode()).isEqualTo(200);
+        assertThat(query("SELECT count(*) FROM tickets")).as("no second ticket").isEqualTo("1");
+        assertThat(query("SELECT state || '/' || (state_detail->>'verdict') FROM tickets WHERE id = '" + ID + "'")).isEqualTo("SEALED/CANCELLED");
+    }
+
+    @Test
+    void thePollThatEndsAnOverdueRowNobodyCancelled_booksItAgain() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        overdueRow();
+
+        assertThat(post(HOST_A, poll(1, List.of())).statusCode()).isEqualTo(200);
+        assertThat(query("SELECT count(*) FROM tickets WHERE rebook_of = '" + ID + "'")).isEqualTo("1");
+    }
 }

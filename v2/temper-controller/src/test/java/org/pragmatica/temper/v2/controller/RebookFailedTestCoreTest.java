@@ -49,8 +49,12 @@ class RebookFailedTestCoreTest {
     }
 
     private static TicketRecord record(Exit exit, Option<Integer> rc, Option<Long> diskFreeEnd, WindowKills kills, Option<String> cause, Counts counts) {
+        return record(exit, rc, diskFreeEnd, kills, cause, counts, false);
+    }
+
+    private static TicketRecord record(Exit exit, Option<Integer> rc, Option<Long> diskFreeEnd, WindowKills kills, Option<String> cause, Counts counts, boolean cancelled) {
         return TicketRecord.ticketRecord(id("t00000000001"), Option.none(), "h1", 1, "v1", at(0), Option.some(at(1)), Option.some(at(2)), Option.some(at(3)),
-                                         diskFreeEnd, exit, rc, false, kills, WindowDeltas.quiet(), counts, ManifestResult.unspecified(),
+                                         diskFreeEnd, exit, rc, cancelled, kills, WindowDeltas.quiet(), counts, ManifestResult.unspecified(),
                                          Summary.empty(), Option.none(), Option.none(), Option.none(), cause, Option.none(), Option.none(), Option.none(),
                                          Option.none(), Option.none())
                            .unwrap();
@@ -160,5 +164,18 @@ class RebookFailedTestCoreTest {
     void noFailedTest_rebooksAndExhaustsAsBefore(TicketCause cause) {
         assertThat(replaced(cause, Counts.counts(GREEN, GREEN))).isTrue();
         assertThat(exhausted(cause, Counts.counts(GREEN, GREEN))).isTrue();
+    }
+
+    /// #563, conditions 1 and 4: the lane asked for the end, so no cause re-books the ticket or marks a re-book exhausted; the same record without the cancel does both.
+    @ParameterizedTest
+    @MethodSource("rebookable")
+    void aCancelledRun_isNeverRebooked_norExhausted_whateverItsCause(TicketCause cause) {
+        var plain = sealedAs(cause, Counts.none());
+        var cancelled = record(plain.exit(), plain.rc(), plain.diskFreeEnd(), plain.window(), plain.cause(), plain.counts(), true);
+
+        assertThat(rebooked(original(), cancelled)).isFalse();
+        assertThat(Rebooks.exhausted(rebook(), Rebooks.causeOf(rebook(), cancelled).unwrap())).isFalse();
+        assertThat(rebooked(original(), plain)).as("control: nobody cancelled it").isTrue();
+        assertThat(Rebooks.exhausted(rebook(), Rebooks.causeOf(rebook(), plain).unwrap())).as("control: nobody cancelled the re-book").isTrue();
     }
 }

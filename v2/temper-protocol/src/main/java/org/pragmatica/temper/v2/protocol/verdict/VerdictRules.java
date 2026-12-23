@@ -36,7 +36,8 @@ public sealed interface VerdictRules {
     /// Version 7 (#414): rule 5 reads a selection whose testcases all skipped themselves as `EMPTY`, like one with no testcase; `Counts` carries `skipped`.
     /// Also version 7 (#414): rule 11, before rule 9, reads an `exited(0)` whose cause is `docker-unavailable` or `docker-probe-infra` as `LOST` with that reason.
     /// Version 8 (#484): rule 4 reads a second clause, a non-zero exit whose cause leads with `oom-jvm` (a JVM's own `OutOfMemoryError` in the build log, read by the agent) is `FAILED(oom)`, after the own-kill clause, which keeps `oom-own`; the digest moved and is pinned under 8.
-    int VERDICT_RULES_VERSION = 8;
+    /// Version 9 (#563): rule 2 reads a `lost` exit with the cancel flag as `CANCELLED`, like a `stopped` one: the agent stops the unit and reads it after systemd unloaded it, so a cancelled run's exit is `lost(unit-vanished)`.
+    int VERDICT_RULES_VERSION = 9;
 
     /// One rule: its number in VR1 and its match, `none` when it does not apply.
     record Rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
@@ -157,8 +158,16 @@ public sealed interface VerdictRules {
     }
 
     private static Option<Verdict> cancelled(TicketRecord record) {
-        return matching(record.cancelRequested() && record.exit() instanceof Exit.Stopped,
+        return matching(record.cancelRequested() && endedWithoutResult(record.exit()),
                         Verdict.Cancelled.cancelled());
+    }
+
+    /// The exits a cancel explains: the run was stopped, or was gone when it was read. Every other exit is what the run came to by itself, and it stands.
+    private static boolean endedWithoutResult(Exit exit) {
+        return switch (exit) {
+            case Exit.Stopped _, Exit.Lost _ -> true;
+            case Exit.Exited _, Exit.Oom _, Exit.Timeout _, Exit.Refused _ -> false;
+        };
     }
 
     /// Rule 3, clauses in this order: the exit's own `lost(r)`; a run that would not pass inside a kill window the run's limit
