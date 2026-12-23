@@ -234,11 +234,13 @@ public record SourceWorkspace(SourceFetch fetch,
         return ran(mirror, arguments).map(output -> output.exit() == 0);
     }
 
-    /// A mirror that was cleared and not proven since reads its refs before it is used.
+    /// A clearing still owed is made here, before the preparation stores its bundle in the mirror: made later, it would take that bundle for
+    /// a left one. A mirror that was cleared and not proven since then reads its refs before it is used.
     private Result<Unit> readable() {
-        return care.unproven(mirror)
-               ? repaired(this::refsSound)
-               : Result.success(Unit.unit());
+        return care.settled(mirror, ticket)
+                   .flatMap(_ -> care.unproven(mirror)
+                                 ? repaired(this::refsSound)
+                                 : Result.success(Unit.unit()));
     }
 
     /// The proof of a cleared mirror for the commit needed, once it is there: refs, the commit and its tree.

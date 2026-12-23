@@ -8,6 +8,7 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -17,6 +18,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -35,7 +37,8 @@ import static org.pragmatica.lang.Unit.unit;
 /// mirror that cannot be repaired. One instance per agent.
 ///
 /// The clearing ([#cleared]) removes a lock only when both hold: this process runs no git on the mirror (the exclusion) and
-/// `temper-git.slice`, stopped, reads as empty (a fetch's detached maintenance is outside the exclusion). Never the age of a file.
+/// `temper-git.slice`, stopped, reads as empty (a fetch's detached maintenance is outside the exclusion). Never the age of a file. A clearing
+/// that is refused, whatever the step, stays owed.
 ///
 /// MARKED GUESSES: the slice is shared by every mirror, so stopping it ends git of other mirrors too; all preparations run on one thread,
 /// and a caller on another thread (temper#568) calls before preparations begin. A stopped slice reads `ActiveState=inactive` and
@@ -45,10 +48,20 @@ public final class MirrorCare {
     private static final String SLICE = "temper-git.slice";
     private static final String CLEARING = "mirror clearing";
 
+    /// What the git steps of a preparation and the maintenance a fetch starts can leave (git 2.43, tried on a host: a left `packed-refs.new`,
+    /// `packed-refs.lock`, `gc.pid.lock`, `commit-graph.lock` or `multi-pack-index.lock` makes the next writer of that file fail). `packed-refs.new`
+    /// and `gc.pid` do not end in `.lock`.
     private static final Set<Path> LOCKS = Set.of(Path.of("HEAD.lock"),
                                                   Path.of("packed-refs.lock"),
+                                                  Path.of("packed-refs.new"),
                                                   Path.of("shallow.lock"),
-                                                  Path.of("objects", "maintenance.lock"));
+                                                  Path.of("gc.pid"),
+                                                  Path.of("gc.pid.lock"),
+                                                  Path.of("gc.log.lock"),
+                                                  Path.of("objects", "maintenance.lock"),
+                                                  Path.of("objects", "info", "commit-graph.lock"),
+                                                  Path.of("objects", "info", "commit-graphs", "commit-graph-chain.lock"),
+                                                  Path.of("objects", "pack", "multi-pack-index.lock"));
 
     /// The `systemctl` calls on the slice.
     private record Slice(CommandRunner host, String uid) {
@@ -91,7 +104,9 @@ public final class MirrorCare {
 
     private static final class Mirror {
         private final ReentrantLock lock = new ReentrantLock();
-        /// A kill that no clearing has followed yet.
+        /// The workspaces whose clearing was refused since the last one that was made; under the exclusion.
+        private final Set<Option<Path>> refused = new HashSet<>();
+        /// A kill that no complete clearing has followed yet.
         private volatile boolean uncleared;
         /// Cleared since the last proof.
         private volatile boolean unproven;
@@ -179,15 +194,52 @@ public final class MirrorCare {
         state.uncleared = true;
 
         return known.emptied()
-                    .flatMap(_ -> swept(state, mirror, worktree));
+                    .flatMap(_ -> swept(state, mirror, worktree))
+                    .fold(cause -> refused(state, mirror, worktree, cause),
+                          _ -> made(state, mirror));
+    }
+
+    private Result<Unit> made(Mirror state, Path mirror) {
+        state.uncleared = false;
+        state.refused.clear();
+        failures.map(known -> known.clear(clearingStep(mirror)));
+
+        return success(unit());
+    }
+
+    /// The clearing stays owed, so no git runs on the mirror and every ticket for it ends as not made, to be booked again. Refused for a second
+    /// ticket in a row, it is the host's alarm; one ticket asks several times within a second and may meet a slice that is still ending.
+    private Result<Unit> refused(Mirror state, Path mirror, Option<Path> worktree, Cause cause) {
+        state.refused.add(worktree);
+        if (state.refused.size() > 1) {
+            failures.map(known -> known.recordHost(clearingStep(mirror), refusedAlarm(mirror, cause)));
+        }
+
+        return cause.result();
+    }
+
+    private static String clearingStep(Path mirror) {
+        return CLEARING + " " + mirror;
+    }
+
+    private static String refusedAlarm(Path mirror, Cause cause) {
+        return "mirror " + mirror.getParent()
+                                 .getFileName()
+             + "/" + mirror.getFileName()
+             + " cannot be cleared after a killed git: drain this host now and tell the temper lead: " + cause.message();
     }
 
     private static Result<Unit> swept(Mirror state, Path mirror, Option<Path> worktree) {
-        state.uncleared = false;
         state.unproven = true;
         var own = worktree.map(path -> Path.of("worktrees").resolve(path.getFileName()));
 
-        return locks(mirror, own).flatMap(found -> removed(mirror, found, own));
+        return resolved(mirror).flatMap(root -> locks(root, own).flatMap(found -> removed(root, found, own)));
+    }
+
+    /// The directory itself: a walk does not enter a root that is a symbolic link, and would find nothing there.
+    private static Result<Path> resolved(Path mirror) {
+        return Result.lift(cause -> SourceError.NotMade.notMade(CLEARING, cause.toString()),
+                           () -> mirror.toRealPath());
     }
 
     private static Result<Unit> removed(Path mirror, List<Path> found, Option<Path> own) {
@@ -252,7 +304,7 @@ public final class MirrorCare {
     private static boolean leftover(Path file) {
         var name = file.getFileName().toString();
 
-        return name.endsWith(".lock") || name.startsWith("bundle-") && name.endsWith(".bundle");
+        return LOCKS.contains(file) || name.endsWith(".lock") || name.startsWith("bundle-") && name.endsWith(".bundle");
     }
 
     /// A directory and everything under it; one that is not there is already gone.
