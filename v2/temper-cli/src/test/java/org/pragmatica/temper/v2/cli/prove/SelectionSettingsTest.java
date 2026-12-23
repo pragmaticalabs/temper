@@ -129,6 +129,43 @@ class SelectionSettingsTest {
         assertThat(found.classes().getOrDefault("lib", List.of())).containsExactlyElementsOf(kept.isEmpty() ? List.of() : List.of(kept));
     }
 
+    static Stream<Arguments> unreached() {
+        var goal = "{\"modules\": {\"lib\": {\"ownJob\": true, \"goal\": \"test\"}}}";
+
+        return Stream.of(Arguments.of("goal test", goal, ProveFixtures.TESTS, "failsafe: goal test does not reach it"),
+                         Arguments.of("no failsafe",
+                                      "{}",
+                                      ProveFixtures.TESTS.replace(ProveFixtures.plugin("failsafe"), ""),
+                                      "failsafe: not declared"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("unreached")
+    void leaves_anIntegrationTestTheBuildNeverReaches(String name, String prove, String root, String why) {
+        var files = ProveFixtures.repository();
+        files.put("pom.xml", files.get("pom.xml").replace(ProveFixtures.TESTS, root));
+        var found = TestReport.testReport(files, file(prove), classes("ATest", "BIT"), Map.of(), PomXml.pomXml())
+                              .unwrap();
+
+        assertThat(found.notRun().get("lib")).containsExactly("BIT: left out by " + why);
+        assertThat(found.classes().get("lib")).containsExactly("ATest");
+    }
+
+    @Test
+    void matches_aPatternFromTheFirstSourceRoot() {
+        var files = ProveFixtures.repository();
+        files.put("lib/pom.xml",
+                  ScopeTest.child("lib", "root", build(config("surefire", "<excludes><exclude>p/**/*.java</exclude></excludes>"))));
+        var found = TestReport.testReport(files,
+                                          file("{}"),
+                                          Map.of("lib/src/test/java/p/src/test/java/ATest.java", "class ATest" + METHOD),
+                                          Map.of(),
+                                          PomXml.pomXml())
+                              .unwrap();
+
+        assertThat(found.classes().get("lib")).isNull();
+    }
+
     static Stream<Arguments> runs() {
         return Stream.of(Arguments.of("surefire excludes what failsafe runs by its name",
                                       build(config("surefire", "<excludes><exclude>**/*IT.java</exclude></excludes>")),

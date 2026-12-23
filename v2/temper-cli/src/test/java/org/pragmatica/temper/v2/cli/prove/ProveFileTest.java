@@ -85,6 +85,15 @@ class ProveFileTest {
         a module's skip property      | {"arguments": ["-D", "postgres-async.skipTests=true"]}             | arguments: must not select or skip tests
         a module's skip of ITs        | {"modules": {"m": {"ownJob": true, "arguments": ["-Dx.skipITs"]}}}  | modules.m.arguments: must not select or skip tests
         skipITs where goal is verify  | {"modules": {"m": {"ownJob": true, "goal": "verify", "arguments": ["-DskipITs"]}}} | modules.m.arguments: must not select or skip tests
+        surefire excludes            | {"arguments": ["-Dsurefire.excludes=**/A*"]}                        | arguments: must not select or skip tests
+        surefire includes            | {"arguments": ["-Dsurefire.includes=**/A*"]}                        | arguments: must not select or skip tests
+        surefire excludes file       | {"arguments": ["-Dsurefire.excludesFile=x"]}                        | arguments: must not select or skip tests
+        failsafe includes file       | {"arguments": ["-Dfailsafe.includesFile=x"]}                        | arguments: must not select or skip tests
+        failsafe excludes            | {"arguments": ["-Dfailsafe.excludes=**/A*"]}                        | arguments: must not select or skip tests
+        failsafe includes            | {"arguments": ["-Dfailsafe.includes=**/A*"]}                        | arguments: must not select or skip tests
+        test failures ignored        | {"arguments": ["-Dmaven.test.failure.ignore=true"]}                 | arguments: must not select or skip tests
+        failsafe failures ignored    | {"arguments": ["-Dfailsafe.testFailureIgnore"]}                     | arguments: must not select or skip tests
+        surefire failures ignored    | {"arguments": ["-Dsurefire.testFailureIgnore=true"]}                | arguments: must not select or skip tests
         not an object                | []                                                                  | prove.json: expected an object
         """)
     void refuses_namingTheField(String name, String text, String expected) {
@@ -94,6 +103,7 @@ class ProveFileTest {
     @ParameterizedTest
     @ValueSource(strings = {"{\"arguments\": [\"-DskipITs=false\", \"-Dpostgres-async.skipTests=false\"]}",
                             "{\"arguments\": [\"-DskipTests=false\", \"-Dmaven.test.skip=false\"]}",
+                            "{\"arguments\": [\"-Dmaven.test.failure.ignore=false\"]}",
                             "{\"modules\": {\"m\": {\"ownJob\": true, \"goal\": \"test\", \"arguments\": [\"-DskipITs\"]}}}"})
     void reads_aSkipThatIsOffOrNeverReached(String text) {
         assertThat(ProveJson.proveJson().read(Option.some(text)).isSuccess()).isTrue();
