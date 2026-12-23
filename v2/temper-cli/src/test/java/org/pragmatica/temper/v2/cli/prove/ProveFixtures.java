@@ -70,7 +70,7 @@ final class ProveFixtures {
                            Map<String, Double> seconds,
                            String... changed) {
         var files = repository();
-        var scope = Scope.scope(ScopeInput.scopeInput(files, files, List.of(changed)), PomXml.pomXml()).unwrap();
+        var scope = Scope.scope(ScopeInput.scopeInput(files, files, List.of(changed)), file.documents(), PomXml.pomXml()).unwrap();
 
         return PlanInput.planInput(scope, files, file, classes, lists, seconds);
     }

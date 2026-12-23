@@ -331,8 +331,8 @@ class PlanTest {
         var planned = plan(input(file("{\"modules\": {\"lib\": {\"seconds\": 3000}}}"), classes(), lists(),
                                  Map.of("lib", 600.0), "lib/src/L.java"));
 
-        // 2 * (8 + 3000 / 60)
-        assertThat(planned.jobs().getFirst().limitMinutes()).isEqualTo(116);
+        // lib's 3000 s and two modules of its group at 20 s: 2 * (8 + 3040 / 60) = 117; lib's timing of 600 s would give 37
+        assertThat(planned.jobs().getFirst().limitMinutes()).isEqualTo(117);
     }
 
     @Test

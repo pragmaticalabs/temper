@@ -20,6 +20,8 @@ import org.pragmatica.lang.Result;
 /// Doubt selects more, never less; a pom that cannot be read or a module that is not there is a refusal, never a smaller scope.
 /// A module that is in the reactor now and was not at the branch point is changed, whatever became of its files: nothing built it before.
 /// A file belongs to the nearest module above it and to every module whose pom names a path that holds it (`PomPaths`).
+/// A document is a path that a `DocumentRule` matches: it does not change the module it lies in. A pom, a path under `.mvn/` and a
+/// path with a `src` directory in it are never documents.
 ///
 /// What this cannot see, so that a change selects too little:
 /// - a file a test or a build step reaches by a path no pom states, or through a symlink;
@@ -44,21 +46,34 @@ public record Scope(List<String> changed,
         return new Scope(changed, dependents, everything, otherFiles, fates, doubts, readsAnything);
     }
 
+    /// The paths a glob matches are documents; `reader` is the module that reads them, "" when no module does.
+    public record DocumentRule(String glob, String reader) {
+        public static DocumentRule documentRule(String glob, String reader) {
+            return new DocumentRule(glob, reader);
+        }
+    }
+
     public static Result<Scope> scope(ScopeInput input, XmlReader reader) {
+        return scope(input, List.of(), reader);
+    }
+
+    /// `documents` are tried in order, the first that matches decides; one whose reader is not in the reactor is passed over.
+    public static Result<Scope> scope(ScopeInput input, List<DocumentRule> documents, XmlReader reader) {
         return Result.all(Reactor.load(input.branchPoint(),
                                        reader),
                           Reactor.load(input.head(),
                                        reader))
                      .map((before, after) -> compute(before,
                                                      after,
+                                                     documents,
                                                      input.changed()));
     }
 
-    private static Scope compute(Reactor before, Reactor after, List<String> paths) {
+    private static Scope compute(Reactor before, Reactor after, List<DocumentRule> documents, List<String> paths) {
         var reach = reach(after);
         var fates = new TreeMap<String, Fate>();
 
-        paths.forEach(path -> fates.put(path, owned(fate(before, after, path), owners(reach, path))));
+        paths.forEach(path -> fates.put(path, owned(fate(before, after, documents, path), owners(reach, path))));
         var everything = Option.from(fates.entrySet()
                                           .stream()
                                           .filter(entry -> entry.getValue() instanceof Fate.Everything)
@@ -134,7 +149,15 @@ public record Scope(List<String> changed,
     private static Fate owned(Fate fate, List<String> owners) {
         return fate instanceof Fate.Everything || owners.isEmpty()
                ? fate
-               : Fate.Selects.selects(Stream.concat(selected(fate), owners.stream()).distinct().sorted().toList());
+               : selecting(fate,
+                           Stream.concat(selected(fate), owners.stream()).distinct().sorted().toList());
+    }
+
+    /// A document that a pom names stays a document.
+    private static Fate selecting(Fate fate, List<String> modules) {
+        return fate instanceof Fate.Document document
+               ? Fate.Document.document(document.reader(), modules)
+               : Fate.Selects.selects(modules);
     }
 
     private static String doubt(SortedMap<String, List<String>> doubts, String subject, String reason) {
@@ -164,13 +187,14 @@ public record Scope(List<String> changed,
     }
 
     private static Stream<String> selected(Fate fate) {
-        return fate instanceof Fate.Selects selects
-               ? selects.modules()
-                        .stream()
-               : Stream.empty();
+        return switch (fate) {
+            case Fate.Selects selects -> selects.modules().stream();
+            case Fate.Document document -> document.modules().stream();
+            case Fate.Everything _, Fate.Other _, Fate.NoEffect _ -> Stream.empty();
+        };
     }
 
-    private static Fate fate(Reactor before, Reactor after, String path) {
+    private static Fate fate(Reactor before, Reactor after, List<DocumentRule> documents, String path) {
         if (path.startsWith(".mvn/")) {
             return Fate.Everything.everything();
         }
@@ -179,7 +203,28 @@ public record Scope(List<String> changed,
                     .map(pom -> pomFate(before, after, pom))
                     .or(() -> before.at(path)
                                     .map(old -> goneFate(before, after, old))
-                                    .or(() -> fileFate(after, path)));
+                                    .or(() -> document(after, documents, path).or(() -> fileFate(after, path))));
+    }
+
+    private static Option<Fate> document(Reactor after, List<DocumentRule> documents, String path) {
+        return Option.from(documents.stream()
+                                    .filter(_ -> mayBeDocument(path))
+                                    .filter(rule -> rule.reader()
+                                                        .isEmpty() || after.modules()
+                                                                           .containsKey(rule.reader()))
+                                    .filter(rule -> Glob.matches(rule.glob(),
+                                                                 path))
+                                    .findFirst()
+                                    .map(rule -> Fate.Document.document(Option.some(rule.reader()).filter(name -> !name.isEmpty()),
+                                                                        List.of())));
+    }
+
+    private static boolean mayBeDocument(String path) {
+        var rooted = "/" + path;
+
+        return ! rooted.contains("/src/")
+               && !rooted.contains("/.mvn/")
+               && !rooted.endsWith("/pom.xml");
     }
 
     /// A pom that was there and is not: whoever inherited from it and is still a module builds differently.

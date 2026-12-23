@@ -17,6 +17,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.cli.Refusal;
 import org.pragmatica.temper.v2.cli.prove.ProveFile;
 import org.pragmatica.temper.v2.cli.prove.ProveFileReader;
+import org.pragmatica.temper.v2.cli.prove.Scope;
 
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
@@ -49,6 +50,7 @@ public sealed interface ProveJson {
                                   "modules",
                                   "otherFiles",
                                   "readBy",
+                                  "documents",
                                   "timings"))
                    .flatMap(object -> Result.all(object.texts("buildFirst"),
                                                  object.texts("arguments"),
@@ -57,15 +59,17 @@ public sealed interface ProveJson {
                                                  object.optional("modules", ProveJson::modules),
                                                  object.optional("otherFiles", ProveJson::rules),
                                                  object.optional("readBy", ProveJson::rules),
+                                                 object.optional("documents", ProveJson::documents),
                                                  object.optional("timings", ProveJson::timings))
-                                            .map((first, arguments, tags, memory, modules, others, readers, timings) -> assembled(first,
-                                                                                                                                  arguments,
-                                                                                                                                  tags,
-                                                                                                                                  memory,
-                                                                                                                                  modules,
-                                                                                                                                  others,
-                                                                                                                                  readers,
-                                                                                                                                  timings)));
+                                            .map((first, arguments, tags, memory, modules, others, readers, documents, timings) -> assembled(first,
+                                                                                                                                             arguments,
+                                                                                                                                             tags,
+                                                                                                                                             memory,
+                                                                                                                                             modules,
+                                                                                                                                             others,
+                                                                                                                                             readers,
+                                                                                                                                             documents,
+                                                                                                                                             timings)));
     }
 
     private static ProveFile assembled(List<String> first,
@@ -75,6 +79,7 @@ public sealed interface ProveJson {
                                        Option<SortedMap<String, ProveFile.ModuleRule>> modules,
                                        Option<List<ProveFile.Rule>> others,
                                        Option<List<ProveFile.Rule>> readers,
+                                       Option<List<Scope.DocumentRule>> documents,
                                        Option<SortedMap<String, String>> timings) {
         return ProveFile.proveFile(first,
                                    arguments,
@@ -83,6 +88,7 @@ public sealed interface ProveJson {
                                    modules.or(new TreeMap<>()),
                                    others.or(List.of()),
                                    readers.or(List.of()),
+                                   documents.or(List.of()),
                                    timings.or(new TreeMap<>()));
     }
 
@@ -166,7 +172,8 @@ public sealed interface ProveJson {
                                    "ownJob",
                                    "installFirst",
                                    "skippedTags",
-                                   "leaveToCI"))
+                                   "leaveToCI",
+                                   "seconds"))
                     .flatMap(object -> combined(object).flatMap(rule -> consistent(object, rule)));
     }
 
@@ -182,17 +189,19 @@ public sealed interface ProveJson {
                           object.optional("installFirst",
                                           value -> value.only("everything")),
                           object.texts("skippedTags"),
-                          object.optional("leaveToCI", ProveJson::reasons))
-                     .map((shards, splitter, goal, arguments, memory, dependent, own, install, tags, left) -> ProveFile.ModuleRule.moduleRule(shards,
-                                                                                                                                              splitter,
-                                                                                                                                              goal,
-                                                                                                                                              arguments,
-                                                                                                                                              memory,
-                                                                                                                                              dependent.isPresent(),
-                                                                                                                                              own.or(false),
-                                                                                                                                              install.isPresent(),
-                                                                                                                                              tags,
-                                                                                                                                              left.or(new TreeMap<>())));
+                          object.optional("leaveToCI", ProveJson::reasons),
+                          object.optional("seconds", Field::size))
+                     .map((shards, splitter, goal, arguments, memory, dependent, own, install, tags, left, seconds) -> ProveFile.ModuleRule.moduleRule(shards,
+                                                                                                                                                       splitter,
+                                                                                                                                                       goal,
+                                                                                                                                                       arguments,
+                                                                                                                                                       memory,
+                                                                                                                                                       dependent.isPresent(),
+                                                                                                                                                       own.or(false),
+                                                                                                                                                       install.isPresent(),
+                                                                                                                                                       tags,
+                                                                                                                                                       left.or(new TreeMap<>()),
+                                                                                                                                                       seconds));
     }
 
     private static Result<ProveFile.ModuleRule> consistent(Members object, ProveFile.ModuleRule rule) {
@@ -247,6 +256,18 @@ public sealed interface ProveJson {
                                                             .toList()));
     }
 
+    /// In file order, as `rules`; "" says that no module reads.
+    private static Result<List<Scope.DocumentRule>> documents(Field field) {
+        return field.members()
+                    .flatMap(members -> Result.allOf(members.entrySet()
+                                                            .stream()
+                                                            .map(entry -> entry.getValue()
+                                                                               .textOrEmpty()
+                                                                               .map(module -> Scope.DocumentRule.documentRule(entry.getKey(),
+                                                                                                                              module)))
+                                                            .toList()));
+    }
+
     /// A value and the name a refusal gives it.
     record Field(String name, JsonNode node) {
         static Field field(String name, JsonNode node) {
@@ -298,6 +319,12 @@ public sealed interface ProveJson {
         Result<String> text() {
             return node.isString() && !node.asString()
                                            .isEmpty()
+                   ? Result.success(node.asString())
+                   : refused("expected a text");
+        }
+
+        Result<String> textOrEmpty() {
+            return node.isString()
                    ? Result.success(node.asString())
                    : refused("expected a text");
         }

@@ -103,11 +103,20 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
                                          .toList();
     }
 
-    /// The module's own timing, else what its timed classes take together.
+    /// The `seconds` of the module in prove.json, else its own timing.
+    private Option<Double> measured(String module) {
+        return input.file()
+                    .rule(module)
+                    .flatMap(ProveFile.ModuleRule::seconds)
+                    .map(Integer::doubleValue)
+                    .orElse(() -> Option.option(input.seconds().get(module)));
+    }
+
+    /// The measured time of the module, else what its timed classes take together.
     private double weight(String module) {
         return untested.contains(module)
                ? UNKNOWN_MODULE_SECONDS
-               : Option.option(input.seconds().get(module)).or(() -> timedClasses(module));
+               : measured(module).or(() -> timedClasses(module));
     }
 
     private double timedClasses(String module) {
@@ -129,13 +138,39 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
     }
 
     private double shardSeconds(String module, List<String> classes, int shards) {
-        if (classes.stream().anyMatch(input.seconds()::containsKey)) {
-            return seconds(classes);
-        }
+        return percentile(module).map(untimed -> sum(classes, untimed))
+                         .or(() -> measured(module).map(total -> total / shards)
+                                           .or(UNKNOWN_SHARD_SECONDS));
+    }
 
-        return Option.option(input.seconds().get(module))
-                     .map(total -> total / shards)
-                     .or(UNKNOWN_SHARD_SECONDS);
+    private double sum(List<String> classes, double untimed) {
+        return classes.stream()
+                      .mapToDouble(name -> input.seconds()
+                                                .getOrDefault(name, untimed))
+                      .sum();
+    }
+
+    /// What a class without a timing weighs in a shard: the 75th percentile of the module's timed classes, interpolated between
+    /// the two nearest and rounded up. None when no class of the module is timed.
+    private Option<Double> percentile(String module) {
+        var timed = Selection.classesOf(input, module)
+                             .stream()
+                             .filter(input.seconds()::containsKey)
+                             .mapToDouble(input.seconds()::get)
+                             .sorted()
+                             .toArray();
+
+        return Option.some(timed)
+                     .filter(values -> values.length > 0)
+                     .map(Jobs::upperQuartile);
+    }
+
+    private static double upperQuartile(double[] sorted) {
+        var position = (sorted.length - 1) * 0.75;
+        var lower = (int) position;
+        var upper = Math.min(lower + 1, sorted.length - 1);
+
+        return Math.ceil(sorted[lower] + (sorted[upper] - sorted[lower]) * (position - lower));
     }
 
     /// One group when the modules are short together; else each long one alone and the rest spread over the groups that are left.

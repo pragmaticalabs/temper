@@ -18,6 +18,7 @@ public sealed interface ProofText {
         return Stream.of(header(proving),
                          jobs(proving, directory, base),
                          leftOut(proving.plan()),
+                         documents(proving),
                          doubts(proving),
                          warnings(proving))
                      .flatMap(lines -> lines)
@@ -101,6 +102,28 @@ public sealed interface ProofText {
                         + " GiB, limit " + job.limitMinutes()
                         + " min)",
                          "  " + command);
+    }
+
+    /// Every changed path that was taken for a document, with what became of it.
+    private static Stream<String> documents(Proving proving) {
+        return proving.scope()
+                      .fates()
+                      .entrySet()
+                      .stream()
+                      .flatMap(entry -> entry.getValue() instanceof Fate.Document document
+                                        ? Stream.of(documentLine(entry.getKey(),
+                                                                 document))
+                                        : Stream.empty());
+    }
+
+    private static String documentLine(String path, Fate.Document document) {
+        var what = document.modules().isEmpty()
+                   ? "document, changes no module: "
+                   : "document a pom names, changes " + modules(document.modules()) + ": ";
+
+        return what + path + " (read by " + document.reader()
+                                                    .map(ProofText::named)
+                                                    .or("none") + ")";
     }
 
     private static Stream<String> leftOut(Plan plan) {

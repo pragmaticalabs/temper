@@ -2,6 +2,8 @@ package org.pragmatica.temper.v2.cli.prove;
 
 import java.util.List;
 
+import org.pragmatica.lang.Option;
+
 
 /// What became of one changed path: every path ends in exactly one of these.
 public sealed interface Fate {
@@ -9,6 +11,13 @@ public sealed interface Fate {
     record Selects(List<String> modules) implements Fate {
         public static Selects selects(List<String> modules) {
             return new Selects(List.copyOf(modules));
+        }
+    }
+
+    /// A document: it changes no module, `reader` is selected for it, and `modules` are those whose pom names it.
+    record Document(Option<String> reader, List<String> modules) implements Fate {
+        public static Document document(Option<String> reader, List<String> modules) {
+            return new Document(reader, List.copyOf(modules));
         }
     }
 

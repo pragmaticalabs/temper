@@ -52,6 +52,7 @@ public sealed interface ProveSources {
                                          commits.head()),
                           proveFile(commits))
                      .flatMap((input, file) -> Scope.scope(input,
+                                                           file.documents(),
                                                            PomXml.pomXml())
                                                     .flatMap(scope -> planned(commits, limit, input, file, scope)));
     }
@@ -70,7 +71,7 @@ public sealed interface ProveSources {
                                            Scope scope) {
         return Result.all(GitScope.texts(commits.directory(),
                                          commits.head(),
-                                         TestClasses::candidate),
+                                         TestClasses::testSource),
                           GitScope.texts(commits.directory(),
                                          commits.point(),
                                          file.timings()::containsKey)
@@ -97,13 +98,15 @@ public sealed interface ProveSources {
                                                                                                   lists,
                                                                                                   unsplit.seconds()),
                                                                               PomXml.pomXml()))
-                         .flatMap(plan -> moved(commits, plan).map(moved -> Proving.proving(commits.head(),
-                                                                                            commits.point(),
-                                                                                            unsplit.scope(),
-                                                                                            plan,
-                                                                                            missing,
-                                                                                            moved,
-                                                                                            repository(commits))));
+                         .flatMap(plan -> moved(commits,
+                                                unsplit.file(),
+                                                plan).map(moved -> Proving.proving(commits.head(),
+                                                                                   commits.point(),
+                                                                                   unsplit.scope(),
+                                                                                   plan,
+                                                                                   missing,
+                                                                                   moved,
+                                                                                   repository(commits))));
     }
 
     private static Result<Map<String, List<List<String>>>> shardLists(Commits commits,
@@ -139,11 +142,12 @@ public sealed interface ProveSources {
     }
 
     /// The modules the jobs build that the base changed since the branch point, by the rules of `Scope`.
-    private static Result<List<String>> moved(Commits commits, Plan plan) {
+    private static Result<List<String>> moved(Commits commits, ProveFile file, Plan plan) {
         return GitScope.input(commits.directory(),
                               commits.point(),
                               commits.base())
                        .flatMap(input -> Scope.scope(input,
+                                                     file.documents(),
                                                      PomXml.pomXml()))
                        .map(changed -> changed.changed()
                                               .stream()

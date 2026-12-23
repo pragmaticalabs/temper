@@ -42,8 +42,18 @@ record Selection(SortedSet<String> tested,
                                                     path -> targets(path, file, reactor),
                                                     (first, _) -> first,
                                                     TreeMap::new));
-        var targets = Stream.concat(others.values().stream().flatMap(Option::stream),
-                                    scope.fates().keySet().stream().flatMap(path -> readers(path, file, reactor)))
+        var asked = scope.fates()
+                         .entrySet()
+                         .stream()
+                         .filter(entry -> !(entry.getValue() instanceof Fate.Document))
+                         .flatMap(entry -> readers(entry.getKey(),
+                                                   file,
+                                                   reactor));
+        var documentReaders = scope.fates().values().stream().flatMap(Selection::documentReader);
+        var targets = Stream.of(others.values().stream().flatMap(Option::stream),
+                                asked,
+                                documentReaders)
+                            .flatMap(modules -> modules)
                             .collect(Collectors.toSet());
         var uncovered = others.entrySet()
                               .stream()
@@ -74,6 +84,13 @@ record Selection(SortedSet<String> tested,
                              .collect(Collectors.toCollection(TreeSet::new));
 
         return selection(tested, left, built, uncovered);
+    }
+
+    private static Stream<String> documentReader(Fate fate) {
+        return fate instanceof Fate.Document document
+               ? document.reader()
+                         .stream()
+               : Stream.empty();
     }
 
     private static boolean buildFile(String path, Reactor reactor) {
@@ -240,8 +257,21 @@ record Selection(SortedSet<String> tested,
                           .stream()
                           .filter(module -> !present.contains(module))
                           .map(module -> "modules." + module);
-        var rules = Stream.concat(unusedRules("otherFiles", file.otherFiles(), present),
-                                  unusedRules("readBy", file.readBy(), present));
+        var documents = file.documents()
+                            .stream()
+                            .filter(rule -> !rule.reader()
+                                                 .isEmpty())
+                            .map(rule -> ProveFile.Rule.rule(rule.glob(),
+                                                             rule.reader()))
+                            .toList();
+        var rules = Stream.of(unusedRules("otherFiles",
+                                          file.otherFiles(),
+                                          present),
+                              unusedRules("readBy",
+                                          file.readBy(),
+                                          present),
+                              unusedRules("documents", documents, present))
+                          .flatMap(found -> found);
         var classes = Stream.concat(tested.stream(),
                                     noTestClasses.stream())
                             .flatMap(module -> file.rule(module)

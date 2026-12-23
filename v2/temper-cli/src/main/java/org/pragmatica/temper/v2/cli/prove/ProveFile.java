@@ -14,6 +14,8 @@ import org.pragmatica.lang.Option;
 ///
 /// Rules in `otherFiles` are tried in file order on a path no module owns, the first one naming a module of the reactor wins. Rules
 /// in `readBy` add their module for every path they match, owned or not. Neither is ever applied to a pom.
+/// A path that a rule of `documents` matches changes no module: only the rule's reader is selected, and `otherFiles` and `readBy`
+/// are not asked about it.
 /// `timings` maps a file of the repository to a pattern with the groups `name` and `seconds`, one timing per matching line.
 public record ProveFile(List<String> buildFirst,
                         List<String> arguments,
@@ -22,6 +24,7 @@ public record ProveFile(List<String> buildFirst,
                         SortedMap<String, ModuleRule> modules,
                         List<Rule> otherFiles,
                         List<Rule> readBy,
+                        List<Scope.DocumentRule> documents,
                         SortedMap<String, String> timings) {
     public static ProveFile proveFile(List<String> buildFirst,
                                       List<String> arguments,
@@ -30,6 +33,7 @@ public record ProveFile(List<String> buildFirst,
                                       SortedMap<String, ModuleRule> modules,
                                       List<Rule> otherFiles,
                                       List<Rule> readBy,
+                                      List<Scope.DocumentRule> documents,
                                       SortedMap<String, String> timings) {
         return new ProveFile(List.copyOf(buildFirst),
                              List.copyOf(arguments),
@@ -38,6 +42,7 @@ public record ProveFile(List<String> buildFirst,
                              Collections.unmodifiableSortedMap(new TreeMap<>(modules)),
                              List.copyOf(otherFiles),
                              List.copyOf(readBy),
+                             List.copyOf(documents),
                              Collections.unmodifiableSortedMap(new TreeMap<>(timings)));
     }
 
@@ -48,6 +53,7 @@ public record ProveFile(List<String> buildFirst,
                          List.of(),
                          Memory.memory(Option.none(), Option.none(), Option.none(), new TreeMap<>()),
                          new TreeMap<>(),
+                         List.of(),
                          List.of(),
                          List.of(),
                          new TreeMap<>());
@@ -82,6 +88,7 @@ public record ProveFile(List<String> buildFirst,
     }
 
     /// One entry of `modules`. `shards` comes with a `splitter`; `leftToCi` is keyed by test class, the value is the reason.
+    /// `seconds` is the measured time of the module's tests.
     public record ModuleRule(Option<Integer> shards,
                              Option<String> splitter,
                              Option<String> goal,
@@ -91,7 +98,8 @@ public record ProveFile(List<String> buildFirst,
                              boolean ownJob,
                              boolean installsEverything,
                              List<String> skippedTags,
-                             SortedMap<String, String> leftToCi) {
+                             SortedMap<String, String> leftToCi,
+                             Option<Integer> seconds) {
         public static ModuleRule moduleRule(Option<Integer> shards,
                                             Option<String> splitter,
                                             Option<String> goal,
@@ -101,7 +109,8 @@ public record ProveFile(List<String> buildFirst,
                                             boolean ownJob,
                                             boolean installsEverything,
                                             List<String> skippedTags,
-                                            SortedMap<String, String> leftToCi) {
+                                            SortedMap<String, String> leftToCi,
+                                            Option<Integer> seconds) {
             return new ModuleRule(shards,
                                   splitter,
                                   goal,
@@ -111,7 +120,8 @@ public record ProveFile(List<String> buildFirst,
                                   ownJob,
                                   installsEverything,
                                   List.copyOf(skippedTags),
-                                  Collections.unmodifiableSortedMap(new TreeMap<>(leftToCi)));
+                                  Collections.unmodifiableSortedMap(new TreeMap<>(leftToCi)),
+                                  seconds);
         }
     }
 
