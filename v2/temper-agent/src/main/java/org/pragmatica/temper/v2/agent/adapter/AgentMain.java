@@ -152,13 +152,15 @@ public sealed interface AgentMain {
         return Result.all(AgentEnvironment.read(env),
                           AgentEnvironment.stateDir(env),
                           AgentEnvironment.unitArgv(env),
+                          AgentEnvironment.gitMax(env),
                           AgentCgroup.read(HostAdapters.rootedFiles(host)))
-                     .map((config, dir, argv, agent) -> loop(config, dir, argv, agent, host, seams));
+                     .map((config, dir, argv, gitMax, agent) -> loop(config, dir, argv, gitMax, agent, host, seams));
     }
 
     private static PollLoop loop(AgentConfig config,
                                  Path dir,
                                  UnitArgv plain,
+                                 long gitMax,
                                  AgentCgroup agent,
                                  Path host,
                                  AgentSeams seams) {
@@ -240,7 +242,8 @@ public sealed interface AgentMain {
                            .or(() -> JobSources.jobSources(HttpSourceFetch.httpSourceFetch(client,
                                                                                            config.controller(),
                                                                                            config.key()),
-                                                           seams.git(),
+                                                           seams.gitRunner(gitMax,
+                                                                           argv.manager().uid()),
                                                            onHost(host,
                                                                   dir.resolve("mirror")),
                                                            onHost(host,

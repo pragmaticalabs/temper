@@ -11,7 +11,7 @@ place that writes a number is emit(); it rejects anything that is not a non-nega
                terms-optional-absent, never a default, so a caller reads "not measured yet" by the code alone and keeps the upper bound)
                (provisional_count: how many of m and the terms are provisional; seed-host refuses a move while it is above 0)
   sha256       prints the sha-256 of the terms file (its bytes as they are on disk, not parsed): the ONLY agent-side terms hasher
-  derive q | bmax | h_nominal | headroom_base | agent memory_max|xmx|non_heap | temperd memory_max|memory_min|xmx
+  derive q | bmax | h_nominal | headroom_base | agent memory_max|xmx|non_heap|git_max | temperd memory_max|memory_min|xmx
   live total | free | kreclaimable
   check        prints nothing; refuses a file whose Q (derive q) is below Q_min or whose S is below S_min (#501 F2: seed-host's live invariant, read here too)
   schema       prints the one schema version this program parses
@@ -65,7 +65,7 @@ M_KEYS = ("value", "provisional", "basis")
 GET_TERMS = ("memtotal", "L", "t_L", "S", "S_min", "C", "P", "A", "m_ppm", "arc_cap", "reserve", "watermark", "disk_floor",
              "min_free_kbytes", "watermark_scale_factor", "provisional_count", "overlap")
 DERIVE_SIMPLE = ("q", "bmax", "h_nominal", "headroom_base")
-DERIVE_GROUPS = {"agent": ("memory_max", "xmx", "non_heap"), "temperd": ("memory_max", "memory_min", "xmx")}
+DERIVE_GROUPS = {"agent": ("memory_max", "xmx", "non_heap", "git_max"), "temperd": ("memory_max", "memory_min", "xmx")}
 LIVE_FIELDS = {"total": "MemTotal", "free": "MemFree", "kreclaimable": "KReclaimable"}
 OPTION_USERS = {"--terms-file": ("get", "derive", "check", "sha256"), "--meminfo-file": ("derive", "check", "live")}
 M_TOKEN = re.compile(r"(?<![A-Za-z0-9_])m=([^\s,;)]+)")
@@ -442,6 +442,9 @@ def get_value(terms, name):
 AGENT_NON_HEAP_MIB = {"metaspace": 96, "code_cache": 64, "direct": 64, "thread_stacks": 64, "gc": 16, "compiler": 64, "other": 80}
 NON_HEAP_PEAK = {"agent": sum(AGENT_NON_HEAP_MIB.values()) * MIB}
 NON_HEAP_MARGIN = {"agent": 128 * MIB}
+# temper#567: terms.A is the share of the agent and its git together (both were charged to the agent's unit until then, so a git peak beside a
+# full heap got the agent killed). git's part is a limit of its own (the scopes' slice); the agent's unit gets the rest.
+AGENT_GIT = 512 * MIB
 
 
 def non_heap_budget(owner):
@@ -466,6 +469,14 @@ def heap_that_fits(owner, memory_max):
     return refuse_unfit(owner, memory_max, room // MIB * MIB)
 
 
+def agent_share(total):
+    """What the agent's unit may have of terms.A: A less git's share, refused when the rest cannot hold any heap beside the non-heap budget."""
+    least = non_heap_budget("agent") + MIB
+    if total - AGENT_GIT < least:
+        refuse(83, "terms-agent-split", "A %d does not hold git's share %d beside an agent of at least %d" % (total, AGENT_GIT, least))
+    return total - AGENT_GIT
+
+
 def derive_value(terms, words):
     if words == ["q"]:
         return bound(closed_sum(terms))
@@ -484,7 +495,10 @@ def derive_value(terms, words):
     return bound(floor_mib(base) if field == "xmx" else base)
 
 
-def agent_value(memory_max, field):
+def agent_value(total, field):
+    memory_max = agent_share(total)
+    if field == "git_max":
+        return bound(AGENT_GIT)
     if field == "xmx":
         return bound(heap_that_fits("agent", memory_max))
     if field == "non_heap":
