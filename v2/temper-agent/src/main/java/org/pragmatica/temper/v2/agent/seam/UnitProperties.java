@@ -52,6 +52,8 @@ public record UnitProperties(Map<String, String> values) {
                                                                86_400_000_000_000L);
 
     private static final String WHAT = "systemctl show";
+    /// A double-quoted item of a list property (a value with a space).
+    private static final Pattern QUOTED = Pattern.compile("\"(?:\\\\.|[^\"\\\\])*\"");
 
     public UnitProperties(Map<String, String> values) {
         this.values = Map.copyOf(values);
@@ -74,6 +76,12 @@ public record UnitProperties(Map<String, String> values) {
     public Result<String> text(String key) {
         return Option.option(values.get(key)).toResult(HostError.Malformed.malformed(WHAT,
                                                                                      "property " + key + " is missing"));
+    }
+
+    /// The items of a space-separated list property (`Environment=`). A quoted item is left out whole, so text inside a value is never
+    /// read as an item of its own.
+    public Result<List<String>> plainItems(String key) {
+        return text(key).map(value -> Arrays.asList(QUOTED.matcher(value).replaceAll("").split(" ")));
     }
 
     /// A property that is a whole number.

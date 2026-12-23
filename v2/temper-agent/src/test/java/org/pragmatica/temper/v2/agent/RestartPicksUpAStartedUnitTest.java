@@ -182,6 +182,15 @@ class RestartPicksUpAStartedUnitTest {
     }
 
     @Test
+    void theTicketNamedInsideAnotherVariablesValue_isNeverAdopted() throws Exception {
+        assertNeverAdopted(UnitShowFixture.adoptable(StopFixture.INVOCATION,
+                                                     StopFixture.CGROUP,
+                                                     "t00000000002",
+                                                     UnitShowFixture.STARTED_LATER)
+                                          .replace("-B verify\"", "-B TEMPER_TICKET=" + StartPathFixture.ID.text() + " verify\""));
+    }
+
+    @Test
     void aUnitStartedBeforeTheGrant_isNeverAdopted() throws Exception {
         assertNeverAdopted(UnitShowFixture.adoptable(StopFixture.INVOCATION,
                                                      StopFixture.CGROUP,

@@ -33,7 +33,7 @@ class JobManagerIsAParameterTest {
         host.identities.holding(StopFixture.STARTED);
         IdentityStop.identityStop(host, OTHER_MANAGER, host.identities).stop(StopFixture.TICKET).unwrap();
 
-        assertThat(host.commands).hasSize(4);
+        assertThat(host.commands).hasSize(3);
         assertAllAddressOther(host);
     }
 

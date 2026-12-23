@@ -1,9 +1,7 @@
 package org.pragmatica.temper.v2.agent.unit;
 
 import java.time.temporal.ChronoUnit;
-import java.util.Arrays;
 import java.util.List;
-import java.util.regex.Pattern;
 
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
@@ -38,9 +36,6 @@ public record UnitAdoption(CommandRunner runner,
                            UnitIdentities identities,
                            AgentCgroup agent,
                            Fn1<Result<Option<UtcInstant>>, TicketId> grantedAt) {
-    /// A double-quoted item of `Environment=` (a value with a space): dropped before the split, so text inside a value is never read as a variable.
-    private static final Pattern QUOTED = Pattern.compile("\"(?:\\\\.|[^\"\\\\])*\"");
-
     public UnitAdoption(CommandRunner runner,
                         UnitManager manager,
                         UnitIdentities identities,
@@ -93,7 +88,7 @@ public record UnitAdoption(CommandRunner runner,
     }
 
     private Result<UnitIdentity> adopted(TicketId id, Loaded live, UnitProperties properties) {
-        return properties.text("Environment")
+        return properties.plainItems("Environment")
                          .flatMap(environment -> ofTicket(id, live, environment))
                          .flatMap(checked -> grantedAt.apply(id))
                          .flatMap(granted -> sinceGrant(live, granted))
@@ -101,10 +96,8 @@ public record UnitAdoption(CommandRunner runner,
                          .flatMap(checked -> recorded(id, live));
     }
 
-    private static Result<Loaded> ofTicket(TicketId id, Loaded live, String environment) {
-        var named = Arrays.asList(QUOTED.matcher(environment).replaceAll("").split(" ")).contains("TEMPER_TICKET=" + id.text());
-
-        return named
+    private static Result<Loaded> ofTicket(TicketId id, Loaded live, List<String> environment) {
+        return environment.contains("TEMPER_TICKET=" + id.text())
                ? success(live)
                : refused(live, "its environment does not name ticket " + id.value());
     }
