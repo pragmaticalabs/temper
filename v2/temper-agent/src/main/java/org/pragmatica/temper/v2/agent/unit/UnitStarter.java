@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.agent.unit;
 
 import java.util.List;
 
+import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -17,6 +18,7 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
@@ -30,8 +32,9 @@ import static org.pragmatica.lang.Unit.unit;
 /// and the job fails with `CgroupMisplaced`; when that stop fails too, the stop's failure is the one reported, never a unit left
 /// running unreported.
 ///
-/// A crash between `systemd-run` and the write of `unit.json` leaves a unit with no identity: the stop refuses it
-/// (`NoIdentity`), and the adopt of the next IB2 reads the unit and records its identity then (marked guess G8).
+/// A kill between `systemd-run` and the write of `unit.json`, or a failed read after `systemd-run`, leaves a unit with no identity, which
+/// the stop refuses (`NoIdentity`). `UnitAdoption` picks it up by its name: at agent start (`StartRecovery`), before a preparation
+/// begins (`JobStart`) and here before `systemd-run`, which would fail on the loaded name (temper#568).
 ///
 /// The manager the unit starts under is a parameter (`UnitManager`) and the read-back addresses it, never the agent's own; an argv
 /// vector built for another uid's manager than the one given is refused before anything runs (a unit started under one manager
@@ -41,19 +44,22 @@ public record UnitStarter(CommandRunner runner,
                           UnitArgv argv,
                           UnitIdentities identities,
                           UnitStop stop,
-                          AgentCgroup agent) {
+                          AgentCgroup agent,
+                          UnitAdoption adoption) {
     public UnitStarter(CommandRunner runner,
                        UnitManager manager,
                        UnitArgv argv,
                        UnitIdentities identities,
                        UnitStop stop,
-                       AgentCgroup agent) {
+                       AgentCgroup agent,
+                       UnitAdoption adoption) {
         this.runner = runner;
         this.manager = manager;
         this.argv = argv;
         this.identities = identities;
         this.stop = stop;
         this.agent = agent;
+        this.adoption = adoption;
         Components.nonNull(this);
     }
 
@@ -62,8 +68,20 @@ public record UnitStarter(CommandRunner runner,
                                           UnitArgv argv,
                                           UnitIdentities identities,
                                           UnitStop stop,
-                                          AgentCgroup agent) {
-        return new UnitStarter(runner, manager, argv, identities, stop, agent);
+                                          AgentCgroup agent,
+                                          Fn1<Result<Option<UtcInstant>>, TicketId> grantedAt) {
+        return new UnitStarter(runner,
+                               manager,
+                               argv,
+                               identities,
+                               stop,
+                               agent,
+                               UnitAdoption.unitAdoption(runner, manager, identities, agent, grantedAt));
+    }
+
+    /// The identity of the ticket's unit, picked up from the manager when none is recorded (`UnitAdoption`).
+    public Result<Option<UnitIdentity>> adopt(TicketId id) {
+        return adoption.adopt(id);
     }
 
     /// The identity of the unit of ticket `id` started with the budget, spec and source bundle (none: a sha source) the ticket's `accept.json` holds, recorded.
@@ -86,6 +104,12 @@ public record UnitStarter(CommandRunner runner,
     }
 
     private Result<UnitIdentity> launched(TicketId id, long budget, Spec spec, Option<String> bundle) {
+        return adoption.adopt(id)
+                       .flatMap(found -> found.map(Result::success)
+                                              .or(() -> run(id, budget, spec, bundle)));
+    }
+
+    private Result<UnitIdentity> run(TicketId id, long budget, Spec spec, Option<String> bundle) {
         return argv.start(id, budget, spec, bundle)
                    .flatMap(this::ran)
                    .flatMap(done -> UnitStatus.read(runner,

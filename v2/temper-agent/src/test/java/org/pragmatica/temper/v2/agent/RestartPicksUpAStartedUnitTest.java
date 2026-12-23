@@ -212,6 +212,7 @@ class RestartPicksUpAStartedUnitTest {
         killedAfterTheStart();
         var next = agent();
 
+        assertThat(next.has(StartPathFixture.ID, BookPaths.UNIT)).isTrue();
         assertThat(identity(next)).contains(StopFixture.INVOCATION);
         host.showing(UnitShowFixture.adoptable("f".repeat(32), StopFixture.CGROUP));
         next.loopReplying(ProductionWiringFixture.cancelling(StartPathFixture.ID)).pollOnce().unwrap();
