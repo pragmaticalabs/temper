@@ -1,5 +1,8 @@
 package org.pragmatica.temper.v2.cli.prove;
 
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.Set;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -47,6 +50,52 @@ record Jobs(PlanInput input, Reactor reactor, Map<String, List<String>> profiles
         return Stream.concat(planner.all(tested, shards).stream(),
                              planner.compileJobs(compiled))
                      .toList();
+    }
+
+    /// What each job's verdict compares. A module without tests, or one that is only compiled, has no counted class.
+    static List<Plan.Required> required(PlanInput input,
+                                        List<Plan.Job> jobs,
+                                        List<String> untested,
+                                        List<String> compiled) {
+        var notTested = Stream.concat(untested.stream(), compiled.stream()).collect(Collectors.toSet());
+
+        return jobs.stream()
+                   .map(job -> required(input, job, notTested))
+                   .toList();
+    }
+
+    private static Plan.Required required(PlanInput input, Plan.Job job, Set<String> notTested) {
+        var listed = job.shard().map(shard -> input.shardLists()
+                                                   .get(job.modules().getFirst())
+                                                   .get(shard - 1));
+        var counted = job.modules()
+                         .stream()
+                         .filter(module -> !notTested.contains(module))
+                         .flatMap(module -> Option.option(input.testNames().get(module))
+                                                  .stream()
+                                                  .map(names -> Map.entry(module,
+                                                                          own(names, listed))))
+                         .filter(entry -> !entry.getValue()
+                                                .isEmpty())
+                         .collect(Collectors.toMap(Map.Entry::getKey,
+                                                   Map.Entry::getValue,
+                                                   (first, _) -> first,
+                                                   TreeMap::new));
+        var unread = job.modules()
+                        .stream()
+                        .filter(input.unread()::containsKey)
+                        .collect(Collectors.toCollection(TreeSet::new));
+
+        return Plan.Required.required(job, counted, unread);
+    }
+
+    /// The names a job runs: all of them, or those whose simple name its shard lists.
+    private static List<String> own(List<String> names, Option<List<String>> listed) {
+        return names.stream()
+                    .filter(name -> listed.map(list -> list.contains(name.substring(name.lastIndexOf('.') + 1)))
+                                          .or(true))
+                    .sorted()
+                    .toList();
     }
 
     /// The modules `prove.json` leaves to CI are compiled, their tests not run: those of the default build together, a profile

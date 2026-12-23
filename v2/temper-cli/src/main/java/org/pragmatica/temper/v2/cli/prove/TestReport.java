@@ -13,16 +13,18 @@ import org.pragmatica.lang.Result;
 
 
 /// What the test sources say: the counted classes per module, the lines about what a module's job does not run (`notRun`), and
-/// the classes counted at the branch point whose source is no longer at head (`gone`). Exclusions are the head's, applied to both.
+/// the classes counted at the branch point whose source is no longer at head (`gone`), and the full names of the counted classes (`names`). Exclusions are the head's, applied to both.
 public record TestReport(Map<String, List<String>> classes,
                          SortedMap<String, List<String>> notRun,
                          SortedMap<String, List<String>> gone,
-                         SortedMap<String, List<String>> unread) {
+                         SortedMap<String, List<String>> unread,
+                         Map<String, List<String>> names) {
     private static TestReport testReport(Map<String, List<String>> classes,
                                          SortedMap<String, List<String>> notRun,
                                          SortedMap<String, List<String>> gone,
-                                         SortedMap<String, List<String>> unread) {
-        return new TestReport(classes, notRun, gone, unread);
+                                         SortedMap<String, List<String>> unread,
+                                         Map<String, List<String>> names) {
+        return new TestReport(classes, notRun, gone, unread, names);
     }
 
     public static Result<TestReport> testReport(Map<String, String> poms,
@@ -87,8 +89,14 @@ public record TestReport(Map<String, List<String>> classes,
                                                                     .stream()
                                                                     .map(setting -> Map.entry(module, setting)))
                                                  .or(Stream.empty()));
+        var names = now.stream()
+                       .filter(TestClasses.Found::counted)
+                       .collect(Collectors.groupingBy(TestClasses.Found::module,
+                                                      Collectors.mapping(found -> relative(found.path()).replace('/',
+                                                                                                                 '.'),
+                                                                         Collectors.toList())));
 
-        return testReport(classes, grouped(Stream.concat(unresolved, left)), grouped(gone), grouped(unread));
+        return testReport(classes, grouped(Stream.concat(unresolved, left)), grouped(gone), grouped(unread), names);
     }
 
     private static List<String> excluded(Map<String, Exclusions> exclusions,

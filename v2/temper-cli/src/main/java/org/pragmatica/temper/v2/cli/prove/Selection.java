@@ -194,7 +194,8 @@ record Selection(SortedSet<String> tested,
                          scanners(input, reactor),
                          selectedOnly(input.notRun()),
                          input.gone(),
-                         selectedOnly(input.unread()));
+                         selectedOnly(input.unread()),
+                         Jobs.required(input.split(lists), jobs, noTestClasses, compiled));
     }
 
     /// The lines about modules a job tests or only builds; a module left to CI is named whole.
