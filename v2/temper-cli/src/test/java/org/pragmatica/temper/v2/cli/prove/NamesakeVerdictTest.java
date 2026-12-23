@@ -77,6 +77,18 @@ class NamesakeVerdictTest {
     }
 
     @Test
+    void blocks_whenTheOtherModulesNameBeginsWithThisOnes() {
+        var required = Plan.Required.required(Plan.Job.job(List.of("lib"), Option.none(), 4, 30, List.of()),
+                                              new TreeMap<>(Map.of("lib", List.of("p.XTest"))),
+                                              new TreeSet<>(),
+                                              new TreeMap<>(Map.of("p.XTest", new TreeSet<>(Set.of("lib", "lib-more")))));
+        var run = record(clean().reported("p.XTest").rows(List.of(row("lib", 1), row("lib-more", 1))));
+
+        assertThat(TestsRan.of(required, run).blockers())
+            .containsExactly("p.XTest stands in lib and lib-more: the report does not say which of them ran");
+    }
+
+    @Test
     void passes_whenTheOtherModuleHasNoRowWithTests() {
         assertThat(blockers(List.of(row("lib", 1)))).isEmpty();
         assertThat(blockers(List.of(row("lib", 1), row("app", 0)))).isEmpty();
