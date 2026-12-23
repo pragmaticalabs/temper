@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.cli.prove.Plan.Job;
 
@@ -251,6 +252,95 @@ class PlanTest {
         var planned = plan(input(noFile(), classes(), lists(), Map.of("lib", 90000.0), "lib/src/L.java"));
 
         assertThat(planned.jobs().getFirst().limitMinutes()).isEqualTo(240);
+    }
+
+    private static final String DOCUMENTS = """
+        {"documents": {"**/.internal/**": "", "*.md": "checks"}, "readBy": {"*.md": "e2e"}, "otherFiles": {"*": "app"}}""";
+
+    @Test
+    void aDocumentInAModule_selectsItsReader_notTheModuleOrItsDependents() {
+        var planned = plan(input(file(DOCUMENTS), "lib/README.md"));
+
+        assertThat(modulesOf(planned)).containsExactly(List.of("checks"));
+        assertThat(planned.uncovered()).isEmpty();
+    }
+
+    @Test
+    void aDocumentNoModuleReads_selectsNothing() {
+        var planned = plan(input(file(DOCUMENTS), "lib/.internal/notes.md", ".internal/x.txt"));
+
+        assertThat(planned.jobs()).isEmpty();
+        assertThat(planned.uncovered()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"lib/src/main/resources/x.md", "lib/src/test/resources/x.md"})
+    void aDocumentUnderSrc_selectsItsModule(String path) {
+        var planned = plan(input(file("{\"documents\": {\"*.md\": \"\"}}"), path));
+
+        assertThat(planned.jobs()).flatExtracting(Job::modules).contains("lib", "app");
+    }
+
+    @Test
+    void documentsThatMatchEverything_doNotSwallowAPomTheMvnDirectoryOrSources() {
+        var all = file("{\"documents\": {\"**\": \"\"}}");
+
+        assertThat(input(all, ".mvn/maven.config").scope().everything().isPresent()).isTrue();
+        assertThat(input(all, "lib/pom.xml").scope().fates().get("lib/pom.xml")).isEqualTo(Fate.NoEffect.noEffect());
+        assertThat(input(all, "lib/src/L.java").scope().changed()).containsExactly("lib");
+    }
+
+    @Test
+    void aDocumentEntryNamingNoModule_isListedAndPassedOver() {
+        var planned = plan(input(file("{\"documents\": {\"lib/*.md\": \"nope\", \"*.md\": \"\"}}"), "lib/README.md"));
+
+        assertThat(planned.jobs()).isEmpty();
+        assertThat(planned.unusedEntries()).containsExactly("documents.lib/*.md: nope");
+
+        var alone = plan(input(file("{\"documents\": {\"*.md\": \"nope\"}}"), "lib/README.md"));
+
+        assertThat(alone.jobs()).flatExtracting(Job::modules).contains("lib");
+    }
+
+    private static PlanInput splitTimed(List<List<String>> split) {
+        var own = classes();
+        own.put("split", List.of("T1Test", "T2Test", "T3Test", "T4Test", "T5Test", "T6Test"));
+        var seconds = Map.of("T1Test", 1000.0, "T2Test", 2000.0, "T3Test", 3000.0, "T4Test", 4000.0);
+
+        return input(file(FILE), own, Map.of("split", split), seconds, "split/src/S.java");
+    }
+
+    @Test
+    void aClassWithoutATiming_weighsThe75thPercentileOfTheModulesTimedClasses() {
+        var planned = plan(splitTimed(List.of(List.of("T5Test"), List.of("T1Test", "T2Test", "T3Test", "T4Test", "T6Test"))));
+
+        // p75 of 1000..4000 is 3250 s; 2 * (8 + 3250 / 60) = 124
+        assertThat(planned.jobs().getFirst().limitMinutes()).isEqualTo(124);
+    }
+
+    @Test
+    void aShardWithNoTimedClass_weighsEveryOneByThePercentile() {
+        var planned = plan(splitTimed(List.of(List.of("T5Test", "T6Test"), List.of("T1Test", "T2Test", "T3Test", "T4Test"))));
+
+        // 2 * 3250 s: 2 * (8 + 6500 / 60) = 232
+        assertThat(planned.jobs().getFirst().limitMinutes()).isEqualTo(232);
+    }
+
+    @Test
+    void theSecondsOfAModule_beatTheTimingFiles() {
+        var planned = plan(input(file("{\"modules\": {\"lib\": {\"seconds\": 3000}}}"), classes(), lists(),
+                                 Map.of("lib", 600.0), "lib/src/L.java"));
+
+        // 2 * (8 + 3000 / 60)
+        assertThat(planned.jobs().getFirst().limitMinutes()).isEqualTo(116);
+    }
+
+    @Test
+    void theSecondsOfAShardedModule_areDividedAmongShards_whenNoClassIsTimed() {
+        var planned = plan(input(file("{\"modules\": {\"split\": {\"shards\": 2, \"splitter\": \"s\", \"seconds\": 6000}}}"),
+                                 "split/src/S.java"));
+
+        assertThat(planned.jobs()).extracting(Job::limitMinutes).containsExactly(116, 116);
     }
 
     @Test

@@ -46,6 +46,10 @@ class ProveFileTest {
         reader target that is a list | {"readBy": {"*": []}}                                               | readBy.*: expected a text
         same field twice             | {"arguments": [], "arguments": []}                                  | not JSON
         text after the value         | {} {}                                                               | not JSON
+        seconds of zero              | {"modules": {"m": {"seconds": 0}}}                                  | modules.m.seconds: expected a positive whole number
+        seconds as a fraction        | {"modules": {"m": {"seconds": 1.5}}}                                | modules.m.seconds: expected a positive whole number
+        seconds as a text            | {"modules": {"m": {"seconds": "9"}}}                                | modules.m.seconds: expected a positive whole number
+        document target as a number  | {"documents": {"*.md": 1}}                                          | documents.*.md: expected a text
         not an object                | []                                                                  | prove.json: expected an object
         """)
     void refuses_namingTheField(String name, String text, String expected) {

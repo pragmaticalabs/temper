@@ -181,6 +181,85 @@ class ProveVerbTest {
         assertThat(planned(0)).doesNotContain("built, has no tests");
     }
 
+    // ---- documents
+
+    @Test
+    void aDocument_isPrintedWithItsReader_andNeitherItsModuleNorItsDependentsRun() throws IOException, InterruptedException {
+        start("{\"documents\":{\"*.md\":\"other\"}}");
+        testClass("other", "OtherTest");
+        commit();
+        branch();
+        write("lib/README.md", "x");
+        commit();
+
+        var text = planned(0);
+
+        assertThat(text).contains("document, changes no module: lib/README.md (read by other)").contains("-pl other")
+                        .doesNotContain("lib,").doesNotContain("-pl lib");
+    }
+
+    @Test
+    void aDocumentNobodyReads_isPrinted_andSelectsNothing() throws IOException, InterruptedException {
+        start("{\"documents\":{\"*.md\":\"\"}}");
+        branch();
+        write("lib/README.md", "x");
+        commit();
+
+        assertThat(planned(20)).contains("document, changes no module: lib/README.md (read by none)").doesNotContain("temper build");
+    }
+
+    @Test
+    void aDocumentAPomNames_selectsThatModule() throws IOException, InterruptedException {
+        start("{\"documents\":{\"*.md\":\"\"}}", "other/pom.xml",
+              "<project><groupId>g</groupId><artifactId>other</artifactId><version>1</version><build><resources><resource>"
+              + "<directory>../shared</directory></resource></resources></build></project>");
+        testClass("other", "OtherTest");
+        commit();
+        branch();
+        write("shared/a.md", "x");
+        commit();
+
+        assertThat(planned(0)).contains("-pl other").contains("shared/a.md");
+    }
+
+    @Test
+    void aPom_isNeverADocument() throws IOException, InterruptedException {
+        start("{\"documents\":{\"**\":\"\"}}");
+        branch();
+        write("lib/pom.xml", "<project><groupId>g</groupId><artifactId>lib</artifactId><version>2</version></project>");
+        commit();
+
+        assertThat(planned(0)).contains("lib");
+    }
+
+    @Test
+    void aChangeToDocuments_isNotUsed_theBranchPointsAre() throws IOException, InterruptedException {
+        start("{}");
+        branch();
+        write(".temper/prove.json", "{\"documents\":{\"**\":\"\"}}");
+        write("lib/README.md", "x");
+        commit();
+
+        assertThat(planned(0)).contains("temper build").doesNotContain("document,");
+    }
+
+    // ---- inherited test methods
+
+    @Test
+    void aModuleWhoseOnlyTestsAreInherited_isTested_andLeaveToCiNamesTheInheritingClass() throws IOException, InterruptedException {
+        start("{\"modules\":{\"other\":{\"ownJob\":true,\"leaveToCI\":{\"RedisContractTest\":\"needs redis\"}}}}");
+        branch();
+        write("other/src/test/java/AbstractContract.java", "abstract class AbstractContract {\n    @Test\n    void t() {}\n}\n");
+        write("other/src/test/java/RedisContractTest.java", "class RedisContractTest extends AbstractContract {}\n");
+        write("other/src/test/java/PlainTest.java", "class PlainTest extends AbstractContract {}\n");
+        commit();
+
+        var text = planned(0);
+
+        assertThat(text).contains("--its PlainTest").contains("RedisContractTest (needs redis)")
+                        .doesNotContain("built, has no tests");
+    }
+
     // ---- leaveToCI without ownJob
 
     @Test
@@ -224,12 +303,21 @@ class ProveVerbTest {
     }
 
     @Test
+    void theBaseMovingOnlyADocumentOfABuiltModule_isNot() throws IOException, InterruptedException {
+        assertThat(movedBase("lib/NOTES.md", "{\"documents\":{\"*.md\":\"\"}}")).doesNotContain("WARN");
+    }
+
+    @Test
     void theBaseChangingAnUnrelatedFile_isNot() throws IOException, InterruptedException {
         assertThat(movedBase("notes.txt")).doesNotContain("WARN");
     }
 
     private String movedBase(String path) throws IOException, InterruptedException {
-        start("{}");
+        return movedBase(path, "{}");
+    }
+
+    private String movedBase(String path, String proveJson) throws IOException, InterruptedException {
+        start(proveJson);
         branch();
         write("app/src/main/java/A.java", "class A {}");
         commit();
