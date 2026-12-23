@@ -57,13 +57,13 @@ class JobStartWaitsForTheProbeTest {
         var store = BookStores.jsonStore(files);
         var identities = UnitIdentityFile.unitIdentityFile(tickets);
         var argv = UnitArgv.unitArgv(UnitFixture.UID, UnitFixture.SCRIPT).unwrap();
-        var starter = UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, identities, IdentityStop.identityStop(host, StopFixture.MANAGER, identities), BookFixture.AGENT_CG, id -> Result.success(Option.none()));
+        var starter = UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, identities, IdentityStop.identityStop(host, StopFixture.MANAGER, identities), BookFixture.AGENT_CG, _ -> Result.success(Option.none()));
         var offer = UnitFixture.offer("build", B);
         var accept = AcceptRecord.acceptRecord(offer.id(), offer.seq(), B).withSpec(offer.spec());
 
         Files.createDirectories(tickets.resolve(ID.value()));
         Files.writeString(tickets.resolve(ID.value()).resolve(BookPaths.ACCEPT), BookStores.acceptText(accept).unwrap());
-        return JobStart.jobStart(store, identities, starter, new ReadyPreparations(), probe, id -> Result.success(""));
+        return JobStart.jobStart(store, identities, starter, new ReadyPreparations(), probe, _ -> Result.success(""));
     }
 
     private static long launches(StopFixture host) {

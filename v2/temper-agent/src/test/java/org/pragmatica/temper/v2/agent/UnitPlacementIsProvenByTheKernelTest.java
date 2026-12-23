@@ -26,7 +26,7 @@ class UnitPlacementIsProvenByTheKernelTest {
     private static UnitStarter starter(StopFixture host) {
         var argv = UnitArgv.unitArgv(UnitFixture.UID, UnitFixture.SCRIPT).unwrap();
 
-        return UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, host.identities, IdentityStop.identityStop(host, StopFixture.MANAGER, host.identities), BookFixture.AGENT_CG, id -> Result.success(Option.none()));
+        return UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, host.identities, IdentityStop.identityStop(host, StopFixture.MANAGER, host.identities), BookFixture.AGENT_CG, _ -> Result.success(Option.none()));
     }
 
     @Test
