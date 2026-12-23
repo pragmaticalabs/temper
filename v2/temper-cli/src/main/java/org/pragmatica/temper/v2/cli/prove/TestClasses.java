@@ -37,17 +37,20 @@ public sealed interface TestClasses {
 
     Pattern ANY_SOURCE = Pattern.compile("(?:(?<module>.*?)/)??src/test/java/(?:.*/)?(?<name>[^/]+)\\.java");
 
-    Pattern METHOD = Pattern.compile("@(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\\b");
+    Pattern METHOD = Pattern.compile("@(?:\\w+\\.)*+(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\\b");
 
-    Pattern NOT_CODE = Pattern.compile("\"\"\"(?s:.*?)\"\"\""
+    /// Comments and literals, in one pattern so that a marker inside one of them starts no other. A text block ends at the first
+    /// three quotes that no backslash escapes.
+    Pattern NOT_CODE = Pattern.compile("\"\"\"(?:[^\"\\\\]++|\\\\(?s:.)|\"(?!\"\"))*+\"\"\""
                                       + "|\"[^\"\\\\\n]*+(?:\\\\.[^\"\\\\\n]*+)*+\""
                                       + "|'(?:\\\\[^'\n]++|[^'\\\\\n])'"
                                       + "|//[^\n]*+"
                                       + "|/\\*[^*]*+\\*++(?:[^/*][^*]*+\\*++)*+/");
 
+    /// A string that can be a tag's name; it holds no bracket, so it may stay in the code.
     Pattern NAME = Pattern.compile("\"[\\w.-]*+\"");
 
-    Pattern TAG = Pattern.compile("^@Tag\\(\"([\\w.-]*+)\"\\)", Pattern.MULTILINE);
+    Pattern TAG = Pattern.compile("@(?:\\w+\\.)*+Tag\\s*\\(\\s*(?:value\\s*=\\s*)?\"([\\w.-]*+)\"\\s*\\)");
 
     Pattern MARKED = Pattern.compile("#tag:([\\w.-]*+)#");
     Pattern PARENTHESES = Pattern.compile("\\([^()]*+\\)");
