@@ -83,4 +83,29 @@ class LeftOutTest {
         assertThat(planned.leftToCi().keySet()).containsExactly("lib");
         assertThat(planned.jobs()).extracting(job -> job.modules().contains("app")).contains(true);
     }
+
+    @Test
+    void excludesNothing_byAValueThatDoesNotResolve_andSaysSo() {
+        var files = ProveFixtures.repository();
+        files.put("pom.xml", files.get("pom.xml").replace("<surefire.excludedGroups>Slow<", "<surefire.excludedGroups>${nowhere}<"));
+        var found = TestReport.testReport(files, file(FILE), classIn("lib", "BigTest", "@Tag(\"Slow\")\n"), Map.of(), PomXml.pomXml())
+                              .unwrap();
+
+        assertThat(found.classes().get("lib")).containsExactly("BigTest");
+        assertThat(found.notRun().get("lib")).containsExactly("excludedGroups ${surefire.excludedGroups} does not resolve: nothing is excluded");
+    }
+
+    @Test
+    void gives_everyClass_toFailsafe_whereSurefireIsSkipped() {
+        var files = ProveFixtures.repository();
+        files.put("lib/pom.xml",
+                  ScopeTest.child("lib",
+                                  "root",
+                                  "<build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><configuration><skip>true</skip>"
+                                  + "</configuration></plugin></plugins></build>"));
+        var found = TestReport.testReport(files, file(FILE), classIn("lib", "BigTest", "@Tag(\"quarantine\")\n"), Map.of(), PomXml.pomXml())
+                              .unwrap();
+
+        assertThat(found.classes().get("lib")).isNull();
+    }
 }
