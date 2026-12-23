@@ -31,7 +31,8 @@ public record AgentSeams(CommandRunner runner,
                          Option<Preparations> preparations,
                          Clock clock,
                          boolean dockerChecked,
-                         boolean dockerProbed) {
+                         boolean dockerProbed,
+                         boolean gitScoped) {
     /// The deadline of the preparation of a workspace in production (MARKED GUESS: a bundle of 64 MiB fetched over the controller's link and the git calls that
     /// follow, each bounded by `SourceWorkspace.GIT_DEADLINE`, finish well inside it; it is above the unit's start and below any run deadline a submit gives).
     public static final Duration PREPARE_DEADLINE = SealBound.PREPARE;
@@ -48,7 +49,8 @@ public record AgentSeams(CommandRunner runner,
                       Option<Preparations> preparations,
                       Clock clock,
                       boolean dockerChecked,
-                      boolean dockerProbed) {
+                      boolean dockerProbed,
+                      boolean gitScoped) {
         this.runner = runner;
         this.git = git;
         this.stopping = stopping;
@@ -59,6 +61,7 @@ public record AgentSeams(CommandRunner runner,
         this.clock = clock;
         this.dockerChecked = dockerChecked;
         this.dockerProbed = dockerProbed;
+        this.gitScoped = gitScoped;
         Components.nonNull(this);
     }
 
@@ -80,6 +83,7 @@ public record AgentSeams(CommandRunner runner,
                               preparations,
                               clock,
                               false,
+                              false,
                               false);
     }
 
@@ -94,7 +98,37 @@ public record AgentSeams(CommandRunner runner,
                               preparations,
                               clock,
                               checked,
-                              probed);
+                              probed,
+                              gitScoped);
+    }
+
+    /// The runner of the workspace maker's `git`: `limit` bytes of memory for it, in a scope of the user manager of `uid`.
+    public CommandRunner gitRunner(long limit, String uid) {
+        return gitScoped
+               ? ScopedGit.scopedGit(git, limit, uid)
+               : git;
+    }
+
+    /// The care of the mirrors: the scoped git is what leaves a slice to stop and read through `runner`; unscoped git only excludes.
+    public MirrorCare mirrorCare(CommandRunner runner, String uid, Failures failures) {
+        return gitScoped
+               ? MirrorCare.mirrorCare(runner, uid, failures)
+               : MirrorCare.untouched();
+    }
+
+    /// The same seams with `git` run in a scope with its own memory limit (temper#567, `ScopedGit`): production, where the host has a user manager.
+    public AgentSeams withScopedGit() {
+        return new AgentSeams(runner,
+                              git,
+                              stopping,
+                              alarms,
+                              findings,
+                              prepareDeadline,
+                              preparations,
+                              clock,
+                              dockerChecked,
+                              dockerProbed,
+                              true);
     }
 
     /// The production seams (images kept, docker probed at a ticket's start: C-T513; the one place that decides it is `DOCKER_PROBED_AT_TICKET_START`): the bounded host runner, the bounded git runner (`SourceWorkspace.GIT_DEADLINE`: a fetch of a bundle outlasts a `systemctl`), the stop undecorated, the alarm on stderr (the unit's journal), the findings from the reports (`AgentMain`).
@@ -106,6 +140,7 @@ public record AgentSeams(CommandRunner runner,
                           Option.none(),
                           PREPARE_DEADLINE,
                           Option.none(),
-                          HostClock.system()).withDocker(true, DOCKER_PROBED_AT_TICKET_START);
+                          HostClock.system()).withDocker(true, DOCKER_PROBED_AT_TICKET_START)
+                         .withScopedGit();
     }
 }

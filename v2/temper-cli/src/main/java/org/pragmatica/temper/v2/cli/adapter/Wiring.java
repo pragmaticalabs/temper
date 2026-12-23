@@ -6,6 +6,8 @@ import java.time.InstantSource;
 import java.util.List;
 import java.util.function.Function;
 
+import org.pragmatica.temper.v2.cli.prove.adapter.ProveSources;
+import org.pragmatica.temper.v2.cli.prove.ProofSources;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -72,6 +74,11 @@ public sealed interface Wiring {
                        RESULTS,
                        GitSources.GIT,
                        ProtocolSubmitCodec.PROTOCOL);
+    }
+
+    /// What `prove` reads a repository through; one minute for each shard of a splitter (a guess).
+    static ProofSources proofs() {
+        return ProveSources.proveSources(Duration.ofSeconds(60));
     }
 
     /// What a `wait` with no environment leaves its result file with: the same file writer, the system clock.

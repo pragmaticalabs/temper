@@ -7,6 +7,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import org.pragmatica.lang.Cause;
@@ -36,7 +37,10 @@ import static org.pragmatica.lang.Result.success;
 /// next one) lists `restart-log-failed: <cause>` for this process's life and the agent runs on; the alarm says the monitor is blind. The guarantee:
 /// a broken log is never a quiet "no storm". The next start reads a log it has itself rewritten, so a corrupt file heals at the next start.
 /// `RestartStormAlarmTest` pins both.
-public record Restarts(List<Instant> boots, Option<String> fault, Clock clock) {
+/// A single memory kill is no storm (temper#567): the unit's `ExecStopPost=` writes systemd's result of each run to `<state dir>/agent-last-stop`, and
+/// `agent-oom-killed` is listed for [#WINDOW] after a start that reads `oom-kill` there. FER at that file: absent or unreadable means no alarm, since
+/// it only adds a report; the kill is still in the journal.
+public record Restarts(List<Instant> boots, Option<String> fault, boolean afterMemoryKill, Clock clock) {
     public static final String STORM = "restart-storm";
     public static final String LOG_FAILED = "restart-log-failed";
     /// The starts in [#WINDOW] that open the alarm.
@@ -44,17 +48,20 @@ public record Restarts(List<Instant> boots, Option<String> fault, Clock clock) {
     public static final Duration WINDOW = Duration.ofMinutes(5);
     static final int KEPT = 256;
     static final String FILE = "boots.json";
+    static final String LAST_STOP = "agent-last-stop";
+    public static final String OOM_KILLED = "agent-oom-killed";
 
-    public Restarts(List<Instant> boots, Option<String> fault, Clock clock) {
+    public Restarts(List<Instant> boots, Option<String> fault, boolean afterMemoryKill, Clock clock) {
         this.boots = boots;
         this.fault = fault;
+        this.afterMemoryKill = afterMemoryKill;
         this.clock = clock;
         Components.nonNull(this);
     }
 
     /// The starts as given, no log behind them (a source under test, or a host that keeps none).
     public static Restarts restarts(List<Instant> boots, Clock clock) {
-        return new Restarts(List.copyOf(boots), none(), clock);
+        return new Restarts(List.copyOf(boots), none(), false, clock);
     }
 
     /// This start recorded in `dir`'s log, and the starts the log held before it.
@@ -62,18 +69,38 @@ public record Restarts(List<Instant> boots, Option<String> fault, Clock clock) {
         var now = clock.instant();
         var prior = prior(dir);
         var boots = withThisStart(prior.fold(_ -> List.<Instant> of(), kept -> kept), now);
+        var killed = killedForMemory(dir);
 
-        return written(dir, boots).fold(cause -> new Restarts(boots, some(cause.message()), clock),
+        return written(dir, boots).fold(cause -> new Restarts(boots, some(cause.message()), killed, clock),
                                         _ -> new Restarts(boots,
                                                           prior.fold(cause -> some(cause.message()), _ -> none()),
+                                                          killed,
                                                           clock));
+    }
+
+    private static boolean killedForMemory(Path dir) {
+        return HostAdapters.rootedFiles(dir)
+                           .find("/" + LAST_STOP)
+                           .fold(_ -> false,
+                                 text -> text.filter("oom-kill"::equals)
+                                             .isPresent());
     }
 
     /// The local alarms of this poll: the log's failure, and the storm while it holds.
     public List<String> alarms() {
-        return Stream.concat(fault.stream().map(Restarts::logFailed),
-                             storm(recent()))
+        return Stream.of(fault.stream().map(Restarts::logFailed),
+                         storm(recent()),
+                         memoryKill())
+                     .flatMap(Function.identity())
                      .toList();
+    }
+
+    /// Since this process's start, the last of `boots`.
+    private Stream<String> memoryKill() {
+        return afterMemoryKill && boots.getLast()
+                                       .isAfter(clock.instant().minus(WINDOW))
+               ? Stream.of(OOM_KILLED + ": systemd ended the run before this one for memory")
+               : Stream.empty();
     }
 
     private long recent() {
