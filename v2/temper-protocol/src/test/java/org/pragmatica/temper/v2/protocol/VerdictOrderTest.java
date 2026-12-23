@@ -3,6 +3,8 @@ package org.pragmatica.temper.v2.protocol;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
@@ -105,7 +107,18 @@ class VerdictOrderTest {
         assertThat(ruleOf(Rec.rec().build())).isEqualTo(9);
     }
 
-    /// vr_can_stop: the cancel flag only counts for a stopped unit; a finished run keeps its own verdict.
+    /// #563: the agent stops a cancelled unit and reads it after systemd unloaded it, so its exit is a lost one; the cancel, not the loss, is what ended it.
+    @ParameterizedTest
+    @EnumSource(LostReason.class)
+    void cancelFlagWithALostRun_isCancelled_andWithoutItStaysLost(LostReason reason) {
+        var record = Rec.rec().exit(Exit.Lost.lost(reason)).rc(none()).cancel(true).build();
+
+        assertThat(verdictOf(record)).isEqualTo("CANCELLED");
+        assertThat(ruleOf(record)).isEqualTo(2);
+        assertThat(verdictOf(Rec.rec().exit(Exit.Lost.lost(reason)).rc(none()).build())).isEqualTo("LOST(" + reason.text() + ")");
+    }
+
+    /// vr_can_stop: the cancel flag only counts for a unit that was stopped or lost; a finished run keeps its own verdict.
     @Test
     void cancelFlagWithAFinishedRun_isNotCancelled() {
         assertThat(verdictOf(Rec.rec().cancel(true).build())).isEqualTo("PASSED");
