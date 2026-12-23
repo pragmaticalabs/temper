@@ -7,11 +7,11 @@ import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.lang.Option.none;
 
-/// A3 L1: `verdict_rules_version` is the literal 9, and FI52's record carries it in the stored verdict.
+/// A3 L1: `verdict_rules_version` is the literal 10, and FI52's record carries it in the stored verdict.
 class VerdictRulesVersionTest {
     @Test
     void version_isTheLiteralThree() {
-        assertThat(VerdictRules.VERDICT_RULES_VERSION).isEqualTo(9);
+        assertThat(VerdictRules.VERDICT_RULES_VERSION).isEqualTo(10);
     }
 
     @Test
@@ -19,6 +19,6 @@ class VerdictRulesVersionTest {
         var stored = VerdictRules.sealed(Rec.rec().exit(Exit.Stopped.stopped("SIGKILL").unwrap()).rc(none()).build());
 
         assertThat(stored.verdict().text()).isEqualTo("LOST(signal)");
-        assertThat(stored.verdictRulesVersion()).isEqualTo(9);
+        assertThat(stored.verdictRulesVersion()).isEqualTo(10);
     }
 }

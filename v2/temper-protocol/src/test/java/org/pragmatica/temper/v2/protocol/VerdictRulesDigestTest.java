@@ -137,7 +137,11 @@ class VerdictRulesDigestTest {
                        Rec.rec().exited(1).window(WindowKills.OWN).ownOomKill(0).testcases(40, 3).build(),
                        Rec.rec().exited(1).window(WindowKills.HOST_OOM).ownOomKill(1).testcases(40, 3).build(),
                        Rec.rec().spec(Specs.mutate()).exited(16).window(WindowKills.OWN).ownOomKill(1).testcases(0, 0).mutate(noRows).build(),
-                       Rec.rec().spec(Specs.mutate()).exited(16).window(WindowKills.OWN).ownOomKill(0).testcases(0, 0).mutate(noRows).build());
+                       Rec.rec().spec(Specs.mutate()).exited(16).window(WindowKills.OWN).ownOomKill(0).testcases(0, 0).mutate(noRows).build(),
+                       Rec.rec().spec(Specs.buildVerify()).window(WindowKills.OWN).ownOomKill(1).testcases(40, 0).build(),
+                       Rec.rec().spec(Specs.mutate()).window(WindowKills.OWN).ownOomKill(1).testcases(40, 3).build(),
+                       Rec.rec().spec(Specs.execVerify()).window(WindowKills.OWN).ownOomKill(1).testcases(40, 0).build(),
+                       Rec.rec().spec(Specs.buildVerify()).window(WindowKills.OTHER).ownOomKill(1).testcases(40, 0).build());
     }
 
     /// Version 7 (#414): a selection whose testcases all skipped themselves is `EMPTY` (rule 5), one with a testcase that ran stays `PASSED`, and the same
