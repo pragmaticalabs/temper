@@ -165,6 +165,20 @@ class ProveCheckTest {
     }
 
     @Test
+    void aFailedTest_submittedUnderAnotherSpellingOfTheRepository_isFailed() {
+        var rows = passedAll();
+        var first = jobs.getFirst();
+        rows.add(row(spec(first, proving.commit(), List.of("-DskipTests")).replace("acme/tool", "Acme/Tool"),
+                     failedRecord(first),
+                     Verdict.Failed.failed(FailureKind.TESTS).text()));
+        assertThat(rows.getLast()).contains("Acme/Tool");
+        var answer = check(body(rows));
+
+        assertThat(answer.code()).as(answer.out() + answer.err()).isEqualTo(10);
+        assertThat(answer.out()).doesNotContain("another repository", "not counted");
+    }
+
+    @Test
     void anUnfinishedBuild_thatNoJobAsksFor_holdsTheVerdictOpen_andSaysSo() {
         var rows = passedAll();
         rows.add("{\"id\":\"t000000000fd\",\"state\":\"RUNNING\",\"submitted_at\":\"2026-12-02T10:00:00Z\",\"spec\":%s}"

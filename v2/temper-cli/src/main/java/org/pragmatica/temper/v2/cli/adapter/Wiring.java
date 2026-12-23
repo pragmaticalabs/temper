@@ -73,7 +73,15 @@ public sealed interface Wiring {
                        ProcessParents.CURRENT,
                        RESULTS,
                        GitSources.GIT,
-                       ProtocolSubmitCodec.PROTOCOL);
+                       ProtocolSubmitCodec.PROTOCOL)
+                  .withProgress(Wiring::said);
+    }
+
+    /// Standard error, so that standard output stays the answer.
+    private static Unit said(String line) {
+        System.err.println(line);
+
+        return Unit.unit();
     }
 
     /// What `prove` reads a repository through; one minute for each shard of a splitter (a guess).
