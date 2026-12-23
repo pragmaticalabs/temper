@@ -63,6 +63,19 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
         return query("SELECT count(*) FROM tickets WHERE rebook_of = '" + id + "'");
     }
 
+    /// #553: the replacement of a job with a parent lane is still that lane's job.
+    @Test
+    void rebook_keepsTheParentLane() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+        sql("UPDATE tickets SET lane = 'prove-x', parent = 'lane-x' WHERE id = '" + ORIGINAL + "'");
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.none()));
+
+        assertThat(rebooksOf(ORIGINAL)).isEqualTo("1");
+        assertThat(query("SELECT coalesce(parent, 'none') FROM tickets WHERE rebook_of = '" + ORIGINAL + "'")).isEqualTo("lane-x");
+    }
+
     @Test
     void orphaned_rebooksOnce_linkedBothWays_withTheSameSpecAndLane() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);

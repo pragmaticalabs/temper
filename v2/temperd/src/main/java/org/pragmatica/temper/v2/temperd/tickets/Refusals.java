@@ -21,6 +21,7 @@ import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.spec.SpecError.Refused;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
+import org.pragmatica.temper.v2.temperd.rows.Parsing;
 import org.pragmatica.temper.v2.temperd.rows.UnreadableRows;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.ListQuery;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.SubmitAnswer;
@@ -37,8 +38,10 @@ import org.pragmatica.temper.v2.temperd.tickets.Tickets.TicketServed;
 /// row (MARKED GUESS): a body or part that does not parse (`400`), a source the store does not hold and a pin to an unknown host
 /// (`422`): none names a valid thing to refuse, and no `RefusalReason` fits.
 sealed interface Refusals {
-    String INSERT = "INSERT INTO refusals(id, lane, spec, source, reason, refused_at) VALUES (?, ?, ?::jsonb, ?, ?, ?)";
-    String SELECT = "SELECT id, lane, source, reason, refused_at FROM refusals";
+    String INSERT = "INSERT INTO refusals(id, lane, spec, source, reason, refused_at, parent)"
+                  + " VALUES (?, ?, ?::jsonb, ?, ?, ?, NULLIF(?, ''))";
+
+    String SELECT = "SELECT id, lane, source, reason, refused_at, parent, parent IS NOT NULL AS parent_set FROM refusals";
     String BY_ID = SELECT + " WHERE id = ?";
     String SEALED = "SEALED";
 
@@ -46,13 +49,19 @@ sealed interface Refusals {
                                                                                          .value()).thenComparing(TicketServed::id);
 
     /// A refusal as stored.
-    record RefusedRow(TicketId id, String lane, String source, RefusalReason reason, UtcInstant at) {
+    record RefusedRow(TicketId id,
+                      String lane,
+                      Option<String> parent,
+                      String source,
+                      RefusalReason reason,
+                      UtcInstant at) {
         public static RefusedRow refusedRow(TicketId id,
                                             String lane,
+                                            Option<String> parent,
                                             String source,
                                             RefusalReason reason,
                                             UtcInstant at) {
-            return new RefusedRow(id, lane, source, reason, at);
+            return new RefusedRow(id, lane, parent, source, reason, at);
         }
     }
 
@@ -112,7 +121,8 @@ sealed interface Refusals {
                                 spec,
                                 command.source(),
                                 reason.text(),
-                                at.value())
+                                at.value(),
+                                command.parent().or(""))
                         .flatMap(_ -> SubmitRefused.submitRefused(cause, reason, id).<SubmitAnswer> promise());
     }
 
@@ -159,6 +169,7 @@ sealed interface Refusals {
                   .onFailure(cause -> UnreadableRows.unserved(id, cause))
                   .or(() -> TicketServed.unreadable(id,
                                                     row.lane(),
+                                                    row.parent(),
                                                     0,
                                                     0,
                                                     row.at(),
@@ -170,7 +181,7 @@ sealed interface Refusals {
 
     private static boolean matches(ListQuery query, RefusalColumns row) {
         return query.lane()
-                    .map(row.lane()::equals)
+                    .map(row::isOfLane)
                     .or(true)
                && query.host()
                        .isEmpty()
@@ -191,6 +202,7 @@ sealed interface Refusals {
     private static Result<RefusalColumns> columns(RowAccessor row) {
         return Result.all(row.getString("id").flatMap(TicketId::ticketId),
                           row.getString("lane"),
+                          Parsing.nullable(row, "parent", String.class),
                           row.getString("source"),
                           row.getString("reason"),
                           row.getObject("refused_at", OffsetDateTime.class)
@@ -199,13 +211,34 @@ sealed interface Refusals {
     }
 
     /// The columns of a `refusals` row, the reason not yet parsed.
-    record RefusalColumns(TicketId id, String lane, String source, String reason, UtcInstant at) {
-        static RefusalColumns refusalColumns(TicketId id, String lane, String source, String reason, UtcInstant at) {
-            return new RefusalColumns(id, lane, source, reason, at);
+    record RefusalColumns(TicketId id,
+                          String lane,
+                          Option<String> parent,
+                          String source,
+                          String reason,
+                          UtcInstant at) {
+        static RefusalColumns refusalColumns(TicketId id,
+                                             String lane,
+                                             Option<String> parent,
+                                             String source,
+                                             String reason,
+                                             UtcInstant at) {
+            return new RefusalColumns(id, lane, parent, source, reason, at);
+        }
+
+        /// Whether the list of `wanted` holds this refusal: its own lane's or its parent lane's.
+        boolean isOfLane(String wanted) {
+            return lane.equals(wanted) || parent.map(wanted::equals)
+                                                .or(false);
         }
 
         Result<RefusedRow> decoded() {
-            return RefusalReason.refusalReason(reason).map(parsed -> RefusedRow.refusedRow(id, lane, source, parsed, at));
+            return RefusalReason.refusalReason(reason).map(parsed -> RefusedRow.refusedRow(id,
+                                                                                           lane,
+                                                                                           parent,
+                                                                                           source,
+                                                                                           parsed,
+                                                                                           at));
         }
     }
 

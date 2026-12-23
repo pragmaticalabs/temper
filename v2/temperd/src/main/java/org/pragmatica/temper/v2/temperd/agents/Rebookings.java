@@ -23,15 +23,15 @@ import org.pragmatica.temper.v2.temperd.rows.StateCodec;
 
 /// #538, C-T538: the writes of a re-book, in the transaction of the seal that causes it (an upload that stores a record, or a poll that seals a ticket the
 /// controller loses), so a seal and its one re-book commit together. The original is claimed with `rebooked_as` first; the partial unique index of V011 and
-/// the claim's `rebooked_as IS NULL` mean a second writer finds the claim taken and inserts nothing. The re-book copies the original's spec, lane and budget
+/// the claim's `rebooked_as IS NULL` mean a second writer finds the claim taken and inserts nothing. The re-book copies the original's spec, lane, parent and budget
 /// from its row; a re-book never re-books, its own re-bookable seal is marked `rebook_final` for the alarm.
 /// A seal that is a result, by a failed testcase (#553) or by a script's own non-zero exit (#550), writes nothing here (`SealCause.rebook`).
 sealed interface Rebookings {
     String CLAIM = "UPDATE tickets SET rebooked_as = ? WHERE id = ? AND rebooked_as IS NULL";
 
-    String INSERT = "INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, pin, source, dedup_key, last_seq, state, state_detail, lane,"
+    String INSERT = "INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, pin, source, dedup_key, last_seq, state, state_detail, lane, parent,"
                   + " rebook_of, rebook_avoid, rebook_hard)"
-                  + " SELECT ?, spec, priority, ?, ?, budget, pin, source, NULL, 0, ?, ?::jsonb, lane, id, NULLIF(?, ''), ? FROM tickets WHERE id = ?";
+                  + " SELECT ?, spec, priority, ?, ?, budget, pin, source, NULL, 0, ?, ?::jsonb, lane, parent, id, NULLIF(?, ''), ? FROM tickets WHERE id = ?";
 
     /// ACTIVE hosts other than the one the original ran on (all of them when it kept no host); a disk re-book needs one (C-T538 ruling 2026-12-22).
     String OTHER_HOSTS = "SELECT count(*) AS n FROM hosts WHERE state = 'ACTIVE' AND name <> ?";

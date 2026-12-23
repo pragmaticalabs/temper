@@ -96,14 +96,17 @@ public record Ticket(Submission submission,
     }
 
     /// The lane's `cancel` after the lapse; as [#lapsedThenCancelledByRole] with the lane compare first.
-    public Result<Ticket> lapsedThenCancelledBy(String ticketLane, String requestLane, ReadClock clock) {
+    public Result<Ticket> lapsedThenCancelledBy(String ticketLane,
+                                                Option<String> parentLane,
+                                                String requestLane,
+                                                ReadClock clock) {
         var lapsed = lapsed(clock);
 
         return state instanceof Running && lapsed.state() instanceof Sealed
-               ? (ticketLane.equals(requestLane)
+               ? (mayCancel(ticketLane, parentLane, requestLane)
                   ? Result.success(lapsed)
-                  : LaneMismatch.laneMismatch(id(), requestLane).result())
-               : lapsed.cancelledBy(ticketLane, requestLane, clock.now());
+                  : LaneMismatch.laneMismatch(id(), ticketLane, requestLane).result())
+               : lapsed.cancelledBy(ticketLane, parentLane, requestLane, clock.now());
     }
 
     /// `WAITING -> OFFERED(h, epoch, seq)`, `seq` the next of this ticket.
@@ -237,15 +240,21 @@ public record Ticket(Submission submission,
                : this;
     }
 
-    /// C-S3-CANCEL, the lane's cancel: accepted only when the request's lane equals the lane recorded at submit, else
+    /// C-S3-CANCEL, the lane's cancel: accepted only when the request's lane equals the lane recorded at submit or its parent lane
+    /// (temper#553: the lane that asked for a `prove` job), else
     /// [LaneMismatch] and the row is unchanged. It binds every non-admin cancel (as amended: the admin cancel bypasses it, and the
     /// admin key authenticates that bypass). The lane is named by the submit-role caller: the compare guards a lane against
-    /// cancelling another lane's ticket, the submit key authenticates the caller. `ticketLane` is the lane column of the row
-    /// (the core's `Submission` does not carry it).
-    public Result<Ticket> cancelledBy(String ticketLane, String requestLane, UtcInstant at) {
-        return ticketLane.equals(requestLane)
+    /// cancelling another lane's ticket, the submit key authenticates the caller. `ticketLane` and `parentLane` are the lane columns of
+    /// the row (the core's `Submission` does not carry them).
+    public Result<Ticket> cancelledBy(String ticketLane, Option<String> parentLane, String requestLane, UtcInstant at) {
+        return mayCancel(ticketLane, parentLane, requestLane)
                ? cancelledByRole(at)
-               : LaneMismatch.laneMismatch(id(), requestLane).result();
+               : LaneMismatch.laneMismatch(id(), ticketLane, requestLane).result();
+    }
+
+    private static boolean mayCancel(String ticketLane, Option<String> parentLane, String requestLane) {
+        return ticketLane.equals(requestLane) || parentLane.map(requestLane::equals)
+                                                           .or(false);
     }
 
     /// `cancel` with no lane compare: `WAITING`/`OFFERED -> SEALED(CANCELLED)` at once (IB3), `RUNNING` sets `cancel_requested`
