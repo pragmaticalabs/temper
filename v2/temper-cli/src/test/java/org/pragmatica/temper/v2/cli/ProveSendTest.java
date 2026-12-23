@@ -27,7 +27,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.FailureKind;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
-import org.pragmatica.temper.v2.protocol.verdict.LostReason;
+import org.pragmatica.temper.v2.protocol.record.LostReason;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import tools.jackson.databind.JsonNode;
