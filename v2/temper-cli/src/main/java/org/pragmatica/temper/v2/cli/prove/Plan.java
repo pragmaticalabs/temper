@@ -77,12 +77,24 @@ public record Plan(List<Job> jobs,
     }
 
     /// A job with what the verdict compares: the full names of the classes counted in it, by module (a shard: its own), and its
-    /// modules with a "not understood" line. Never printed.
-    public record Required(Job job, SortedMap<String, List<String>> counted, SortedSet<String> unread) {
+    /// modules with a "not understood" line. `namesakes` are the counted names that stand in more than one module of the
+    /// repository, selected or not, each with all of those modules. Never printed.
+    public record Required(Job job,
+                           SortedMap<String, List<String>> counted,
+                           SortedSet<String> unread,
+                           SortedMap<String, SortedSet<String>> namesakes) {
         public static Required required(Job job, SortedMap<String, List<String>> counted, SortedSet<String> unread) {
+            return required(job, counted, unread, Collections.emptySortedMap());
+        }
+
+        public static Required required(Job job,
+                                        SortedMap<String, List<String>> counted,
+                                        SortedSet<String> unread,
+                                        SortedMap<String, SortedSet<String>> namesakes) {
             return new Required(job,
                                 Collections.unmodifiableSortedMap(new TreeMap<>(counted)),
-                                Collections.unmodifiableSortedSet(new TreeSet<>(unread)));
+                                Collections.unmodifiableSortedSet(new TreeSet<>(unread)),
+                                Collections.unmodifiableSortedMap(new TreeMap<>(namesakes)));
         }
     }
 

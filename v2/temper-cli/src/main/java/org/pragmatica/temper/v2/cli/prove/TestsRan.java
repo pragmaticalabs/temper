@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.record.FindingsAbsent;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 
@@ -45,6 +46,7 @@ record TestsRan(List<String> blockers, List<String> remarks) {
                      : silent(required, record);
         var blockers = Stream.of(named(absent, "no manifest").stream(),
                                  idle(required, record),
+                                 shared(required, record),
                                  silent.stream()
                                        .filter(missing -> !required.unread()
                                                                    .contains(missing.getKey()))
@@ -75,6 +77,43 @@ record TestsRan(List<String> blockers, List<String> remarks) {
                        .map(TestsRan::reportedAs)
                        .filter(module -> ran(record, module) < 1)
                        .map(module -> module + " ran no test");
+    }
+
+    /// The counted classes whose name also stands in a module that may have run tests in this run: the report names a class
+    /// without its module, so it does not say which of them ran. A module may have run tests when the record has a row for it
+    /// with tests in it, or dropped rows.
+    private static Stream<String> shared(Plan.Required required, TicketRecord record) {
+        return required.counted()
+                       .entrySet()
+                       .stream()
+                       .flatMap(module -> module.getValue()
+                                                .stream()
+                                                .flatMap(name -> shared(required,
+                                                                        record,
+                                                                        module.getKey(),
+                                                                        name)));
+    }
+
+    private static Stream<String> shared(Plan.Required required, TicketRecord record, String module, String name) {
+        return Option.option(required.namesakes().get(name))
+                     .map(modules -> modules.stream()
+                                            .filter(other -> !other.equals(module))
+                                            .filter(other -> mayHaveTested(record,
+                                                                           reportedAs(other)))
+                                            .map(other -> name
+                                                         + " stands in " + reportedAs(module)
+                                                         + " and " + reportedAs(other)
+                                                         + ": the report does not say which of them ran"))
+                     .or(Stream::empty);
+    }
+
+    private static boolean mayHaveTested(TicketRecord record, String module) {
+        return record.summary()
+                     .rowsTruncated() > 0 || record.summary()
+                                                   .modules()
+                                                   .stream()
+                                                   .anyMatch(count -> count.module()
+                                                                           .equals(module) && count.testcases() > 0);
     }
 
     private static String reportedAs(String module) {
