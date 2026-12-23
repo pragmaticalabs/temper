@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.temper.v2.protocol.record.MutateBlock;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.verdict.CauseTable;
 import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
@@ -82,10 +83,37 @@ class OwnOomExitedIsNotProductTest {
         }
     }
 
+    /// #577: a test fork killed at the run's limit leaves a zero exit when Maven is told to ignore failures: a build or a mutate that lost a
+    /// child to its own limit is `FAILED(oom)`, with or without testcases that failed, never a test result.
+    private static TicketRecord exitedZero(Spec spec, int testcases, int failed) {
+        return Rec.rec().spec(spec).window(WindowKills.OWN).ownOomKill(1).testcases(testcases, failed).build();
+    }
+
     @Test
-    void anOwnKillWithAZeroExit_isNotFailedOom() {
-        var record = Rec.rec().window(WindowKills.OWN).ownOomKill(1).build();
+    void aBuildExitedZeroWithAnOwnKill_isFailedOomOwn() {
+        assertOwnOom(exitedZero(Specs.buildVerify(), 40, 0));
+        assertOwnOom(exitedZero(Specs.buildVerify(), 40, 3));
+        assertOwnOom(exitedZero(Specs.buildVerify(), 0, 0));
+    }
+
+    @Test
+    void aMutateExitedZeroWithAnOwnKill_isFailedOomOwn() {
+        assertOwnOom(exitedZero(Specs.mutate(), 40, 0));
+        assertOwnOom(exitedZero(Specs.mutate(), 40, 3));
+    }
+
+    @Test
+    void anExecOrAnUnknownSpecExitedZeroAfterAnOwnKill_isNotFailedOom() {
+        assertThat(VerdictRules.verdict(exitedZero(Specs.execVerify(), 40, 0)).unwrap().text()).isEqualTo("PASSED");
+        assertThat(VerdictRules.verdict(Rec.rec().window(WindowKills.OWN).ownOomKill(1).build()).unwrap().text()).isEqualTo("PASSED");
+    }
+
+    @Test
+    void aZeroExitWithoutAnOwnKill_isNotFailedOom() {
+        var record = Rec.rec().spec(Specs.buildVerify()).window(WindowKills.OWN).ownOomKill(0).build();
+        var other = Rec.rec().spec(Specs.buildVerify()).window(WindowKills.OTHER).ownOomKill(1).build();
 
         assertThat(VerdictRules.verdict(record).unwrap().text()).isEqualTo("PASSED");
+        assertThat(VerdictRules.verdict(other).unwrap().text()).isEqualTo("PASSED");
     }
 }

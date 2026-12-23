@@ -107,15 +107,20 @@ class CgroupTreeTest {
         assertThat(tree.oomed("m2").unwrap()).isFalse();
     }
 
+    /// #577: a process of the mutant killed by a limit above its own cgroup (the unit's, the host's) counts `oom_kill` here with `oom` 0: that
+    /// mutant lost a process to memory, so it is neither a killed mutant nor a survivor.
     @Test
-    void theOomCounterDecidesNotTheOomKillCounter() {
+    void eitherOomCounterDecides() {
         opened("m1");
         tree.open("m2").unwrap();
+        tree.open("m3").unwrap();
         fs.file("m-m1", "memory.events.local", "max 3\noom 2\noom_kill 0\n");
         fs.file("m-m2", "memory.events.local", "max 3\noom 0\noom_kill 4\n");
+        fs.file("m-m3", "memory.events.local", "max 3\noom 0\noom_kill 0\n");
 
         assertThat(tree.oomed("m1").unwrap()).isTrue();
-        assertThat(tree.oomed("m2").unwrap()).isFalse();
+        assertThat(tree.oomed("m2").unwrap()).isTrue();
+        assertThat(tree.oomed("m3").unwrap()).isFalse();
     }
 
     @Test

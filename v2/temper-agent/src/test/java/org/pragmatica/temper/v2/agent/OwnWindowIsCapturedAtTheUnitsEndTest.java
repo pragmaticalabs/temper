@@ -59,7 +59,7 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
     void everyUnitCopiesItsOwnMemoryEventsAtItsEndWhileItsCgroupIsStillThere() {
         for (var shape : UnitFixture.shapes()) {
             assertThat(properties(started(capturing(), shape))).as(shape.toString())
-                .contains("ExecStopPost=-/bin/cp /sys/fs/cgroup/" + HOLDER + "/temper-job-t00000000001.service/memory.events /s/out/t00000000001/" + UnitArgv.OWN_EVENTS);
+                .contains("ExecStopPost=-/bin/cp -n /sys/fs/cgroup/" + HOLDER + "/temper-job-t00000000001.service/memory.events /s/out/t00000000001/" + UnitArgv.OWN_EVENTS);
         }
     }
 
@@ -68,7 +68,7 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
         var stop = properties(started(capturing(), UnitFixture.shapes().getFirst())).stream().filter(property -> property.startsWith("ExecStopPost=")).toList();
 
         assertThat(stop).hasSize(3);
-        assertThat(stop).allSatisfy(property -> assertThat(property).startsWith("ExecStopPost=-/bin/cp "));
+        assertThat(stop).allSatisfy(property -> assertThat(property).startsWith("ExecStopPost=-/bin/cp -n "));
     }
 
     /// #470: the unit also copies its `memory.peak` and `memory.stat`, each by a step of its own so that a failed copy of one leaves the others.
@@ -76,9 +76,19 @@ class OwnWindowIsCapturedAtTheUnitsEndTest {
     void everyUnitAlsoCopiesItsMemoryPeakAndMemoryStatAtItsEnd() {
         for (var shape : UnitFixture.shapes()) {
             assertThat(properties(started(capturing(), shape))).as(shape.toString())
-                .contains("ExecStopPost=-/bin/cp /sys/fs/cgroup/" + HOLDER + "/temper-job-t00000000001.service/memory.peak /s/out/t00000000001/" + UnitArgv.OWN_PEAK,
-                          "ExecStopPost=-/bin/cp /sys/fs/cgroup/" + HOLDER + "/temper-job-t00000000001.service/memory.stat /s/out/t00000000001/" + UnitArgv.OWN_STAT);
+                .contains("ExecStopPost=-/bin/cp -n /sys/fs/cgroup/" + HOLDER + "/temper-job-t00000000001.service/memory.peak /s/out/t00000000001/" + UnitArgv.OWN_PEAK,
+                          "ExecStopPost=-/bin/cp -n /sys/fs/cgroup/" + HOLDER + "/temper-job-t00000000001.service/memory.stat /s/out/t00000000001/" + UnitArgv.OWN_STAT);
         }
+    }
+
+    /// #577: a unit that exited 0 is `exited` and its cgroup removed before `ExecStopPost` runs, which then sees a new empty one: `-n` keeps what the
+    /// job itself copied as its last act (`job.sh`, the mutate driver), so the step only covers a run killed before that act.
+    @Test
+    void theEndCopyKeepsWhatTheJobAlreadyCopied() {
+        var stop = properties(started(capturing(), UnitFixture.shapes().getFirst())).stream().filter(property -> property.startsWith("ExecStopPost=")).toList();
+
+        assertThat(stop).hasSize(3);
+        assertThat(stop).allSatisfy(property -> assertThat(property).startsWith("ExecStopPost=-/bin/cp -n "));
     }
 
     @Test

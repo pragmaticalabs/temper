@@ -13,6 +13,8 @@ public enum JobKind implements WireName {
     MUTATE("mutate"),
     EXEC("exec"),
     SCRIPT("script");
+    private static final long BUILD_BUDGET = 4L<< 30;
+    private static final long EXEC_BUDGET = 1L<< 30;
     private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown job kind: %s");
     private final String text;
     JobKind(String text) {
@@ -35,6 +37,12 @@ public enum JobKind implements WireName {
             case BUILD, MUTATE, EXEC -> false;
             case SCRIPT -> true;
         };
+    }
+    /// The memory, in bytes, of a spec with no `--mem` (#475).
+    public long defaultBudget() {
+        return this == EXEC
+               ? EXEC_BUDGET
+               : BUILD_BUDGET;
     }
     public static Result<JobKind> jobKind(String text) {
         return WireName.parse(values(), text, UNKNOWN);

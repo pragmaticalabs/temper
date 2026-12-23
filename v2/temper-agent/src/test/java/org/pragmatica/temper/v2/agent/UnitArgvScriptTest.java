@@ -63,7 +63,7 @@ class UnitArgvScriptTest {
     void aScriptCarriesNoMavenStep() {
         var vector = vector(JobKind.SCRIPT, "ci/run.sh", "test", "-pl", "core");
 
-        assertThat(vector).doesNotContain("--pom-arg", "--bootstrap", "--mutate-budget");
+        assertThat(vector).doesNotContain("--pom-arg", "--bootstrap", "--mutate-budget", "--mutate-under");
         assertThat(vector).as("no MAVEN_ARGS is made from the script's arguments").contains("--setenv=MAVEN_ARGS=");
     }
 

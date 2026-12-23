@@ -171,8 +171,7 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
                                                  pomStep(id,
                                                          spec,
                                                          where.workspaces() + "/" + id.text()),
-                                                 mutateStep(spec.kind(),
-                                                            budget),
+                                                 mutateStep(spec, budget),
                                                  bootstrapStep(spec),
                                                  scriptStep(spec.kind()),
                                                  Stream.of("--"),
@@ -182,9 +181,20 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
 
     /// A `mutate` job's flags (C-MUTATE-WIRE): the unit's budget `b` and the driver's need `D`, which `job.sh` writes into the job file and hands over to `temper-agent mutate`; no other kind carries them, so
     /// `job.sh` runs `mvn` itself for every other kind. The wire kind is the only switch: nothing else in a spec says a ticket is a mutate.
-    private static Stream<String> mutateStep(JobKind kind, long budget) {
-        return kind == JobKind.MUTATE
-               ? Stream.of("--mutate-budget", Long.toString(budget), "--mutate-need", Long.toString(MUTATE_DRIVER_NEED))
+    private static Stream<String> mutateStep(Spec spec, long budget) {
+        return spec.kind() == JobKind.MUTATE
+               ? Stream.concat(Stream.of("--mutate-budget",
+                                         Long.toString(budget),
+                                         "--mutate-need",
+                                         Long.toString(MUTATE_DRIVER_NEED)),
+                               underStep(spec, budget))
+               : Stream.empty();
+    }
+
+    /// `--mutate-under` (temper#577): the unit is booked below what the lane asked, so the driver does not count a mutant whose JVM ran out of heap (`HeapBoundBuild`).
+    private static Stream<String> underStep(Spec spec, long budget) {
+        return budget < spec.asked()
+               ? Stream.of("--mutate-under")
                : Stream.empty();
     }
 

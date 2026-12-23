@@ -46,7 +46,9 @@ class VerdictRulesDigestTest {
                                                          8,
                                                          "289475c152c88604f09175b8d4b1d5db2faa6a8d48a90aaf045c758555d595c3",
                                                          9,
-                                                         "c7eda12824787f0812636c16c31d6a51435c7f6841f7a23f92989961b3d7ecdb");
+                                                         "c7eda12824787f0812636c16c31d6a51435c7f6841f7a23f92989961b3d7ecdb",
+                                                         10,
+                                                         "d53d84d181ff3b5406e5c8040a1083a9591c21cd849d1db53663b40b3e0aef57");
 
     @Test
     void theRuleTable_decidesTheCorpusAsItsVersionPinned() {
@@ -137,7 +139,11 @@ class VerdictRulesDigestTest {
                        Rec.rec().exited(1).window(WindowKills.OWN).ownOomKill(0).testcases(40, 3).build(),
                        Rec.rec().exited(1).window(WindowKills.HOST_OOM).ownOomKill(1).testcases(40, 3).build(),
                        Rec.rec().spec(Specs.mutate()).exited(16).window(WindowKills.OWN).ownOomKill(1).testcases(0, 0).mutate(noRows).build(),
-                       Rec.rec().spec(Specs.mutate()).exited(16).window(WindowKills.OWN).ownOomKill(0).testcases(0, 0).mutate(noRows).build());
+                       Rec.rec().spec(Specs.mutate()).exited(16).window(WindowKills.OWN).ownOomKill(0).testcases(0, 0).mutate(noRows).build(),
+                       Rec.rec().spec(Specs.buildVerify()).window(WindowKills.OWN).ownOomKill(1).testcases(40, 0).build(),
+                       Rec.rec().spec(Specs.mutate()).window(WindowKills.OWN).ownOomKill(1).testcases(40, 3).build(),
+                       Rec.rec().spec(Specs.execVerify()).window(WindowKills.OWN).ownOomKill(1).testcases(40, 0).build(),
+                       Rec.rec().spec(Specs.buildVerify()).window(WindowKills.OTHER).ownOomKill(1).testcases(40, 0).build());
     }
 
     /// Version 7 (#414): a selection whose testcases all skipped themselves is `EMPTY` (rule 5), one with a testcase that ran stays `PASSED`, and the same
