@@ -69,6 +69,7 @@ class MirrorCareTest {
         git(work, "init", "-q", "-b", "main");
         base = commit("a.txt", "base\n");
         git(directory, "clone", "-q", "--mirror", work.toString(), mirror.toString());
+        quiet(mirror);
         head = commit("b.txt", "head\n");
         git(work, "bundle", "create", "-q", directory.resolve("b.bundle").toString(), base + "..HEAD");
         bundle = Files.readAllBytes(directory.resolve("b.bundle"));
@@ -385,6 +386,7 @@ class MirrorCareTest {
         var behind = directory.resolve("behind.git");
         git(directory, "init", "-q", "--bare", behind.toString());
         git(behind, "remote", "add", "origin", work.toString());
+        quiet(behind);
 
         var refused = SourceWorkspace.sourceWorkspace(fetch(), killing("origin"), behind, care, REPO)
                                      .prepare(sha256(bundle), head, directory.resolve("ws/t-9"));
@@ -479,6 +481,13 @@ class MirrorCareTest {
         git(work, "add", name);
         git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", name);
         return git(work, "rev-parse", "HEAD").strip();
+    }
+
+    /// The product's own git runs in these mirrors without the fixture's `-c` flags: a detached maintenance of its fetch would outlive the test and write below `directory` while JUnit deletes it (#288, ticket egrmpfscy90n).
+    private static void quiet(Path repository) throws Exception {
+        git(repository, "config", "gc.auto", "0");
+        git(repository, "config", "maintenance.auto", "false");
+        git(repository, "config", "gc.autoDetach", "false");
     }
 
     private static String git(Path in, String... arguments) throws Exception {
