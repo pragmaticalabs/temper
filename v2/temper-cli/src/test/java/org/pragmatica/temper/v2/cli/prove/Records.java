@@ -25,7 +25,6 @@ final class Records {
         private int failed = 0;
         private long ownOom = 0;
         private long cut = 0;
-        private int memory = 4;
         private Option<String> cause = Option.none();
         private Set<String> reported = Set.of("p.ATest", "p.BTest");
         private ModuleCount module = ModuleCount.moduleCount("lib", "surefire", 2, 0, 0);
@@ -50,11 +49,6 @@ final class Records {
             return this;
         }
 
-        Builder memory(int gib) {
-            memory = gib;
-            return this;
-        }
-
         Builder cause(String text) {
             cause = Option.some(text);
             return this;
@@ -70,9 +64,6 @@ final class Records {
             return this;
         }
 
-        int memoryGiB() {
-            return memory;
-        }
     }
 
     static Builder clean() {
@@ -116,6 +107,6 @@ final class Records {
                                          Option.none(),
                                          Option.none(),
                                          Option.none(),
-                                         Option.none());
+                                         Option.none()).unwrap();
     }
 }

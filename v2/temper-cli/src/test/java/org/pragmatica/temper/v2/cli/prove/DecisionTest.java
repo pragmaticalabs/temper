@@ -14,8 +14,10 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.verdict.FailureKind;
-import org.pragmatica.temper.v2.protocol.verdict.RefusalReason;
+import org.pragmatica.temper.v2.cli.SubmitVerbs;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -63,7 +65,7 @@ class DecisionTest {
     /// Every cause a finished run can end with, the state of a job with that one run, and the same with a failed test in it.
     static Stream<Arguments> causes() {
         return Stream.of(Arguments.of("product", Verdict.Failed.failed(FailureKind.RC), clean().rc(1), "Failed"),
-                         Arguments.of("oom-own", Verdict.Failed.failed(FailureKind.RC), clean().rc(137).ownOomKill(), "Repeat 6"),
+                         Arguments.of("oom-own", Verdict.Failed.failed(FailureKind.OOM), clean().rc(137).ownOomKill(), "Repeat 6"),
                          Arguments.of("oom", Verdict.Lost.lost(LostReason.HOST_OOM), clean(), "Repeat 4"),
                          Arguments.of("archive failed", Verdict.Lost.lost(LostReason.ARCHIVE_FAILED), clean(), "Repeat 4"),
                          Arguments.of("docker restart", Verdict.Lost.lost(LostReason.DOCKER_RESTART), clean(), "Undecided"),
@@ -111,11 +113,19 @@ class DecisionTest {
 
     @Test
     void stepsMemoryUp_until16() {
-        var oom = Verdict.Failed.failed(FailureKind.RC);
-
-        assertThat(Stream.of(4, 6, 8, 16)
-                         .map(mem -> words(state(finished("t1", oom, record(clean().rc(137).ownOomKill().memory(mem)))))))
+        assertThat(Stream.of(4, 6, 8, 16).map(mem -> words(state(overMemory(mem)))))
             .containsExactly("Repeat 6", "Repeat 8", "Repeat 16", "Undecided");
+    }
+
+    private static GroupRun overMemory(int gib) {
+        var raw = SubmitVerbs.buildSpec(List.of("--mem", String.valueOf(gib), "--deadline", "30", "--", "-pl", "lib", "test"),
+                                        "owner/repo",
+                                        "a".repeat(40))
+                             .unwrap();
+        var spec = Spec.parse(raw, 1L << 40).unwrap();
+
+        return GroupRun.groupRun("t1", 1, Option.some(spec), Option.some(Verdict.Failed.failed(FailureKind.OOM)),
+                                 Option.some(record(clean().rc(137).ownOomKill())), false);
     }
 
     @Test
