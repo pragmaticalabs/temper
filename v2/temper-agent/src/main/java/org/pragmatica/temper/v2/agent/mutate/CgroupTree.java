@@ -9,6 +9,7 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.seam.Grammar;
+import org.pragmatica.temper.v2.agent.seam.HostTable;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.protocol.check.Components;
 
@@ -102,14 +103,22 @@ public record CgroupTree(CgroupFs fs, long budget, long driverNeed) {
 
     /// Whether the mutant lost a process to memory: the `oom` counter of its `memory.events.local` (its own limit) or the `oom_kill` counter (#577: a kill by a limit above it, the unit's or the host's, leaves `oom` 0) is above 0.
     public Result<Boolean> oomed(String mid) {
-        return Result.all(counter(mid, "memory.events.local", Grammar.MEMORY_EVENTS_LOCAL, "oom"),
-                          counter(mid, "memory.events.local", Grammar.MEMORY_EVENTS_LOCAL, "oom_kill")).map((oom, killed) -> oom > 0 || killed > 0);
+        return table(mid, "memory.events.local", Grammar.MEMORY_EVENTS_LOCAL).flatMap(CgroupTree::lostToMemory);
+    }
+
+    private static Result<Boolean> lostToMemory(HostTable events) {
+        return Result.all(events.plain("oom"),
+                          events.plain("oom_kill"))
+                     .map((oom, killed) -> oom > 0 || killed > 0);
     }
 
     private Result<Long> counter(String mid, String file, Grammar grammar, String key) {
+        return table(mid, file, grammar).flatMap(table -> table.plain(key));
+    }
+
+    private Result<HostTable> table(String mid, String file, Grammar grammar) {
         return cgroup(mid).flatMap(cgroup -> fs.read(cgroup, file))
-                     .flatMap(text -> HostText.table(grammar, text))
-                     .flatMap(table -> table.plain(key));
+                     .flatMap(text -> HostText.table(grammar, text));
     }
 
     private static Result<String> cgroup(String mid) {

@@ -8,7 +8,6 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.mutate.CgroupFs;
-import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 
 
 /// The unit's own memory figures, copied by the mutate driver as its last act (#577): `job.sh` execs the driver, so its EXIT trap never runs, and a unit that exits 0 has no cgroup left when `ExecStopPost` runs.
@@ -16,18 +15,17 @@ import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 public sealed interface OwnMemoryCopy {
     /// Copies the three figures of the unit's cgroup into `out` and returns `code`. FER: a failed copy never changes the job's exit; the window then reads as none.
     static int kept(CgroupFs cgroups, Path out, int code) {
-        return Result.allOf(Stream.of(UnitArgv.OWN_EVENTS, UnitArgv.OWN_PEAK, UnitArgv.OWN_STAT).map(target -> copied(cgroups,
-                                                                                                                      out,
-                                                                                                                      target,
-                                                                                                                      code))).fold(_ -> code,
-                                                                                                                                   _ -> code);
+        return Result.allOf(Stream.of("memory.events", "memory.peak", "memory.stat").map(figure -> copied(cgroups,
+                                                                                                          out,
+                                                                                                          figure,
+                                                                                                          code))).fold(_ -> code,
+                                                                                                                       _ -> code);
     }
 
-    private static Result<Unit> copied(CgroupFs cgroups, Path out, String target, int code) {
-        var file = out.resolve(target);
+    private static Result<Unit> copied(CgroupFs cgroups, Path out, String figure, int code) {
+        var file = out.resolve("own-" + figure);
 
-        return cgroups.find("",
-                            target.substring("own-".length()))
+        return cgroups.find("", figure)
                       .flatMap(found -> found.fold(() -> absent(file, code),
                                                    text -> written(file, text)))
                       .orElse(() -> absent(file, code));
