@@ -187,6 +187,19 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
         assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).doesNotContain("rebook-");
     }
 
+    /// temper#576: the job was booked at 1 byte of the default 4 GiB it asked, so its own kill books it again once, at what it asked.
+    @Test
+    void anOwnMemoryKill_belowAsked_rebooksOnce_atTheAskedBudget() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.none(), Option.some("oom-jvm; java.lang.OutOfMemoryError")));
+
+        var booked = query("SELECT rebooked_as FROM tickets WHERE id = '" + ORIGINAL + "'");
+        assertThat(query("SELECT budget::text FROM tickets WHERE id = '" + booked + "'")).isEqualTo(String.valueOf(4L << 30));
+        assertThat(query("SELECT budget::text FROM tickets WHERE id = '" + ORIGINAL + "'")).isEqualTo("1");
+    }
+
     private void runningScript(String id) throws Exception {
         running(id);
         sql("UPDATE tickets SET spec = spec || '{\"kind\":\"script\",\"args\":[\"ops/check.sh\"],\"tests\":[],\"its\":[],\"mem_gi_b\":1,\"repeat\":1,\"run_deadline_seconds\":600}'::jsonb WHERE id = '" + id + "'");
