@@ -250,7 +250,9 @@ class ReactorCheckTest {
     }
 
     private static void git(Path directory, String... command) throws IOException, InterruptedException {
-        var process = new ProcessBuilder(Stream.concat(Stream.of("git", "-C", directory.toString()), Stream.of(command)).toList()).inheritIO();
+        var process = new ProcessBuilder(Stream.concat(Stream.of("git", "-C", directory.toString(), "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                                                                  "-c", "gc.autoDetach=false"),
+                                                        Stream.of(command)).toList()).inheritIO();
         process.environment().keySet().removeIf(name -> name.startsWith("GIT_"));
 
         assertThat(process.start().waitFor()).isZero();
