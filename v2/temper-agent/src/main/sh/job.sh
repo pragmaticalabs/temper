@@ -60,6 +60,17 @@ if [ -n "$bootstrap" ]; then [[ $bootstrap =~ ^$mod(,$mod)*$ && $bootstrap != *.
 [ -z "$script" ] || [ $# -gt 0 ] || usage "--script names no file"
 case "$phase" in prepare|run) ;; *) usage "--phase is prepare or run";; esac
 mkdir -p "$out"; [ "$phase" = run ] || : > "$out/trace"
+# own_memory (#577), the run phase's EXIT trap: the unit's own memory figures, copied as the job's last act on every way out. A unit that exits 0 is "exited" and its cgroup is removed before ExecStopPost runs, which then sees a new empty one; ExecStopPost keeps what
+# is here (cp -n) and covers a run killed before this act. A copy that failed under exit 0 is left empty (it reads as none, never 0); under another exit it is removed, so ExecStopPost, in the run's own cgroup, copies it. A mutate run execs the driver, which does the same.
+own_memory() {
+  local rc=$? proc=${TEMPER_PROC_CGROUP:-/proc/self/cgroup} root=${TEMPER_CGROUP_ROOT:-/sys/fs/cgroup} rel f to
+  rel=$(sed -n 's/^0:://p' "$proc" 2> /dev/null | head -n 1)
+  for f in events peak stat; do
+    to=$out/own-memory.$f
+    { [ -n "$rel" ] && cp "$root$rel/memory.$f" "$to" 2> /dev/null; } && continue
+    if [ "$rc" = 0 ]; then : > "$to"; else rm -f "$to"; fi
+  done
+}
 step() { echo "$1" >> "$out/trace"; }
 source_failed() { echo fetch-failed > "$out/source-failed"; exit 4; }
 mvn_in_ws() { ( cd "$ws" && MAVEN_ARGS=$margs mvn -B "$@" ); }
@@ -126,11 +137,12 @@ if [ "$phase" = prepare ]; then
   exit 0
 fi
 
-rm -f "$out/pom-exit" "$out/script.log"
+rm -f "$out/pom-exit" "$out/script.log" "$out"/own-memory.*
+trap own_memory EXIT
 # The run's launch marker (C-V213-R1): the epoch in nanoseconds, as text, before anything of the run; the agent counts only reports written after it. runs/ always exists once the run phase began.
 mkdir -p "$out/runs"; date +%s%N > "$out/marker"
 missing=
-for c in mvn java git sed grep find mv mkdir rm dirname date head tr; do command -v "$c" > /dev/null 2>&1 || missing="$missing$c"$'\n'; done
+for c in mvn java git sed grep find mv mkdir rm dirname date head tr cp; do command -v "$c" > /dev/null 2>&1 || missing="$missing$c"$'\n'; done
 if [ -n "$missing" ]; then printf '%s' "$missing" > "$out/toolchain-missing"; echo "job.sh: toolchain missing: $(printf '%s' "$missing" | tr '\n' ' ')" >&2; exit 7; fi
 step config-check
 if [ -f "$ws/.mvn/maven.config" ] && grep -q 'maven\.repo\.local' "$ws/.mvn/maven.config"; then
