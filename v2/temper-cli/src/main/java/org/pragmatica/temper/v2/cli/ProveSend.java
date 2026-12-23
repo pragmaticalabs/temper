@@ -31,9 +31,9 @@ public sealed interface ProveSend {
     int DEFAULT_WAIT_MINUTES = 240;
 
     /// What the command line asked for.
-    record Order(String directory, String base, String lane, Duration wait) {
-        public static Order order(String directory, String base, String lane, Duration wait) {
-            return new Order(directory, base, lane, wait);
+    record Order(String directory, String base, String lane, Duration limit) {
+        public static Order order(String directory, String base, String lane, Duration limit) {
+            return new Order(directory, base, lane, limit);
         }
     }
 
@@ -117,7 +117,7 @@ public sealed interface ProveSend {
                                repo,
                                order,
                                bundle,
-                               env.clock().instant().plus(order.wait()),
+                               env.clock().instant().plus(order.limit()),
                                env,
                                Memory.memory());
         }
