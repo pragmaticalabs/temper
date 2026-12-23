@@ -30,6 +30,8 @@ class RunEvidenceHttpTest extends AgentsTestBase {
         assertThat(column("run_own_limit")).isEqualTo("false");
         assertThat(column("run_below_asked")).isEqualTo("false");
         assertThat(column("run_ended_at")).isNotEqualTo("none");
+        assertThat(column("run_asked")).isEqualTo(column("budget"));
+        assertThat(column("run_sampled_max")).isEqualTo("" + 3 * GIB);
     }
 
     @Test
@@ -39,6 +41,7 @@ class RunEvidenceHttpTest extends AgentsTestBase {
         assertThat(column("run_use")).isEqualTo("" + 2 * GIB);
         assertThat(column("run_own_limit")).isEqualTo("true");
         assertThat(column("run_below_asked")).isEqualTo("true");
+        assertThat(column("run_sampled_max")).isEqualTo("" + GIB);
     }
 
     @Test
@@ -46,6 +49,22 @@ class RunEvidenceHttpTest extends AgentsTestBase {
         ingest(8 * GIB, Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.some(3 * GIB), Option.none());
 
         assertThat(column("run_use")).isEqualTo("none");
+    }
+
+    /// The query the lead reads the shadow period with: the runs with history, and those that used more than their learned booking.
+    @Test
+    void theShadowShare_countsARunAboveItsLearnedBooking() throws Exception {
+        ingest(8 * GIB, Exit.Exited.exited(0), Option.some(3 * GIB), Option.some(0L));
+        sql("UPDATE tickets SET budget_learned = " + 2 * GIB + " WHERE id = '" + TICKET + "'");
+        sql("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state, state_detail, shape_key,"
+            + " run_use, run_ended_at) SELECT 'past00000001', spec, 5, submitted_at, deadline, 1, source, 0, 'PAST', '{}'::jsonb,"
+            + " shape_key, 1, submitted_at - interval '1 hour' FROM tickets WHERE id = '" + TICKET + "'");
+
+        assertThat(query("WITH ended AS (SELECT t.budget_learned, t.run_use, t.run_own_limit, EXISTS (SELECT 1 FROM tickets p WHERE"
+                         + " md5(p.shape_key) = md5(t.shape_key) AND p.shape_key = t.shape_key AND p.run_use IS NOT NULL AND"
+                         + " p.run_ended_at < t.submitted_at) AS with_history FROM tickets t WHERE t.run_use IS NOT NULL AND"
+                         + " t.budget_learned IS NOT NULL) SELECT count(*) FILTER (WHERE run_own_limit OR run_use > budget_learned)"
+                         + " || '/' || count(*) FROM ended WHERE with_history")).isEqualTo("1/1");
     }
 
     /// A ticket booked `budget`, sealed by HOST_A with a record of `exit` carrying `pinned` and `ownKills`.
