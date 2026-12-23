@@ -12,7 +12,8 @@ import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 /// `remarks` name the classes that did not report in a module whose build settings the plan did not understand.
 ///
 /// The host reads every report before it cuts the archive, so a cut of the archived `reports.xml` blocks nothing. A record
-/// without `findings_absent` states complete counts and a complete class list; with it, both are empty and say nothing.
+/// without `findings_absent` states complete counts and a complete class list. With it, nothing in them is taken as complete:
+/// no job passes on that record, also one that counts no class.
 record TestsRan(List<String> blockers, List<String> remarks) {
     static TestsRan testsRan(List<String> blockers, List<String> remarks) {
         return new TestsRan(List.copyOf(blockers), List.copyOf(remarks));
@@ -27,7 +28,6 @@ record TestsRan(List<String> blockers, List<String> remarks) {
 
     static TestsRan of(Plan.Required required, TicketRecord record) {
         return record.findingsAbsent()
-                     .filter(_ -> counts(required))
                      .map(TestsRan::notRead)
                      .or(() -> read(required, record));
     }

@@ -23,7 +23,7 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 /// last run's cause allows another (repeat); otherwise undecided.
 ///
 /// A run that no job matches changes nothing, except an ordinary build of this repository and commit: a failed test in it
-/// fails the commit, and one that is not finished keeps the verdict from being passed.
+/// fails the commit; without one, a build that is not finished or cannot be read keeps the verdict from being passed.
 ///
 /// MARKED GUESS: a module that ran no tests (`EMPTY`) is undecided, not failed.
 public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
@@ -121,7 +121,7 @@ public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
             return Effect.FAILED;
         }
 
-        return isUnfinished(run)
+        return isUnfinished(run) || run.unreadable()
                ? Effect.HOLDS_OPEN
                : Effect.NONE;
     }
