@@ -86,13 +86,21 @@ class MatchingTest {
     @Test
     void differs_byRepositoryCommitAndKind() {
         var line = FLAGS + MAVEN;
-        var own = submitted(line, REPO, SHA);
-        var exec = RawSpec.rawSpec(REPO, SHA, "exec", own.args(), List.of(), List.of(), own.memGiB(), 1, false, List.of(), false,
-                                   own.net(), own.runDeadlineSeconds(), own.bootstrap());
-
         assertThat(counted(spec(submitted(line, "owner/other", SHA)))).isFalse();
         assertThat(counted(spec(submitted(line, REPO, "b".repeat(40))))).isFalse();
-        assertThat(counted(spec(exec))).isFalse();
+        var bare = Plan.Required.required(Plan.Job.job(List.of("split"), Option.none(), 4, 30, words(MAVEN)),
+                                          job().counted(),
+                                          job().unread());
+        var plain = submitted("--mem 4 --deadline 30 " + MAVEN, REPO, SHA);
+        var exec = RawSpec.rawSpec(REPO, SHA, "exec", plain.args(), List.of(), List.of(), plain.memGiB(), 1, false, List.of(), false,
+                                   plain.net(), plain.runDeadlineSeconds(), Option.none());
+        var found = Matching.matched(List.of(bare),
+                                     List.of(run("t1", 1, Option.some(spec(plain))), run("t2", 2, Option.some(spec(exec)))),
+                                     REPO,
+                                     SHA)
+                            .unwrap();
+
+        assertThat(found.notCounted()).extracting(GroupRun::ticket).containsExactly("t2");
     }
 
     @Test
