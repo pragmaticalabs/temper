@@ -180,7 +180,8 @@ class MirrorCareTest {
         assertThat(gitCommands).isEmpty();
         assertThat(lock).exists();
         shown.set(EMPTY_SLICE);
-        assertThat(prepare(real(), directory.resolve("ws/t-12")).isSuccess()).isTrue();
+        assertThat(prepare(real(), directory.resolve("ws/t-12"))).as("the owed clearing leaves the bundle of this preparation alone")
+                                                                 .matches(Result::isSuccess);
         assertThat(lock).doesNotExist();
     }
 
