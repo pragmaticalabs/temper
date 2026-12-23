@@ -236,11 +236,11 @@ class DecisionTest {
     }
 
     @Test
-    void blocks_aRecordWhoseFindingsWereNotRead_forAJobThatCountsClasses() {
+    void blocks_aRecordWhoseFindingsWereNotRead_forEveryJob() {
         var unread = clean().findingsAbsent(FindingsAbsent.unreadable("torn file"));
 
         assertThat(reason(judged(JOB, unread))).contains("unreadable: torn file").doesNotContain("ran no test");
-        assertThat(words(judged(job(Map.of(), Set.of()), unread).state())).isEqualTo("Passed");
+        assertThat(reason(judged(job(Map.of(), Set.of()), unread))).contains("unreadable: torn file");
     }
 
     @Test
@@ -313,6 +313,32 @@ class DecisionTest {
                                    .containsExactly(tuple("t2", effect));
         assertThat(decided.outcome()).isEqualTo(outcome);
         assertThat(words(decided.jobs().getFirst().state())).isEqualTo("Passed");
+    }
+
+    static Stream<Arguments> unreadableOrdinaryBuilds() {
+        var rc = Verdict.Failed.failed(FailureKind.RC);
+        Option<TicketRecord> none = Option.none();
+
+        return Stream.of(Arguments.of("nothing read", Option.none(), none, Decision.Effect.HOLDS_OPEN, Decision.Outcome.UNDECIDED),
+                         Arguments.of("a verdict without a failed test", Option.some(rc), none, Decision.Effect.HOLDS_OPEN,
+                                      Decision.Outcome.UNDECIDED),
+                         Arguments.of("a failed test", Option.none(), Option.some(record(clean().failedTest())), Decision.Effect.FAILED,
+                                      Decision.Outcome.FAILED));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("unreadableOrdinaryBuilds")
+    void reads_anUnreadableOrdinaryBuildThatNoJobMatches(String name,
+                                                         Option<Verdict> verdict,
+                                                         Option<TicketRecord> record,
+                                                         Decision.Effect effect,
+                                                         Decision.Outcome outcome) {
+        var unread = GroupRun.groupRun("t2", 2, Option.some(filtered()), verdict, record, true);
+        var decided = grouped(passed("t1"), unread);
+
+        assertThat(decided.noJob()).extracting(found -> found.run().ticket(), Decision.NoJob::effect)
+                                   .containsExactly(tuple("t2", effect));
+        assertThat(decided.outcome()).isEqualTo(outcome);
     }
 
     static Stream<Arguments> runsThatNeverCount() {
