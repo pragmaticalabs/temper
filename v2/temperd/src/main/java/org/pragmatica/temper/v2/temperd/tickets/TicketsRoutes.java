@@ -23,7 +23,9 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.temper.v2.controller.ControllerError.BudgetExceedsFleet;
 import org.pragmatica.temper.v2.controller.ControllerError.BudgetExceedsHost;
+import org.pragmatica.temper.v2.controller.ControllerError.HostCannotRunKind;
 import org.pragmatica.temper.v2.controller.ControllerError.LaneMismatch;
+import org.pragmatica.temper.v2.controller.ControllerError.NoHostRunsKind;
 import org.pragmatica.temper.v2.controller.ControllerError.PinnedHostUnknown;
 import org.pragmatica.temper.v2.controller.ControllerError.TicketAlreadySealed;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
@@ -94,7 +96,7 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
     static ErrorMapper errors() {
         return cause -> switch (cause) {
             case TicketAlreadySealed _, LaneMismatch _ -> HttpStatus.CONFLICT.with(cause);
-            case BudgetExceedsFleet _, BudgetExceedsHost _, PinnedHostUnknown _, Refused _, SubmitRefused _ -> HttpStatus.UNPROCESSABLE_ENTITY.with(cause);
+            case BudgetExceedsFleet _, BudgetExceedsHost _, PinnedHostUnknown _, NoHostRunsKind _, HostCannotRunKind _, Refused _, SubmitRefused _ -> HttpStatus.UNPROCESSABLE_ENTITY.with(cause);
             case Malformed _ -> HttpStatus.BAD_REQUEST.with(cause);
             case TicketLogError error -> error.status().with(cause);
             default -> ErrorMapper.defaultMapper().map(cause);

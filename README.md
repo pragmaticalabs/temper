@@ -18,7 +18,7 @@ repository in `.m2-local`. CI builds Terra at the sha in `v2/ci/terra-pin` first
 
 ## Command line
 
-The v2 CLI (`temper`) offers build, mutate, exec, wait, show, log, cancel, queue, hosts, alarms and lane.
+The v2 CLI (`temper`) offers build, mutate, exec, script, wait, show, log, cancel, queue, hosts, alarms and lane.
 
 ## Commit rule
 

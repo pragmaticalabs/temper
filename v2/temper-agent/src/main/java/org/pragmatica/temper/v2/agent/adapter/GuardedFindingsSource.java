@@ -43,8 +43,8 @@ public sealed interface GuardedFindingsSource {
             }
 
             @Override
-            public Option<String> cause(TicketId id, Exit exit) {
-                return inner.cause(id, exit);
+            public Option<String> cause(TicketId id, Option<Spec> spec, Exit exit) {
+                return inner.cause(id, spec, exit);
             }
         };
     }

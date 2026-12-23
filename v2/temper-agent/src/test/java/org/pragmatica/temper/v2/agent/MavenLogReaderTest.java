@@ -101,7 +101,7 @@ class MavenLogReaderTest {
     }
 
     private static Option<String> cause(RunFindingsFixture fx, Path root, int rc) {
-        return ReportFindings.reportFindings(root.resolve("ws"), root.resolve("out"), _ -> {}).cause(RunFindingsFixture.ID, Exit.Exited.exited(rc));
+        return ReportFindings.reportFindings(root.resolve("ws"), root.resolve("out"), _ -> {}).cause(RunFindingsFixture.ID, Option.none(), Exit.Exited.exited(rc));
     }
 
     @Test

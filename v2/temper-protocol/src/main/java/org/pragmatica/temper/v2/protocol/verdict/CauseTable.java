@@ -194,6 +194,11 @@ public sealed interface CauseTable {
                : cause.substring(0, end);
     }
 
+    /// The leading reason of a job that ended by its own exit, written by the agent when it could not read the window's end: it says how the job ended and names no cause for it (#550).
+    static String jobExited(int rc) {
+        return "job exited rc " + rc;
+    }
+
     /// #461: a ticket sealed `UNDECIDED` (no VR1 rule matched its record) is `undecided`, never `product`.
     private static Option<TicketCause> undecided(TicketRecord record, Verdict verdict) {
         return matching(verdict instanceof Verdict.Undecided, TicketCause.UNDECIDED);

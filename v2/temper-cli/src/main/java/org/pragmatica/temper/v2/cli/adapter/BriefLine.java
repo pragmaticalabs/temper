@@ -10,6 +10,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.cli.wait.ReadFailure;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
 
 
 /// `temper show <id> --brief`: the served ticket body as ONE line of at most 600 characters (C-BUILDS-1221 T5). The CLI reads the
@@ -79,7 +80,7 @@ public sealed interface BriefLine {
                 + " " + state + served.verdict()
                                       .map(v -> " " + cut(v, MAX_FIELD) + causeSuffix(v,
                                                                                       served.cause()))
-                                      .or("") + counts(served)
+                                      .or("") + result(served)
                : id
                 + " " + state + served.lane()
                                       .map(lane -> " lane=" + cut(lane, MAX_FIELD))
@@ -94,6 +95,24 @@ public sealed interface BriefLine {
                                     && !verdict.contains("(" + text + ")"))
                     .map(text -> "(" + cut(text, MAX_FIELD) + ")")
                     .or("");
+    }
+
+    /// #550: a script reports no tests, so its zero counts are not printed: they would read as a run that tested nothing. Its exit code is its whole result.
+    private static String result(Served served) {
+        return served.spec()
+                     .flatMap(Asked::kind)
+                     .filter(JobKind.SCRIPT.text()::equals)
+                     .map(_ -> failedExit(served) + " (script: no test counts expected)")
+                     .or(() -> counts(served));
+    }
+
+    /// The exit code of a run that ended with one other than 0; nothing for a pass, or for a run that never exited (a timeout, a lost host).
+    private static String failedExit(Served served) {
+        return served.record()
+                     .flatMap(Stored::rc)
+                     .filter(rc -> rc != 0)
+                     .map(rc -> " exit " + rc)
+                     .or("");
     }
 
     private static String counts(Served served) {
@@ -216,9 +235,12 @@ public sealed interface BriefLine {
                   Option<String> submittedAt,
                   Option<String> verdict,
                   Option<String> cause,
+                  Option<Asked> spec,
                   Option<Stored> record) {}
 
-    record Stored(Option<Counts> counts, Option<Summary> summary, Option<Mutate> mutate) {}
+    record Asked(Option<String> kind) {}
+
+    record Stored(Option<Integer> rc, Option<Counts> counts, Option<Summary> summary, Option<Mutate> mutate) {}
 
     record Counts(Option<Plugin> surefire, Option<Plugin> failsafe) {}
 
