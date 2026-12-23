@@ -32,6 +32,10 @@ ops/v2/provision/* RootIoGateTest
 - ReleaseFixture walks the temp remote's work/release
 - OomdHost walks the temp host root
 - ScopeTest names docs/ and .md paths as strings of a made change list; it opens no file
+- PlanTest names .md paths as strings of a made change list; it opens no file
+- ProveFixtures holds a made prove.json with an .md glob; it opens no file
+- ProveVerbTest names .md paths in temporary git repositories it makes; it reads no file of this tree
+- ProveFileTest names an .md glob in made prove.json text; it opens no file
 - CheckRowsStubTest runs ops/v2/release/check-rows and lists its own temp dir
 - CheckRowsEndToEndTest runs ops/v2/release/check-rows and lists temperd/target
 - CheckRowsCopyTest runs ops/v2/release/check-rows and lists its own temp dir

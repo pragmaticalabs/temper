@@ -43,6 +43,7 @@ public sealed interface SubmitVerbs {
                Option<String> definitions,
                Option<String> script,
                Option<String> fullReason,
+               Fn2<Result<List<String>>, Sources, String> selection,
                Fn2<RawSpec, String, List<String>> spec) {
         public static Ask ask(String src,
                               String base,
@@ -52,8 +53,9 @@ public sealed interface SubmitVerbs {
                               Option<String> definitions,
                               Option<String> script,
                               Option<String> fullReason,
+                              Fn2<Result<List<String>>, Sources, String> selection,
                               Fn2<RawSpec, String, List<String>> spec) {
-            return new Ask(src, base, repo, lane, pin, definitions, script, fullReason, spec);
+            return new Ask(src, base, repo, lane, pin, definitions, script, fullReason, selection, spec);
         }
     }
 
@@ -140,33 +142,51 @@ public sealed interface SubmitVerbs {
                             required(kind, flags, "--repo"),
                             required(kind, flags, "--lane"),
                             commandOf(kind, command),
-                            options(kind, flags)).flatMap((src, repo, lane, argv, options) -> reactorChecked(kind,
-                                                                                                             argv,
-                                                                                                             options).flatMap(reactor -> buildChecked(kind,
-                                                                                                                                                      argv,
-                                                                                                                                                      options))
-                                                                                                            .flatMap(checked -> fullReason(kind,
-                                                                                                                                           flags,
-                                                                                                                                           argv,
-                                                                                                                                           options))
-                                                                                                            .flatMap(reason -> definitions(kind,
-                                                                                                                                           flags).map(file -> Ask.ask(src,
-                                                                                                                                                                      flags.value("--base")
-                                                                                                                                                                           .or(DEFAULT_BASE),
-                                                                                                                                                                      repo,
-                                                                                                                                                                      lane,
-                                                                                                                                                                      flags.value("--host"),
-                                                                                                                                                                      file,
-                                                                                                                                                                      scriptOf(kind,
-                                                                                                                                                                               argv),
-                                                                                                                                                                      reason,
-                                                                                                                                                                      (sha, ids) -> spec(kind,
-                                                                                                                                                                                         repo,
-                                                                                                                                                                                         sha,
-                                                                                                                                                                                         argv,
-                                                                                                                                                                                         ids,
-                                                                                                                                                                                         flags,
-                                                                                                                                                                                         options)))));
+                            options(kind, flags)).flatMap((src, repo, lane, argv, options) -> buildChecked(kind,
+                                                                                                           argv,
+                                                                                                           options).flatMap(_ -> fullReason(kind,
+                                                                                                                                            flags,
+                                                                                                                                            argv,
+                                                                                                                                            options))
+                                                                                                          .flatMap(reason -> definitions(kind,
+                                                                                                                                         flags).map(file -> Ask.ask(src,
+                                                                                                                                                                    flags.value("--base")
+                                                                                                                                                                         .or(DEFAULT_BASE),
+                                                                                                                                                                    repo,
+                                                                                                                                                                    lane,
+                                                                                                                                                                    flags.value("--host"),
+                                                                                                                                                                    file,
+                                                                                                                                                                    scriptOf(kind,
+                                                                                                                                                                             argv),
+                                                                                                                                                                    reason,
+                                                                                                                                                                    selection(kind,
+                                                                                                                                                                              src,
+                                                                                                                                                                              argv,
+                                                                                                                                                                              options),
+                                                                                                                                                                    (sha, ids) -> spec(kind,
+                                                                                                                                                                                       repo,
+                                                                                                                                                                                       sha,
+                                                                                                                                                                                       argv,
+                                                                                                                                                                                       ids,
+                                                                                                                                                                                       flags,
+                                                                                                                                                                                       options)))));
+    }
+
+    /// The reactor check of the arguments, asked once the sha of the submitted commit is known.
+    /// A script's words are its own (#550): a `-pl` among them selects no Maven project.
+    private static Fn2<Result<List<String>>, Sources, String> selection(String kind,
+                                                                        String src,
+                                                                        List<String> argv,
+                                                                        Options options) {
+        return (sources, sha) -> kind.equals("script")
+                                 ? Result.success(argv)
+                                 : ReactorCheck.check(kind,
+                                                      argv,
+                                                      options.bootstrap(),
+                                                      (selected, installed) -> sources.missingUpstream(src,
+                                                                                                       sha,
+                                                                                                       selected,
+                                                                                                       installed));
     }
 
     /// A commit named by `--sha` has no bundle; for a mutate, whose definitions travel in the bundle of `--src`, the two flags together are refused by name.
@@ -216,13 +236,6 @@ public sealed interface SubmitVerbs {
     private static Result<String> required(String kind, Flags flags, String name) {
         return flags.value(name)
                     .toResult(Refusal.usage(kind + " needs " + name + " <value>"));
-    }
-
-    /// A script's words are its own (#550): a `-pl` among them selects no Maven project.
-    private static Result<List<String>> reactorChecked(String kind, List<String> argv, Options options) {
-        return kind.equals("script")
-               ? Result.success(argv)
-               : ReactorCheck.check(kind, argv, options.bootstrap());
     }
 
     private static Result<List<String>> buildChecked(String kind, List<String> argv, Options options) {
@@ -342,6 +355,7 @@ public sealed interface SubmitVerbs {
                                                              ask.base(),
                                                              ask.repo())
                                                      .flatMap(SubmitVerbs::withinCap)
+                                                     .flatMap(bundle -> selected(ask, env, bundle))
                                                      .flatMap(bundle -> holding(ask, env, bundle))
                                                      .flatMap(bundle -> uploaded(bundle, env).flatMap(blob -> body(ask,
                                                                                                                    bundle.head(),
@@ -361,6 +375,13 @@ public sealed interface SubmitVerbs {
                                                 spec)
                                    .flatMap(env.codec()::definitions)
                                    .flatMap(MutantsFile::ids));
+    }
+
+    private static Result<Sources.Bundle> selected(Ask ask, Env env, Sources.Bundle bundle) {
+        return ask.selection()
+                  .apply(env.sources(),
+                         bundle.head())
+                  .map(_ -> bundle);
     }
 
     /// What the submitted commit must hold, asked of the bundle's own head and before the upload: the one place that keeps a run the commit cannot serve from reaching the controller.

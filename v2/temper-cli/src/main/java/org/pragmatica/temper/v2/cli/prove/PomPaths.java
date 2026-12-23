@@ -42,6 +42,27 @@ record PomPaths(List<String> targets, List<String> unresolved, boolean anything)
                         reached.contains(""));
     }
 
+    /// Whether the module's own pom names, inside its directory, a directory or file that holds the path; a resource directory is
+    /// one. Inherited values do not count: a parent's working directory `${project.basedir}` would name every module's whole tree.
+    static boolean namedInside(Pom module, String path) {
+        var directory = module.directory();
+
+        return module.project()
+                     .children()
+                     .stream()
+                     .filter(node -> !node.name()
+                                          .equals("parent"))
+                     .flatMap(PomPaths::texts)
+                     .filter(text -> !text.isBlank())
+                     .map(text -> Value.value(text,
+                                              List.of(module)))
+                     .filter(value -> !value.unresolved())
+                     .flatMap(value -> RepoPaths.resolve(directory,
+                                                         value.path())
+                                                .stream())
+                     .anyMatch(target -> within(target, directory) && within(path, target));
+    }
+
     boolean holds(String path) {
         return targets.stream()
                       .anyMatch(target -> within(path, target));

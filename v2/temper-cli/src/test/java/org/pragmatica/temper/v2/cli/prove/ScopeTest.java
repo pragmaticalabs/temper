@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.cli.prove.adapter.PomXml;
 
@@ -145,6 +146,8 @@ class ScopeTest {
                          + "<annotationProcessorPaths><annotationProcessorPath>" + lib + "</annotationProcessorPath></annotationProcessorPaths></configuration></execution></executions></plugin></plugins></build>"),
             Arguments.of("managed compiler processor path", "<build><pluginManagement><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><configuration>"
                          + "<annotationProcessorPaths><path>" + lib + "</path></annotationProcessorPaths></configuration></plugin></plugins></pluginManagement></build>"),
+            Arguments.of("coordinate as text", "<build><plugins><plugin><artifactId>x</artifactId><configuration><artifact>g:lib:1</artifact>"
+                         + "</configuration></plugin></plugins></build>"),
             Arguments.of("imported BOM", "<dependencyManagement><dependencies><dependency>" + lib + "<type>pom</type><scope>import</scope></dependency></dependencies></dependencyManagement>"),
             Arguments.of("unresolved groupId property", "<dependencies><dependency><groupId>${some.group}</groupId><artifactId>lib</artifactId></dependency></dependencies>"),
             Arguments.of("unresolved artifactId property", "<dependencies><dependency><groupId>g</groupId><artifactId>${some.artifact}</artifactId></dependency></dependencies>"),
@@ -358,6 +361,19 @@ class ScopeTest {
 
         assertThat(scope.changed()).containsExactly("alone", "lib");
         assertThat(scope.fates().get(INVENTORY)).isEqualTo(Fate.Selects.selects(List.of("alone", "lib")));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"texts", "${project.basedir}/texts", "."})
+    void aDocumentInADirectoryTheModulesPomNames_selectsThatModule(String directory) {
+        var files = with(repository(), "lib/pom.xml",
+                         child("lib", "root", build("<resources><resource><directory>" + directory + "</directory></resource></resources>")));
+        var rules = List.of(Scope.DocumentRule.documentRule("*.md", List.of()));
+
+        var scope = Scope.scope(ScopeInput.scopeInput(files, files, List.of("lib/texts/a.md")), rules, PomXml.pomXml()).unwrap();
+
+        assertThat(scope.changed()).containsExactly("lib");
+        assertThat(scope.fates().get("lib/texts/a.md")).isEqualTo(Fate.Document.document(List.of(), false, List.of("lib")));
     }
 
     @Test

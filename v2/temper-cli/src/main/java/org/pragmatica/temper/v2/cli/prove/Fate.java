@@ -12,6 +12,14 @@ public sealed interface Fate {
         }
     }
 
+    /// A document: it changes no module, `readers` are selected for it, and `modules` are those whose pom names it. `unread` says
+    /// that its rule lists readers and none is in the reactor.
+    record Document(List<String> readers, boolean unread, List<String> modules) implements Fate {
+        public static Document document(List<String> readers, boolean unread, List<String> modules) {
+            return new Document(List.copyOf(readers), unread, List.copyOf(modules));
+        }
+    }
+
     /// The path selects every module.
     record Everything() implements Fate {
         public static Everything everything() {
