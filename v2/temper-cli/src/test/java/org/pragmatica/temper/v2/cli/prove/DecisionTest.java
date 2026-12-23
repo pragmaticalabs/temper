@@ -164,6 +164,14 @@ class DecisionTest {
     }
 
     @Test
+    void spends_theRepeat_byAReplacementThatStandsAloneInTheList() {
+        var replacement = GroupRun.groupRun("t2", 2, Option.none(), Option.some(Verdict.Lost.lost(LostReason.HOST_OOM)),
+                                            Option.some(record(clean())), false, Option.some("t1"));
+
+        assertThat(words(state(replacement))).isEqualTo("Undecided");
+    }
+
+    @Test
     void spends_theRepeat_byAReplacement() {
         var lost = Verdict.Lost.lost(LostReason.HOST_OOM);
 

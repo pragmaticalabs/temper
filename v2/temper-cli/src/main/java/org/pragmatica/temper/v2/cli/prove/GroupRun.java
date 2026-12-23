@@ -13,13 +13,25 @@ public record GroupRun(String ticket,
                        Option<Spec> spec,
                        Option<Verdict> verdict,
                        Option<TicketRecord> record,
-                       boolean unreadable) {
+                       boolean unreadable,
+                       Option<String> original) {
     public static GroupRun groupRun(String ticket,
                                     long submittedAtMillis,
                                     Option<Spec> spec,
                                     Option<Verdict> verdict,
                                     Option<TicketRecord> record,
                                     boolean unreadable) {
-        return new GroupRun(ticket, submittedAtMillis, spec, verdict, record, unreadable);
+        return groupRun(ticket, submittedAtMillis, spec, verdict, record, unreadable, Option.none());
+    }
+
+    /// `original` is the ticket the controller replaced with this run; the list shows the replacement and hides the replaced one.
+    public static GroupRun groupRun(String ticket,
+                                    long submittedAtMillis,
+                                    Option<Spec> spec,
+                                    Option<Verdict> verdict,
+                                    Option<TicketRecord> record,
+                                    boolean unreadable,
+                                    Option<String> original) {
+        return new GroupRun(ticket, submittedAtMillis, spec, verdict, record, unreadable, original);
     }
 }

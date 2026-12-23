@@ -50,7 +50,7 @@ public sealed interface ProofText {
                : "every selected module is left to CI";
     }
 
-    private static Stream<String> header(Proving proving) {
+    static Stream<String> header(Proving proving) {
         var scope = proving.scope();
 
         return Stream.of(Stream.of("commit " + shortened(proving.commit())
@@ -75,9 +75,7 @@ public sealed interface ProofText {
     }
 
     private static Stream<String> job(Proving proving, Plan.Job job, int number, String directory, String base) {
-        var what = job.shard()
-                      .map(shard -> modules(job.modules()) + " shard " + shard)
-                      .or("modules " + modules(job.modules()));
+        var what = what(job);
         var command = Stream.concat(Stream.of("temper",
                                               "build",
                                               "--src",
@@ -104,8 +102,14 @@ public sealed interface ProofText {
                          "  " + command);
     }
 
+    static String what(Plan.Job job) {
+        return job.shard()
+                  .map(shard -> modules(job.modules()) + " shard " + shard)
+                  .or("modules " + modules(job.modules()));
+    }
+
     /// Every changed path that was taken for a document, with what became of it.
-    private static Stream<String> documents(Proving proving) {
+    static Stream<String> documents(Proving proving) {
         return proving.scope()
                       .fates()
                       .entrySet()
@@ -147,7 +151,7 @@ public sealed interface ProofText {
                    .toList();
     }
 
-    private static Stream<String> leftOut(Plan plan) {
+    static Stream<String> leftOut(Plan plan) {
         var lines = new ArrayList<String>();
 
         listed("built, has no tests", plan.noTestClasses()).onPresent(lines::add);
@@ -165,7 +169,7 @@ public sealed interface ProofText {
         return lines.stream();
     }
 
-    private static Stream<String> doubts(Proving proving) {
+    static Stream<String> doubts(Proving proving) {
         var scope = proving.scope();
 
         return Stream.concat(scope.doubts()
@@ -193,7 +197,7 @@ public sealed interface ProofText {
                                                         entries.stream().map(ProofText::named).toList()));
     }
 
-    private static String modules(List<String> modules) {
+    static String modules(List<String> modules) {
         return modules.isEmpty()
                ? "-"
                : modules.stream()
@@ -201,13 +205,13 @@ public sealed interface ProofText {
                         .collect(Collectors.joining(" "));
     }
 
-    private static String named(String module) {
+    static String named(String module) {
         return module.isEmpty()
                ? "."
                : module;
     }
 
-    private static String shortened(String sha) {
+    static String shortened(String sha) {
         return sha.substring(0,
                              Math.min(SHA, sha.length()));
     }
