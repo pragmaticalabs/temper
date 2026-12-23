@@ -216,6 +216,26 @@ class ProveVerbTest {
     }
 
     @Test
+    void aClassTheBuildFileLeavesOut_andASettingNotUnderstood_arePrinted() throws IOException, InterruptedException {
+        start("{}");
+        testClass("other", "SlowTest");
+        testClass("other", "StayTest");
+        write("other/pom.xml", "<project><groupId>g</groupId><artifactId>other</artifactId><version>1</version>"
+                               + "<build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><configuration>"
+                               + "<groups>Fast</groups><excludes><exclude>**/SlowTest.java</exclude></excludes>"
+                               + "</configuration></plugin></plugins></build></project>");
+        commit();
+        branch();
+        testClass("other", "OneMoreTest");
+        commit();
+
+        assertThat(planned(0)).contains("SlowTest: left out by surefire <excludes> **/SlowTest.java")
+                              .contains("other: test selection in the pom not understood: surefire <groups> Fast; "
+                                        + "only the result shows which classes ran")
+                              .doesNotContain("StayTest:");
+    }
+
+    @Test
     void aClassCountedAtTheBranchPoint_andNotAtHead_isPrintedWithWhy() throws IOException, InterruptedException {
         start("{}");
         testClass("other", "GoneTest");
