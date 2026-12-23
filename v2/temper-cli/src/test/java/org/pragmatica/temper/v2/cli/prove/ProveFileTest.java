@@ -47,7 +47,8 @@ class ProveFileTest {
         rule target that is a number | {"otherFiles": {"*": 1}}                                            | otherFiles.*: expected a text
         empty reader list            | {"readBy": {"*": []}}                                               | readBy.*: expected at least one module
         empty scanner list           | {"readersLeftToCI": {"*": []}}                                      | readersLeftToCI.*: expected at least one module
-        same field twice             | {"arguments": [], "arguments": []}                                  | not JSON
+        same field twice             | {"arguments": [], "arguments": []}                                  | "arguments"
+        same field twice, nested     | {"modules": {"m": {"ownJob": true, "ownJob": true}}}                | "ownJob"
         text after the value         | {} {}                                                               | not JSON
         seconds of zero              | {"modules": {"m": {"seconds": 0}}}                                  | modules.m.seconds: expected a positive whole number
         seconds as a fraction        | {"modules": {"m": {"seconds": 1.5}}}                                | modules.m.seconds: expected a positive whole number
@@ -67,6 +68,12 @@ class ProveFileTest {
         """)
     void refuses_namingTheField(String name, String text, String expected) {
         assertThat(refusal(text)).startsWith("prove.json").contains(expected);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "  \n"})
+    void refuses_anEmptyFile_byName(String text) {
+        assertThat(refusal(text)).isEqualTo("prove.json: the file is empty");
     }
 
     @Test
