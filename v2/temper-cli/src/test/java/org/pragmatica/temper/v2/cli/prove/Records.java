@@ -27,7 +27,7 @@ final class Records {
         private long cut = 0;
         private Option<String> cause = Option.none();
         private Set<String> reported = Set.of("p.ATest", "p.BTest");
-        private ModuleCount module = ModuleCount.moduleCount("lib", "surefire", 2, 0, 0);
+        private List<ModuleCount> modules = List.of(ModuleCount.moduleCount("lib", "surefire", 2, 0, 0));
 
         Builder rc(int code) {
             rc = code;
@@ -60,7 +60,13 @@ final class Records {
         }
 
         Builder module(String name, int testcases, int skipped) {
-            module = ModuleCount.moduleCount(name, "surefire", testcases, 0, skipped);
+            modules = List.of(ModuleCount.moduleCount(name, "surefire", testcases, 0, skipped));
+            return this;
+        }
+
+        /// The summary's rows, as they were counted; past the summary's bound they are dropped and only their number stays.
+        Builder rows(List<ModuleCount> counted) {
+            modules = List.copyOf(counted);
             return this;
         }
 
@@ -76,7 +82,7 @@ final class Records {
                      ? WindowDeltas.windowDeltas(1, List.of(), 0, 1, 1, 0, 0, false, false)
                      : WindowDeltas.quiet();
         var counts = Counts.counts(Counts.PluginCount.pluginCount(2, built.failed), Counts.PluginCount.pluginCount(0, 0));
-        var summary = Summary.summary(List.of(), "compile error", List.of(built.module), List.of()).withReportsCut(built.cut);
+        var summary = Summary.summary(List.of(), "compile error", built.modules, List.of()).withReportsCut(built.cut);
         var manifest = built.reported.isEmpty()
                        ? ManifestResult.unspecified()
                        : ManifestResult.manifestResult(built.reported, built.reported);
