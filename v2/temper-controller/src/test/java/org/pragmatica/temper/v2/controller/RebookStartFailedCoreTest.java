@@ -31,7 +31,7 @@ class RebookStartFailedCoreTest {
 
         var sealed = Rebooks.causeOf(ticket, record).unwrap();
 
-        assertThat(sealed).isEqualTo(TicketCause.ORPHANED);
+        assertThat(sealed.cause()).isEqualTo(TicketCause.ORPHANED);
         assertThat(Rebooks.replacing(ticket, sealed, Option.some(host("h1")), at(4)).isPresent()).isTrue();
     }
 }
