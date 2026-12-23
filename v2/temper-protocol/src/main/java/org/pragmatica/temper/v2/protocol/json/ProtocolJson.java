@@ -31,8 +31,11 @@ import tools.jackson.databind.type.LogicalType;
 /// included: a number is no ordinal), and a null is not a primitive.
 /// A Jackson integer read still refuses a value outside its type's range.
 public sealed interface ProtocolJson {
+    /// Built once: a mapper keeps the deserializers it has introspected, and callers ask for it per decoded row (#394).
+    JsonMapper SHARED = configured().build();
+
     static JsonMapper mapper() {
-        return configured().build();
+        return SHARED;
     }
 
     /// The protocol's mapper with a wire form (mixin) added for each of another module's types, so that module's domain types carry no framework annotation: the key is the type, the value its mixin.
