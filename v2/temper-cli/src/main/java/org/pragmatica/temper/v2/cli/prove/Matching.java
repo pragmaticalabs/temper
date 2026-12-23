@@ -123,12 +123,11 @@ public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
                   .or(() -> !neverRan(run));
     }
 
-    /// A submit the controller refused: no spec is listed for it.
+    /// Asked of a run without a spec only: a submit the controller refused, for which none is listed.
     static boolean neverRan(GroupRun run) {
-        return run.spec()
-                  .isEmpty() && run.verdict()
-                                   .filter(Verdict.Refused.class::isInstance)
-                                   .isPresent();
+        return run.verdict()
+                  .filter(Verdict.Refused.class::isInstance)
+                  .isPresent();
     }
 
     private static boolean same(Spec run, RawSpec asked) {

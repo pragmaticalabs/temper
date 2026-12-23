@@ -470,6 +470,7 @@ class ProveSendTest {
     @Test
     void aCompileErrorOfARunThatDecidesNothing_isNotSaid() {
         passedAllBut(0, 1);
+        add(0, "BOOTSTRAP");
         add(0, "FAILED");
         add(1, "BOOTSTRAP");
         add(1, "PASSED");
