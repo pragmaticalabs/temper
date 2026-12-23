@@ -253,6 +253,15 @@ class MirrorCareTest {
     }
 
     @Test
+    void aMirrorThatCannotBeRead_isNotTakenForAbsent() throws Exception {
+        var unreadable = plant(mirror.resolveSibling("file")).resolve("app.git");
+
+        var cleared = care.cleared(unreadable, Option.none());
+
+        assertThat(cleared.isFailure()).as("only the host's own \"no such file\" is absent").isTrue();
+    }
+
+    @Test
     void aMirrorThatIsASymbolicLink_isClearedWhereItPoints() throws Exception {
         var real = mirror.resolveSibling("real.git");
         Files.move(mirror, real);
