@@ -4,11 +4,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
+import org.pragmatica.temper.v2.protocol.record.FindingsAbsent;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 
 
 /// Whether a passed run ran the tests its job counted, from the host's record only: `blockers` say why it may not pass,
 /// `remarks` name the classes that did not report in a module whose build settings the plan did not understand.
+///
+/// The host reads every report before it cuts the archive, so a cut of the archived `reports.xml` blocks nothing. A record
+/// without `findings_absent` states complete counts and a complete class list; with it, both are empty and say nothing.
 record TestsRan(List<String> blockers, List<String> remarks) {
     static TestsRan testsRan(List<String> blockers, List<String> remarks) {
         return new TestsRan(List.copyOf(blockers), List.copyOf(remarks));
@@ -22,14 +26,24 @@ record TestsRan(List<String> blockers, List<String> remarks) {
     }
 
     static TestsRan of(Plan.Required required, TicketRecord record) {
+        return record.findingsAbsent()
+                     .filter(_ -> counts(required))
+                     .map(TestsRan::notRead)
+                     .or(() -> read(required, record));
+    }
+
+    private static TestsRan notRead(FindingsAbsent absent) {
+        return testsRan(List.of("the findings were not read: " + absent.reason()),
+                        List.of());
+    }
+
+    private static TestsRan read(Plan.Required required, TicketRecord record) {
         var manifest = record.manifest();
         var absent = counts(required) && manifest.expected().isEmpty() && manifest.reported().isEmpty();
         var silent = absent
                      ? List.<Map.Entry<String, String>> of()
                      : silent(required, record);
         var blockers = Stream.of(named(absent, "no manifest").stream(),
-                                 named(record.summary().reportsCutBytes() > 0,
-                                       "reports were cut").stream(),
                                  idle(required, record),
                                  silent.stream()
                                        .filter(missing -> !required.unread()
