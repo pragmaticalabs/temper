@@ -141,6 +141,27 @@ public sealed interface PlainVerbs {
                     .fold(Cli::failed, PlainVerbs::served);
     }
 
+    /// `admin booking <off|shadow|on> [--cause ours|product|service]` (#576): the controller judges the mode, the cause and the key.
+    /// MARKED GUESS: the cause every admin act needs is `ours` unless it is given.
+    static Cli.Answer admin(List<String> args, Env env) {
+        return Flags.parse(args,
+                           Set.of("--cause"),
+                           Set.of())
+                    .flatMap(flags -> bookingMode(flags).flatMap(mode -> env.wire()
+                                                                            .booking(mode,
+                                                                                     flags.value("--cause").or("ours"))))
+                    .fold(Cli::failed, PlainVerbs::served);
+    }
+
+    private static Result<String> bookingMode(Flags flags) {
+        return flags.positional()
+                    .size() == 2 && flags.positional()
+                                         .getFirst()
+                                         .equals("booking")
+               ? Result.success(flags.positional().getLast())
+               : Refusal.usage("admin needs: booking <off|shadow|on> [--cause <ours|product|service>]").result();
+    }
+
     private static Result<String> one(Flags flags, String missing) {
         return flags.positional()
                     .size() == 1

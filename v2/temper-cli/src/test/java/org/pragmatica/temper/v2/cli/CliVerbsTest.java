@@ -84,6 +84,14 @@ class CliVerbsTest {
     }
 
     @Test
+    void adminBooking_sendsTheMode_andTheCauseOursUnlessGiven() {
+        assertThat(run("admin", "booking").code()).isEqualTo(30);
+        assertThat(run("admin", "prio", "on").code()).isEqualTo(30);
+        assertThat(run("admin", "booking", "on").out()).startsWith("booking on ours");
+        assertThat(run("admin", "booking", "off", "--cause", "product").out()).startsWith("booking off product");
+    }
+
+    @Test
     void cancel_needsTheLane_andSendsIt() {
         assertThat(run("cancel", "t10000000000").code()).isEqualTo(30);
         assertThat(run("cancel", "t10000000000", "--lane", "lane-a").out()).isEqualTo("cancel t10000000000 lane-a\n");
@@ -150,6 +158,11 @@ class CliVerbsTest {
         @Override
         public Result<String> log(String ticketId) {
             return said("log " + ticketId);
+        }
+
+        @Override
+        public Result<String> booking(String mode, String cause) {
+            return said("booking " + mode + " " + cause);
         }
 
         @Override

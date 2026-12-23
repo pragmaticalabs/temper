@@ -199,6 +199,11 @@ class RefusingVerbsTest {
         }
 
         @Override
+        public Result<String> booking(String mode, String cause) {
+            return Result.success("{}");
+        }
+
+        @Override
         public Result<String> cancel(String ticketId, String lane) {
             return said("cancel");
         }
