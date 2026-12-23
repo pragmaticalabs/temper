@@ -109,6 +109,13 @@ public record AgentSeams(CommandRunner runner,
                : git;
     }
 
+    /// The care of the mirrors: the scoped git is what leaves a slice to stop and read through `runner`; unscoped git only excludes.
+    public MirrorCare mirrorCare(CommandRunner runner, String uid, Failures failures) {
+        return gitScoped
+               ? MirrorCare.mirrorCare(runner, uid, failures)
+               : MirrorCare.untouched();
+    }
+
     /// The same seams with `git` run in a scope with its own memory limit (temper#567, `ScopedGit`): production, where the host has a user manager.
     public AgentSeams withScopedGit() {
         return new AgentSeams(runner,

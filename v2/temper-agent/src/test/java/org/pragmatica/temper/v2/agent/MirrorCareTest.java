@@ -26,7 +26,7 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.adapter.Failures;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 import org.pragmatica.temper.v2.agent.adapter.MirrorCare;
-import org.pragmatica.temper.v2.agent.adapter.SourceFetch;
+import org.pragmatica.temper.v2.agent.source.SourceFetch;
 import org.pragmatica.temper.v2.agent.adapter.SourceWorkspace;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
@@ -274,7 +274,7 @@ class MirrorCareTest {
     private CommandRunner killing(String word) {
         var pending = new ArrayList<>(List.of(word));
         return argv -> argv.contains(word) && pending.remove(word)
-                       ? HostError.NotRun.notRun(argv, "exceeded the deadline of PT1S").result()
+                       ? HostError.NotRun.notRun(argv.getFirst(), "exceeded the deadline of PT1S").result()
                        : real().run(argv);
     }
 

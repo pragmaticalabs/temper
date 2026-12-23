@@ -49,6 +49,7 @@ public final class JobSources implements Preparations {
 
     private final SourceFetch fetch;
     private final CommandRunner git;
+    private final MirrorCare care;
     private final Path mirrors;
     private final Path workspaces;
     private final Path jobs;
@@ -59,6 +60,7 @@ public final class JobSources implements Preparations {
 
     private JobSources(SourceFetch fetch,
                        CommandRunner git,
+                       MirrorCare care,
                        Path mirrors,
                        Path workspaces,
                        Path jobs,
@@ -67,6 +69,7 @@ public final class JobSources implements Preparations {
                        ExecutorService executor) {
         this.fetch = fetch;
         this.git = git;
+        this.care = care;
         this.mirrors = mirrors;
         this.workspaces = workspaces;
         this.jobs = jobs;
@@ -83,7 +86,20 @@ public final class JobSources implements Preparations {
                                         Duration deadline,
                                         Clock clock,
                                         ExecutorService executor) {
-        return new JobSources(fetch, git, mirrors, workspaces, jobs, deadline, clock, executor);
+        return jobSources(fetch, git, MirrorCare.untouched(), mirrors, workspaces, jobs, deadline, clock, executor);
+    }
+
+    /// The preparations whose git is excluded and cleared by `care`: production.
+    public static JobSources jobSources(SourceFetch fetch,
+                                        CommandRunner git,
+                                        MirrorCare care,
+                                        Path mirrors,
+                                        Path workspaces,
+                                        Path jobs,
+                                        Duration deadline,
+                                        Clock clock,
+                                        ExecutorService executor) {
+        return new JobSources(fetch, git, care, mirrors, workspaces, jobs, deadline, clock, executor);
     }
 
     @Override
@@ -172,7 +188,11 @@ public final class JobSources implements Preparations {
     }
 
     private Result<Unit> prepared(TicketId id, Spec spec, Option<String> bundleSha256) {
-        return mirrorOf(spec).map(mirror -> SourceWorkspace.sourceWorkspace(fetch, git, mirror))
+        return mirrorOf(spec).map(mirror -> SourceWorkspace.sourceWorkspace(fetch,
+                                                                            git,
+                                                                            mirror,
+                                                                            care,
+                                                                            spec.repo()))
                        .flatMap(workspace -> sourced(workspace,
                                                      spec,
                                                      bundleSha256,
