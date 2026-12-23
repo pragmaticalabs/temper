@@ -193,7 +193,7 @@ public final class MirrorCare {
     private Result<Unit> clearing(Slice known, Path mirror, Option<Path> worktree) {
         var state = state(mirror);
 
-        if (Files.notExists(mirror, LinkOption.NOFOLLOW_LINKS)) {
+        if (isAbsent(mirror)) {
             return made(state, mirror);
         }
 
@@ -203,6 +203,14 @@ public final class MirrorCare {
                     .flatMap(_ -> swept(state, mirror, worktree))
                     .fold(cause -> refused(state, mirror, worktree, cause),
                           _ -> made(state, mirror));
+    }
+
+    /// Only the host's own "no such file" is absent: a mirror that cannot be read, and a link that points nowhere, are not.
+    private static boolean isAbsent(Path mirror) {
+        return ! HostAdapters.presence(mirror,
+                                       mirror.toString(),
+                                       LinkOption.NOFOLLOW_LINKS)
+                             .or(true);
     }
 
     private Result<Unit> made(Mirror state, Path mirror) {

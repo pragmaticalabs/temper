@@ -139,6 +139,7 @@ class AgentInstallTest {
         var out = host.live(host.bundle(TIP, "jar", stub, List.of()), TIP);
 
         refused(out, "derive agent git_max failed");
+        assertThat(out.err()).as("the way back to an older release is that release's own installer").contains(".prev/install/agent-install");
         assertThat(host.snapshot()).isEqualTo(before);
     }
 
