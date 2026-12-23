@@ -16,6 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
+import org.pragmatica.temper.v2.agent.adapter.ScopedGit;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.source.SourceError;
@@ -269,6 +270,53 @@ class SourceWorkspaceTest {
         var again = prepare(bundle, sha256(bundle), head, workspace);
 
         assertThat(cause(again)).as("the leftover worktree is never a silent success").isInstanceOf(SourceError.NotMade.class);
+    }
+
+    /// temper#567: each way a scoped call can end without an answer of git, at the three steps whose non-zero exit is itself an answer.
+    @Test
+    void catFileThatNeverAnswered_isNotMade_neverAnAbsentCommit() {
+        for (var end : NO_ANSWERS) {
+            var workspace = directory.resolve("ws/t-20-" + end.exit());
+            var refused = SourceWorkspace.sourceWorkspace(fetching(bundle), scopedExcept("cat-file", end), mirror).fromSha(head, workspace);
+
+            assertNotMade(refused, end);
+        }
+    }
+
+    @Test
+    void bundleVerifyThatNeverAnswered_isNotMade_neverAMissingPrerequisite() {
+        for (var end : NO_ANSWERS) {
+            assertNotMade(prepareWith(scopedExcept("verify", end), directory.resolve("ws/t-21-" + end.exit())), end);
+        }
+    }
+
+    @Test
+    void worktreeAddThatNeverAnswered_isNotMade() {
+        for (var end : NO_ANSWERS) {
+            assertNotMade(prepareWith(scopedExcept("add", end), directory.resolve("ws/t-22-" + end.exit())), end);
+        }
+    }
+
+    private record NoAnswer(int exit, String output, String named) {}
+
+    private static final List<NoAnswer> NO_ANSWERS = List.of(new NoAnswer(1, "Failed to connect to bus\n", "was not started in its scope"),
+                                                             new NoAnswer(137, "temper-git-entered\n", "ran out of its memory limit of 512 MiB"),
+                                                             new NoAnswer(139, "temper-git-entered\n", "was killed by signal 11"));
+
+    private static void assertNotMade(Result<Path> refused, NoAnswer end) {
+        assertThat(cause(refused)).isInstanceOf(SourceError.NotMade.class);
+        assertThat(cause(refused).message()).contains(end.named());
+    }
+
+    /// A scoped runner over real git (the scope's own vector is stripped and the marker printed for it), except that the call holding `verb` ends as `end`.
+    private ScopedGit scopedExcept(String verb, NoAnswer end) {
+        var real = counting();
+        SeenEnvironment inner = (argv, environment) -> argv.contains(verb)
+                                                       ? Result.success(CommandOutput.commandOutput(end.exit(), end.output()))
+                                                       : real.run(argv.subList(argv.lastIndexOf("git"), argv.size()), environment)
+                                                             .map(answer -> CommandOutput.commandOutput(answer.exit(), "temper-git-entered\n" + answer.output()));
+
+        return ScopedGit.scopedGit(inner, 512L * 1024 * 1024, 1234);
     }
 
     private Result<Path> prepareWith(CommandRunner runner, Path workspace) {
