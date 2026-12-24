@@ -20,7 +20,7 @@ import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
 
 
-/// VR1: ten rules, in this order, first match wins (design §7). `RULES` is the one ordered list, `verdict` the only reader
+/// VR1: twelve rules, in this order, first match wins (design §7). `RULES` is the one ordered list, `verdict` the only reader
 /// of it. A record no rule matches is an error, never `PASSED` (C-V1): rule 9 names `exited(0)` with its required findings read. Rule 10
 /// (C-SEAL-FINDINGS, C-SEAL-FINDINGS-A): an `exited(0)` whose findings the spec expects (`Spec.expectsFindings`) and the record does not carry
 /// (`FindingsAbsent`) is `LOST(findings-absent)`, never `PASSED` and never an error; a spec that expects none (an exec unit running no test goal)
@@ -40,7 +40,11 @@ public sealed interface VerdictRules {
     /// Version 9 (#563): rule 2 reads a `lost` exit with the cancel flag as `CANCELLED`, like a `stopped` one: the agent stops the unit and reads it after systemd unloaded it, so a cancelled run's exit is `lost(unit-vanished)`.
     /// Version 10 (#577): rule 4 reads a build or a mutate that exited 0 while its own subtree recorded an OOM kill as `FAILED(oom)`: a test fork killed at the run's limit under `-Dmaven.test.failure.ignore` or `-fn` is no test result.
     /// Also version 10 (#577): rule 3 reads such a build or mutate as `LOST` when its own limit does not explain the kill: with the window's reason, `host-oom` for `other`, and `signal` for `none` or `unreadable`, where the origin of the kill is not known (the agent writes no such record today; `signal` blames no host and is never re-booked). A kill inside it never leaves it `PASSED`.
-    int VERDICT_RULES_VERSION = 10;
+    /// Version 11 (#596): rule 3 reads a non-zero exit whose cause leads with `no-output` (`job.sh` ended a job that hung while no test ran) as `LOST(no-output)`, before the kill windows, unless a failed testcase is on record.
+    /// Also version 11 (#596): rule 12, before rule 6, reads one whose cause leads with `no-output-in-tests` (it hung and a test may have run) as `FAILED(no-output)`.
+    int VERDICT_RULES_VERSION = 11;
+    /// The leading reason the agent writes for a job that hung when `job.sh` could not prove that no test ran (#596).
+    String HUNG_IN_TESTS = "no-output-in-tests";
 
     /// One rule: its number in VR1 and its match, `none` when it does not apply.
     record Rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
@@ -73,6 +77,7 @@ public sealed interface VerdictRules {
                                Rule.rule(3, VerdictRules::lost),
                                Rule.rule(4, VerdictRules::ownLimit),
                                Rule.rule(5, VerdictRules::empty),
+                               Rule.rule(12, VerdictRules::hungInTests),
                                Rule.rule(6, VerdictRules::failedTests),
                                Rule.rule(7, VerdictRules::failedRc),
                                Rule.rule(8, VerdictRules::missingClasses),
@@ -173,12 +178,13 @@ public sealed interface VerdictRules {
         };
     }
 
-    /// Rule 3, clauses in this order: the exit's own `lost(r)`; a run that would not pass inside a kill window the run's limit
+    /// Rule 3, clauses in this order: the exit's own `lost(r)`; a job that hung while no test ran (#596); a run that would not pass inside a kill window the run's limit
     /// does not explain, or a build or mutate with a kill inside it that exited 0 in one (#577); `oom` with no window of the run's own
     /// (`unreadable` proves none), and such an exit 0 in `other` that would otherwise pass; a stop no cancel asked for (C-V1), and such an exit 0 whose kill
     /// has no known origin.
     private static Option<Verdict> lost(TicketRecord record) {
-        return lostExit(record).orElse(() -> lostInWindow(record))
+        return lostExit(record).orElse(() -> lostWithoutOutput(record))
+                       .orElse(() -> lostInWindow(record))
                        .orElse(() -> lostOomWithoutOwnWindow(record))
                        .orElse(() -> lostSignal(record));
     }
@@ -187,6 +193,14 @@ public sealed interface VerdictRules {
         return record.exit() instanceof Exit.Lost lost
                ? some(Verdict.Lost.lost(lost.reason()))
                : none();
+    }
+
+    /// #596: the exit is the watcher's and no result of the run, so no kill on record takes it over; a failed testcase does, a test that failed is never lost (MARKED GUESS).
+    private static Option<Verdict> lostWithoutOutput(TicketRecord record) {
+        return matching(record.rcIsNonZero()
+                        && !anyTestFailed(record)
+                        && CauseTable.namesCause(record, TicketCause.NO_OUTPUT),
+                        Verdict.Lost.lost(LostReason.NO_OUTPUT));
     }
 
     private static Option<Verdict> lostInWindow(TicketRecord record) {
@@ -274,6 +288,12 @@ public sealed interface VerdictRules {
 
     private static Option<Verdict> empty(TicketRecord record) {
         return matching(emptyRule(record), Verdict.Empty.empty());
+    }
+
+    /// Rule 12 (#596, C-T-HANG): a test that hangs is the commit's failure and must not read as the host's. Before rule 6: the hang is what ended the run, and both are red; after rules 3 and 4, so a kill that explains the hang names it.
+    private static Option<Verdict> hungInTests(TicketRecord record) {
+        return matching(record.rcIsNonZero() && CauseTable.leadsWith(record, HUNG_IN_TESTS),
+                        Verdict.Failed.failed(FailureKind.NO_OUTPUT));
     }
 
     private static Option<Verdict> failedTests(TicketRecord record) {

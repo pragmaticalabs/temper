@@ -47,6 +47,7 @@ public sealed interface CauseTable {
                              Row.row(13, CauseTable::dockerUnavailable),
                              Row.row(14, CauseTable::undecided),
                              Row.row(15, CauseTable::depsTransfer),
+                             Row.row(16, CauseTable::noOutput),
                              Row.row(9, CauseTable::product),
                              Row.row(10, CauseTable::passedRow));
 
@@ -123,10 +124,16 @@ public sealed interface CauseTable {
                : matching(lostFor(verdict, Set.of(LostReason.DOCKER_UNAVAILABLE)), TicketCause.DOCKER_UNAVAILABLE);
     }
 
+    /// #596: a job that hung while no test ran and was ended for it, `LOST(no-output)`. Its reason is no other row's, so its place only keeps the cited rows where they were.
+    private static Option<TicketCause> noOutput(TicketRecord record, Verdict verdict) {
+        return matching(lostFor(verdict, Set.of(LostReason.NO_OUTPUT)), TicketCause.NO_OUTPUT);
+    }
+
     private static Option<TicketCause> killed(TicketRecord record, Verdict verdict) {
         return matching(lostFor(verdict, Set.of(LostReason.SIGNAL)), TicketCause.KILLED);
     }
 
+    /// `FAILED(no-output)` (#596) is named here, before `disk`: a test that hung is never booked again, also when the disk ran low.
     private static Option<TicketCause> ownLimit(TicketRecord record, Verdict verdict) {
         return verdict instanceof Verdict.Failed failed
                ? switch (failed.kind()) {
@@ -134,6 +141,7 @@ public sealed interface CauseTable {
             case OOM -> some(VerdictRules.jvmOomeOnly(record)
                              ? TicketCause.OOM_JVM
                              : TicketCause.OOM_OWN);
+            case NO_OUTPUT -> some(TicketCause.PRODUCT);
             case TESTS, RC, MISSING_CLASSES, CONTROL_RED -> none();
         }
                : none();
@@ -179,9 +187,13 @@ public sealed interface CauseTable {
 
     /// Whether the record's cause names `named` as its leading reason (`docker-unavailable; <probe's words>`).
     static boolean namesCause(TicketRecord record, TicketCause named) {
+        return leadsWith(record, named.text());
+    }
+
+    static boolean leadsWith(TicketRecord record, String reason) {
         return record.cause()
                      .map(CauseTable::leadingReason)
-                     .filter(named.text()::equals)
+                     .filter(reason::equals)
                      .isPresent();
     }
 

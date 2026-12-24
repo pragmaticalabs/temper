@@ -99,7 +99,8 @@ class JobShScriptTest {
         var done = ran("pwd -P\necho \"MAVEN_ARGS=$MAVEN_ARGS\" >&2\n[[ -n ${BASH_VERSION:-} ]] && echo bash\n", Map.of("MAVEN_ARGS", ""));
 
         assertThat(done.exit()).as(done.output()).isZero();
-        assertThat(fx.file("script.log")).isEqualTo(fx.ws.toRealPath() + "\nMAVEN_ARGS=" + MavenArgs.forWorkspace(fx.ws.toString(), fx.tail.toString()) + "\nbash\n");
+        assertThat(fx.file("script.log")).isEqualTo(fx.ws.toRealPath() + "\nMAVEN_ARGS=" + MavenArgs.forWorkspace(fx.ws.toString(), fx.tail.toString())
+                                                      + " -Daether.connector.connectTimeout=10000 -Daether.connector.requestTimeout=60000\nbash\n");
         assertThat(done.output()).as("nothing of the script's goes to the unit's own output").isEmpty();
     }
 

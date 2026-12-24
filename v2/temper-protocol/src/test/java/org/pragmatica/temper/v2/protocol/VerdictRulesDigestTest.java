@@ -48,7 +48,9 @@ class VerdictRulesDigestTest {
                                                          9,
                                                          "c7eda12824787f0812636c16c31d6a51435c7f6841f7a23f92989961b3d7ecdb",
                                                          10,
-                                                         "01bb312d491393110f4a1a30e08399d425903deee5cb47666b3761e5322babbd");
+                                                         "01bb312d491393110f4a1a30e08399d425903deee5cb47666b3761e5322babbd",
+                                                         11,
+                                                         "d68d202ceea3d252b46fb715e2ebc617e4363f769ba2d2e1c60cd26741f8999c");
 
     @Test
     void theRuleTable_decidesTheCorpusAsItsVersionPinned() {
@@ -110,7 +112,25 @@ class VerdictRulesDigestTest {
         records.addAll(ownKillRecords());
         records.addAll(skippedRecords());
         records.addAll(jvmOomRecords());
+        records.addAll(noOutputRecords());
         return records;
+    }
+
+    /// temper#596 (version 11): a job its watcher ended (a non-zero exit whose cause leads with `no-output`), alone, with a failed testcase, with an own OOM kill, with the cancel flag, of a mutate, and with a later reason; the same cause under exit 0; and the same for `no-output-in-tests`, a hang that may be a test's.
+    private static List<TicketRecord> noOutputRecords() {
+        return List.of(Rec.rec().exited(10).cause("no-output").build(),
+                       Rec.rec().exited(10).cause("no-output; window unreadable: x").testcases(40, 3).build(),
+                       Rec.rec().exited(10).cause("no-output").window(WindowKills.OWN).ownOomKill(1).build(),
+                       Rec.rec().exited(10).cause("no-output").window(WindowKills.HOST_OOM).build(),
+                       Rec.rec().exited(10).cause("no-output").cancel(true).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(10).cause("no-output").build(),
+                       Rec.rec().exited(10).build(),
+                       Rec.rec().exited(0).cause("no-output").build(),
+                       Rec.rec().exited(10).cause("no-output-in-tests").build(),
+                       Rec.rec().exited(10).cause("no-output-in-tests; window unreadable: x").testcases(40, 3).build(),
+                       Rec.rec().exited(10).cause("no-output-in-tests").window(WindowKills.OWN).ownOomKill(1).build(),
+                       Rec.rec().exited(10).cause("no-output-in-tests").window(WindowKills.HOST_OOM).build(),
+                       Rec.rec().exited(0).cause("no-output-in-tests").build());
     }
 
     /// L2 (version 4): a mutate unit that exited 16 (control-red) or 12 (a job refused before the control), with no kill verdict recorded (rule 7 reads

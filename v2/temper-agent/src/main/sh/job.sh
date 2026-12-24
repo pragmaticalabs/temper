@@ -14,10 +14,17 @@
 # Exit: 0 done, 2 usage (incl. a --sha that is not 40 lowercase hex, before any git call), 3 refused (<out>/refused),
 # 4 source failed (<out>/source-failed = fetch-failed; no such file when the workspace could not be entered, the script not read or script.log not written), 8 the bootstrap pre-step failed (<out>/bootstrap-exit, <out>/bootstrap.log), 7 toolchain missing (<out>/toolchain-missing names the commands), 6 a run's mvn exited non-zero (after every run and the final status are recorded; the
 # unit's exit is read from the unit alone, so a failed run must not read as exited 0), 9 every mvn exited 0 but its log reports BUILD FAILURE or a FAILURE/SKIPPED reactor row (#404: -fn/-fae; <out>/maven-reported-failure says which); exit 6 also writes that file when the reactor log names FAILURE modules.
+# 10 the watcher ended a job that hung (<out>/no-output, see below).
 # No gate (CTO 2026-12-12): a job runs exactly the goals its ticket names; the repository's own CI is its gate, and a lane that wants `jbct:check` names it in its spec.
 # The effective-POM step (C-S4H-GC-POM item 2): the agent never runs source-supplied code, so the `mvn help:effective-pom` the manifest is computed from runs here, in the confined unit, as ONE mvn call
-# made of the `--pom-arg` tokens (the planner's step, ${ws} already replaced; the tokens carry their own repository, so the call has no MAVEN_ARGS of the spec). It writes the file named by its -Doutput=
+# made of the `--pom-arg` tokens (the planner's step, ${ws} already replaced; the tokens carry their own repository, so the call has no MAVEN_ARGS of the spec, only the download timeouts). It writes the file named by its -Doutput=
 # token, and its exit is <out>/pom-exit; a failing step does not stop the runs: the agent reads pom-exit and fails the manifest read (`manifest: effective-pom rc=<n>`), never an empty manifest.
+# The watcher (#596), beside every kind of job but a mutate in the run phase: a job that hangs is ended here and not by its deadline. HUNG is: no growth of any log of the job, less than quiet_cpu seconds of CPU of the unit, and no file of the workspace changed, all since the
+# same moment and for quiet_for seconds. It then writes <out>/no-output (the unit's processes without their command lines or environment, which can hold secrets, and the stack of every java process), whole before anything is killed, ends the job's processes, and the exit is
+# 10. <out>/no-output exists exactly when the watcher ended the job, so a script's own exit 10 is not taken for it. <out>/no-output-no-test is written beside it only when
+# it is PROVEN that no test ran at that moment (`no_test`): a test that hangs is the job's own failure and must not read as the host's; without that file the agent takes the job as one whose test hung. The watcher counts its own rounds and never the clock: a paused host or a slow round only ends a job later. A cpu.stat that cannot be read ends nothing.
+# The download timeouts (#596): every Maven call gets connectTimeout 10 s and requestTimeout 60 s (MARKED GUESS; the resolver waits 30 minutes for data by default). Maven puts the command line, MAVEN_ARGS included, over .mvn/maven.config,
+# so a key the repository sets itself, in any tracked .mvn/maven.config or .mvn/jvm.config, is left out here: its own value wins.
 # A MUTATE unit (C-MUTATE-WIRE; the flags are UnitArgv's, one pair for the `mutate` wire kind only): the run phase does the config-check, then writes the job file <out>/mutate-job.json (JobFile: the workspace, <out>/rows,
 # the unit's cgroup directory read from TEMPER_PROC_CGROUP (default /proc/self/cgroup) under TEMPER_CGROUP_ROOT (default /sys/fs/cgroup), the budget and the driver's need, `pl` empty, argv `mvn -B <mvn args>`, the fixed definitions path
 # .temper/mutants.json, <out>/mutate.log) and EXECS `temper-agent mutate <job.json>` (TEMPER_MUTATE_CMD overrides the command, `java -Xmx256m -jar <beside job.sh>/agent.jar mutate`; MARKED GUESS: -Xmx), so the unit's main process
@@ -64,13 +71,133 @@ mkdir -p "$out"; [ "$phase" = run ] || : > "$out/trace"
 # own_memory (#577), the run phase's EXIT trap: the unit's own memory figures, copied as the job's last act on every way out. A unit that exits 0 is "exited" and its cgroup is removed before ExecStopPost runs, which then sees a new empty one; ExecStopPost keeps what
 # is here (cp -n) and covers a run killed before this act. A copy that failed under exit 0 is left empty (it reads as none, never 0); under another exit it is removed, so ExecStopPost, in the run's own cgroup, copies it. A mutate run execs the driver, which does the same.
 own_memory() {
-  local rc=$? proc=${TEMPER_PROC_CGROUP:-/proc/self/cgroup} root=${TEMPER_CGROUP_ROOT:-/sys/fs/cgroup} rel f to
+  local rc=$1 proc=${TEMPER_PROC_CGROUP:-/proc/self/cgroup} root=${TEMPER_CGROUP_ROOT:-/sys/fs/cgroup} rel f to
   rel=$(sed -n 's/^0:://p' "$proc" 2> /dev/null | head -n 1)
   for f in events peak stat; do
     to=$out/own-memory.$f
     { [ -n "$rel" ] && cp "$root$rel/memory.$f" "$to" 2> /dev/null; } && continue
     if [ "$rc" = 0 ]; then : > "$to"; else rm -f "$to"; fi
   done
+}
+# The watcher's numbers (#596), all MARKED GUESSES, here and nowhere else; tests set the variables. Whole seconds; anything else is the default.
+whole() { if [[ $1 =~ ^[1-9][0-9]{0,8}$ ]]; then echo "$1"; else echo "$2"; fi; }
+quiet_every=$(whole "${TEMPER_QUIET_EVERY:-}" 30) # a look every so many seconds
+quiet_for=$(whole "${TEMPER_QUIET_FOR:-}" 600)    # silence that long is a hang
+quiet_cpu=$(whole "${TEMPER_QUIET_CPU:-}" 10)     # unless the unit used this many seconds of CPU in it
+quiet_bytes=262144                                # the most <out>/no-output holds
+cgroup= watcher= hung=
+# unit_cgroup: the unit's cgroup directory, empty when it has none; the root of the tree is never a unit's.
+unit_cgroup() {
+  local rel; rel=$(sed -n 's/^0:://p' "${TEMPER_PROC_CGROUP:-/proc/self/cgroup}" 2> /dev/null | head -n 1)
+  case $rel in ''|/) ;; *) echo "${TEMPER_CGROUP_ROOT:-/sys/fs/cgroup}$rel";; esac
+}
+# job_pids WATCHER: the job's processes, one per line: those below this script and those in the unit's cgroup, without this script, the watcher and what the watcher started.
+job_pids() {
+  { ps -A -o pid=,ppid=; echo cgroup; [ -z "$cgroup" ] || find "$cgroup" -name cgroup.procs -exec cat {} +; } 2> /dev/null | awk -v script=$$ -v watcher="$1" '
+    function below(pid, top,  n) { for (n = 0; n < 1000 && (pid in parent); n++) { if (pid == top) return 1; pid = parent[pid] } return 0 }
+    $1 == "cgroup" { listed = 1; next }
+    listed { member[$1] = 1; next }
+    { parent[$1] = $2 }
+    END { for (pid in parent) if (pid != script && !below(pid, watcher) && (below(pid, script) || (pid in member))) print pid }'
+}
+log_sizes() {
+  local f
+  for f in "$out/bootstrap.log" "$out/pom.log" "$out"/runs/*/mvn.log "$out/script.log"; do [ ! -f "$f" ] || echo "$f $(wc -c < "$f")"; done
+}
+cpu_usec() { local n; n=$(sed -n 's/^usage_usec //p' "$cgroup/cpu.stat" 2> /dev/null); [[ $n =~ ^[0-9]+$ ]] && echo "$n"; }
+# hang_record PIDS: <out>/no-output.part, and <out>/no-output-no-test when `no_test` holds; each stack has its own time limit and its own share, and is searched before it is cut.
+hang_record() {
+  local pid whole_stacks=1 test_seen= javas=
+  {
+    echo "job.sh: the job was ended: for $quiet_for s no log grew, no file of the workspace changed and the unit used less than $quiet_cpu s of CPU. Its processes:"
+    # shellcheck disable=SC2086
+    ps -o pid,ppid,etime,time,stat,comm -p "$(echo $1 | tr ' ' ,)"
+    for pid in $1; do
+      case $(ps -o comm= -p "$pid") in java|*/java) ;; *) continue;; esac
+      javas="$javas $pid"
+      echo "--- jstack $pid"
+      timeout -k 2 10 jstack "$pid" > "$out/no-output.stack" 2>&1 && grep -q 'Full thread dump' "$out/no-output.stack" || whole_stacks=
+      ! grep -q -i -E 'surefire|failsafe|org\.junit' "$out/no-output.stack" || test_seen=1
+      head -c 65536 "$out/no-output.stack"
+    done
+  } > "$out/no-output.whole"
+  head -c "$quiet_bytes" "$out/no-output.whole" > "$out/no-output.part" || return
+  rm -f "$out/no-output.whole" "$out/no-output.stack"
+  ! no_test "$whole_stacks" "$test_seen" "$javas" || : > "$out/no-output-no-test"
+}
+# no_test WHOLE SEEN JAVAS: nothing but a proof counts, so whatever cannot be told is "a test may have run". The bootstrap and the effective-POM step run no tests. In a run there must be a java, no java below another one (a test fork is one), every
+# stack whole, and none naming surefire, failsafe or JUnit (tests inside Maven's own java, or a dead fork Maven still waits for). A script can run tests in any way, so it is never proven (MARKED GUESS).
+no_test() {
+  [ -z "$script" ] || return 1
+  case $(tail -n 1 "$out/trace") in bootstrap|pom) return 0;; esac
+  [ -n "$1" ] && [ -z "$2" ] && [ -n "$3" ] || return 1
+  ps -A -o pid=,ppid= | awk -v javas="$3" '
+    { parent[$1] = $2 }
+    END {
+      count = split(javas, list, " "); for (i = 1; i <= count; i++) java[list[i]] = 1
+      for (i = 1; i <= count; i++) {
+        if (!(list[i] in parent)) exit 1
+        up = parent[list[i]]
+        for (n = 0; n < 1000 && (up in parent); n++) { if (up in java) exit 1; up = parent[up] }
+      }
+    }'
+}
+# end_job WATCHER PIDS: this script is told first, so it exits 10 as soon as its child is gone and starts nothing more; what outlives TERM for 5 s is killed.
+end_job() {
+  local pids=$2 round
+  mv "$out/no-output.part" "$out/no-output" || return
+  kill -USR1 $$
+  # shellcheck disable=SC2086
+  kill -TERM $pids
+  for round in 1 2 3 4 5 6 7 8 9 10; do
+    sleep 1; pids=$(job_pids "$1")
+    [ -n "$pids" ] || return
+    # shellcheck disable=SC2086
+    [ "$round" -lt 5 ] || kill -KILL $pids
+  done
+}
+# watch: the watcher's rounds. Any sign of life starts the silence anew; the workspace is looked at only when the logs and the CPU were silent long enough. A look that failed counts as life.
+watch() {
+  local me rounds=0 need=$(((quiet_for + quiet_every - 1) / quiet_every)) sizes last= cpu cpu0= changed pids
+  trap - EXIT USR1
+  me=${BASHPID:-$(exec sh -c 'echo $PPID')}
+  while sleep "$quiet_every" && kill -0 $$; do
+    sizes=$(log_sizes); cpu=$(cpu_usec); rounds=$((rounds + 1))
+    if [ -n "$cpu" ] && [ -n "$cpu0" ] && [ "$sizes" = "$last" ] && [ $((cpu - cpu0)) -lt $((quiet_cpu * 1000000)) ]; then
+      [ "$rounds" -ge "$need" ] || continue
+      if changed=$(find "$ws" -newer "$out/quiet-since" -print -quit) && [ -z "$changed" ]; then
+        pids=$(job_pids "$me")
+        if [ -n "$pids" ] && hang_record "$pids" && [ "$(log_sizes)" = "$last" ]; then end_job "$me" "$(job_pids "$me")"; return; fi
+      fi
+    fi
+    rounds=0 last=$sizes cpu0=$cpu
+    : > "$out/quiet-since"
+  done
+}
+start_watch() {
+  trap 'hung=1; exit 10' USR1
+  watch > /dev/null 2>&1 < /dev/null &
+  watcher=$!
+}
+# end_watch: the watcher never outlives the job nor delays its end: it is stopped where it is and killed with what it started. When it ended the job itself it is waited for (at most its 10 rounds), so what survived TERM is gone too.
+end_watch() {
+  trap '' USR1
+  [ -n "$watcher" ] || return 0
+  if [ -z "$hung" ]; then
+    kill -STOP "$watcher"
+    # shellcheck disable=SC2046
+    kill -KILL "$watcher" $(ps -A -o pid=,ppid= | awk -v top="$watcher" '{ parent[$1] = $2 } END { for (pid in parent) { up = pid; for (n = 0; n < 1000 && (up in parent) && up != top; n++) up = parent[up]; if (up == top && pid != top) print pid } }')
+  fi
+  wait "$watcher"
+  watcher=
+  [ -n "$hung" ] || rm -f "$out"/no-output*
+  rm -f "$out/quiet-since"
+} 2> /dev/null
+# run_ended: the run phase's EXIT trap.
+run_ended() {
+  local rc=$?
+  end_watch
+  own_memory "$rc"
 }
 step() { echo "$1" >> "$out/trace"; }
 source_failed() { echo fetch-failed > "$out/source-failed"; exit 4; }
@@ -138,8 +265,9 @@ if [ "$phase" = prepare ]; then
   exit 0
 fi
 
-rm -f "$out/pom-exit" "$out/script.log" "$out"/own-memory.*
-trap own_memory EXIT
+rm -f "$out/pom-exit" "$out/script.log" "$out"/own-memory.* "$out"/no-output*
+cgroup=$(unit_cgroup)
+trap run_ended EXIT
 # The run's launch marker (C-V213-R1): the epoch in nanoseconds, as text, before anything of the run; the agent counts only reports written after it. runs/ always exists once the run phase began.
 mkdir -p "$out/runs"; date +%s%N > "$out/marker"
 missing=
@@ -150,8 +278,15 @@ if [ -f "$ws/.mvn/maven.config" ] && grep -q 'maven\.repo\.local' "$ws/.mvn/mave
   echo repo-local-in-config > "$out/refused"; exit 3
 fi
 
-[ -z "$script" ] || script_run "$@"
+downloads=
+for limit in aether.connector.connectTimeout=10000 aether.connector.requestTimeout=60000; do
+  git -C "$ws" grep -q -F "${limit%=*}=" -- '*.mvn/maven.config' '*.mvn/jvm.config' > /dev/null 2>&1 || downloads="$downloads -D$limit"
+done
+downloads=${downloads# } margs="$margs${downloads:+ }${downloads# }"
+
 [ -z "$mbudget" ] || mutate_exec "$@"
+start_watch
+[ -z "$script" ] || script_run "$@"
 
 if [ -n "$bootstrap" ]; then
   step bootstrap
@@ -165,7 +300,7 @@ fi
 if [ "${#pom[@]}" -gt 0 ]; then
   step pom
   for a in "${pom[@]}"; do case $a in -Doutput=*) mkdir -p "$(dirname "${a#-Doutput=}")"; rm -f "${a#-Doutput=}";; esac; done
-  ( cd "$ws" && MAVEN_ARGS= mvn "${pom[@]}" ) > "$out/pom.log" 2>&1
+  ( cd "$ws" && MAVEN_ARGS=$downloads mvn "${pom[@]}" ) > "$out/pom.log" 2>&1
   echo $? > "$out/pom-exit"
 fi
 

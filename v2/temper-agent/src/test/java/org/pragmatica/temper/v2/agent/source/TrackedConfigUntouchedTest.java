@@ -24,7 +24,7 @@ class TrackedConfigUntouchedTest {
         var call = fx.calls().getFirst();
 
         assertThat(call).startsWith("MAVEN_ARGS=" + MavenArgs.forWorkspace(fx.ws.toString(), fx.tail.toString())
-                                   + " ARGS=");
+                                   + " -Daether.connector.connectTimeout=10000 -Daether.connector.requestTimeout=60000 ARGS=");
         assertThat(call.substring(call.indexOf(" ARGS="))).doesNotContain("maven.repo.local");
         assertThat(Files.readString(fx.ws.resolve(".mvn/maven.config"))).isEqualTo("-B\n");
         assertThat(fx.file("tree-changed")).isEqualTo("false\n");
