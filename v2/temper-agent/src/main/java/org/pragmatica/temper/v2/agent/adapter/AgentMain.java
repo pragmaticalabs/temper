@@ -194,7 +194,7 @@ public sealed interface AgentMain {
                                          dir.resolve("out").toString())
                               .withSampler(pinned);
         var probes = ProbeFile.probeFile(onDisk);
-        var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop, agent);
+        var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop, agent, tickets::grantedAt);
         var unknowns = Unknowns.unknowns();
         var failures = Failures.failures();
         var restarts = Restarts.restarts(dir, HostClock.system());
@@ -236,6 +236,9 @@ public sealed interface AgentMain {
                                    identities,
                                    ExitFactsFile.exitFactsFile(onDisk));
         var client = HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build();
+        var care = seams.mirrorCare(runner,
+                                    argv.manager().uid(),
+                                    failures);
         var uploads = worker("temper-agent-uploads");
         var prepares = worker("temper-agent-prepares");
         var care = seams.mirrorCare(runner,
@@ -287,11 +290,23 @@ public sealed interface AgentMain {
                                                                                                        PinnedImage.REQUIRED,
                                                                                                        PinnedImage.POSTGRES,
                                                                                                        probes,
-                                                                                                       alarms))),
+                                                                                                       alarms)),
+                                                                   DiskRecordWriter.diskRecordWriter(onDisk)::confirm),
                                                  EpochDiscard.epochDiscard(tickets, ticketFiles, revocation),
                                                  revocation,
                                                  Retirement.retirement(tickets, revocation),
                                                  sweep);
+        // temper#568: before the first poll the agent alone owns the mirrors and nothing has stopped or cancelled a ticket yet.
+        var recovered = StartRecovery.startRecovery(tickets,
+                                                    starter,
+                                                    care,
+                                                    HostDirectories.rootedDirectories(host),
+                                                    dir.resolve("mirror"),
+                                                    onHost(host,
+                                                           dir.resolve("mirror")),
+                                                    failures,
+                                                    alarms)
+                                     .recover();
 
         return PollLoop.pollLoop(HostPollSource.hostPollSource(files,
                                                                tickets,

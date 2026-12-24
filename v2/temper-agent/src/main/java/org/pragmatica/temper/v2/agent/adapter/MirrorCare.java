@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent.adapter;
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -40,8 +41,9 @@ import static org.pragmatica.lang.Unit.unit;
 /// mirror that cannot be repaired. One instance per agent.
 ///
 /// The clearing ([#cleared]) removes a lock only when both hold: this process runs no git on the mirror (the exclusion) and
-/// `temper-git.slice`, stopped, reads as empty (a fetch's detached maintenance is outside the exclusion). Never the age of a file. A clearing
-/// that is refused, whatever the step, stays owed.
+/// `temper-git.slice`, stopped, reads as empty (git of an older agent may have left its maintenance running). Never the age of a file. A clearing
+/// that is refused, whatever the step, stays owed. A mirror that is not on this host has nothing to clear and nothing to prove; a link that
+/// points nowhere is still refused.
 ///
 /// MARKED GUESSES: the slice is shared by every mirror, so stopping it ends git of other mirrors too; all preparations run on one thread,
 /// and a caller on another thread (temper#568) calls before preparations begin. A stopped slice reads `ActiveState=inactive` and
@@ -69,6 +71,16 @@ public final class MirrorCare {
                                                   Path.of("objects", "info", "commit-graph.lock"),
                                                   Path.of("objects", "info", "commit-graphs", "commit-graph-chain.lock"),
                                                   Path.of("objects", "pack", "multi-pack-index.lock"));
+
+    private static final Path PACKS = Path.of("objects", "pack");
+
+    /// What git was writing in `objects/pack` when it was killed, by the prefix git gives it. Git 2.43 (tried on a host) removes a `tmp_*` only once it is
+    /// two weeks old, and a `.tmp-<pid>-pack-*` never. A finished pack is `pack-<hash>.<kind>`. With the slice empty nobody writes one of these.
+    private static final Set<String> HALF_WRITTEN = Set.of("tmp_pack_",
+                                                           "tmp_idx_",
+                                                           "tmp_rev_",
+                                                           "tmp_mtimes_",
+                                                           "tmp_bitmap_");
 
     /// The `systemctl` calls on the slice.
     private record Slice(CommandRunner host, String uid) {
@@ -115,6 +127,8 @@ public final class MirrorCare {
         private final Set<Option<Path>> refused = new HashSet<>();
         /// A kill that no complete clearing has followed yet.
         private volatile boolean uncleared;
+        /// The name of the bundle a preparation has in the mirror now: in use, so no clearing takes it for a left one.
+        private volatile Option<String> bundle = Option.none();
         /// Cleared since the last proof.
         private volatile boolean unproven;
     }
@@ -167,6 +181,37 @@ public final class MirrorCare {
                : success(unit());
     }
 
+    /// The preparation's own bundle, which outlives a clearing in the middle of it (temper#589), until [#released].
+    Unit inUse(Path mirror, Path bundle) {
+        state(mirror).bundle = Option.some(bundle.getFileName().toString());
+
+        return unit();
+    }
+
+    Unit released(Path mirror) {
+        state(mirror).bundle = Option.none();
+
+        return unit();
+    }
+
+    /// The mirror's cleanup needs more memory than a fetch may use (temper#589): listed until a fetch with its cleanup is whole.
+    Unit outgrown(String repo, Cause cause) {
+        return failures.map(known -> known.recordHost(outgrownStep(repo),
+                                                      "mirror of " + repo
+                                                     + ": " + cause.message()
+                                                     + "; it is repeated without git's cleanup: tell the temper lead to repack it"))
+                       .or(unit());
+    }
+
+    Unit fetched(String repo) {
+        return failures.map(known -> known.clear(outgrownStep(repo)))
+                       .or(unit());
+    }
+
+    private static String outgrownStep(String repo) {
+        return "mirror memory " + repo;
+    }
+
     boolean unproven(Path mirror) {
         return state(mirror).unproven;
     }
@@ -214,12 +259,24 @@ public final class MirrorCare {
     private Result<Unit> clearing(Slice known, Path mirror, Option<Path> worktree) {
         var state = state(mirror);
 
+        if (isAbsent(mirror)) {
+            return made(state, mirror);
+        }
+
         state.uncleared = true;
 
         return known.emptied()
                     .flatMap(_ -> swept(state, mirror, worktree))
                     .fold(cause -> refused(state, mirror, worktree, cause),
                           _ -> made(state, mirror));
+    }
+
+    /// Only the host's own "no such file" is absent: a mirror that cannot be read, and a link that points nowhere, are not.
+    private static boolean isAbsent(Path mirror) {
+        return ! HostAdapters.presence(mirror,
+                                       mirror.toString(),
+                                       LinkOption.NOFOLLOW_LINKS)
+                             .or(true);
     }
 
     private Result<Unit> made(Mirror state, Path mirror) {
@@ -246,17 +303,29 @@ public final class MirrorCare {
     }
 
     private static String refusedAlarm(Path mirror, Cause cause) {
-        return "mirror " + mirror.getParent()
-                                 .getFileName()
-             + "/" + mirror.getFileName()
-             + " cannot be cleared after a killed git: drain this host now and tell the temper lead: " + cause.message();
+        return "mirror " + shortened(mirror)
+             + " cannot be cleared: drain this host now and tell the temper lead: " + cause.message();
+    }
+
+    /// The owner and the name: an alarm is cut at [Failures#WIDTH] characters, and its cause stands last.
+    static String shortened(Path mirror) {
+        return mirror.getParent()
+                     .getFileName() + "/" + mirror.getFileName();
     }
 
     private static Result<Unit> swept(Mirror state, Path mirror, Option<Path> worktree) {
         state.unproven = true;
         var own = worktree.map(path -> Path.of("worktrees").resolve(path.getFileName()));
 
-        return resolved(mirror).flatMap(root -> locks(root, own).flatMap(found -> removed(root, found, own)));
+        return resolved(mirror).flatMap(root -> locks(root, own).map(found -> unused(state, found))
+                                                     .flatMap(found -> removed(root, found, own)));
+    }
+
+    private static List<Path> unused(Mirror state, List<Path> found) {
+        return found.stream()
+                    .filter(file -> !state.bundle.map(name -> file.equals(Path.of(name)))
+                                                 .or(false))
+                    .toList();
     }
 
     /// The directory itself: a walk does not enter a root that is a symbolic link, and would find nothing there.
@@ -278,19 +347,19 @@ public final class MirrorCare {
     private static Result<Unit> noUnknown(List<Path> unknown) {
         return unknown.isEmpty()
                ? success(unit())
-               : SourceError.NotMade.notMade(CLEARING, "a lock of no known kind stays in the mirror: " + unknown).result();
+               : SourceError.NotMade.notMade(CLEARING, "unknown lock " + unknown).result();
     }
 
     private static boolean named(Path file, Option<Path> own) {
         var name = file.getFileName().toString();
 
-        return LOCKS.contains(file) || file.startsWith("refs") || own.map(file::startsWith)
-                                                                     .or(false) || file.getNameCount() == 1
-                                                                                   && name.startsWith("bundle-")
-                                                                                   && name.endsWith(".bundle");
+        return LOCKS.contains(file) || halfWritten(file) || file.startsWith("refs") || own.map(file::startsWith)
+                                                                                          .or(false) || file.getNameCount() == 1
+                                                                                                        && name.startsWith("bundle-")
+                                                                                                        && name.endsWith(".bundle");
     }
 
-    /// The lock files and left bundles of the mirror, relative to it; the worktrees of other tickets are not entered.
+    /// The lock files, half-written packs and left bundles of the mirror, relative to it; the worktrees of other tickets are not entered.
     private static Result<List<Path>> locks(Path mirror, Option<Path> own) {
         var found = new ArrayList<Path>();
         var visitor = new SimpleFileVisitor<Path>() {
@@ -327,7 +396,14 @@ public final class MirrorCare {
     private static boolean leftover(Path file) {
         var name = file.getFileName().toString();
 
-        return LOCKS.contains(file) || name.endsWith(".lock") || name.startsWith("bundle-") && name.endsWith(".bundle");
+        return LOCKS.contains(file) || halfWritten(file) || name.endsWith(".lock") || name.startsWith("bundle-") && name.endsWith(".bundle");
+    }
+
+    private static boolean halfWritten(Path file) {
+        var name = file.getFileName().toString();
+
+        return PACKS.equals(file.getParent())
+               && (HALF_WRITTEN.stream().anyMatch(name::startsWith) || name.startsWith(".tmp-") && name.contains("-pack-"));
     }
 
     /// A directory and everything under it; one that is not there is already gone.
