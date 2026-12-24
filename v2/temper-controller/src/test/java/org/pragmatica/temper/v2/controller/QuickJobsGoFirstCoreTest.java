@@ -58,6 +58,7 @@ class QuickJobsGoFirstCoreTest {
     @Test
     void whatIsNotSmallShortAndAPart_waitsItsTurn() {
         assertThat(against(whole(), 4 * GIB)).as("no test named").isEqualTo("older0000000");
+        assertThat(WalkOrder.quick(spec("build", List.of(), List.of(), false, SHORT), 4 * GIB)).as("no test named, short").isFalse();
         assertThat(against(spec("build", List.of("FooTest"), List.of("FooIT"), false, SHORT), 4 * GIB)).as("an IT").isEqualTo("older0000000");
         assertThat(against(spec("build", List.of("FooTest"), List.of(), false, Option.some(2701)), 4 * GIB)).as("over 45 min").isEqualTo("older0000000");
         assertThat(against(spec("build", List.of("FooTest"), List.of(), false, Option.none()), 4 * GIB)).as("no bound").isEqualTo("older0000000");

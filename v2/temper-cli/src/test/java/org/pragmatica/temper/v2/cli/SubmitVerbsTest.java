@@ -324,7 +324,7 @@ class SubmitVerbsTest {
     @Test
     void namedTestsThatAreMoreThanAPart_mustSayTheirMemory() {
         for (var command : List.of(List.of("-pl", "x", "-am", "verify"), List.of("-pl", "x", "-am", "verify", "-DskipITs"), List.of("-pl", "x", "-am", "test", "package"),
-                                   List.of("-pl", "x", "-am", "surefire:test"), List.of("-pl", "x", "-am", "test-compile"))) {
+                                   List.of("-pl", "x", "-am", "surefire:test"), List.of("-pl", "x", "-am", "test-compile"), List.of("-pl", "x", "-am", "clean"))) {
             var refused = submit("build", List.of("--tests", "FooTest"), command);
 
             assertThat(refused.code()).as("%s", command).isEqualTo(30);
