@@ -445,7 +445,8 @@ NON_HEAP_MARGIN = {"agent": 128 * MIB}
 # temper#567: the figures above are of the heap of that time. Today's derived heap is 448 MiB (A less git's 512 MiB less 576 MiB);
 # AgentSealHeapTest reads 50,000 classes twice at once under it.
 # temper#567: terms.A is the share of the agent and its git together (both were charged to the agent's unit until then, so a git peak beside a
-# full heap got the agent killed). git's part is a limit of its own (the scopes' slice); the agent's unit gets the rest.
+# full heap got the agent killed). git's part is the limit of each git run (its scope), not a bound on all
+# of them together (temper#582); the agent's unit gets the rest.
 AGENT_GIT = 512 * MIB
 
 

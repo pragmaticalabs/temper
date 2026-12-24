@@ -31,12 +31,12 @@ public sealed interface ProveVerb {
     String LANE = "prove-";
     String BASE = "origin/HEAD";
 
-    String SYNOPSIS = "usage: temper prove <dir> [--plan | --check] [--base REF] [--head REF]; without --plan or --check it sends: --lane L [--wait MIN]";
+    String SYNOPSIS = "usage: temper prove <dir> [--plan | --check] [--base REF] [--head REF]; without --plan or --check it sends: --lane L [--wait MIN] [--again]";
 
     static Cli.Answer run(List<String> args, Result<Env> env, ProofSources proofs) {
         return Flags.parse(args,
                            Set.of("--base", "--head", "--lane", "--wait"),
-                           Set.of("--plan", "--check"))
+                           Set.of("--plan", "--check", "--again"))
                     .flatMap(flags -> proved(flags, env, proofs))
                     .fold(ProveVerb::refused, answer -> answer);
     }
@@ -52,8 +52,8 @@ public sealed interface ProveVerb {
     }
 
     private static Result<Cli.Answer> reading(Flags flags, Result<Env> env, ProofSources proofs) {
-        if (flags.value("--lane").isPresent() || flags.value("--wait").isPresent()) {
-            return Refusal.usage("prove: --lane and --wait belong to the sending form; " + SYNOPSIS).result();
+        if (flags.value("--lane").isPresent() || flags.value("--wait").isPresent() || flags.has("--again")) {
+            return Refusal.usage("prove: --lane, --wait and --again belong to the sending form; " + SYNOPSIS).result();
         }
 
         var directory = flags.positional().getFirst();
@@ -75,7 +75,8 @@ public sealed interface ProveVerb {
         return lane(flags).flatMap(lane -> waiting(flags).map(limit -> ProveSend.Order.order(directory,
                                                                                              base,
                                                                                              lane,
-                                                                                             limit)))
+                                                                                             limit,
+                                                                                             flags.has("--again"))))
                    .flatMap(order -> proofs.read(directory, base, head)
                                            .flatMap(proving -> sent(proving, order, env)));
     }

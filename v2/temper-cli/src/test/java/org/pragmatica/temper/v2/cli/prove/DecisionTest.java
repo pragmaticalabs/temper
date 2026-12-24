@@ -179,6 +179,35 @@ class DecisionTest {
         assertThat(words(state(finished("t1", lost, record(clean())), passed("t2")))).isEqualTo("Passed");
     }
 
+    private static GroupRun ended(String ticket, Verdict verdict, Option<String> original) {
+        return GroupRun.groupRun(ticket, ticket.charAt(1), Option.some(asBuilt()), Option.some(verdict), Option.some(record(clean())), false, original);
+    }
+
+    private static String again(GroupRun... runs) {
+        var matching = Matching.matching(List.of(Matching.Job.job(JOB, List.of(runs))), List.of());
+
+        return Decision.again(matching) + " " + words(Decision.decide(matching, 1, Decision.again(matching)).jobs().getFirst().state());
+    }
+
+    /// A run by hand is one that neither the controller nor the command made by itself.
+    @Test
+    void counts_theRunByHand_apartFromTheRepeatsMadeByThemselves() {
+        var timeout = Verdict.Failed.failed(FailureKind.TIMEOUT);
+        var lost = Verdict.Lost.lost(LostReason.HOST_OOM);
+        var orphaned = Verdict.Lost.lost(LostReason.UNIT_VANISHED);
+        Option<String> none = Option.none();
+
+        assertThat(again(ended("t1", timeout, none))).isEqualTo("[0] Repeat 4");
+        assertThat(again(ended("t1", timeout, none), ended("t2", timeout, none))).isEqualTo("[] Undecided");
+        assertThat(again(ended("t1", lost, none), ended("t2", lost, none))).isEqualTo("[0] Repeat 4");
+        assertThat(again(ended("t1", lost, none), ended("t2", lost, none), ended("t3", lost, none))).isEqualTo("[] Undecided");
+        assertThat(again(ended("t2", orphaned, Option.some("t1")))).isEqualTo("[0] Repeat 4");
+        assertThat(again(ended("t2", orphaned, Option.some("t1")), ended("t4", orphaned, Option.some("t3")))).isEqualTo("[] Undecided");
+        assertThat(again(ended("t1", lost, none), ended("t2", lost, Option.some("t1")), ended("t3", lost, none))).isEqualTo("[] Undecided");
+        assertThat(again(ended("t1", lost, none))).as("the command repeats it by itself").isEqualTo("[] Repeat 4");
+        assertThat(again(overMemory(16))).isEqualTo("[0] Repeat 16");
+    }
+
     @Test
     void isUndecided_byAnUnreadableRun_evenBesideAPass() {
         assertThat(words(state(passed("t1"), unreadable("t2")))).isEqualTo("Undecided");

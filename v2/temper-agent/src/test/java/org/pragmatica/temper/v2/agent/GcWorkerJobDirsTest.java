@@ -82,6 +82,20 @@ class GcWorkerJobDirsTest {
         assertThat(young.resolve("tmp/scratch")).exists();
     }
 
+    /// temper#582: a kept checkout holds about 35 MB of kernel memory (its inodes), so a workspace goes half an hour after its ticket is done.
+    @Test
+    void aWorkspaceIsKeptForHalfAnHour_andThenCollected(@TempDir Path root) throws Exception {
+        var old = Files.createDirectories(root.resolve("ws").resolve(ORPHAN));
+        var young = Files.createDirectories(root.resolve("ws").resolve(RUNNING));
+
+        Files.setLastModifiedTime(old, FileTime.from(Instant.now().minusSeconds(31 * 60)));
+        Files.setLastModifiedTime(young, FileTime.from(Instant.now().minusSeconds(28 * 60)));
+
+        assertThat(collected(root)).as("no alarm").isEmpty();
+        assertThat(old).as("31 minutes old").doesNotExist();
+        assertThat(young).as("28 minutes old").exists();
+    }
+
     @Test
     void theJobDirectoryOfARunningTicketIsKeptWhateverItsOwnAge(@TempDir Path root) throws Exception {
         runningTicket(root, RUNNING);
