@@ -320,6 +320,32 @@ class SubmitVerbsTest {
         assertThat(submittedBody().spec().memGiB()).isEqualTo(Option.some(6));
     }
 
+    /// vert602 F3 (temper#602): what runs more than the named tests must say its memory: a goal past `test`, or a name that starts with a wildcard.
+    @Test
+    void namedTestsThatAreMoreThanAPart_mustSayTheirMemory() {
+        for (var command : List.of(List.of("-pl", "x", "-am", "verify"), List.of("-pl", "x", "-am", "verify", "-DskipITs"), List.of("-pl", "x", "-am", "test", "package"),
+                                   List.of("-pl", "x", "-am", "surefire:test"), List.of("-pl", "x", "-am", "test-compile"))) {
+            var refused = submit("build", List.of("--tests", "FooTest"), command);
+
+            assertThat(refused.code()).as("%s", command).isEqualTo(30);
+            assertThat(refused.err()).as("%s", command).contains("build needs --mem <GiB>");
+        }
+        for (var names : List.of("*", "**", "*#*", "*Test", ".*", "FooTest,*")) {
+            var refused = submit("build", List.of("--tests", names), List.of("-pl", "x", "-am", "test"));
+
+            assertThat(refused.code()).as(names).isEqualTo(30);
+            assertThat(refused.err()).as(names).contains("build needs --mem <GiB>");
+        }
+
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void namesWithAWildcardInside_andACleanFirst_stillAskFourGiB() {
+        assertThat(submit("build", List.of("--tests", "Foo*Test,org.foo.BarTest#runs"), List.of("-pl", "x", "-am", "clean", "test")).code()).isZero();
+        assertThat(submittedBody().spec().memGiB()).isEqualTo(Option.some(4));
+    }
+
     @Test
     void buildWithMem_isAccepted_andExecWithoutMem_isAccepted() {
         assertThat(submit("build", List.of("--mem", "4"), List.of("-pl", "x", "-am", "test")).code()).isZero();

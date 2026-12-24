@@ -43,6 +43,7 @@ class WalkOrderInSqlTest extends AgentsTestBase {
                 specs.add(spec("build", List.of(), List.of("FooIT"), exclusive, deadline));
                 specs.add(spec("mutate", List.of(), List.of(), exclusive, deadline));
                 specs.add(spec("mutate", List.of("FooTest"), List.of(), exclusive, deadline));
+                specs.add(spec("mutate", List.of("FooTest"), List.of("FooIT"), exclusive, deadline));
                 specs.add(spec("exec", List.of(), List.of(), exclusive, deadline));
             }
         }
@@ -95,7 +96,7 @@ class WalkOrderInSqlTest extends AgentsTestBase {
         var expected = tickets.stream().sorted(WalkOrder.ORDER).map(ticket -> ticket.id().text()).toList();
         var read = List.of(query("SELECT string_agg(id, ',' ORDER BY place) FROM (SELECT t.id, row_number() OVER (" + PollTransaction.WALK + ") AS place FROM tickets t) walked").split(","));
 
-        assertThat(tickets.stream().filter(ticket -> WalkOrder.goesFirst(ticket.submission())).count()).as("the table holds quick jobs: 2 priorities x 2 budgets x 2 deadlines x 3 specs").isEqualTo(24);
+        assertThat(tickets.stream().filter(ticket -> WalkOrder.goesFirst(ticket.submission())).count()).as("the table holds quick jobs: 2 priorities x 2 budgets x 2 deadlines x 4 specs").isEqualTo(32);
         assertThat(read).isEqualTo(expected);
     }
 
@@ -125,6 +126,33 @@ class WalkOrderInSqlTest extends AgentsTestBase {
         var answer = answer(post(HOST_A, pollFree(1, 4 * GIB, List.of())));
 
         assertThat(answer.offers()).extracting(offer -> offer.id().value()).containsExactly(String.format("w%011d", 900));
+    }
+
+    /// vert602 F2 (temper#602): one older build, then more quick jobs than a poll reads (`SCAN_CAP` + 1), all submitted over an hour after it.
+    private void insertOlderThanSixtyFiveQuickJobs(Ticket older) throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        sql("UPDATE hosts SET h_nominal = " + 40 * GIB);
+        var queued = new ArrayList<>(List.of(older));
+        for (var index = 1; index <= PollTransaction.SCAN_CAP + 1; index++) {
+            queued.add(ticket(3600 + index, 100 + index, spec("build", List.of("FooTest"), List.of(), false, Option.some(2700)), 0, 4 * GIB));
+        }
+        insert(queued);
+    }
+
+    @Test
+    void anOlderBuild_isOfferedAlthoughSixtyFiveQuickJobsWait() throws Exception {
+        insertOlderThanSixtyFiveQuickJobs(ticket(0, 1, spec("build", List.of(), List.of(), false, Option.some(2700)), 0, 4 * GIB));
+
+        var answer = answer(post(HOST_A, pollFree(1, 4 * GIB, List.of())));
+
+        assertThat(answer.offers()).extracting(offer -> offer.id().value()).containsExactly(String.format("w%011d", 1));
+    }
+
+    @Test
+    void anOlderWideBuild_keepsItsReservationAlthoughSixtyFiveQuickJobsWait() throws Exception {
+        insertOlderThanSixtyFiveQuickJobs(ticket(0, 1, spec("build", List.of(), List.of(), false, Option.some(2700)), 0, 32 * GIB));
+
+        assertThat(answer(post(HOST_A, pollFree(1, 8 * GIB, List.of()))).offers()).as("8 GiB free: the host drains for the 32 GiB build").isEmpty();
     }
 
     /// A row whose spec is no spec is still stored: the index's expression never fails on it (temper#556 keeps such rows readable as unreadable).
