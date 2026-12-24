@@ -187,15 +187,23 @@ public record HostPollSource(HostFiles files,
                            Capacity capacity,
                            JobBook book,
                            List<Sealed> sealed) {
-        return mirrors.usable()
+        return mirrors.listing()
                       .fold(cause -> body(epoch,
                                           read,
                                           guards,
                                           drifted,
                                           Capacity.Unknown.unknown(cause),
                                           book,
-                                          sealed),
-                            names -> body(epoch, read, guards, drifted, capacity, book, sealed).withMirrors(names));
+                                          sealed,
+                                          List.of()),
+                            listed -> body(epoch,
+                                           read,
+                                           guards,
+                                           drifted,
+                                           capacity,
+                                           book,
+                                           sealed,
+                                           listed.leftOut()).withMirrors(listed.names()));
     }
 
     /// #505: the local alarms of a ticket whose directory is gone leave the list before it is read (the ticket was collected). A listing that fails retires nothing: the sweep raises its own alarm for it.
@@ -215,7 +223,8 @@ public record HostPollSource(HostFiles files,
                           DriftReading drifted,
                           Capacity capacity,
                           JobBook book,
-                          List<Sealed> sealed) {
+                          List<Sealed> sealed,
+                          List<String> leftOut) {
         var h = reportedH(guards, drifted, capacity);
 
         return new PollBody(epoch,
@@ -235,6 +244,7 @@ public record HostPollSource(HostFiles files,
                             Stream.of(alarmTexts(guards, drifted, capacity),
                                       restarts.alarms(),
                                       SlabWatch.alarms(files),
+                                      leftOut.stream().map(HostPollSource::oneLine).toList(),
                                       failures.listed())
                                   .flatMap(List::stream)
                                   .toList()).withKinds(List.of(JobKind.values()));

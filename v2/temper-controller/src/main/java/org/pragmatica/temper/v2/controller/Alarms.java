@@ -20,6 +20,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// | `offer-refused(<id>)` | the ticket is `WAITING` after a `refused[]` (AD10), until its next offer; an `agent-failed` refusal carries that reason |
 /// | `budget-exceeds-fleet(<id>)` | a `WAITING` ticket has `b` above every ACTIVE host's `H_nominal` (AD4) |
 /// | `no-host-runs-kind(<id>: <kind>)` | a `WAITING` ticket's kind is one no ACTIVE host (the pinned one, when pinned) has reported (#550); its budget is then not asked about |
+/// | `no-host-holds-repository(<id>: <repo>)` | a `WAITING` ticket's repository is one no ACTIVE host that runs its kind (the pinned one, when pinned) has a mirror of (#565): its mirror left after the submit |
 /// | `host-stale(<h>)` | h is `STALE` (IB5) |
 /// | the agent's local alarms (`foreign-unit`, `container-leaked`, `partition-drift`, `arc-uncapped`, `reserve-low`, `upload-refused`, `v1-present`, and any other it reports), `<name>(<h>)` | h's latest poll lists it, h live |
 /// | `window-unreadable(<h>)` | the agent's latest poll lists it (an unreadable kill window); the host is also refused offers, see `HostSilence.offerable` |
@@ -37,6 +38,8 @@ public sealed interface Alarms {
     String BUDGET_EXCEEDS_FLEET = "budget-exceeds-fleet";
     /// #550: the ticket waits for a host that runs its kind, not for memory. The subject names the ticket and the kind.
     String NO_HOST_RUNS_KIND = "no-host-runs-kind";
+    /// #565: the ticket waits for a mirror, not for memory. The subject names the ticket and the repository.
+    String NO_HOST_HOLDS_REPOSITORY = "no-host-holds-repository";
     String HOST_STALE = "host-stale";
     String REVOKED_HELD = "revoked-held";
     /// The name an agent lists in `local_alarms[]` when its OOM-window read failed (C-S2-ALARM-INTEG, MARKED GUESS: the protocol
@@ -82,6 +85,7 @@ public sealed interface Alarms {
 
         return Stream.of(offerRefused(waiting),
                          noHostRunsKind(waiting, fleet),
+                         noHostHoldsRepository(waiting, fleet),
                          budgetExceedsFleet(waiting, fleet),
                          hostStale(fleet, clock),
                          slotUnfilled(tickets, fleet, clock),
@@ -171,6 +175,14 @@ public sealed interface Alarms {
                       .filter(ticket -> Admission.noHostRunsKind(ticket, fleet))
                       .map(ticket -> Alarm.about(NO_HOST_RUNS_KIND,
                                                  ticket.id().text() + ": " + ticket.submission().spec().kind().text()))
+                      .toList();
+    }
+
+    private static List<Alarm> noHostHoldsRepository(List<Ticket> waiting, Fleet fleet) {
+        return waiting.stream()
+                      .filter(ticket -> Admission.noHostHoldsRepository(ticket, fleet))
+                      .map(ticket -> Alarm.about(NO_HOST_HOLDS_REPOSITORY,
+                                                 ticket.id().text() + ": " + ticket.submission().spec().repo()))
                       .toList();
     }
 

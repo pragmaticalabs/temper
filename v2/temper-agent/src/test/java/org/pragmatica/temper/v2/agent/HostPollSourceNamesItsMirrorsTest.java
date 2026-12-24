@@ -17,6 +17,7 @@ import org.pragmatica.temper.v2.agent.adapter.MirrorCare;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
 import org.pragmatica.temper.v2.agent.seam.HostDirectory;
 import org.pragmatica.temper.v2.agent.seam.HostError;
+import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -70,16 +71,52 @@ class HostPollSourceNamesItsMirrorsTest {
     @Test
     void whatIsNoMirror_isNotNamed_andNeverMakesThePollUnreadable(@TempDir Path root) {
         var held = holding(Map.of(ROOT, List.of("acme"), ROOT + "/acme", List.of("app.git", "app.git.old", "notes", ".git", "a b.git")));
+        var body = polled(root, held, new ArrayList<>());
 
-        assertThat(named(root, held)).isEqualTo(Option.some(List.of("acme/app")));
+        assertThat(body.mirrors()).isEqualTo(Option.some(List.of("acme/app")));
+        assertThat(body.h()).as("a stray directory costs no capacity").isPositive();
+        assertThat(body.localAlarms()).containsExactly("mirrors left out of the poll, no <owner>/<name>.git: 4: acme/.git, acme/a b.git, acme/app.git.old, acme/notes");
+    }
+
+    /// The controller reads the poll the agent wrote: a name it refuses would refuse the whole poll, and the host would fall silent.
+    @Test
+    void aPollFromAHostWithAStrayDirectory_isOneTheControllerReads(@TempDir Path root) {
+        var body = polled(root, holding(Map.of(ROOT, List.of("ac me", "acme"), ROOT + "/ac me", List.of("app.git"), ROOT + "/acme", List.of("a b.git", "app.git"))), new ArrayList<>());
+
+        var read = ProtocolJson.mapper().writeAsString(body).flatMap(json -> ProtocolJson.mapper().readString(json, PollBody.class)).unwrap();
+
+        assertThat(read.mirrors()).isEqualTo(Option.some(List.of("acme/app")));
+    }
+
+    @Test
+    void aStrayDirectoryThatIsGone_isNoLongerSaid(@TempDir Path root) {
+        var acme = new ArrayList<>(List.of("app.git", "notes"));
+        var source = WiredFixture.source(WiredFixture.quiet(root), HostMirrors.hostMirrors(holding(Map.of(ROOT, List.of("acme"), ROOT + "/acme", acme)), ROOT, MirrorCare.untouched()), new ArrayList<>());
+
+        assertThat(source.snapshot(9).unwrap().localAlarms()).hasSize(1);
+        assertThat(source.snapshot(9).unwrap().localAlarms()).as("still there, still said").hasSize(1);
+
+        acme.remove("notes");
+
+        assertThat(source.snapshot(9).unwrap().localAlarms()).isEmpty();
+    }
+
+    /// The controller refuses a poll with an alarm of more than 200 characters or with a line break in its journal line.
+    @Test
+    void manyStrayDirectories_areOneLineOfTheWidthTheControllerTakes_theCountFirst(@TempDir Path root) {
+        var stray = IntStream.range(0, 40).mapToObj(at -> "stray\n" + at).toList();
+        var alarms = polled(root, holding(Map.of(ROOT, List.of("acme"), ROOT + "/acme", stray)), new ArrayList<>()).localAlarms();
+
+        assertThat(alarms).singleElement().satisfies(text -> assertThat(text).startsWith("mirrors left out of the poll, no <owner>/<name>.git: 40: acme/stray 0, ").hasSize(200).doesNotContain("\n"));
     }
 
     @Test
     void moreMirrorsThanAPollMayName_areCutToTheLimit(@TempDir Path root) {
         var many = IntStream.range(0, PollBody.MAX_MIRRORS + 1).mapToObj(at -> "app-" + (100 + at) + ".git").toList();
-        var names = named(root, holding(Map.of(ROOT, List.of("acme"), ROOT + "/acme", many))).unwrap();
+        var body = polled(root, holding(Map.of(ROOT, List.of("acme"), ROOT + "/acme", many)), new ArrayList<>());
 
-        assertThat(names).hasSize(PollBody.MAX_MIRRORS).startsWith("acme/app-100").doesNotContain("acme/app-164");
+        assertThat(body.mirrors().unwrap()).hasSize(PollBody.MAX_MIRRORS).startsWith("acme/app-100").doesNotContain("acme/app-164");
+        assertThat(body.localAlarms()).containsExactly("mirrors left out of the poll, more than 64: 1: acme/app-164");
     }
 
     /// An empty list would make the controller refuse every submit for the repository; no list leaves it as an agent that does not say, and `h = 0` keeps jobs away.
@@ -106,6 +143,6 @@ class HostPollSourceNamesItsMirrorsTest {
 
         Files.createDirectories(wiring.state().resolve("mirror/pragmaticalabs/temper.git"));
 
-        assertThat(wiring.productionSource().mirrors().usable()).isEqualTo(Result.success(List.of("pragmaticalabs/temper")));
+        assertThat(wiring.productionSource().mirrors().listing().map(HostMirrors.Listing::names)).isEqualTo(Result.success(List.of("pragmaticalabs/temper")));
     }
 }
