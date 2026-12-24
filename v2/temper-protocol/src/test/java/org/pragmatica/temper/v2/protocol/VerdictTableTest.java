@@ -17,10 +17,11 @@ import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// #577: what a finished run reads as, every cell: {own kill, JVM heap error, neither} x {exit 0, exit not 0} x {no failed test, a failed test} x the four job kinds.
+/// #577: what a finished run reads as, every cell: {own kill, a kill no limit explains (exit 0 only), JVM heap error, neither} x {exit 0, exit not 0} x {no failed test, a failed test} x the four job kinds.
 /// A build or a mutate that lost a process to its own limit never reads PASSED; an exec or a script owns its exit code, so its exit 0 stands.
 class VerdictTableTest {
     private static final String OWN = "FAILED(oom) oom-own";
+    private static final String HOST = "LOST(host-oom) oom";
     private static final String HEAP = "FAILED(oom) oom-jvm";
     private static final String TESTS = "FAILED(tests) product";
     private static final String RC = "FAILED(rc) product";
@@ -33,6 +34,8 @@ class VerdictTableTest {
                          row("kill", 0, 3, OWN, OWN, TESTS, TESTS),
                          row("kill", 1, 0, OWN, OWN, OWN, OWN),
                          row("kill", 1, 3, OWN, OWN, OWN, OWN),
+                         row("other", 0, 0, HOST, HOST, PASSED, PASSED),
+                         row("other", 0, 3, TESTS, TESTS, TESTS, TESTS),
                          row("heap", 0, 0, PASSED, PASSED, PASSED, PASSED),
                          row("heap", 0, 3, TESTS, TESTS, TESTS, TESTS),
                          row("heap", 1, 0, HEAP, HEAP, HEAP, HEAP),
@@ -63,6 +66,7 @@ class VerdictTableTest {
     private static Rec after(String event, Rec rec) {
         return switch (event) {
             case "kill" -> rec.window(WindowKills.OWN).ownOomKill(1);
+            case "other" -> rec.window(WindowKills.OTHER).ownOomKill(1);
             case "heap" -> rec.cause("oom-jvm; java.lang.OutOfMemoryError");
             default -> rec;
         };
