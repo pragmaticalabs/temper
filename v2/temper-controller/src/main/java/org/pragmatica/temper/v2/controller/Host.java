@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.controller;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.controller.ControllerError.HostTransitionRefused;
+import org.pragmatica.temper.v2.controller.ControllerError.OverbookBelowFloor;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
@@ -21,7 +22,9 @@ public record Host(HostName name,
                    Option<Long> epoch,
                    Option<UtcInstant> lastPoll,
                    Option<TunnelEvent> tunnel,
-                   Option<Report> report) {
+                   Option<Report> report,
+                   Option<Overbook> overbook) {
+    /// A host that is not overbooked, which is what every host is until an operator says otherwise.
     public static Host host(HostName name,
                             HostState state,
                             long hNominal,
@@ -29,12 +32,19 @@ public record Host(HostName name,
                             Option<UtcInstant> lastPoll,
                             Option<TunnelEvent> tunnel,
                             Option<Report> report) {
-        return new Host(name, state, hNominal, epoch, lastPoll, tunnel, report);
+        return new Host(name, state, hNominal, epoch, lastPoll, tunnel, report, Option.none());
     }
 
     /// A host the fleet knows and that has never polled.
     public static Host newHost(HostName name, long hNominal) {
-        return new Host(name, HostState.NEW, hNominal, Option.none(), Option.none(), Option.none(), Option.none());
+        return new Host(name,
+                        HostState.NEW,
+                        hNominal,
+                        Option.none(),
+                        Option.none(),
+                        Option.none(),
+                        Option.none(),
+                        Option.none());
     }
 
     /// The host side of a poll: `RETIRED` answers `410`; `NEW` turns `ACTIVE` with the next epoch; any other is admitted as is.
@@ -77,7 +87,8 @@ public record Host(HostName name,
                                                   poll.agentVersion())
                                           .withKinds(poll.kinds())
                                           .withIdleSince(idleAfter(poll, at))
-                                          .withMirrors(poll.mirrors())));
+                                          .withMirrors(poll.mirrors())),
+                        overbook);
     }
 
     /// `Report.idleSince` as this poll leaves it. A host that is not ACTIVE is not asked to work, so its idle time starts at the first poll after its undrain; polls
@@ -128,7 +139,8 @@ public record Host(HostName name,
                         tunnel,
                         report.map(last -> last.withAgentVersion(poll.agentVersion())
                                                .withKinds(poll.kinds())
-                                               .withMirrors(poll.mirrors())));
+                                               .withMirrors(poll.mirrors())),
+                        overbook);
     }
 
     private long nominalAfter(PollBody poll) {
@@ -146,7 +158,8 @@ public record Host(HostName name,
                         epoch,
                         lastPoll,
                         tunnel,
-                        report.map(last -> last.reservedAt(at)));
+                        report.map(last -> last.reservedAt(at)),
+                        overbook);
     }
 
     /// This poll found no reservation holding the host: if the poll before was held, `at` is when the lift is observed.
@@ -157,12 +170,25 @@ public record Host(HostName name,
                         epoch,
                         lastPoll,
                         tunnel,
-                        report.map(last -> last.unreserved(at)));
+                        report.map(last -> last.unreserved(at)),
+                        overbook);
     }
 
     /// `POST /api/v1/hosts/{h}/tunnel`.
     public Host withTunnel(TunnelEvent event) {
-        return new Host(name, state, hNominal, epoch, lastPoll, Option.some(event), report);
+        return new Host(name, state, hNominal, epoch, lastPoll, Option.some(event), report, overbook);
+    }
+
+    /// O-1224: this host with the pair as its row holds it; the bounds and the floor were judged when it was set.
+    public Host withOverbook(Option<Overbook> pair) {
+        return new Host(name, state, hNominal, epoch, lastPoll, tunnel, report, pair);
+    }
+
+    /// `temper admin overbook h percent jobs`: refused below the floor, and for a host whose memory is not known yet (`hNominal` 0).
+    public Result<Host> overbooked(Overbook pair) {
+        return hNominal >= Overbook.FLOOR
+               ? Result.success(withOverbook(Option.some(pair)))
+               : OverbookBelowFloor.overbookBelowFloor(name, hNominal).result();
     }
 
     /// `temper host drain h`: `ACTIVE -> DRAINING` (no offers).
@@ -202,7 +228,8 @@ public record Host(HostName name,
                                                    Option.some(next),
                                                    lastPoll,
                                                    tunnel,
-                                                   report),
+                                                   report,
+                                                   overbook),
                                           Option.some(next));
     }
 
@@ -213,6 +240,6 @@ public record Host(HostName name,
     }
 
     private Host withState(HostState next) {
-        return new Host(name, next, hNominal, epoch, lastPoll, tunnel, report);
+        return new Host(name, next, hNominal, epoch, lastPoll, tunnel, report, overbook);
     }
 }

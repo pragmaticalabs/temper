@@ -7,6 +7,7 @@ import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.Fn2;
 import org.pragmatica.lang.Functions.Fn3;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
 
@@ -71,6 +72,30 @@ public sealed interface ControllerError extends Cause {
 
         public static HostTransitionRefused hostTransitionRefused(HostName host, String verb) {
             return FACTORY.apply(host, verb);
+        }
+    }
+
+    /// O-1224: an overbook value outside its bounds; nothing is stored.
+    record OverbookOutOfRange(Long percent, Long jobs, String message) implements ControllerError {
+        static final Fn2<OverbookOutOfRange, Long, Long> FACTORY = Causes.forTwoValues("Overbook %s percent with %s jobs: only " + AnswerBody.MIN_OVERBOOK
+                                                                                      + " to " + AnswerBody.MAX_OVERBOOK
+                                                                                      + " percent and " + Overbook.MIN_JOBS
+                                                                                      + " to " + Overbook.MAX_JOBS
+                                                                                      + " jobs",
+                                                                                       OverbookOutOfRange::new);
+
+        public static OverbookOutOfRange overbookOutOfRange(Long percent, Long jobs) {
+            return FACTORY.apply(percent, jobs);
+        }
+    }
+
+    /// O-1224: a host below the overbooking floor, or one whose memory for jobs is not known yet; nothing is stored.
+    record OverbookBelowFloor(HostName host, Long hNominal, String message) implements ControllerError {
+        static final Fn2<OverbookBelowFloor, HostName, Long> FACTORY = Causes.forTwoValues("Host %s has %s bytes for jobs: below 20 GiB, as on the owner's shared machine, a host is never overbooked",
+                                                                                           OverbookBelowFloor::new);
+
+        public static OverbookBelowFloor overbookBelowFloor(HostName host, Long hNominal) {
+            return FACTORY.apply(host, hNominal);
         }
     }
 

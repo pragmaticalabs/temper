@@ -71,11 +71,16 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     /// At most this many jobs on a host (temper#576): RUNNING rows, open offers and this poll's offers together. A host at the cap is offered nothing.
     /// A host with more memory for jobs than five times [#MEMORY_PER_JOB] takes one job for each full share: 8 on a 64 GB server. GUESS: 7 GiB a job;
     /// what settles it is a run of 8 small jobs on such a server (the CTO's ruling of 2026-12-24: 8 if its 12 threads carry them, else 6).
+    /// An overbooked host takes the number its operator set (O-1224).
     static final int JOBS_PER_HOST = 5;
     static final long MEMORY_PER_JOB = 7L<< 30;
 
     static long maxJobs(Host host) {
-        return Math.max(JOBS_PER_HOST, host.hNominal() / MEMORY_PER_JOB);
+        return host.overbook()
+                   .map(Overbook::jobs)
+                   .map(Integer::longValue)
+                   .or(Math.max(JOBS_PER_HOST,
+                                host.hNominal() / MEMORY_PER_JOB));
     }
 
     /// The one end-time function (C-AD4-1 amendment 3), for running rows and candidates alike: the controller's backstop bound from the accept
