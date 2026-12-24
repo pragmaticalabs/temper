@@ -75,7 +75,7 @@ class PollStepsIsolateATicketTest {
     @Test
     void accept_aFailingWriteOfOneOffer_isThatOffersRefusal_andTheNextOfferIsAccepted(@TempDir Path root) {
         var writer = new FailingAcceptWriter(A);
-        var refusals = Refusals.refusals();
+        var refusals = Refusals.refusals(_ -> {});
         var book = HostBook.hostBook(WiredFixture.quiet(root).files(), BookStores.jsonStore(FakeTickets.empty()), BookFixture.AGENT_CG, WiredFixture.PLENTY,
                                      WiredFixture.terms(), writer, refusals, Unknowns.unknowns(), alarm -> {}, ImageGate.unguarded());
         var calls = new EntryFixtures.Calls();

@@ -18,7 +18,7 @@ import static org.pragmatica.temper.v2.agent.WiredFixture.PLENTY;
 class HostPollSourceNamesItsKindsTest {
     @Test
     void everyPollNamesEveryKindTheAgentRuns(@TempDir Path root) {
-        var body = WiredFixture.source(WiredFixture.quiet(root), FakeTickets.empty(), PLENTY, Refusals.refusals(), new ArrayList<>()).snapshot(9).unwrap();
+        var body = WiredFixture.source(WiredFixture.quiet(root), FakeTickets.empty(), PLENTY, Refusals.refusals(_ -> {}), new ArrayList<>()).snapshot(9).unwrap();
 
         assertThat(body.kinds()).isEqualTo(Option.some(Stream.of(JobKind.values()).map(JobKind::text).toList()));
         assertThat(body.kinds().or(List.of())).contains("script");

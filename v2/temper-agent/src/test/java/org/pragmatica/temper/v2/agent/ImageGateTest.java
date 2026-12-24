@@ -66,7 +66,7 @@ class ImageGateTest {
 
     private static Offered offer(Path root, ImageGate gate) {
         var writer = new WiredFixture.RecordingWriter();
-        var refusals = Refusals.refusals();
+        var refusals = Refusals.refusals(_ -> {});
         var disk = WiredFixture.PLENTY;
         var book = HostBook.hostBook(WiredFixture.quiet(root).files(),
                                      BookStores.jsonStore(FakeTickets.empty()),
@@ -91,7 +91,7 @@ class ImageGateTest {
                                                    BookFixture.AGENT_CG,
                                                    WiredFixture.PLENTY,
                                                    WiredFixture.terms(),
-                                                   Refusals.refusals(),
+                                                   Refusals.refusals(_ -> {}),
                                                    Unknowns.unknowns(),
                                                    Failures.failures(),
                                                    WiredFixture.quietRestarts(),

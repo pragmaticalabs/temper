@@ -33,7 +33,7 @@ class HostBookRefusesOnGuardsTest {
 
     private static Run offerOnce(FakeHost host, DiskProbe disk) {
         var writer = new WiredFixture.RecordingWriter();
-        var refusals = Refusals.refusals();
+        var refusals = Refusals.refusals(_ -> {});
         var raised = new ArrayList<Alarm>();
         var book = WiredFixture.book(host, FakeTickets.empty(), disk, writer, refusals);
         var source = WiredFixture.source(host, FakeTickets.empty(), disk, refusals, raised);
@@ -122,7 +122,7 @@ class HostBookRefusesOnGuardsTest {
     @Test
     void diskLow_doesNotRefuseAnIdTheBookAlreadyAccepted(@TempDir Path root) {
         var writer = new WiredFixture.RecordingWriter();
-        var refusals = Refusals.refusals();
+        var refusals = Refusals.refusals(_ -> {});
         var tickets = FakeTickets.empty().accepted("o00000000000", BookFixture.SEQ, GIB);
         var book = WiredFixture.book(WiredFixture.quiet(root), tickets, FakeDisk.uniform(0L), writer, refusals);
 
@@ -134,7 +134,7 @@ class HostBookRefusesOnGuardsTest {
     @Test
     void unreadableDiskProbe_refusesDiskLow_failClosed(@TempDir Path root) {
         var writer = new WiredFixture.RecordingWriter();
-        var refusals = Refusals.refusals();
+        var refusals = Refusals.refusals(_ -> {});
         var book = WiredFixture.book(WiredFixture.quiet(root), FakeTickets.empty(), FakeDisk.uniform(PLENTY_BYTES).freeFails(WiredFixture.WORKSPACE), writer, refusals);
 
         assertThat(book.accept(BookFixture.offer("o00000000000", GIB)).isSuccess()).isTrue();

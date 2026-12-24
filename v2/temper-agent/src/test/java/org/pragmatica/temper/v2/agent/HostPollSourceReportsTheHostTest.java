@@ -39,7 +39,7 @@ class HostPollSourceReportsTheHostTest {
 
     @Test
     void quietHost_reportsHFreeResidueGuardsPartitionsAndTheBook(@TempDir Path root) {
-        var refusals = Refusals.refusals();
+        var refusals = Refusals.refusals(_ -> {});
         refusals.record(Refused.refused(TicketId.fromWire("no0000000000"), "over-headroom"));
         var tickets = FakeTickets.empty().accepted("a00000000000", 5, 2 * GIB);
 
@@ -63,7 +63,7 @@ class HostPollSourceReportsTheHostTest {
         var host = withSlices(BookFixture.queuePinned(WiredFixture.quiet(root), 11 * GIB));
         var tickets = FakeTickets.empty().accepted("a00000000000", 5, 2 * GIB);
 
-        var body = poll(host, tickets, Refusals.refusals(), new ArrayList<>());
+        var body = poll(host, tickets, Refusals.refusals(_ -> {}), new ArrayList<>());
 
         assertThat(body.h()).isZero();
         assertThat(body.free()).isEqualTo(-2 * GIB);
@@ -75,7 +75,7 @@ class HostPollSourceReportsTheHostTest {
         var host = withSlices(WiredFixture.host(root, BookFixture.DEFAULT_QUEUE_MAX, BookFixture.DEFAULT_MEM_TOTAL, 1_034_240_000L, Option.none(), 0));
         var raised = new ArrayList<org.pragmatica.temper.v2.agent.guard.Alarm>();
 
-        var body = poll(host, FakeTickets.empty().accepted("a00000000000", 5, 2 * GIB), Refusals.refusals(), raised);
+        var body = poll(host, FakeTickets.empty().accepted("a00000000000", 5, 2 * GIB), Refusals.refusals(_ -> {}), raised);
 
         assertThat(body.h()).isZero();
         assertThat(body.free()).isEqualTo(-2 * GIB);
@@ -93,7 +93,7 @@ class HostPollSourceReportsTheHostTest {
                                                              + (total - WiredFixture.CHARGED - WiredFixture.RESERVE - cache) / 1024
                                                              + " kB\nKReclaimable: " + (WiredFixture.SLAB + cache) / 1024 + " kB\n");
 
-        var body = poll(host, FakeTickets.empty(), Refusals.refusals(), new ArrayList<>());
+        var body = poll(host, FakeTickets.empty(), Refusals.refusals(_ -> {}), new ArrayList<>());
 
         assertThat(body.h()).isEqualTo(8 * GIB);
         assertThat(body.free()).isEqualTo(8 * GIB);
@@ -104,8 +104,8 @@ class HostPollSourceReportsTheHostTest {
     /// nothing about the next job, so the host goes on offering: the figure is the slice's alone, not a guard's.
     @Test
     void kernelMemoryOfTheSlice_isAnAlarmFromTwoGib_andTheHostGoesOnOffering(@TempDir Path root) {
-        var below = poll(withSlab(root, 2 * GIB - (1L << 20)), FakeTickets.empty(), Refusals.refusals(), new ArrayList<>());
-        var at = poll(withSlab(root, 2 * GIB), FakeTickets.empty(), Refusals.refusals(), new ArrayList<>());
+        var below = poll(withSlab(root, 2 * GIB - (1L << 20)), FakeTickets.empty(), Refusals.refusals(_ -> {}), new ArrayList<>());
+        var at = poll(withSlab(root, 2 * GIB), FakeTickets.empty(), Refusals.refusals(_ -> {}), new ArrayList<>());
 
         assertThat(below.localAlarms()).as("2047 MiB").isEmpty();
         assertThat(at.localAlarms()).as("2048 MiB").containsExactly("slab-high: 2048 MiB of kernel memory in temper.slice");
@@ -121,7 +121,7 @@ class HostPollSourceReportsTheHostTest {
     void anUnreadableHostInput_sendsNoPoll(@TempDir Path root) {
         var host = withSlices(WiredFixture.quiet(root)).unreadable(org.pragmatica.temper.v2.agent.seam.HostPath.MEMINFO.path());
 
-        assertThat(WiredFixture.source(host, FakeTickets.empty(), PLENTY, Refusals.refusals(), new ArrayList<>()).snapshot(1).isFailure()).isTrue();
+        assertThat(WiredFixture.source(host, FakeTickets.empty(), PLENTY, Refusals.refusals(_ -> {}), new ArrayList<>()).snapshot(1).isFailure()).isTrue();
     }
 
     @Test
@@ -129,7 +129,7 @@ class HostPollSourceReportsTheHostTest {
         var drifted = (DriftSource) () -> success(DriftReading.driftReading(List.of("system.slice memory.max"), List.of()));
         var tickets = FakeTickets.empty().accepted("a00000000000", 5, 2 * GIB);
 
-        var body = WiredFixture.source(withSlices(WiredFixture.quiet(root)), tickets, PLENTY, Refusals.refusals(), drifted, new ArrayList<>()).snapshot(9).unwrap();
+        var body = WiredFixture.source(withSlices(WiredFixture.quiet(root)), tickets, PLENTY, Refusals.refusals(_ -> {}), drifted, new ArrayList<>()).snapshot(9).unwrap();
 
         assertThat(body.h()).isZero();
         assertThat(body.localAlarms()).containsExactly("partition-drift", "drift: system.slice memory.max");
@@ -140,7 +140,7 @@ class HostPollSourceReportsTheHostTest {
         var long1 = "x".repeat(300);
         var drifted = (DriftSource) () -> success(DriftReading.driftReading(List.of("one\nline", long1, "three", "four", "five"), List.of()));
 
-        var body = WiredFixture.source(withSlices(WiredFixture.quiet(root)), FakeTickets.empty(), PLENTY, Refusals.refusals(), drifted, new ArrayList<>()).snapshot(9).unwrap();
+        var body = WiredFixture.source(withSlices(WiredFixture.quiet(root)), FakeTickets.empty(), PLENTY, Refusals.refusals(_ -> {}), drifted, new ArrayList<>()).snapshot(9).unwrap();
 
         assertThat(body.localAlarms()).containsExactly("partition-drift",
                                                        "drift: one line",
@@ -153,7 +153,7 @@ class HostPollSourceReportsTheHostTest {
     void aForeignChildOfTheQueue_isListedAndLeavesHAlone(@TempDir Path root) {
         var foreign = (DriftSource) () -> success(DriftReading.driftReading(List.of(), List.of("stray.service")));
 
-        var body = WiredFixture.source(withSlices(WiredFixture.quiet(root)), FakeTickets.empty(), PLENTY, Refusals.refusals(), foreign, new ArrayList<>()).snapshot(9).unwrap();
+        var body = WiredFixture.source(withSlices(WiredFixture.quiet(root)), FakeTickets.empty(), PLENTY, Refusals.refusals(_ -> {}), foreign, new ArrayList<>()).snapshot(9).unwrap();
 
         assertThat(body.h()).isEqualTo(8 * GIB);
         assertThat(body.localAlarms()).containsExactly("foreign-in-queue");
@@ -163,7 +163,7 @@ class HostPollSourceReportsTheHostTest {
     void aDriftReadThatCannotBeMade_reportsHZeroAndListsPartitionDrift(@TempDir Path root) {
         var broken = (DriftSource) () -> Causes.cause("the manager pid could not be read").result();
 
-        var poll = WiredFixture.source(withSlices(WiredFixture.quiet(root)), FakeTickets.empty(), PLENTY, Refusals.refusals(), broken, new ArrayList<>()).snapshot(1);
+        var poll = WiredFixture.source(withSlices(WiredFixture.quiet(root)), FakeTickets.empty(), PLENTY, Refusals.refusals(_ -> {}), broken, new ArrayList<>()).snapshot(1);
 
         assertThat(poll.isSuccess()).as("a drift read that cannot be made still polls, offering H=0").isTrue();
         assertThat(poll.unwrap().h()).isZero();

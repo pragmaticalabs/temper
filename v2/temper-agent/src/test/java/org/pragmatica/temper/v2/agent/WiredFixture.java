@@ -103,14 +103,14 @@ final class WiredFixture {
     static HostPollSource source(FakeHost host, Restarts restarts) {
         var tickets = FakeTickets.empty();
 
-        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, PLENTY, terms(), Refusals.refusals(), Unknowns.unknowns(), Failures.failures(), restarts, quietDrift(), alarm -> {}, ImageGate.unguarded(), noMirrors());
+        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, PLENTY, terms(), Refusals.refusals(_ -> {}), Unknowns.unknowns(), Failures.failures(), restarts, quietDrift(), alarm -> {}, ImageGate.unguarded(), noMirrors());
     }
 
     /// The production poll source over a quiet host that holds the mirrors the caller gives.
     static HostPollSource source(FakeHost host, HostMirrors mirrors, List<Alarm> raised) {
         var tickets = FakeTickets.empty();
 
-        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, PLENTY, terms(), Refusals.refusals(), Unknowns.unknowns(), Failures.failures(), quietRestarts(), quietDrift(), raised::add, ImageGate.unguarded(), mirrors);
+        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, PLENTY, terms(), Refusals.refusals(_ -> {}), Unknowns.unknowns(), Failures.failures(), quietRestarts(), quietDrift(), raised::add, ImageGate.unguarded(), mirrors);
     }
 
     /// A host with no mirror directory: the poll names none.

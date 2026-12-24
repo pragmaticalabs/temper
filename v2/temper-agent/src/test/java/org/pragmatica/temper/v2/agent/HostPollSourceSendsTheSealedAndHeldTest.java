@@ -29,7 +29,7 @@ class HostPollSourceSendsTheSealedAndHeldTest {
     void aDurableRecord_isListedUnderSealedWithTheHashOfItsBytes(@TempDir Path root) {
         var tickets = FakeTickets.empty().file("s00000000001", BookPaths.SEALED, RECORD).file("s00000000001", BookPaths.DURABLE, "");
 
-        var body = WiredFixture.source(WiredFixture.quiet(root), tickets, PLENTY, Refusals.refusals(), new java.util.ArrayList<>()).snapshot(9).unwrap();
+        var body = WiredFixture.source(WiredFixture.quiet(root), tickets, PLENTY, Refusals.refusals(_ -> {}), new java.util.ArrayList<>()).snapshot(9).unwrap();
 
         assertThat(body.sealed()).containsExactly(Sealed.sealed(TicketId.fromWire("s00000000001"), hash()));
     }
@@ -39,7 +39,7 @@ class HostPollSourceSendsTheSealedAndHeldTest {
         var tickets = FakeTickets.empty().accepted("g00000000001", 5, 2 * GIB).granted("g00000000001", 2 * GIB)
                               .accepted("a00000000001", 6, GIB);
 
-        var body = WiredFixture.source(WiredFixture.quiet(root), tickets, PLENTY, Refusals.refusals(), new java.util.ArrayList<>()).snapshot(9).unwrap();
+        var body = WiredFixture.source(WiredFixture.quiet(root), tickets, PLENTY, Refusals.refusals(_ -> {}), new java.util.ArrayList<>()).snapshot(9).unwrap();
 
         assertThat(body.held()).containsExactly(TicketId.fromWire("g00000000001"));
         assertThat(body.accepted()).hasSize(2);

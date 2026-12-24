@@ -25,11 +25,6 @@ public final class Refusals {
         this.journal = journal;
     }
 
-    /// Refusals that are only listed.
-    public static Refusals refusals() {
-        return refusals(_ -> {});
-    }
-
     public static Refusals refusals(Consumer<String> journal) {
         return new Refusals(journal);
     }
