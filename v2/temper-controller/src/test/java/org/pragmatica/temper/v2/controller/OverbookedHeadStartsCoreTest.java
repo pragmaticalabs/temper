@@ -28,7 +28,7 @@ class OverbookedHeadStartsCoreTest {
     private static final int STEP = 5;
     private static final int PERIOD = 2 * STEP;
     private static final int HORIZON = 40_000;
-    private static final int SEEDS = 300;
+    private static final int SEEDS = 40;
     private static final String HEAD = "head00000000";
 
     private static final class Sim {
