@@ -214,6 +214,17 @@ class CheckRowsEndToEndTest {
         assertThat(ran.rc()).isEqualTo(3);
     }
 
+    /// O-1224: the rows without a pair are the ones every other case here reads.
+    @Test
+    void aHostWithAnOverbookPair_isReadLikeOneWithout() throws Exception {
+        sql("UPDATE hosts SET overbook_percent = 150, overbook_jobs = 6");
+
+        var ran = check(release(builtArchive()), "--from", source.getContainerId());
+
+        assertThat(ran.out()).contains("rows hosts read 1 of 1\n").contains("CHECK-ROWS OK ");
+        assertThat(ran.rc()).isEqualTo(0);
+    }
+
     @Test
     void aHostWhoseReportDoesNotDecode_isRefused() throws Exception {
         sql("UPDATE hosts SET report = '{\"x\":1}'::jsonb");

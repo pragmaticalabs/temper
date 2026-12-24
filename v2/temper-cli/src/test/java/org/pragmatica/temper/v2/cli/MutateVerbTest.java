@@ -256,6 +256,11 @@ class MutateVerbTest {
                            }
 
                            @Override
+                           public Result<String> overbook(String host, String percent, Option<String> jobs, String cause) {
+                               throw new AssertionError("a submit sets no overbook host");
+                           }
+
+                           @Override
                            public Result<String> upload(byte[] content) {
                                calls.add("upload " + content.length);
 

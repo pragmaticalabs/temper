@@ -108,6 +108,16 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
     }
 
     @Override
+    public Result<String> overbook(String host, String percent, Option<String> jobs, String cause) {
+        return post("/api/v1/hosts/" + segment(host)
+                   + "/overbook?percent=" + segment(percent) + jobs.map(count -> "&jobs=" + segment(count))
+                                                                   .or("")
+                   + "&cause=" + segment(cause),
+                    "application/json",
+                    BodyPublishers.noBody());
+    }
+
+    @Override
     public Result<String> upload(byte[] bundle) {
         return post("/api/v1/sources", "application/octet-stream", BodyPublishers.ofByteArray(bundle));
     }

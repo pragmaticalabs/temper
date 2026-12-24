@@ -178,6 +178,7 @@ class CliVerbsTest {
             return said("booking " + mode + " " + cause);
         }
 
+        @Override
         public Result<String> overbook(String host, String percent, Option<String> jobs, String cause) {
             return said("overbook " + host + " " + percent + jobs.map(count -> " " + count).or("") + " " + cause);
         }

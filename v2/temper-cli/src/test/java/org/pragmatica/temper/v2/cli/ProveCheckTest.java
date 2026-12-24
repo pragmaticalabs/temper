@@ -421,6 +421,11 @@ class ProveCheckTest {
         }
 
         @Override
+        public Result<String> overbook(String host, String percent, Option<String> jobs, String cause) {
+            return Result.success("{}");
+        }
+
+        @Override
         public Result<String> cancel(String id, String lane) {
             throw new AssertionError("--check sends nothing");
         }

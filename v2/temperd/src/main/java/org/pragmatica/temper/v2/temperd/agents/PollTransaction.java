@@ -18,6 +18,7 @@ import org.pragmatica.temper.v2.controller.Fleet;
 import org.pragmatica.temper.v2.controller.Host;
 import org.pragmatica.temper.v2.controller.HostName;
 import org.pragmatica.temper.v2.controller.LocalAlarms;
+import org.pragmatica.temper.v2.controller.Overbook;
 import org.pragmatica.temper.v2.controller.PollRound;
 import org.pragmatica.temper.v2.controller.PollRound.Answered;
 import org.pragmatica.temper.v2.controller.PollRound.Gone;
@@ -496,6 +497,7 @@ sealed interface PollTransaction {
 
     /// `acks` are the ids of the records this poll states as sealed that the controller has stored ([Sealing]); `H_ctl_override`,
     /// `desired_agent` and `alarms` are not this lane's (the admin and the alarm slices): empty.
+    /// The overbook percent is the one of the row this poll holds locked, so a change made between two polls is in the next answer (O-1224).
     private static AnswerBody answer(Locked locked, Answered answered, List<TicketId> acks) {
         return new AnswerBody(locked.answerSeq() + 1,
                               answered.issued(),
@@ -506,7 +508,7 @@ sealed interface PollTransaction {
                               acks,
                               Option.none(),
                               Option.none(),
-                              List.of());
+                              List.of()).withOverbook(answered.host().overbook().map(Overbook::percent));
     }
 
     record unused() implements PollTransaction {}
