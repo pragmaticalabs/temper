@@ -51,7 +51,9 @@ public record Fleet(List<Host> hosts) {
     /// `spec` with its repository spelled as the mirrors spell it, as typed when no reported mirror is of it. Two spellings of one repository give one spec, so one
     /// dedup key.
     public Spec spelled(Spec spec) {
-        return spec;
+        return Option.from(mirrored().stream().filter(spec.repo()::equalsIgnoreCase).findFirst())
+                     .map(spec::withRepo)
+                     .or(spec);
     }
 
     private Stream<Host> notRetired() {
