@@ -155,7 +155,7 @@ class HostBookRefusesOnGuardsTest {
 
         closed.accept(BookFixture.offer("o00000000000", GIB)).unwrap();
         closed.accept(BookFixture.offer("o00000000001", GIB)).unwrap();
-        open.accept(BookFixture.offer("o00000000002", 100 * GIB)).unwrap();
+        open.accept(BookFixture.offer("o00000000002", 10 * GIB)).unwrap();
 
         assertThat(journal).containsExactly("temper-agent refused o00000000000: over-headroom while closed [reserve-low]; since start {over-headroom while closed [reserve-low]=1}",
                                             "temper-agent refused o00000000001: over-headroom while closed [reserve-low]; since start {over-headroom while closed [reserve-low]=2}",

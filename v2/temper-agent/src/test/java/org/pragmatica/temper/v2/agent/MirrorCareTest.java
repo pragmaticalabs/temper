@@ -71,6 +71,9 @@ class MirrorCareTest {
         git(work, "init", "-q", "-b", "main");
         base = commit("a.txt", "base\n");
         git(directory, "clone", "-q", "--mirror", work.toString(), mirror.toString());
+        // The repack git starts after a refetch ends before the fetch does: detached, it still writes while the directory is deleted.
+        git(mirror, "config", "gc.autoDetach", "false");
+        git(mirror, "config", "maintenance.autoDetach", "false");
         head = commit("b.txt", "head\n");
         git(work, "bundle", "create", "-q", directory.resolve("b.bundle").toString(), base + "..HEAD");
         bundle = Files.readAllBytes(directory.resolve("b.bundle"));
