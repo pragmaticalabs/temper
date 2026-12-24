@@ -21,8 +21,9 @@ import org.pragmatica.temper.v2.agent.seam.HostText;
 /// among them, since `runner` reports that as its failure. Each is a failure, which `SourceWorkspace` reads as `NotMade`.
 ///
 /// A fetch has twice the limit (temper#589): git starts its own cleanup of the mirror from it (`gc --auto`), in the same scope and still running after the fetch has ended. That
-/// repack peaked at 414 MiB for the pragmatica mirror and was once killed at 519 MiB; `worktree add` peaked at 286 MiB. MARKED GUESS: twice. It is a limit, not a booking: what a
-/// fetch uses above git's share of the agent's memory comes from the host's reserve, never from the memory of the jobs.
+/// repack peaked at 414 MiB for the pragmatica mirror and was once killed at 519 MiB; `worktree add` peaked at 286 MiB. MARKED GUESS: twice. It is a limit, not a booking,
+/// and `temper.slice` stays as it is (the jobs' memory plus terms.A, the share of the agent and git): what a fetch uses above git's part comes out of what the agent and the jobs
+/// leave free in that slice, not out of the host's reserve. The agents used 500 to 611 MiB of anonymous memory of their 1024 MiB when this was written.
 ///
 /// `limit` is in bytes; `uid` is the user whose manager makes the scope.
 public record ScopedGit(CommandRunner runner, long limit, String uid) implements CommandRunner {
