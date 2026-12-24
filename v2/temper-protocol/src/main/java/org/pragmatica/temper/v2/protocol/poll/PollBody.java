@@ -62,6 +62,7 @@ public record PollBody(long epoch,
                     Option<List<String>> kinds,
                     Option<List<String>> mirrors) {
         Verify.ensure(pinnedResidue, Verify.Is::nonNegative, NEGATIVE_RESIDUE).unwrap();
+        Verify.ensure(mirrors, PollBody::mirrorsFit, BAD_MIRRORS).unwrap();
         accepted = List.copyOf(accepted);
         held = List.copyOf(held);
         refused = List.copyOf(refused);

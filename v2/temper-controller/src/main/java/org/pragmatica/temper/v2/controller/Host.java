@@ -76,7 +76,8 @@ public record Host(HostName name,
                                                   at,
                                                   poll.agentVersion())
                                           .withKinds(poll.kinds())
-                                          .withIdleSince(idleAfter(poll, at))));
+                                          .withIdleSince(idleAfter(poll, at))
+                                          .withMirrors(poll.mirrors())));
     }
 
     /// `Report.idleSince` as this poll leaves it. A host that is not ACTIVE is not asked to work, so its idle time starts at the first poll after its undrain; polls
