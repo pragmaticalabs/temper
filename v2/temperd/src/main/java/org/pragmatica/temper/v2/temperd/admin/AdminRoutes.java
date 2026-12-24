@@ -19,6 +19,8 @@ import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
 import org.pragmatica.temper.v2.controller.ControllerError.HostTransitionRefused;
+import org.pragmatica.temper.v2.controller.ControllerError.OverbookBelowFloor;
+import org.pragmatica.temper.v2.controller.ControllerError.OverbookOutOfRange;
 import org.pragmatica.temper.v2.controller.ControllerError.TicketAlreadySealed;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.temperd.fault.FaultLog;
@@ -26,6 +28,7 @@ import org.pragmatica.temper.v2.temperd.admin.Admin.Acted;
 import org.pragmatica.temper.v2.temperd.admin.Admin.BookingCommand;
 import org.pragmatica.temper.v2.temperd.admin.Admin.CancelCommand;
 import org.pragmatica.temper.v2.temperd.admin.Admin.HostCommand;
+import org.pragmatica.temper.v2.temperd.admin.Admin.OverbookCommand;
 import org.pragmatica.temper.v2.temperd.admin.Admin.PrioCommand;
 
 import static org.pragmatica.lang.Option.option;
@@ -40,13 +43,17 @@ import static org.pragmatica.lang.Option.option;
 /// `POST /api/v1/hosts/{h}/{drain|undrain|retire|readmit}`, `POST /api/v1/admin/tickets/{id}/cancel` (the submit role's
 /// `POST /api/v1/tickets/{id}/cancel` stays the lane's own), `POST /api/v1/lanes/{l}/prio?prio=N`.
 /// `POST /api/v1/admin/booking/{off|shadow|on}` (#576).
+/// `POST /api/v1/hosts/{h}/overbook?percent=N&jobs=N`, or `?percent=off` (O-1224; the place of the values is a MARKED GUESS).
 /// The core's refusals keep their own types and get their status here: a transition the host's state does not allow and a cancel of
-/// a sealed ticket are `409`.
+/// a sealed ticket are `409`, like an overbooking of a host below the floor; a pair out of its bounds is `400`. Each travels as the origin of its
+/// answer, which is what the router renders as the problem detail the CLI prints.
 public record AdminRoutes() implements SliceRouterFactory<Admin> {
     static final String ADMIN_ROLE = "admin";
     static final String KEY_PREFIX = "api-key:";
     static final String CAUSE = "cause";
     static final String PRIO = "prio";
+    static final String PERCENT = "percent";
+    static final String JOBS = "jobs";
 
     @Override
     public Class<Admin> sliceType() {
@@ -76,7 +83,8 @@ public record AdminRoutes() implements SliceRouterFactory<Admin> {
                                                        hostRoute("readmit", slice::readmit),
                                                        cancelRoute(slice),
                                                        prioRoute(slice),
-                                                       bookingRoute(slice)),
+                                                       bookingRoute(slice),
+                                                       overbookRoute(slice)),
                                errors(),
                                ProtocolJson.mapper(),
                                mountMode);
@@ -87,13 +95,15 @@ public record AdminRoutes() implements SliceRouterFactory<Admin> {
     }
 
     private static HttpError mapped(Cause cause) {
-        return refusedByState(cause)
-               ? HttpStatus.CONFLICT.with(cause)
-               : ErrorMapper.defaultMapper().map(cause);
+        return cause instanceof OverbookOutOfRange
+               ? HttpStatus.BAD_REQUEST.with(cause)
+               : refusedByState(cause)
+                 ? HttpStatus.CONFLICT.with(cause)
+                 : ErrorMapper.defaultMapper().map(cause);
     }
 
     private static boolean refusedByState(Cause cause) {
-        return cause instanceof HostTransitionRefused || cause instanceof TicketAlreadySealed;
+        return cause instanceof HostTransitionRefused || cause instanceof TicketAlreadySealed || cause instanceof OverbookBelowFloor;
     }
 
     private static Route<Acted> hostRoute(String verb, Fn1<Promise<Acted>, HostCommand> act) {
@@ -141,6 +151,22 @@ public record AdminRoutes() implements SliceRouterFactory<Admin> {
                                                                                                                                 keyOf(request),
                                                                                                                                 queryOf(request,
                                                                                                                                         CAUSE)))))
+                                             .withSecurity(SecurityPolicy.roleRequired(ADMIN_ROLE))
+                                             .asJson());
+    }
+
+    private static Route<Acted> overbookRoute(Admin slice) {
+        return Route.withRequestContext(Route.<Handler<Acted>> post("/api/v1/hosts/")
+                                             .withPath(PathParameter.aString(),
+                                                       PathParameter.spacer("overbook"))
+                                             .to((host, _) -> Promise.success(request -> slice.overbook(OverbookCommand.overbookCommand(host,
+                                                                                                                                        queryOf(request,
+                                                                                                                                                PERCENT),
+                                                                                                                                        queryOf(request,
+                                                                                                                                                JOBS),
+                                                                                                                                        keyOf(request),
+                                                                                                                                        queryOf(request,
+                                                                                                                                                CAUSE)))))
                                              .withSecurity(SecurityPolicy.roleRequired(ADMIN_ROLE))
                                              .asJson());
     }

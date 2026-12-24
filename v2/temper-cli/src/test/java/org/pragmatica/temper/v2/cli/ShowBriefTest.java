@@ -382,6 +382,11 @@ class ShowBriefTest {
         }
 
         @Override
+        public Result<String> overbook(String host, String percent, Option<String> jobs, String cause) {
+            return Result.success("{}");
+        }
+
+        @Override
         public Result<String> cancel(String ticketId, String lane) {
             throw new AssertionError("show reads one route");
         }

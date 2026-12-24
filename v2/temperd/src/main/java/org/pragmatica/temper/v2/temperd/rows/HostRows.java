@@ -17,6 +17,7 @@ import org.pragmatica.temper.v2.controller.Fleet;
 import org.pragmatica.temper.v2.controller.Host;
 import org.pragmatica.temper.v2.controller.HostName;
 import org.pragmatica.temper.v2.controller.HostState;
+import org.pragmatica.temper.v2.controller.Overbook;
 import org.pragmatica.temper.v2.controller.Report;
 import org.pragmatica.temper.v2.controller.TunnelEvent;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
@@ -29,12 +30,14 @@ import org.pragmatica.temper.v2.temperd.rows.RowsError.CorruptRow;
 /// `HostSilence`, reads its lease's host) and the statements the Agents slice's poll writes. MARKED GUESSES (V001 does not fix
 /// them): `state` is the [HostState] name, `tunnel` is [TunnelEvent] and `report` is [Report], each as the protocol's JSON
 /// writes it, `answer_seq` (V003) is the count of answers given to the host. The poll writes `state`, `epoch`, `last_poll`,
-/// `report`, `answer_seq` and `h_nominal` (which `Host.reported` moves once, from unset 0 to the first known headroom); `tunnel` belongs to another writer, so [#UPDATE] leaves it alone.
+/// `report`, `answer_seq` and `h_nominal` (which `Host.reported` moves once, from unset 0 to the first known headroom); `tunnel` belongs to another writer, so [#UPDATE] leaves it alone. The overbook pair
+/// (V016) belongs to the admin act: the SELECT reads it, and neither [#UPDATE] nor [#INSERT] names it, so no poll can write it away.
 public sealed interface HostRows {
     String TABLE = "hosts";
 
     String SELECT = "SELECT name, state, h_nominal, epoch, epoch IS NOT NULL AS epoch_set, last_poll, last_poll IS NOT NULL AS last_poll_set,"
-                  + " tunnel::text AS tunnel, tunnel IS NOT NULL AS tunnel_set, report::text AS report, report IS NOT NULL AS report_set, answer_seq"
+                  + " tunnel::text AS tunnel, tunnel IS NOT NULL AS tunnel_set, report::text AS report, report IS NOT NULL AS report_set, answer_seq,"
+                  + " overbook_percent, overbook_percent IS NOT NULL AS overbook_percent_set, overbook_jobs, overbook_jobs IS NOT NULL AS overbook_jobs_set"
                   + " FROM hosts";
 
     String UPDATE = "UPDATE hosts SET state = ?, epoch = ?, last_poll = ?, report = ?::jsonb, answer_seq = ?, h_nominal = ? WHERE name = ?";
@@ -47,6 +50,10 @@ public sealed interface HostRows {
     record Stored(Host host, long answerSeq) {
         public static Stored stored(Host host, long answerSeq) {
             return new Stored(host, answerSeq);
+        }
+
+        Stored withOverbook(Option<Overbook> pair) {
+            return stored(host.withOverbook(pair), answerSeq);
         }
     }
 
@@ -127,7 +134,25 @@ public sealed interface HostRows {
                           Parsing.nullable(row, "report", String.class),
                           row.getLong("answer_seq"))
                      .map(Raw::raw)
-                     .flatMap(Raw::parsed);
+                     .flatMap(Raw::parsed)
+                     .flatMap(stored -> overbook(row, stored));
+    }
+
+    private static Result<Stored> overbook(RowAccessor row, Stored stored) {
+        return Result.all(Parsing.nullable(row, "overbook_percent", Integer.class),
+                          Parsing.nullable(row, "overbook_jobs", Integer.class))
+                     .flatMap(HostRows::overbook)
+                     .map(stored::withOverbook)
+                     .mapError(cause -> CorruptRow.corruptRow(TABLE,
+                                                              stored.host().name().text(),
+                                                              cause.message()));
+    }
+
+    /// V016 keeps both or neither in the row.
+    private static Result<Option<Overbook>> overbook(Option<Integer> percent, Option<Integer> jobs) {
+        return Option.all(percent, jobs)
+                     .map((share, count) -> Overbook.overbook(share, count).map(Option::some))
+                     .or(Result.success(Option.none()));
     }
 
     private static Fleet fleetOf(List<Stored> rows) {
