@@ -478,7 +478,7 @@ class MirrorCareTest {
 
     @Test
     void aKilledFetchWhoseClearingIsRefused_isNotRepeated() throws Exception {
-        care = MirrorCare.mirrorCare(slice(0, "ActiveState=active\nTasksCurrent=3\n"), "1000", failures);
+        care = MirrorCare.mirrorCare(slice(0, "ActiveState=active\nTasksCurrent=3\n"), "1000", failures, clock);
 
         var refused = prepare(outOfMemory(argv -> argv.contains("fetch")), directory.resolve("ws/t-13"));
 

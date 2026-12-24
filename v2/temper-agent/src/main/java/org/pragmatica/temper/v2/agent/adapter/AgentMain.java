@@ -241,9 +241,6 @@ public sealed interface AgentMain {
                                     failures);
         var uploads = worker("temper-agent-uploads");
         var prepares = worker("temper-agent-prepares");
-        var care = seams.mirrorCare(runner,
-                                    argv.manager().uid(),
-                                    failures);
         var sources = seams.preparations()
                            .or(() -> JobSources.jobSources(HttpSourceFetch.httpSourceFetch(client,
                                                                                            config.controller(),
