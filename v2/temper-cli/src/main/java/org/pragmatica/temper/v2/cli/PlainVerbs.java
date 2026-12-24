@@ -161,10 +161,7 @@ public sealed interface PlainVerbs {
                        : words.getFirst() + "/" + words.size()) {
             case "booking/2" -> wire.booking(words.get(1), cause);
             case "overbook/3" -> overbookOff(words.get(1), words.get(2), cause, wire);
-            case "overbook/4" -> wire.overbook(words.get(1),
-                                               words.get(2),
-                                               Option.some(words.get(3)),
-                                               cause);
+            case "overbook/4" -> overbookPair(words, cause, wire);
             default -> adminUsage();
         };
     }
@@ -173,6 +170,16 @@ public sealed interface PlainVerbs {
         return "off".equals(word)
                ? wire.overbook(host, word, Option.none(), cause)
                : adminUsage();
+    }
+
+    /// `off` takes no job limit: with one it is not known which of the two was meant.
+    private static Result<String> overbookPair(List<String> words, String cause, Wire wire) {
+        return "off".equals(words.get(2))
+               ? adminUsage()
+               : wire.overbook(words.get(1),
+                               words.get(2),
+                               Option.some(words.get(3)),
+                               cause);
     }
 
     private static Result<String> adminUsage() {

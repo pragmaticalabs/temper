@@ -109,12 +109,12 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
 
     @Override
     public Result<String> overbook(String host, String percent, Option<String> jobs, String cause) {
-        return post("/api/v1/hosts/" + segment(host)
-                   + "/overbook?percent=" + segment(percent) + jobs.map(count -> "&jobs=" + segment(count))
-                                                                   .or("")
-                   + "&cause=" + segment(cause),
-                    "application/json",
-                    BodyPublishers.noBody());
+        return exchange(posting("/api/v1/hosts/" + segment(host)
+                               + "/overbook?percent=" + segment(percent) + jobs.map(count -> "&jobs=" + segment(count))
+                                                                               .or("")
+                               + "&cause=" + segment(cause),
+                                "application/json",
+                                BodyPublishers.noBody())).flatMap(ControllerClient::overbookAnswer);
     }
 
     @Override
@@ -149,14 +149,18 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
     /// A write (`POST` with a body): `400` and `422` are the controller refusing what was sent (usage, 30, its text kept), `413` is
     /// a bundle above the 64 MiB cap (usage, 30); every other status goes through the one table `ReadFailure.ofStatus`.
     private Result<String> post(String path, String contentType, BodyPublisher body) {
-        var request = HttpRequest.newBuilder(URI.create(baseUrl + path))
-                                 .timeout(timeout)
-                                 .header("X-API-Key", key)
-                                 .header("Content-Type", contentType)
-                                 .POST(body)
-                                 .build();
+        var request = posting(path, contentType, body);
 
         return exchange(request).flatMap(response -> written(response, request));
+    }
+
+    private HttpRequest posting(String path, String contentType, BodyPublisher body) {
+        return HttpRequest.newBuilder(URI.create(baseUrl + path))
+                          .timeout(timeout)
+                          .header("X-API-Key", key)
+                          .header("Content-Type", contentType)
+                          .POST(body)
+                          .build();
     }
 
     private Result<HttpResponse<String>> exchange(HttpRequest request) {
@@ -186,6 +190,14 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
             case 500 -> ReadFailure.Protocol.protocol("log", reasonOf(response.body())).result();
             default -> ReadFailure.ofStatus(response.statusCode(),
                                             response.request().uri().getRawPath()).map(_ -> response.body());
+        };
+    }
+
+    /// O-1224: a refused overbooking (its values, an unknown host, a host below the floor or retired) says why, in the controller's words.
+    private static Result<String> overbookAnswer(HttpResponse<String> response) {
+        return switch (response.statusCode()) {
+            case 400, 404, 409 -> Refusal.usage(reasonOf(response.body())).result();
+            default -> served(response, response.request());
         };
     }
 

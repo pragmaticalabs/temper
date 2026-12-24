@@ -98,6 +98,14 @@ Evidence: `EV/05-agent.txt`.
   3. Tickets that still wait with a learned budget: `docker exec temper2-pg psql -U temper -d temper -Atc "select id, lane from tickets where state='WAITING' and budget = budget_learned and budget is distinct from (spec->>'mem_gi_b')::bigint * 1073741824"`. Cancel each one and submit it again (`--fresh`); it then books what it asked for. Expected before the switch: no row.
   4. Then switch the controller. Migrations 13 to 15 stay in the database; the older release does not read the first two, and without the queue index in its old form (15) it sorts the waiting tickets at each poll.
   With the mode `shadow` or `off` since the start no ticket has a learned budget: step 3 shows no row that matters, and only the ordinary drain is needed.
+- (i) Overbooking a host (O-1224): its bookings may pass `H`, because jobs use less than they ask for. No host is overbooked until this is done for it by name.
+  1. On: `temper admin overbook <host> <percent> <jobs> --cause ours` (100 to 175 percent of `H`, 1 to 12 jobs). A host with less than 20 GiB for jobs, a retired host, and a call that lacks a value are refused with the reason; nothing is stored then.
+  2. Check: `temper hosts` shows `overbook_percent` and `overbook_jobs` for that host only. The host's next poll is answered with the percent, and from then on its agent may report more free memory than `H` less the bookings, but that extra never passes what is really free less 6 GiB. One job still gets at most `H`.
+  3. Off: `temper admin overbook <host> off --cause ours`. It works for every known host, also a retired one. The next answer states no percent; running jobs go on, and no new job is offered until the bookings are below `H` again.
+  4. Who did it: `docker exec temper2-pg psql -U temper -d temper -Atc "select acted_at, target, key_name, cause from admin_acts where verb='overbook' order by acted_at"`. The target holds the values (`<host> 150 6`, `<host> off`).
+  Retire and readmit keep the pair: switch it off first if the host is to come back without it.
+  The way back of the CONTROLLER to a release without overbooking: the older release neither reads nor clears the pair (migration 16 stays in the database), and its answers state no percent, so each agent ends the overbooking at the first answer; running jobs go on. After the next update the pair is in force again. If that is not wanted, switch every host off before going back.
+  Red: `temper hosts` shows a pair on a host nobody named, or a host switched off is still offered jobs above `H` two polls later.
 Never create a slice of your own at the top of the control groups on an agent host: the agent then reports `partition-drift` and takes no ticket.
 Evidence: `EV/05-memory-split.txt`.
 
