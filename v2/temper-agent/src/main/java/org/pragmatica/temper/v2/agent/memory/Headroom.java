@@ -30,7 +30,8 @@ public sealed interface Headroom {
 
     /// The one figure a poll reports and every offer is judged by. Without an overbook it is not clamped.
     static long free(long h, long book, Option<Overbook> overbook) {
-        return h - book;
+        return overbook.map(over -> over.free(h, book))
+                       .or(h - book);
     }
 
     record unused() implements Headroom {}
