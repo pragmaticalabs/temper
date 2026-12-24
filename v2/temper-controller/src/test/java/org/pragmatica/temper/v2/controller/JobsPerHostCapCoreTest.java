@@ -11,7 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.controller.Fixtures.*;
 
 
-/// temper#576: at most five jobs per host, counted over the host's RUNNING rows, its open offers and this poll's own offers. Memory is free throughout, so only the place decides.
+/// temper#576: at most five jobs on a host (more on one with memory for them, 7 GiB a job), counted over the host's RUNNING rows, its open offers and this poll's own offers. Memory is free throughout, so only the place decides.
 class JobsPerHostCapCoreTest {
     private static final long NOW = 10;
 
@@ -63,6 +63,22 @@ class JobsPerHostCapCoreTest {
         assertThat(full.reservation()).isEqualTo(Option.some(Admission.Reservation.reservation(id("head00000000"), host("h1"))));
         assertThat(offeredIds(full)).isEmpty();
         assertThat(offeredIds(offers(jobs(4, 0), head, late))).containsExactly("head00000000");
+    }
+
+    /// A cloud builder (H 25.1 GiB) and bigboy (11.2) keep five places; a 64 GB server (H about 57 GiB) has eight, and the ninth ticket waits.
+    @Test
+    void aHostWithMoreMemory_hasAPlaceForEachFullSevenGiB() {
+        assertThat(Admission.maxJobs(active("h1", 25 * GIB, 1, 0, 25 * GIB, GIB))).isEqualTo(5);
+        assertThat(Admission.maxJobs(active("h1", 42 * GIB - 1, 1, 0, 42 * GIB, GIB))).isEqualTo(5);
+        assertThat(Admission.maxJobs(active("h1", 42 * GIB, 1, 0, 42 * GIB, GIB))).isEqualTo(6);
+        assertThat(Admission.maxJobs(active("h1", 57 * GIB, 1, 0, 57 * GIB, GIB))).isEqualTo(8);
+
+        var large = active("h1", 57 * GIB, 1, 0, 57 * GIB, 20 * GIB);
+        var seven = new ArrayList<>(jobs(7, 0));
+        seven.add(waiting("head00000000", 5, 1));
+        seven.add(waiting("late00000000", 0, 1));
+
+        assertThat(offeredIds(Admission.offers(seven, Fleet.fleet(List.of(large)), large.name(), clock(0, NOW)))).containsExactly("head00000000");
     }
 
     /// h2 has free memory and no place, so it does not count as a host that takes the head now: the head reserves, as before on the host with the most free.

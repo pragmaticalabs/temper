@@ -297,17 +297,27 @@ class SubmitVerbsTest {
         return Cli.run(args, Result.success(env()));
     }
 
+    /// Breaking input: a build whose size nobody knows from its flags. It must still say its memory: a whole module, an IT run, a blank test list.
     @Test
-    void buildAndMutateWithoutMem_areUsageNamingTheFlag_andAskNothing() {
-        for (var kind : List.of("build", "mutate")) {
-            var refused = submit(kind, kind.equals("mutate") ? List.of("--spec", "m.json") : List.<String> of(), List.of("-pl", "x", "-am", "test"));
+    void aBuildWithoutMem_thatIsNotNamedTestsOnly_isUsageNamingTheFlag_andAsksNothing() {
+        for (var flags : List.of(List.<String> of(), List.of("--its", "FooIT"), List.of("--tests", "FooTest", "--its", "FooIT"), List.of("--tests", ","))) {
+            var refused = submit("build", flags, List.of("-pl", "x", "-am", "test"));
 
-            assertThat(refused.code()).as(kind).isEqualTo(30);
-            assertThat(refused.err()).as(kind).contains(kind + " needs --mem <GiB>").contains("C-BUILDS-1221");
+            assertThat(refused.code()).as("%s", flags).isEqualTo(30);
+            assertThat(refused.err()).as("%s", flags).contains("build needs --mem <GiB>").contains("C-BUILDS-1221");
         }
 
-        assertThat(submit("build", List.of(), List.of("-pl", "x", "-am", "test")).code()).isEqualTo(30);
         assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void namedTestsWithoutMem_askFourGiB_andAGivenMemStays() {
+        assertThat(submit("build", List.of("--tests", "FooTest"), List.of("-pl", "x", "-am", "test")).code()).isZero();
+        assertThat(submittedBody().spec().memGiB()).isEqualTo(Option.some(4));
+
+        submitted.clear();
+        assertThat(submit("build", List.of("--tests", "FooTest", "--mem", "6"), List.of("-pl", "x", "-am", "test")).code()).isZero();
+        assertThat(submittedBody().spec().memGiB()).isEqualTo(Option.some(6));
     }
 
     @Test
@@ -371,9 +381,11 @@ class SubmitVerbsTest {
     @Test
     void aBootstrapBuildWithoutMem_isUsage() {
         var refused = submit("build", List.of("--bootstrap", "jbct/jbct-maven-plugin"), List.of("verify"));
+        var withTests = submit("build", List.of("--bootstrap", "jbct/jbct-maven-plugin", "--tests", "FooTest"), List.of("test"));
 
         assertThat(refused.code()).isEqualTo(30);
         assertThat(refused.err()).contains("build needs --mem <GiB>");
+        assertThat(withTests.code()).isEqualTo(30);
         assertThat(calls).isEmpty();
     }
 

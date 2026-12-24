@@ -321,14 +321,28 @@ public sealed interface SubmitVerbs {
                                count -> !kind.equals("script") || count == 1);
     }
 
-    /// `--mem` in GiB: required for `build`, `mutate` and `script` (C-BUILDS-1221 T1: an unset `--mem` wasted 60% of 68 tickets); `exec` keeps the server's 1 GiB default. The server refusal is a later ticket (#502).
+    /// What a mutate or a build of named test classes asks when `--mem` is not given (the CTO's ruling of 2026-12-24). A run killed for memory at 4 is
+    /// repeated once at 6 by its caller; more than 2% of such kills reopens the number.
+    int PART_MEM = 4;
+
+    /// `--mem` in GiB. `exec` keeps the server's 1 GiB default, a mutate or a build with `--tests` and no `--its` asks [#PART_MEM]; every other `build`, a bootstrap and
+    /// a `script` must say it (C-BUILDS-1221 T1: an unset `--mem` wasted 60% of 68 tickets). The server refusal is a later ticket (#502).
     private static Result<Option<Integer>> mem(String kind, Flags flags) {
-        return kind.equals("exec")
+        return kind.equals("exec") || flags.value("--mem")
+                                           .isPresent()
                ? positive(flags, "--mem")
-               : flags.value("--mem")
-                      .toResult(Refusal.usage(kind
-                                             + " needs --mem <GiB>: an unset --mem wasted 60% of 68 tickets (C-BUILDS-1221)"))
-                      .flatMap(_ -> positive(flags, "--mem"));
+               : list(flags, "--tests").flatMap(tests -> list(flags, "--its").flatMap(its -> unsaidMem(kind,
+                                                                                                       flags,
+                                                                                                       !tests.isEmpty() && its.isEmpty())));
+    }
+
+    private static Result<Option<Integer>> unsaidMem(String kind, Flags flags, boolean namedTests) {
+        return kind.equals("mutate") || kind.equals("build") && namedTests && flags.value("--bootstrap")
+                                                                                   .isEmpty()
+               ? Result.success(Option.some(PART_MEM))
+               : Refusal.usage(kind
+                              + " needs --mem <GiB>: an unset --mem wasted 60% of 68 tickets (C-BUILDS-1221); only a mutate, or a build with --tests and no --its, asks " + PART_MEM
+                              + " by itself").result();
     }
 
     /// `--deadline` in minutes, as seconds: required, because the agent refuses a spec with no run deadline (C-S11-DEADLINE, `NO_RUN_DEADLINE`) on every offer and the ticket would

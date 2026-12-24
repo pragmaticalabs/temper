@@ -26,7 +26,7 @@ import org.pragmatica.temper.v2.protocol.spec.JobKind;
 /// AD3-AD4 and AD8: `offers(queue, hosts, poll) -> offers`, called by the Agents slice in the poll's transaction, and the
 /// submit's guard (F14). Pure: the caller reads the rows and writes `changed`.
 ///
-/// The order (AD4): priority descending, then submit time. Each poll first applies the lazy rows to the whole queue (an offer
+/// The order (AD4) is [WalkOrder]'s: priority descending, below priority 5 the quick jobs first, then submit time. Each poll first applies the lazy rows to the whole queue (an offer
 /// older than `K` returns to `WAITING`, a `WAITING` ticket past its deadline seals `EXPIRED`; IB3, AD8), then walks the
 /// `WAITING` tickets in order:
 /// - a ticket that fits the polling host's `free` (less what this poll and the host's open offers already hold) is offered
@@ -68,8 +68,15 @@ import org.pragmatica.temper.v2.protocol.spec.JobKind;
 public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reservation> reservation) {
     /// C-AD4-1: clock skew between controller and agent.
     static final Duration MARGIN = Duration.ofSeconds(60);
-    /// At most this many jobs per host (temper#576): RUNNING rows, open offers and this poll's offers together. A host at the cap is offered nothing.
-    static final int MAX_JOBS_PER_HOST = 5;
+    /// At most this many jobs on a host (temper#576): RUNNING rows, open offers and this poll's offers together. A host at the cap is offered nothing.
+    /// A host with more memory for jobs than five times [#MEMORY_PER_JOB] takes one job for each full share: 8 on a 64 GB server. GUESS: 7 GiB a job;
+    /// what settles it is a run of 8 small jobs on such a server (the CTO's ruling of 2026-12-24: 8 if its 12 threads carry them, else 6).
+    static final int JOBS_PER_HOST = 5;
+    static final long MEMORY_PER_JOB = 7L<< 30;
+
+    static long maxJobs(Host host) {
+        return Math.max(JOBS_PER_HOST, host.hNominal() / MEMORY_PER_JOB);
+    }
 
     /// The one end-time function (C-AD4-1 amendment 3), for running rows and candidates alike: the controller's backstop bound from the accept
     /// (`Ticket#runBound`: `SealBound.PREPARE` + run deadline) plus the skew `MARGIN`. Every bound it gives is an overestimate (the unit starts at most
@@ -78,15 +85,6 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         return accept.plus(Ticket.runBound(runDeadlineSeconds))
                      .plus(MARGIN);
     }
-
-    private static final Comparator<Ticket> ORDER = Comparator.comparing((Ticket ticket) -> ticket.submission()
-                                                                                                  .priority(),
-                                                                         Comparator.reverseOrder())
-                                                              .thenComparing(ticket -> ticket.submission()
-                                                                                             .submittedAt()
-                                                                                             .value())
-                                                              .thenComparing(ticket -> ticket.id()
-                                                                                             .text());
 
     public static Admission admission(List<Ticket> changed, List<Offer> offers, Option<Reservation> reservation) {
         return new Admission(List.copyOf(changed), List.copyOf(offers), reservation);
@@ -214,7 +212,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     private static Walk walked(List<Ticket> lapsed, Field field, long withheld) {
         return lapsed.stream()
                      .filter(Ticket::isWaiting)
-                     .sorted(ORDER)
+                     .sorted(WalkOrder.ORDER)
                      .reduce(Walk.start(field, withheld),
                              Walk::step,
                              (left, right) -> right);
@@ -309,7 +307,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
 
         /// Whether `host` takes one more job beside its bookings and `offeredNow` offers of this poll. Another host's RUNNING rows are not in the queue, so only its open offers count there.
         boolean hasPlace(Host host, int offeredNow) {
-            return bookingsOn(host).size() + offeredNow < MAX_JOBS_PER_HOST;
+            return bookingsOn(host).size() + offeredNow < maxJobs(host);
         }
 
         /// The rows holding `host`'s budget: its `RUNNING` rows and open offers.

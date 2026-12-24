@@ -96,7 +96,7 @@ Evidence: `EV/05-agent.txt`.
   1. Mode off: `temper admin booking off --cause ours`. From here every submit books what was asked.
   2. Drain every host, and wait until no ticket is `OFFERED` or `RUNNING`.
   3. Tickets that still wait with a learned budget: `docker exec temper2-pg psql -U temper -d temper -Atc "select id, lane from tickets where state='WAITING' and budget = budget_learned and budget is distinct from (spec->>'mem_gi_b')::bigint * 1073741824"`. Cancel each one and submit it again (`--fresh`); it then books what it asked for. Expected before the switch: no row.
-  4. Then switch the controller. Migrations 13 and 14 stay in the database; the older release does not read them.
+  4. Then switch the controller. Migrations 13 to 15 stay in the database; the older release does not read the first two, and without the queue index in its old form (15) it sorts the waiting tickets at each poll.
   With the mode `shadow` or `off` since the start no ticket has a learned budget: step 3 shows no row that matters, and only the ordinary drain is needed.
 Never create a slice of your own at the top of the control groups on an agent host: the agent then reports `partition-drift` and takes no ticket.
 Evidence: `EV/05-memory-split.txt`.
@@ -167,7 +167,7 @@ Evidence `EV/09-killmatrix.txt` (one block per case: command, ticket id, final s
 
 ## 10. One build and the live acceptance (C-S5M-ACCEPT, s5-minimal:19)
 
-10.1 Gate row before any cutover step. One real ticket, submitted with the installed CLI, never curl: `~/.temper/cli/<path>/temper build --mem <GiB> --deadline <min> <args>` (no `--mem` is exit 30 since #506; a build with no module selector and no `--tests`/`--its` that runs tests also needs `--full-reason "<what CI cannot run>"`) [guess: argv. settle: `SubmitVerbs.build` flags; `--sha` source is `temper build --sha <40 hex>` if that is the form the PR ships]. The ticket id is printed on stdout.
+10.1 Gate row before any cutover step. One real ticket, submitted with the installed CLI, never curl: `~/.temper/cli/<path>/temper build --mem <GiB> --deadline <min> <args>` (no `--mem` is exit 30 since #506, except that a build with `--tests` and no `--its` asks 4 GiB; a build with no module selector and no `--tests`/`--its` that runs tests also needs `--full-reason "<what CI cannot run>"`) [guess: argv. settle: `SubmitVerbs.build` flags; `--sha` source is `temper build --sha <40 hex>` if that is the form the PR ships]. The ticket id is printed on stdout.
 10.2 Wait to the verdict: `~/.temper/cli/<path>/temper wait ticket:<id>`; record `$?`. Expected: exit 0 on ACCEPT [guess: the exit-code table; settle: `WaitVerb` and C-S5M-WAIT] and the result file at the path the verb prints.
 Quote in `EV/10-build.txt`: the full command, the exit code, the result file contents. Red: a wait that ends non-terminal (refused/unreadable), a verdict on a ticket whose findings are absent, or any exit other than the documented one.
 10.3 The same ticket is the plan's per-host "one `temper build` waited to its verdict" (step 6 acceptance).
@@ -175,7 +175,7 @@ Quote in `EV/10-build.txt`: the full command, the exit code, the result file con
 ## 11. One mutate (C-RUNBOOK-GAPS GAP-6, RULED)
 
 11.1 A CLI `mutate` verb is MISSING (`Cli.dispatch` knows wait, show, queue, hosts, alarms, lane, cancel, build, exec) and becomes a NEW prod-path item (level B): after cutover v1's `bb-mutate` is gone, so lanes need it. Precondition PR, listed in 0.3: it submits a mutate ticket that the #242 agent side runs (`temper-agent mutate <job.json>`; the exit table already holds control-red 16 and preflight-undecided 12). Work item: the lane that builds it (not yet named; CTO to name; [guess]).
-11.2 Once the verb is on `H`: TEMPER runs one mutate through it, `~/.temper/cli/<path>/temper mutate --mem <GiB> --deadline <min> <args>` (no `--mem` is exit 30 since #506) [guess: argv; settle: the verb's usage line], then `temper wait ticket:<id>`; expected: exit 0, or one of the documented 16 (control-red) / 12 (preflight-undecided) with the verdict printed. Red: a mutate that never reaches the agent, or an exit outside the table. Evidence `EV/11-mutate.txt`.
+11.2 Once the verb is on `H`: TEMPER runs one mutate through it, `~/.temper/cli/<path>/temper mutate --mem <GiB> --deadline <min> <args>` (without `--mem` it asks 4 GiB) [guess: argv; settle: the verb's usage line], then `temper wait ticket:<id>`; expected: exit 0, or one of the documented 16 (control-red) / 12 (preflight-undecided) with the verdict printed. Red: a mutate that never reaches the agent, or an exit outside the table. Evidence `EV/11-mutate.txt`.
 11.3 If the verb is not on `H` the row is `NOT RUN (GAP-6)` and the day continues; the plan's "one mutate" is then carried to cutover step 6 by the CTO.
 
 ## 12. One gate run (C-RUNBOOK-GAPS GAP-7, RULED)

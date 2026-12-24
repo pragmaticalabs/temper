@@ -106,6 +106,14 @@ class MutateVerbTest {
     }
 
     @Test
+    void aMutateWithoutMem_asksFourGiB() {
+        var answer = run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "test");
+
+        assertThat(answer.code()).as(answer.err()).isZero();
+        assertThat(submittedBody().spec().memGiB()).isEqualTo(Option.some(4));
+    }
+
+    @Test
     void aSpecPathThatIsTheSameFileSpelledDifferently_isTheFixedPath() {
         var answer = run("mutate", "--src", src + "/", "--spec", src + "/./.temper/../.temper/mutants.json", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "verify");
 
