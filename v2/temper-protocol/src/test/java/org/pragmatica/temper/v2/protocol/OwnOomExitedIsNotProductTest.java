@@ -3,6 +3,8 @@ package org.pragmatica.temper.v2.protocol;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.pragmatica.temper.v2.protocol.record.MutateBlock;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
@@ -111,9 +113,29 @@ class OwnOomExitedIsNotProductTest {
     @Test
     void aZeroExitWithoutAnOwnKill_isNotFailedOom() {
         var record = Rec.rec().spec(Specs.buildVerify()).window(WindowKills.OWN).ownOomKill(0).build();
-        var other = Rec.rec().spec(Specs.buildVerify()).window(WindowKills.OTHER).ownOomKill(1).build();
+        var hostWide = Rec.rec().spec(Specs.buildVerify()).window(WindowKills.HOST_OOM).ownOomKill(0).build();
 
         assertThat(VerdictRules.verdict(record).unwrap().text()).isEqualTo("PASSED");
-        assertThat(VerdictRules.verdict(other).unwrap().text()).isEqualTo("PASSED");
+        assertThat(VerdictRules.verdict(hostWide).unwrap().text()).as("the kill was not inside this run").isEqualTo("PASSED");
+    }
+
+    /// #577: a kill inside a build or a mutate that its own limit does not explain is the host's: the run is lost, whatever exit 0 says.
+    @ParameterizedTest
+    @CsvSource({"DOCKER_RESTART,LOST(docker-restart)", "HOST_OOM,LOST(host-oom)", "OOMD,LOST(oomd)", "STANDING_OOM,LOST(standing-oom)",
+                "QUEUE_OOM,LOST(queue-oom)", "OTHER,LOST(host-oom)", "NONE,LOST(host-oom)", "UNREADABLE,LOST(host-oom)"})
+    void aZeroExitWithAKillInsideThatIsNotTheRunsOwn_isLost(WindowKills window, String verdict) {
+        for (var spec : List.of(Specs.buildVerify(), Specs.mutate())) {
+            assertThat(VerdictRules.verdict(Rec.rec().spec(spec).window(window).ownOomKill(1).build()).unwrap().text()).isEqualTo(verdict);
+        }
+
+        var exec = Rec.rec().spec(Specs.execVerify()).window(window).ownOomKill(1).build();
+        assertThat(VerdictRules.verdict(exec).unwrap().text()).as("an exec keeps its exit 0").isEqualTo("PASSED");
+    }
+
+    @Test
+    void aZeroExitWithAFailedTestAndAKillThatNoWindowExplains_keepsItsTestResult() {
+        var record = Rec.rec().spec(Specs.buildVerify()).window(WindowKills.OTHER).ownOomKill(1).testcases(40, 3).build();
+
+        assertThat(VerdictRules.verdict(record).unwrap().text()).isEqualTo("FAILED(tests)");
     }
 }

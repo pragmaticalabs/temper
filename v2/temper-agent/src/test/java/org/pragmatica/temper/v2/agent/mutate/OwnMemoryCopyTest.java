@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.mutate.adapter.JobFile;
 import org.pragmatica.temper.v2.agent.mutate.adapter.MutateProcess;
+import org.pragmatica.temper.v2.agent.mutate.adapter.OwnMemoryCopy;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -55,5 +56,17 @@ class OwnMemoryCopyTest {
         assertThat(code).isNotZero();
         assertThat(root.resolve("out/own-memory.events")).hasContent("oom 0\n");
         assertThat(root.resolve("out/own-memory.peak")).doesNotExist();
+    }
+
+    @Test
+    void aFigureThatCannotBeReadIsLeftEmptyUnderAZeroExit() throws Exception {
+        var out = Files.createDirectories(root.resolve("out"));
+
+        var code = OwnMemoryCopy.kept(cgroups().file("", "memory.events", "oom 0\n"), out, 0);
+
+        assertThat(code).isZero();
+        assertThat(out.resolve("own-memory.events")).hasContent("oom 0\n");
+        assertThat(out.resolve("own-memory.peak")).exists().isEmptyFile();
+        assertThat(out.resolve("own-memory.stat")).exists().isEmptyFile();
     }
 }
