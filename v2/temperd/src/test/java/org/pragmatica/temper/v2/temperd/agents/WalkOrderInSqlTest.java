@@ -128,7 +128,7 @@ class WalkOrderInSqlTest extends AgentsTestBase {
         assertThat(answer.offers()).extracting(offer -> offer.id().value()).containsExactly(String.format("w%011d", 900));
     }
 
-    /// vert602 F2 (temper#602): one older build, then more quick jobs than a poll reads (`SCAN_CAP` + 1), all submitted over an hour after it.
+    /// #602: one older build, then more quick jobs than a poll reads (`SCAN_CAP` + 1), all submitted over an hour after it.
     private void insertOlderThanSixtyFiveQuickJobs(Ticket older) throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         sql("UPDATE hosts SET h_nominal = " + 40 * GIB);

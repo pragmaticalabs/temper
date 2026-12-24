@@ -11,7 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.controller.Fixtures.*;
 
 
-/// The CTO's ruling of 2026-12-24: a five-minute run of named tests waited behind whole-module builds. Breaking input: an older ordinary build, a
+/// #602: a five-minute run of named tests waited behind whole-module builds. Breaking input: an older ordinary build, a
 /// newer quick one and room for one of them. Order only: with the quick job gone the ordinary one is offered, nothing is kept free for the next.
 class QuickJobsGoFirstCoreTest {
     private static final Option<Integer> SHORT = Option.some(2700);

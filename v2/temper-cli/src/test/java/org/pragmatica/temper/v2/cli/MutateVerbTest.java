@@ -113,7 +113,7 @@ class MutateVerbTest {
         assertThat(submittedBody().spec().memGiB()).isEqualTo(Option.some(4));
     }
 
-    /// vert602 F3 (temper#602): a mutate that names no test runs a whole module's suite for every mutant, and one past `test` more than that.
+    /// #602: a mutate that names no test runs a whole module's suite for every mutant, and one past `test` more than that.
     @Test
     void aMutateOfNoNamedTest_orPastTheTestGoal_mustSayItsMemory() {
         var unnamed = run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "test");

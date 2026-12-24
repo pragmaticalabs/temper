@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.controller.Fixtures.*;
 
 
-/// vert602 F1 (temper#602): a ticket that must wait for its host to drain (exclusive, or wider than what is free) starts although small jobs keep coming.
+/// #602: a ticket that must wait for its host to drain (exclusive, or wider than what is free) starts although small jobs keep coming.
 /// Breaking input: two quick jobs run, one ends and one more is submitted every ten minutes, so the host is never empty by itself.
 class DrainingTicketUnderQuickJobsCoreTest {
     private static final long FAR = 100_000_000L;

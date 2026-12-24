@@ -324,10 +324,10 @@ public sealed interface SubmitVerbs {
                                count -> !kind.equals("script") || count == 1);
     }
 
-    /// What a mutate or a build of named test classes asks when `--mem` is not given (the CTO's ruling of 2026-12-24). A run killed for memory at 4 is
+    /// What a mutate or a build of named test classes asks when `--mem` is not given (chosen 2026-12-24). A run killed for memory at 4 is
     /// repeated once at 6 by its caller; more than 2% of such kills reopens the number.
     int PART_MEM = 4;
-    /// The phases of a run that is only its named tests (#602, vert602 F3): any other phase or goal may run more than they do.
+    /// The phases of a run that is only its named tests (#602): any other phase or goal may run more than they do.
     Set<String> PART_PHASES = Set.of("clean", "test");
 
     /// `--mem` in GiB. `exec` keeps the server's 1 GiB default, a mutate or a build that is a part ([#isPart]) asks [#PART_MEM]; every other `build` or `mutate`, a

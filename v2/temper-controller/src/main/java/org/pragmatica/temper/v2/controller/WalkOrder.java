@@ -7,7 +7,7 @@ import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 
 
-/// The order the walk takes the waiting tickets in (AD4 and the quick jobs of the CTO's ruling of 2026-12-24): priority descending, then submit
+/// The order the walk takes the waiting tickets in (AD4 and the quick jobs of #602): priority descending, then submit
 /// time, then id, where a quick job below priority [#RAISED] counts as submitted [#HEAD_START_SECONDS] earlier than it was.
 ///
 /// What drives it: a queue of whole-module builds held a five-minute test run for as long as an hour. The rule moves only the order: no
@@ -24,7 +24,7 @@ public sealed interface WalkOrder {
     long QUICK_BUDGET = 6L<< 30;
     /// The longest run deadline of a quick job, 45 minutes.
     int QUICK_DEADLINE_SECONDS = 2700;
-    /// How much earlier a quick job counts as submitted, 60 minutes [guess: the CTO's figure; settle: the waits of ordinary tickets at a full line].
+    /// How much earlier a quick job counts as submitted, 60 minutes [guess; settle: the waits of ordinary tickets at a full line].
     /// A head start, not an age limit: it does not change while a ticket waits, so the order can be read from an index.
     int HEAD_START_SECONDS = 3600;
 

@@ -320,7 +320,7 @@ class SubmitVerbsTest {
         assertThat(submittedBody().spec().memGiB()).isEqualTo(Option.some(6));
     }
 
-    /// vert602 F3 (temper#602): what runs more than the named tests must say its memory: a goal past `test`, or a name that starts with a wildcard.
+    /// #602: what runs more than the named tests must say its memory: a goal past `test`, or a name that starts with a wildcard.
     @Test
     void namedTestsThatAreMoreThanAPart_mustSayTheirMemory() {
         for (var command : List.of(List.of("-pl", "x", "-am", "verify"), List.of("-pl", "x", "-am", "verify", "-DskipITs"), List.of("-pl", "x", "-am", "test", "package"),
