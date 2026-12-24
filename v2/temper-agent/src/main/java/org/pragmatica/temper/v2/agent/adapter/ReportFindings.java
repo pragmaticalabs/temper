@@ -33,6 +33,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
+import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 
 
 /// The findings of an ended run, read from the reports it wrote and the effective POM its unit wrote (`<out>/<id>`: the unit's step, never the agent's, C-S4H-GC-POM item 2): the counts and the summary from the
@@ -65,9 +66,10 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     /// The mutate driver's INCOMPLETE (`ExitCodes`), and the file in which it names the mutants not checked for want of heap.
     static final int MUTATE_INCOMPLETE_RC = 15;
     static final String HEAP_BOUND = HeapBoundBuild.MARKER;
-    /// `job.sh`'s watcher (#596): its exit code when it ended a job that hung, and the cause; the file `ArchiveParts.NO_OUTPUT` says that the exit is the watcher's.
+    /// `job.sh`'s watcher (#596): its exit code when it ended a job that hung, and the causes, without and with a test that may have run; the file `ArchiveParts.NO_OUTPUT` says that the exit is the watcher's.
     static final int NO_OUTPUT_RC = 10;
     static final String NO_OUTPUT_CAUSE = TicketCause.NO_OUTPUT.text();
+    static final String HUNG_IN_TESTS_CAUSE = VerdictRules.HUNG_IN_TESTS;
     static final String RUNS = "runs";
     static final String ROWS = "rows";
 
@@ -187,7 +189,9 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
 
     private static Option<String> causeOf(Path ticketOut, Option<Spec> spec, int rc) {
         return rc == NO_OUTPUT_RC && ArchiveParts.endedWithoutOutput(ticketOut)
-               ? Option.some(NO_OUTPUT_CAUSE)
+               ? Option.some(ArchiveParts.hungWithNoTest(ticketOut)
+                             ? NO_OUTPUT_CAUSE
+                             : HUNG_IN_TESTS_CAUSE)
                : ownCause(ticketOut, spec, rc);
     }
 

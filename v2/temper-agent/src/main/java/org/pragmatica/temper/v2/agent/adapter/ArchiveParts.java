@@ -58,6 +58,8 @@ public sealed interface ArchiveParts {
     String POM_EXIT = "pom-exit";
     /// #596: the process list and the java stacks of a job that hung, at most 256 KB; `job.sh` leaves it exactly when its watcher ended the job.
     String NO_OUTPUT = "no-output";
+    /// Beside it only when `job.sh` proved that no test ran when the job hung.
+    String NO_OUTPUT_NO_TEST = "no-output-no-test";
     String ROOT = "reports";
     String ENTRY = "report";
 
@@ -150,6 +152,12 @@ public sealed interface ArchiveParts {
     /// #596: the watcher ended the job. FER (degrade forward) when the entry cannot be seen, as `scriptStarted`: the same read fails `logs`, so such a ticket is not sealed on this answer alone.
     static boolean endedWithoutOutput(Path run) {
         return regularFile(run.resolve(NO_OUTPUT)).map(Option::isPresent)
+                          .or(false);
+    }
+
+    /// FER (degrade forward) when the entry cannot be seen: a test may have run.
+    static boolean hungWithNoTest(Path run) {
+        return regularFile(run.resolve(NO_OUTPUT_NO_TEST)).map(Option::isPresent)
                           .or(false);
     }
 
