@@ -66,7 +66,14 @@ final class StopFixture implements RendersEnvironment {
         commands.add(line);
         return runFails.filter(line::contains).isPresent()
                ? HostError.NotRun.notRun(line, "cannot start").result()
-               : Result.success(CommandOutput.commandOutput(exitOf(line), line.contains(" show ") ? show : ""));
+               : Result.success(CommandOutput.commandOutput(exitOf(line), line.contains(" show ") ? shown(line) : ""));
+    }
+
+    /// The read by name that looks for a unit to pick up (temper#568) finds none until one was run.
+    private String shown(String line) {
+        return line.contains(",Environment ") && commands.stream().noneMatch(command -> command.contains(" systemd-run "))
+               ? "LoadState=not-found\n"
+               : show;
     }
 
     private int exitOf(String line) {

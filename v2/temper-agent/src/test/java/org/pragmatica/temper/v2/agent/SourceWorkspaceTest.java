@@ -103,6 +103,7 @@ class SourceWorkspaceTest {
 
         git(directory, "init", "-q", "--bare", behind.toString());
         git(behind, "remote", "add", "origin", work.toString());
+        quiet(behind);
         var workspace = directory.resolve("ws/t-3b");
         var counted = counting();
         var made = unguarded(fetching(bundle), counted, behind).prepare(sha256(bundle), head, workspace);
@@ -381,6 +382,13 @@ class SourceWorkspaceTest {
 
     private static String describe(Result<Path> result) {
         return result.fold(Cause::message, Path::toString);
+    }
+
+    /// The product's own git fetches into this mirror without the fixture's `-c` flags: its detached maintenance would write below `directory` while JUnit deletes it (#288).
+    private static void quiet(Path repository) throws Exception {
+        git(repository, "config", "gc.auto", "0");
+        git(repository, "config", "maintenance.auto", "false");
+        git(repository, "config", "gc.autoDetach", "false");
     }
 
     private Path bareMirrorHolding(String commit) throws Exception {

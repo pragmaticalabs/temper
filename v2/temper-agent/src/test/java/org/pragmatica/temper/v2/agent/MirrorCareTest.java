@@ -69,6 +69,7 @@ class MirrorCareTest {
         git(work, "init", "-q", "-b", "main");
         base = commit("a.txt", "base\n");
         git(directory, "clone", "-q", "--mirror", work.toString(), mirror.toString());
+        quiet(mirror);
         head = commit("b.txt", "head\n");
         git(work, "bundle", "create", "-q", directory.resolve("b.bundle").toString(), base + "..HEAD");
         bundle = Files.readAllBytes(directory.resolve("b.bundle"));
@@ -219,7 +220,7 @@ class MirrorCareTest {
         assertThat(PrepareExits.exitOf(cause(refused))).isEqualTo(Exit.Lost.lost(LostReason.START_FAILED));
         assertThat(afterOne).as("one ticket may meet a slice that is still ending").isEmpty();
         assertThat(failures.listed()).singleElement(STRING)
-                                     .contains("drain this host now", mirror.getFileName().toString());
+                                     .contains("drain this host now", mirror.getFileName().toString(), "config.lock");
         Files.delete(unknown);
         assertThat(prepare(real(), directory.resolve("ws/t-22")).isSuccess()).isTrue();
         assertThat(failures.listed()).isEmpty();
@@ -237,6 +238,38 @@ class MirrorCareTest {
         care.cleared(mirror, Option.some(directory.resolve("ws/t-25")));
 
         assertThat(failures.listed()).isEmpty();
+    }
+
+    @Test
+    void aMirrorThatIsNotOnTheHost_hasNothingToClear_andEachTicketKeepsItsOwnCause() {
+        var absent = mirror.resolveSibling("absent.git");
+
+        var first = prepareAt(absent, care, directory.resolve("ws/t-26"));
+        var second = prepareAt(absent, care, directory.resolve("ws/t-27"));
+
+        assertThat(List.of(cause(first).message(), cause(second).message())).allSatisfy(message -> assertThat(message).contains("store the bundle",
+                                                                                                                                "absent.git"));
+        assertThat(care.cleared(absent, Option.none()).isSuccess()).isTrue();
+        assertThat(failures.listed()).as("no killed git, no damaged mirror: nothing to drain the host for").isEmpty();
+    }
+
+    @Test
+    void aMirrorThatCannotBeRead_isNotTakenForAbsent() throws Exception {
+        var loop = mirror.resolveSibling("loop");
+        var unreadable = Files.createSymbolicLink(loop, loop).resolve("app.git");
+
+        var cleared = care.cleared(unreadable, Option.none());
+
+        assertThat(cleared.isFailure()).as("only the host's own \"no such file\" is absent").isTrue();
+    }
+
+    @Test
+    void aLinkThatPointsNowhere_isNotTakenForAbsent() throws Exception {
+        var dangling = Files.createSymbolicLink(mirror.resolveSibling("dangling.git"), mirror.resolveSibling("nowhere.git"));
+
+        var cleared = care.cleared(dangling, Option.none());
+
+        assertThat(cleared.isFailure()).as("a link is there, so the mirror is not absent").isTrue();
     }
 
     @Test
@@ -362,6 +395,7 @@ class MirrorCareTest {
         var behind = directory.resolve("behind.git");
         git(directory, "init", "-q", "--bare", behind.toString());
         git(behind, "remote", "add", "origin", work.toString());
+        quiet(behind);
 
         var refused = SourceWorkspace.sourceWorkspace(fetch(), killing("origin"), behind, care, REPO)
                                      .prepare(sha256(bundle), head, directory.resolve("ws/t-9"));
@@ -405,6 +439,10 @@ class MirrorCareTest {
 
     private Result<?> prepare(CommandRunner runner, Path workspace) {
         return SourceWorkspace.sourceWorkspace(fetch(), runner, mirror, care, REPO).prepare(sha256(bundle), head, workspace);
+    }
+
+    private Result<?> prepareAt(Path place, MirrorCare used, Path workspace) {
+        return SourceWorkspace.sourceWorkspace(fetch(), real(), place, used, REPO).prepare(sha256(bundle), head, workspace);
     }
 
     private SourceFetch fetch() {
@@ -452,6 +490,13 @@ class MirrorCareTest {
         git(work, "add", name);
         git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", name);
         return git(work, "rev-parse", "HEAD").strip();
+    }
+
+    /// The product's own git runs in these mirrors without the fixture's `-c` flags: a detached maintenance of its fetch would outlive the test and write below `directory` while JUnit deletes it (#288, ticket egrmpfscy90n).
+    private static void quiet(Path repository) throws Exception {
+        git(repository, "config", "gc.auto", "0");
+        git(repository, "config", "maintenance.auto", "false");
+        git(repository, "config", "gc.autoDetach", "false");
     }
 
     private static String git(Path in, String... arguments) throws Exception {

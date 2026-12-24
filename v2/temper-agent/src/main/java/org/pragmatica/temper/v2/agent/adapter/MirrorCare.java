@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent.adapter;
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -38,7 +39,8 @@ import static org.pragmatica.lang.Unit.unit;
 ///
 /// The clearing ([#cleared]) removes a lock only when both hold: this process runs no git on the mirror (the exclusion) and
 /// `temper-git.slice`, stopped, reads as empty (a fetch's detached maintenance is outside the exclusion). Never the age of a file. A clearing
-/// that is refused, whatever the step, stays owed.
+/// that is refused, whatever the step, stays owed. A mirror that is not on this host has nothing to clear and nothing to prove; a link that
+/// points nowhere is still refused.
 ///
 /// MARKED GUESSES: the slice is shared by every mirror, so stopping it ends git of other mirrors too; all preparations run on one thread,
 /// and a caller on another thread (temper#568) calls before preparations begin. A stopped slice reads `ActiveState=inactive` and
@@ -191,12 +193,24 @@ public final class MirrorCare {
     private Result<Unit> clearing(Slice known, Path mirror, Option<Path> worktree) {
         var state = state(mirror);
 
+        if (isAbsent(mirror)) {
+            return made(state, mirror);
+        }
+
         state.uncleared = true;
 
         return known.emptied()
                     .flatMap(_ -> swept(state, mirror, worktree))
                     .fold(cause -> refused(state, mirror, worktree, cause),
                           _ -> made(state, mirror));
+    }
+
+    /// Only the host's own "no such file" is absent: a mirror that cannot be read, and a link that points nowhere, are not.
+    private static boolean isAbsent(Path mirror) {
+        return ! HostAdapters.presence(mirror,
+                                       mirror.toString(),
+                                       LinkOption.NOFOLLOW_LINKS)
+                             .or(true);
     }
 
     private Result<Unit> made(Mirror state, Path mirror) {
@@ -223,10 +237,14 @@ public final class MirrorCare {
     }
 
     private static String refusedAlarm(Path mirror, Cause cause) {
-        return "mirror " + mirror.getParent()
-                                 .getFileName()
-             + "/" + mirror.getFileName()
-             + " cannot be cleared after a killed git: drain this host now and tell the temper lead: " + cause.message();
+        return "mirror " + shortened(mirror)
+             + " cannot be cleared: drain this host now and tell the temper lead: " + cause.message();
+    }
+
+    /// The owner and the name: an alarm is cut at [Failures#WIDTH] characters, and its cause stands last.
+    static String shortened(Path mirror) {
+        return mirror.getParent()
+                     .getFileName() + "/" + mirror.getFileName();
     }
 
     private static Result<Unit> swept(Mirror state, Path mirror, Option<Path> worktree) {
@@ -255,7 +273,7 @@ public final class MirrorCare {
     private static Result<Unit> noUnknown(List<Path> unknown) {
         return unknown.isEmpty()
                ? success(unit())
-               : SourceError.NotMade.notMade(CLEARING, "a lock of no known kind stays in the mirror: " + unknown).result();
+               : SourceError.NotMade.notMade(CLEARING, "unknown lock " + unknown).result();
     }
 
     private static boolean named(Path file, Option<Path> own) {
