@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.controller;
 
+import java.util.List;
+
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.Fn2;
@@ -129,6 +131,34 @@ public sealed interface ControllerError extends Cause {
         public static HostCannotRunKind hostCannotRunKind(HostName host, JobKind kind) {
             return FACTORY.apply(host, kind);
         }
+    }
+
+    /// #565: every host that counts reports its mirrors and none is of `repository`. `buildable` are the ones that are, sorted, or `none`.
+    record NoHostHoldsRepository(String repository, String buildable, String message) implements ControllerError {
+        static final Fn2<NoHostHoldsRepository, String, String> FACTORY = Causes.forTwoValues("No build host has a mirror of %s; repositories that can be built: %s",
+                                                                                              NoHostHoldsRepository::new);
+
+        public static NoHostHoldsRepository noHostHoldsRepository(String repository, List<String> buildable) {
+            return FACTORY.apply(repository, listed(buildable));
+        }
+    }
+
+    /// #565 for a pinned ticket: the pinned host reports its mirrors and none is of `repository`. `buildable` are the ones it has, sorted, or `none`.
+    record HostLacksRepository(HostName host, String repository, String buildable, String message) implements ControllerError {
+        static final Fn3<HostLacksRepository, HostName, String, String> FACTORY = Causes.forThreeValues("Host %s has no mirror of %s; repositories it can build: %s",
+                                                                                                        HostLacksRepository::new);
+
+        public static HostLacksRepository hostLacksRepository(HostName host,
+                                                              String repository,
+                                                              List<String> buildable) {
+            return FACTORY.apply(host, repository, listed(buildable));
+        }
+    }
+
+    private static String listed(List<String> repositories) {
+        return repositories.isEmpty()
+               ? "none"
+               : String.join(", ", repositories);
     }
 
     /// An `INGESTED` row whose record the `records` table does not hold: the verdict has nothing to be computed from (IB4 writes

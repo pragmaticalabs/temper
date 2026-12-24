@@ -120,6 +120,21 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
         assertThat(query("SELECT count(*) FROM hosts")).as("a re-book never creates a host").isEqualTo("1");
     }
 
+    /// temper#565: the second ticket would wait for a host that cannot build it until its deadline.
+    @Test
+    void disk_whenTheOtherHostHasNoMirrorOfTheRepository_sealsFinal_andAlarms() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        insertHost(HOST_B, "ACTIVE", 1);
+        sql("UPDATE hosts SET last_poll = now(), report = '{\"h\":100,\"free\":100,\"local_alarms\":[],\"revoked_held\":[],"
+            + "\"mirrors\":[\"owner/unrelated\"]}'::jsonb WHERE name = '" + HOST_B + "'");
+        running(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.some(0L)));
+
+        assertThat(rebooksOf(ORIGINAL)).isEqualTo("0");
+        assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).contains("rebook-no-host").contains(ORIGINAL);
+    }
+
     @Test
     void disk_withAnotherActiveHost_rebooksWithTheHostExcluded() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
@@ -236,6 +251,8 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
     void disk_onAScriptThatNeverStarted_rebooks() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         insertHost(HOST_B, "ACTIVE", 1);
+        sql("UPDATE hosts SET last_poll = now(), report = '{\"h\":100,\"free\":100,\"local_alarms\":[],\"revoked_held\":[],"
+            + "\"kinds\":[\"script\"]}'::jsonb WHERE name = '" + HOST_B + "'");
         runningScript(ORIGINAL);
 
         upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(4), Option.some(0L), Option.some("script-not-started")));

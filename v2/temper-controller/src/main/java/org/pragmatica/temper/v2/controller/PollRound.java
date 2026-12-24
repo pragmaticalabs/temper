@@ -65,7 +65,7 @@ public sealed interface PollRound {
                                     long withheld) {
         var name = admitted.host().name();
         var epoch = admitted.issued().or(poll.epoch());
-        var seen = fleet.with(admitted.host().withAgentVersion(poll.agentVersion()));
+        var seen = fleet.with(admitted.host().asPolled(poll));
         var reported = rows.stream().map(row -> reportApplied(row, poll, name, epoch, seen, clock)).toList();
         var statement = Statement.stated(name, epoch, acceptedIds(poll), poll.held(), reported, reported);
         var host = admitted.host().reported(poll, statement, clock.now());

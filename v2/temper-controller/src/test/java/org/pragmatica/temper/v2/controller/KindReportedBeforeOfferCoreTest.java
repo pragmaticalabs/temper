@@ -128,7 +128,7 @@ class KindReportedBeforeOfferCoreTest {
         assertThat(silent.runs(JobKind.SCRIPT)).as("an agent rolled back names none").isFalse();
         assertThat(silent.runs(JobKind.BUILD)).isTrue();
         assertThat(report(10, 10).withKinds(Option.some(List.of("script", "script", "unknown"))).kinds()).isEqualTo(Option.some(List.of("script")));
-        assertThat(named.reserved(at(6)).unreserved(at(7)).withAgentVersion("v2").runs(JobKind.SCRIPT)).as("every copy of the report keeps them").isTrue();
+        assertThat(running(named.reserved(at(6)).unreserved(at(7)), "v2").runs(JobKind.SCRIPT)).as("every copy of the report keeps them").isTrue();
     }
 
     @Test

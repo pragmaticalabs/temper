@@ -11,6 +11,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -25,6 +26,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// run's own names, and no key in argv or output. The reads themselves are e2e-tests' `CheckRowsEndToEndTest`.
 class CheckRowsStubTest {
     private static final Path SCRIPT = Path.of("..", "..", "ops", "v2", "release", "check-rows");
+    private static final Path SCHEMA = Path.of("..", "temperd", "src", "main", "terra", "schema");
+    private static final Pattern CREATE_TABLE = Pattern.compile("(?im)^\\s*CREATE TABLE (?:IF NOT EXISTS )?(\\w+)");
     private static final String SHA = "0123456789abcdef0123456789abcdef01234567";
 
     private static final String HEADER = "release " + SHA + ", agents' release " + SHA + "\n";
@@ -99,6 +102,21 @@ class CheckRowsStubTest {
             assertThat(ran.rc()).as("%s", args).isEqualTo(4);
         }
         assertThat(stub.resolve("argv")).doesNotExist();
+    }
+
+    /// A table with rows that the script does not name makes every later update NOT RUN, so a migration that adds a table names it there too.
+    @Test
+    void everyTableOfTheMigrations_isKnownToTheScript() throws Exception {
+        var script = Files.readString(SCRIPT);
+        var created = new ArrayList<String>();
+        try (var files = Files.newDirectoryStream(SCHEMA, "*.sql")) {
+            for (var file : files) {
+                CREATE_TABLE.matcher(Files.readString(file)).results().map(found -> found.group(1)).forEach(created::add);
+            }
+        }
+
+        assertThat(created).contains("tickets", "records");
+        assertThat(created).allSatisfy(table -> assertThat(script).contains("\n    \"" + table + "\": \""));
     }
 
     @Test

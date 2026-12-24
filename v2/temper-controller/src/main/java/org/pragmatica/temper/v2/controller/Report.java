@@ -24,6 +24,8 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// `idleSince` is the controller's time of the first of the unbroken polls, up to the latest, in which the ACTIVE host held no job, neither accepted nor running
 /// (`Host.reported`, `host-idle`). `releasedAt` cannot say it: a job that ends while the host reports `H=0` raises no `free`. Absent while the latest poll holds
 /// a job and in a report stored before it existed (the next poll then starts it).
+/// `mirrors` (#565) are the repositories the latest poll said its agent holds a mirror of, as it spelled them; absent when the poll named no list and in a report
+/// stored before it existed, which is not the same as an empty list (`Host.holds`).
 public record Report(long h,
                      long free,
                      List<String> localAlarms,
@@ -33,12 +35,14 @@ public record Report(long h,
                      Option<Boolean> reservingStored,
                      Option<String> agentVersion,
                      Option<List<String>> kinds,
-                     Option<UtcInstant> idleSince) {
+                     Option<UtcInstant> idleSince,
+                     Option<List<String>> mirrors) {
     public static Report report(long h, long free, List<String> localAlarms, List<TicketId> revokedHeld) {
         return new Report(h,
                           free,
                           List.copyOf(localAlarms),
                           List.copyOf(revokedHeld),
+                          Option.none(),
                           Option.none(),
                           Option.none(),
                           Option.none(),
@@ -64,6 +68,7 @@ public record Report(long h,
                           previous.flatMap(Report::reservingStored),
                           Option.some(agentVersion),
                           Option.none(),
+                          Option.none(),
                           Option.none());
     }
 
@@ -84,7 +89,8 @@ public record Report(long h,
                           Option.some(true),
                           agentVersion,
                           kinds,
-                          idleSince);
+                          idleSince,
+                          mirrors);
     }
 
     /// The poll at `at` found no reservation holding the host: if the poll before was held, this poll observes the lift.
@@ -99,7 +105,8 @@ public record Report(long h,
                             Option.none(),
                             agentVersion,
                             kinds,
-                            idleSince)
+                            idleSince,
+                            mirrors)
                : this;
     }
 
@@ -119,7 +126,8 @@ public record Report(long h,
                           reservingStored,
                           Option.some(version),
                           kinds,
-                          idleSince);
+                          idleSince,
+                          mirrors);
     }
 
     /// This report with the kinds a poll named.
@@ -133,7 +141,8 @@ public record Report(long h,
                           reservingStored,
                           agentVersion,
                           named.map(Report::known),
-                          idleSince);
+                          idleSince,
+                          mirrors);
     }
 
     /// This report with the time since which the host's polls have held no job; none while one is held.
@@ -147,7 +156,23 @@ public record Report(long h,
                           reservingStored,
                           agentVersion,
                           kinds,
-                          since);
+                          since,
+                          mirrors);
+    }
+
+    /// This report with the mirrors a poll named (#565).
+    public Report withMirrors(Option<List<String>> named) {
+        return new Report(h,
+                          free,
+                          localAlarms,
+                          revokedHeld,
+                          releasedAt,
+                          reservedAt,
+                          reservingStored,
+                          agentVersion,
+                          kinds,
+                          idleSince,
+                          named);
     }
 
     private static List<String> known(List<String> named) {

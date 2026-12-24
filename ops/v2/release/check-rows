@@ -63,6 +63,7 @@ TABLES = {
     "upload_refusals": "read: GET /api/v1/alarms",
     "lane_prio": "no decoder: one integer per lane, used by submit only",
     "blobs": "no decoder: opaque source bytes handed to an agent",
+    "booking_mode": "no decoder: one word its CHECK bounds and a plain text, read by submit and by the alarms",
     "admin_acts": "no decoder: the audit trail, written and never read back",
     "retention_runs": "no decoder: two plain columns of the retention counter",
     "aether_schema_history": "no decoder: Terra's migration ledger, read by the controller's start",

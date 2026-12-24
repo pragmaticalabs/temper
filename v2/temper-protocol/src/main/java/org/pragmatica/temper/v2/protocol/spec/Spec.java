@@ -247,6 +247,29 @@ public record Spec(String repo,
                        .toList();
     }
 
+    /// Whether `text` is a repository name, `owner/name`.
+    public static boolean isRepository(String text) {
+        return REPO.matcher(text).matches();
+    }
+
+    /// This spec for the same repository spelled `spelling` (#565).
+    public Spec withRepo(String spelling) {
+        return new Spec(spelling,
+                        sha,
+                        kind,
+                        args,
+                        tests,
+                        its,
+                        memGiB,
+                        repeat,
+                        fresh,
+                        mutantIds,
+                        exclusive,
+                        net,
+                        runDeadlineSeconds,
+                        bootstrap);
+    }
+
     /// VR8's key: `none` for `--fresh`, `--repeat`, `mutate` and `exec`, which never dedup. The normal form of the spec sorts
     /// and de-duplicates each selection list (their order is not meaning) and keeps `args` in the caller's order. `pin` is the
     /// host the submit is pinned to, if any: it is part of the key (#493), so the one derivation cannot be called without it.

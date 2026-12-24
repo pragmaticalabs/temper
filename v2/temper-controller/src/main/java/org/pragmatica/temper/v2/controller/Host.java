@@ -5,6 +5,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.controller.ControllerError.HostTransitionRefused;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 
@@ -75,7 +76,8 @@ public record Host(HostName name,
                                                   at,
                                                   poll.agentVersion())
                                           .withKinds(poll.kinds())
-                                          .withIdleSince(idleAfter(poll, at))));
+                                          .withIdleSince(idleAfter(poll, at))
+                                          .withMirrors(poll.mirrors())));
     }
 
     /// `Report.idleSince` as this poll leaves it. A host that is not ACTIVE is not asked to work, so its idle time starts at the first poll after its undrain; polls
@@ -103,15 +105,30 @@ public record Host(HostName name,
                                            .isPresent();
     }
 
-    /// This host as a poll that names `version` leaves it: the version a refusal in that same poll is judged at.
-    public Host withAgentVersion(String version) {
+    /// Whether a job of `spec` fits what the host's agent can do: it runs the kind and holds the repository. Every placement asks this one question.
+    public boolean builds(Spec spec) {
+        return runs(spec.kind()) && holds(spec.repo());
+    }
+
+    /// Whether the host's agent holds a mirror of `repository`, compared without case (#565). An agent that reports no list is taken to hold every repository.
+    public boolean holds(String repository) {
+        return report.flatMap(Report::mirrors)
+                     .filter(names -> names.stream()
+                                           .noneMatch(repository::equalsIgnoreCase))
+                     .isEmpty();
+    }
+
+    /// This host with what `poll` says of its agent (version, kinds, mirrors): what a refusal in that same poll is judged at.
+    public Host asPolled(PollBody poll) {
         return new Host(name,
                         state,
                         hNominal,
                         epoch,
                         lastPoll,
                         tunnel,
-                        report.map(last -> last.withAgentVersion(version)));
+                        report.map(last -> last.withAgentVersion(poll.agentVersion())
+                                               .withKinds(poll.kinds())
+                                               .withMirrors(poll.mirrors())));
     }
 
     private long nominalAfter(PollBody poll) {

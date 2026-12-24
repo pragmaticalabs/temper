@@ -9,6 +9,7 @@ import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 
 
 /// `POST /agent/v1/poll` (§5.1): the agent's whole state, every 5 s, so nothing is replayed. Unknown fields are ignored on
@@ -17,6 +18,8 @@ import org.pragmatica.temper.v2.protocol.spec.JobKind;
 /// below zero: D762 reads "free = H - book and pinned_residue in every poll" and no path list is in the design (S1.1, G3).
 /// `kinds` (#550) names the job kinds this agent runs, by wire name: absent from an agent built before the field existed. They are texts and not `JobKind`s, so a
 /// kind this controller does not know never fails the read of the whole poll (`Host.runs` reads them).
+/// `mirrors` (#565) names the repositories (`owner/name`) this agent holds a usable mirror of. Absent, the agent does not know the field; an empty list says it
+/// holds none. More than `MAX_MIRRORS` names, or one that is no repository name, refuses the poll.
 public record PollBody(long epoch,
                        String agentVersion,
                        String termsSha256,
@@ -32,8 +35,14 @@ public record PollBody(long epoch,
                        List<TicketId> unknown,
                        List<Sealed> sealed,
                        List<String> localAlarms,
-                       Option<List<String>> kinds) {
+                       Option<List<String>> kinds,
+                       Option<List<String>> mirrors) {
+    public static final int MAX_MIRRORS = 64;
+
     private static final Cause NEGATIVE_RESIDUE = Causes.cause("pinned_residue is a byte count and cannot be negative");
+
+    private static final Cause BAD_MIRRORS = Causes.cause("mirrors holds at most " + MAX_MIRRORS
+                                                         + " names, each owner/name");
 
     public PollBody(long epoch,
                     String agentVersion,
@@ -50,8 +59,10 @@ public record PollBody(long epoch,
                     List<TicketId> unknown,
                     List<Sealed> sealed,
                     List<String> localAlarms,
-                    Option<List<String>> kinds) {
+                    Option<List<String>> kinds,
+                    Option<List<String>> mirrors) {
         Verify.ensure(pinnedResidue, Verify.Is::nonNegative, NEGATIVE_RESIDUE).unwrap();
+        Verify.ensure(mirrors, PollBody::mirrorsFit, BAD_MIRRORS).unwrap();
         accepted = List.copyOf(accepted);
         held = List.copyOf(held);
         refused = List.copyOf(refused);
@@ -59,6 +70,7 @@ public record PollBody(long epoch,
         sealed = List.copyOf(sealed);
         localAlarms = List.copyOf(localAlarms);
         kinds = kinds.map(List::copyOf);
+        mirrors = mirrors.map(List::copyOf);
         this.epoch = epoch;
         this.agentVersion = agentVersion;
         this.termsSha256 = termsSha256;
@@ -75,10 +87,11 @@ public record PollBody(long epoch,
         this.sealed = sealed;
         this.localAlarms = localAlarms;
         this.kinds = kinds;
+        this.mirrors = mirrors;
         Components.nonNull(this);
     }
 
-    /// The poll of an agent that names no kinds: the shape every poll had before `kinds` (#550).
+    /// The poll of an agent that names no kinds and no mirrors: the shape every poll had before `kinds` (#550) and `mirrors` (#565).
     public PollBody(long epoch,
                     String agentVersion,
                     String termsSha256,
@@ -109,6 +122,7 @@ public record PollBody(long epoch,
              unknown,
              sealed,
              localAlarms,
+             Option.none(),
              Option.none());
     }
 
@@ -129,7 +143,35 @@ public record PollBody(long epoch,
                             unknown,
                             sealed,
                             localAlarms,
-                            Option.some(running.stream().map(JobKind::text).toList()));
+                            Option.some(running.stream().map(JobKind::text).toList()),
+                            mirrors);
+    }
+
+    /// This poll naming `held` as the repositories its agent holds a mirror of.
+    public PollBody withMirrors(List<String> held) {
+        return new PollBody(epoch,
+                            agentVersion,
+                            termsSha256,
+                            h,
+                            free,
+                            pinnedResidue,
+                            diskFree,
+                            reserveUsed,
+                            partitions,
+                            accepted,
+                            this.held,
+                            refused,
+                            unknown,
+                            sealed,
+                            localAlarms,
+                            kinds,
+                            Option.some(held));
+    }
+
+    private static boolean mirrorsFit(Option<List<String>> mirrors) {
+        return mirrors.filter(names -> names.size() > MAX_MIRRORS || !names.stream()
+                                                                           .allMatch(Spec::isRepository))
+                      .isEmpty();
     }
 
     public record Partitions(long queue, long login, long standing) {

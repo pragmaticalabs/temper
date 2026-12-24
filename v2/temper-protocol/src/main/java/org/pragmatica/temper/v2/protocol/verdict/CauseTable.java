@@ -133,7 +133,7 @@ public sealed interface CauseTable {
         return matching(lostFor(verdict, Set.of(LostReason.SIGNAL)), TicketCause.KILLED);
     }
 
-    /// `FAILED(no-output)` (#596) is named here, before `disk`: a test that hung is never booked again, also when the disk ran low.
+    /// `FAILED(no-output)` (#596) is named here for the reader: without this arm no later row takes it and the default is `PRODUCT` too.
     private static Option<TicketCause> ownLimit(TicketRecord record, Verdict verdict) {
         return verdict instanceof Verdict.Failed failed
                ? switch (failed.kind()) {
