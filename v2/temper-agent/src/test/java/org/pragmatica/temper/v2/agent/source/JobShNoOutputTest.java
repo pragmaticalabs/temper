@@ -31,7 +31,7 @@ class JobShNoOutputTest {
 
     @BeforeEach
     void unit() throws IOException {
-        fx = new JobFixture(root, Map.of("silent.sh", "echo $$ > \"$CHILD_PID\"\nsleep 300\n", "ten.sh", "exit 10\n")).mirrored();
+        fx = new JobFixture(root, Map.of("silent.sh", "echo $$ > \"$CHILD_PID\"\nsleep 300 &\n[ -z \"$JAVA_FILE\" ] || java \"$JAVA_FILE\"\nwait\n", "ten.sh", "exit 10\n")).mirrored();
         cgroup = Files.createDirectories(root.resolve("cg/unit"));
         Files.writeString(root.resolve("proc-cgroup"), "0::/unit\n");
         Files.writeString(cgroup.resolve("cpu.stat"), "usage_usec 1000\nuser_usec 500\n");
@@ -222,6 +222,16 @@ class JobShNoOutputTest {
     @Test
     void aSilentScriptIsEnded() throws Exception {
         assertEnded(run("--script", "--", "silent.sh"));
+        assertATestMayHaveRun();
+    }
+
+    /// The same java alone proves "no test" under Maven; a script can run its tests in any way.
+    @Test
+    void aScriptsJavaProvesNothing() throws Exception {
+        sleeper("Sleeper", "", "");
+        env.put("JAVA_FILE", root.resolve("Sleeper.java").toString());
+        assertEnded(run("--script", "--", "silent.sh"));
+        assertThat(fx.file("no-output")).contains("stuckHere");
         assertATestMayHaveRun();
     }
 
