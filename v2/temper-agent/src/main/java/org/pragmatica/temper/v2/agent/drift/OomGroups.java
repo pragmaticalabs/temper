@@ -35,7 +35,8 @@ sealed interface OomGroups {
 
     private static Result<List<String>> differences(String cgroup, HostTable table) {
         return table.number()
-                    .map(value -> Differences.unless(value == 0, cgroup + " memory.oom.group is " + value));
+                    .map(value -> Differences.unless(value == 0,
+                                                     cgroup + " memory.oom.group is " + value + ", the terms say 0"));
     }
 
     private static Result<List<String>> below(HostFiles files, HostTree tree, String cgroup) {

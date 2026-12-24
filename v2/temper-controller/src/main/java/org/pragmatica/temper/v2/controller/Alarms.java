@@ -27,6 +27,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// | `revoked-held(<id>)` | the answer to h's latest poll revoked an id that poll held (§5.1), h live |
 /// | `upload-refused(<id>)` | a `PUT records` of the ticket was refused (IB4: not the sealed hash, or no statement of it) and the ticket is not `INGESTED` |
 /// | `slot-unfilled(<h>)` | h is ACTIVE with a free slot, the rule that grants (`Admission.offers`, run now for h over its last report) would offer it a ticket, and more than 30 s have passed since `max(the host's latest slot release (`Report.releasedAt`), its latest poll held by a reservation (`Report.reservedAt`), the earliest `eligible_since` of the tickets it would offer)`: a free slot and an eligible waiter the polls did not join, however often h polls (C-QUEUE-CONVOY, G-S4) |
+/// | `host-idle(<h>)` | h is ACTIVE and not `STALE`, its polls have held no job for more than 10 minutes (`Report.idleSince`), and a `WAITING` ticket it could take by its `H_nominal`, its kinds and the ticket's pin has been eligible as long. It asks what the host is for, not what it reports free: a host at `H=0` offers nothing and opens no `slot-unfilled` |
 /// | `side-by-side-overdue` | `now - cutover_started_at > 24 h` and a host of the terms list has not moved (no epoch, or `v1-present`) |
 ///
 /// `owner-gate-open` is local to the Mac and printed by the CLI, not here. MARKED GUESS: a local alarm carries its host as
@@ -64,6 +65,10 @@ public sealed interface Alarms {
     /// is eligible from its return (`Ticket.eligibleSince`), and tickets behind a reservation from its lift (`Report.reservedAt`), so neither flashes the alarm.
     String SLOT_UNFILLED = "slot-unfilled";
     Duration SLOT_UNFILLED_BOUND = Duration.ofSeconds(30);
+    /// CTO order 2026-12-24: a host that takes no work while work waits for it, whatever the reason (a reserve that stays low, a drift, a rule that offers nothing).
+    /// MARKED GUESS: a re-book does not open it on the host it avoids, though it may go there when no other host is left.
+    String HOST_IDLE = "host-idle";
+    Duration HOST_IDLE_BOUND = Duration.ofMinutes(10);
     /// Q12's bound (M3).
     Duration SIDE_BY_SIDE_BOUND = Duration.ofHours(24);
 
@@ -80,6 +85,7 @@ public sealed interface Alarms {
                          budgetExceedsFleet(waiting, fleet),
                          hostStale(fleet, clock),
                          slotUnfilled(tickets, fleet, clock),
+                         hostIdle(waiting, fleet, clock),
                          local(fleet),
                          revokedHeld(fleet),
                          sideBySideOverdue(fleet, cutoverStartedAt, termsHosts, clock))
@@ -232,6 +238,34 @@ public sealed interface Alarms {
                     .isAfter(second.value())
                ? first
                : second;
+    }
+
+    private static List<Alarm> hostIdle(List<Ticket> waiting, Fleet fleet, ReadClock clock) {
+        var overdue = waiting.stream().filter(ticket -> clock.pastBy(ticket.eligibleSince(), HOST_IDLE_BOUND)).toList();
+
+        return fleet.hosts()
+                    .stream()
+                    .filter(host -> host.state() == HostState.ACTIVE)
+                    .filter(host -> !HostSilence.stale(host, clock))
+                    .filter(host -> host.report()
+                                        .flatMap(Report::idleSince)
+                                        .filter(since -> clock.pastBy(since, HOST_IDLE_BOUND))
+                                        .isPresent())
+                    .filter(host -> overdue.stream()
+                                           .anyMatch(ticket -> takes(host, ticket)))
+                    .map(host -> Alarm.about(HOST_IDLE,
+                                             host.name().text()))
+                    .toList();
+    }
+
+    private static boolean takes(Host host, Ticket ticket) {
+        return ticket.runnableOn(host)
+               && !ticket.submission()
+                         .pinnedElsewhere(host.name())
+               && !ticket.submission()
+                         .avoids(host.name())
+               && ticket.submission()
+                        .budget() <= host.hNominal();
     }
 
     private static List<Alarm> local(Fleet fleet) {

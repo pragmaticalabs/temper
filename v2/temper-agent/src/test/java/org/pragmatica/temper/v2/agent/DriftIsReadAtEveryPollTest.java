@@ -58,7 +58,7 @@ class DriftIsReadAtEveryPollTest {
         var body = source.snapshot(2).unwrap();
 
         assertThat(body.h()).isZero();
-        assertThat(body.localAlarms()).containsExactly("partition-drift");
+        assertThat(body.localAlarms()).containsExactly("partition-drift", "drift: system.slice memory.max is 6000000001, the terms say 6000000000");
     }
 
     @Test
@@ -72,7 +72,8 @@ class DriftIsReadAtEveryPollTest {
 
         assertThat(second.isSuccess()).as("a drift read that fails still polls, offering H=0").isTrue();
         assertThat(second.unwrap().h()).as("fail closed: never the last good value").isZero();
-        assertThat(second.unwrap().localAlarms()).containsExactly("partition-drift");
+        assertThat(second.unwrap().localAlarms()).hasSize(2).startsWith("partition-drift");
+        assertThat(second.unwrap().localAlarms().getLast()).startsWith("drift: drift read failed: ");
     }
 
     @Test

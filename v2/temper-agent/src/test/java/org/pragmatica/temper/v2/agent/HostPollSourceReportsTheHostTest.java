@@ -132,7 +132,21 @@ class HostPollSourceReportsTheHostTest {
         var body = WiredFixture.source(withSlices(WiredFixture.quiet(root)), tickets, PLENTY, Refusals.refusals(), drifted, new ArrayList<>()).snapshot(9).unwrap();
 
         assertThat(body.h()).isZero();
-        assertThat(body.localAlarms()).containsExactly("partition-drift");
+        assertThat(body.localAlarms()).containsExactly("partition-drift", "drift: system.slice memory.max");
+    }
+
+    @Test
+    void aHostWithManyDifferences_listsThreeAndCountsTheRest_eachWithinTheAlarmWidth(@TempDir Path root) {
+        var long1 = "x".repeat(300);
+        var drifted = (DriftSource) () -> success(DriftReading.driftReading(List.of("one\nline", long1, "three", "four", "five"), List.of()));
+
+        var body = WiredFixture.source(withSlices(WiredFixture.quiet(root)), FakeTickets.empty(), PLENTY, Refusals.refusals(), drifted, new ArrayList<>()).snapshot(9).unwrap();
+
+        assertThat(body.localAlarms()).containsExactly("partition-drift",
+                                                       "drift: one line",
+                                                       "drift: " + "x".repeat(193),
+                                                       "drift: three",
+                                                       "drift: 2 more in the agent's journal");
     }
 
     @Test
@@ -153,6 +167,6 @@ class HostPollSourceReportsTheHostTest {
 
         assertThat(poll.isSuccess()).as("a drift read that cannot be made still polls, offering H=0").isTrue();
         assertThat(poll.unwrap().h()).isZero();
-        assertThat(poll.unwrap().localAlarms()).containsExactly("partition-drift");
+        assertThat(poll.unwrap().localAlarms()).containsExactly("partition-drift", "drift: drift read failed: the manager pid could not be read");
     }
 }
