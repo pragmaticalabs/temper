@@ -31,8 +31,8 @@ import org.pragmatica.temper.v2.temperd.agents.Agents.RecordReply;
 import org.pragmatica.temper.v2.temperd.agents.Agents.RecordRequest;
 import org.pragmatica.temper.v2.temperd.agents.Agents.UploadBody;
 import org.pragmatica.temper.v2.temperd.agents.IngestChecks.Candidate;
-import org.pragmatica.temper.v2.temperd.rows.BookingModes;
 import org.pragmatica.temper.v2.temperd.rows.Archives;
+import org.pragmatica.temper.v2.temperd.rows.BookingModes;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 

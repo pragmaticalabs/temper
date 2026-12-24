@@ -26,7 +26,7 @@ class RunEvidenceHttpTest extends AgentsTestBase {
 
     @Test
     void aPassedRun_leavesItsPinnedPeakUnderItsShape() throws Exception {
-        ingest(8 * GIB, Exit.Exited.exited(0), Option.some(3 * GIB), Option.some(0L));
+        ingest(spec().asked(), Exit.Exited.exited(0), Option.some(3 * GIB), Option.some(0L));
 
         assertThat(column("shape_key")).isEqualTo(ShapeKey.shapeKey(spec()).text());
         assertThat(column("run_use")).isEqualTo("" + 3 * GIB);
