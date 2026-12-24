@@ -17,7 +17,8 @@ import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// #379: a job whose bootstrap pre-step failed (`job.sh` exit 8) never started the main run, so `runs/1/mvn.log` does not exist and the pre-step's log (`<out>/bootstrap.log`) is the only log the ticket has: the sealed archive's
-/// log member carries it, and `temper log` therefore shows why the bootstrap failed. A pre-step that passed (`bootstrap-exit` 0) leaves its log out: the main run's log is the one the user reads.
+/// log member carries it, and `temper log` therefore shows why the bootstrap failed. A pre-step that passed (`bootstrap-exit` 0) has its log there too, before the main run's
+/// (temper#596): a job that hung after it was sealed with no log at all.
 class BootstrapLogInTheArchiveTest {
     private static final String FAILURE = "[ERROR] Failed to execute goal on project jbct-maven-plugin: boom\n";
 
@@ -52,9 +53,9 @@ class BootstrapLogInTheArchiveTest {
     }
 
     @Test
-    void aPassedBootstrapsLogIsLeftOut(@TempDir Path root, @TempDir Path state, @TempDir Path hostRoot) throws IOException {
+    void aPassedBootstrapsLogComesBeforeTheMainRuns(@TempDir Path root, @TempDir Path state, @TempDir Path hostRoot) throws IOException {
         var log = sealedLog(root, state, hostRoot, UnitShowFixture.ended("success", "exited", 0), "0\n", true);
 
-        assertThat(log).isEqualTo("MAIN RUN LOG\n");
+        assertThat(log).isEqualTo(FAILURE + "MAIN RUN LOG\n");
     }
 }
