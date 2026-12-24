@@ -87,6 +87,15 @@ final class WiredFixture {
         return HostBook.hostBook(host.files(), BookStores.jsonStore(tickets), BookFixture.AGENT_CG, disk, terms(), writer, refusals, Unknowns.unknowns(), Overbooking.overbooking(), alarm -> {}, ImageGate.unguarded());
     }
 
+    /// The production book of an agent whose poll source is `source(host, tickets, refusals, overbooking)`: both read the one `Overbooking`.
+    static HostBook book(FakeHost host, FakeTickets tickets, RecordingWriter writer, Refusals refusals, Overbooking overbooking) {
+        return HostBook.hostBook(host.files(), BookStores.jsonStore(tickets), BookFixture.AGENT_CG, PLENTY, terms(), writer, refusals, Unknowns.unknowns(), overbooking, alarm -> {}, ImageGate.unguarded());
+    }
+
+    static HostPollSource source(FakeHost host, FakeTickets tickets, Refusals refusals, Overbooking overbooking) {
+        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, PLENTY, terms(), refusals, Unknowns.unknowns(), overbooking, Failures.failures(), quietRestarts(), quietDrift(), alarm -> {}, ImageGate.unguarded(), noMirrors());
+    }
+
     /// The production poll source over a store the caller built (a real ticket directory), quiet guards and drift.
     static HostPollSource source(FakeHost host, TicketStore store, TicketBytes bytes, Refusals refusals, Unknowns unknowns, Failures failures) {
         return HostPollSource.hostPollSource(host.files(), store, bytes, BookFixture.AGENT_CG, PLENTY, terms(), refusals, unknowns, Overbooking.overbooking(), failures, quietRestarts(), quietDrift(), alarm -> {}, ImageGate.unguarded(), noMirrors());
@@ -130,7 +139,7 @@ final class WiredFixture {
     }
 
     /// The `accept.json` records the book handed to its writer.
-    static final class RecordingWriter implements BookWriter {
+    static class RecordingWriter implements BookWriter {
         final List<AcceptRecord> accepted = new ArrayList<>();
 
         @Override
