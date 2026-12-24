@@ -3,6 +3,9 @@ package org.pragmatica.temper.v2.temperd.fleet;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.controller.HostName;
+import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
@@ -60,5 +63,24 @@ class AlarmsListTest extends FleetTestBase {
         assertThat(entry.path("id").asString()).isEqualTo("host-stale(host-a)");
         assertThat(entry.path("name").asString()).isEqualTo("host-stale");
         assertThat(entry.path("subject").asString()).isEqualTo("host-a");
+    }
+
+    /// O-1224: the read passes the RUNNING rows, so a host with free memory and no place for one more job is not at fault; with one job fewer it is.
+    @Test
+    void aHostAtItsJobLimit_hasNoSlotUnfilled_andWithOneJobFewerItHas() throws Exception {
+        controllerStartedAgo(3600);
+        insertHost(HOST_A, 5, 500);
+        insertTicket("late00000000", 10, 600, Waiting.waiting());
+
+        for (int job = 0; job < 5; job++) {
+            insertTicket("job00000000" + job, 100, 700, Running.running(HostName.hostName(HOST_A).unwrap(), 1, false,
+                                                                      Option.some(UtcInstant.utcInstant(Instant.now()).unwrap())));
+        }
+
+        assertThat(alarmIds()).doesNotContain("slot-unfilled(host-a)");
+
+        sql("DELETE FROM tickets WHERE id = 'job000000000'");
+
+        assertThat(alarmIds()).contains("slot-unfilled(host-a)");
     }
 }

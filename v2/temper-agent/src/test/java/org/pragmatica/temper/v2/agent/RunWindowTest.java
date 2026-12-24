@@ -176,6 +176,17 @@ class RunWindowTest {
         assertThat(run.seal(FAILED)).isEqualTo(WindowKills.QUEUE_OOM);
     }
 
+    /// The same through the real reads: the unit's copy says `oom_kill 1` and `oom 0`, the slice's local file one more `oom` than the baseline.
+    @Test
+    void row5TheVictimOfANeighboursMemoryReadsQueueOomNeverOwn(@TempDir Path root) {
+        var run = Run.granted(root, false);
+
+        run.host().unitCopy(OUT, "700000000000", 0, 1).queueLocal(3);
+
+        assertThat(run.seal(FAILED)).isEqualTo(WindowKills.QUEUE_OOM);
+        assertThat(run.seal(OOM)).isEqualTo(WindowKills.QUEUE_OOM);
+    }
+
     @Test
     void row6TheRunsOwnLimitReadsOwnAndAnOomExitIsItsOwnOutcome(@TempDir Path root) {
         var run = Run.granted(root, false);

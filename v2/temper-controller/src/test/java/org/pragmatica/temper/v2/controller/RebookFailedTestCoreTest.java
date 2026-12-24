@@ -40,6 +40,7 @@ class RebookFailedTestCoreTest {
             case DEPS_TRANSFER -> record(Exit.Exited.exited(1), Option.some(1), Option.none(), Option.some("deps-transfer; Could not transfer artifact"), counts);
             case DOCKER_RESTART -> record(Exit.Lost.lost(LostReason.DOCKER_RESTART), Option.none(), Option.none(), Option.none(), counts);
             case NO_OUTPUT -> record(Exit.Exited.exited(10), Option.some(10), Option.none(), Option.some("no-output"), counts);
+            case OOM -> record(Exit.Lost.lost(LostReason.QUEUE_OOM), Option.none(), Option.none(), Option.none(), counts);
             case ORPHANED -> record(Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.none(), Option.none(), Option.none(), counts);
             default -> throw new IllegalStateException("No record sealed as " + cause + ": add its row");
         };

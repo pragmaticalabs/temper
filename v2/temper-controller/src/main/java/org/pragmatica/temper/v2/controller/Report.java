@@ -10,7 +10,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 
 /// What the controller keeps of a host's latest poll for its own functions: `h` and `free` (AD3; the book is `h - free`, so an
-/// empty book is `free == h`), the agent's `local_alarms[]` and the ids the answer to that poll revoked from `held[]`
+/// empty book is `free == h`; an overbooked host's free can pass `h`, see `Host.bookEmpty`), the agent's `local_alarms[]` and the ids the answer to that poll revoked from `held[]`
 /// (`revoked-held`). Both alarm lists are open while the latest poll keeps them (§9: computed on read).
 /// `releasedAt` is the controller's time of the latest poll whose `free` was above the report before it (a slot was released), or of the host's first
 /// poll: the stored time from which a free slot is counted (`slot-unfilled`, C-QUEUE-CONVOY v2). It is absent in a report stored before it existed.
@@ -77,6 +77,21 @@ public record Report(long h,
                                     ? Option.some(at)
                                     : last.releasedAt())
                        .or(Option.some(at));
+    }
+
+    /// This report with the release time `previous` had, when it had one: for a host whose `free` rises without a release (an overbooked one, O-1224).
+    Report keepingRelease(Option<Report> previous) {
+        return new Report(h,
+                          free,
+                          localAlarms,
+                          revokedHeld,
+                          previous.flatMap(Report::releasedAt).orElse(releasedAt),
+                          reservedAt,
+                          reservingStored,
+                          agentVersion,
+                          kinds,
+                          idleSince,
+                          mirrors);
     }
 
     public Report reservedAt(UtcInstant at) {

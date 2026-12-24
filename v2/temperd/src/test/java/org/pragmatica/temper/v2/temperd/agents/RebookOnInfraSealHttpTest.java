@@ -20,7 +20,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// #538 (C-T538): a ticket that seals with an infrastructure cause is re-booked once, in the transaction of the seal; the classes the addendum names re-book,
-/// `oom` and `killed` never do, a re-book that seals infra again is final with the alarm, and a re-book with no host to go to waits and never makes one.
+/// `oom` (a kill that is not the run's own limit) too, `killed` never does, a re-book that seals infra again is final with the alarm, and a re-book with no host to go to waits and never makes one.
 class RebookOnInfraSealHttpTest extends AgentsTestBase {
     private static final String ORIGINAL = "held00000000";
 
@@ -37,10 +37,14 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
     }
 
     private String sealedWith(String id, Exit exit, Option<Long> diskFreeEnd, Option<String> cause, Counts counts) {
+        return sealedWith(id, exit, diskFreeEnd, cause, counts, WindowKills.NONE, WindowDeltas.quiet());
+    }
+
+    private String sealedWith(String id, Exit exit, Option<Long> diskFreeEnd, Option<String> cause, Counts counts, WindowKills window, WindowDeltas deltas) {
         var at = UtcInstant.fromWire("2026-12-03T10:00:00Z");
         var record = TicketRecord.ticketRecord(TicketId.fromWire(id), Option.none(), HOST_A, 1, "v1", at, Option.some(at), Option.some(at), Option.some(at),
-                                               diskFreeEnd, exit, exit instanceof Exit.Exited exited ? Option.some(exited.rc()) : Option.none(), false, WindowKills.NONE,
-                                               WindowDeltas.quiet(), counts, ManifestResult.unspecified(), Summary.empty(), Option.none(),
+                                               diskFreeEnd, exit, exit instanceof Exit.Exited exited ? Option.some(exited.rc()) : Option.none(), false, window,
+                                               deltas, counts, ManifestResult.unspecified(), Summary.empty(), Option.none(),
                                                Option.none(), Option.none(), cause, Option.none(), Option.none(), Option.none(), Option.none(),
                                                Option.none())
                                   .unwrap();
@@ -271,13 +275,27 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
     }
 
     @Test
-    void oom_neverRebooks() throws Exception {
+    void hostOom_rebooksOnce() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         running(ORIGINAL);
 
         upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Lost.lost(LostReason.HOST_OOM), Option.none()));
 
-        assertThat(rebooksOf(ORIGINAL)).isEqualTo("0");
+        assertThat(rebooksOf(ORIGINAL)).isEqualTo("1");
+    }
+
+    /// O-1224, overbooking: `temper.slice` hit its limit and the kernel killed a process of this run (`oom_kill` 1 and `oom` 0 in its own cgroup): lost, never failed, and booked again although a test failed around the kill.
+    @Test
+    void aKillForTheNeighboursMemory_sealsLostQueueOom_andRebooksOnce_alsoWithAFailedTest() throws Exception {
+        var deltas = WindowDeltas.windowDeltas(1, List.of(), 1, 0, 1, 0, 0, false, false);
+        var counts = Counts.counts(PluginCount.pluginCount(3, 1), PluginCount.pluginCount(0, 0));
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.none(), Option.none(), counts, WindowKills.QUEUE_OOM, deltas));
+
+        assertThat(rebooksOf(ORIGINAL)).isEqualTo("1");
+        assertThat(query("SELECT state_detail::text FROM tickets WHERE id = '" + ORIGINAL + "'")).contains("LOST(queue-oom)");
     }
 
     @Test

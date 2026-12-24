@@ -122,8 +122,9 @@ public interface FleetReads {
         /// #538: the originals that sealed on a full disk with no other host (`rebook-no-host(<id>)`).
         private static final String NO_HOST = "SELECT id FROM tickets WHERE rebook_final AND rebook_of IS NULL ORDER BY id";
 
+        /// The queue, and the `RUNNING` rows: `slot-unfilled` counts a host's jobs against its limit (O-1224).
         private static final String OPEN_TICKETS = TicketRows.SELECT_ROWS
-                                                 + " WHERE t.state IN ('WAITING', 'OFFERED') ORDER BY t.id";
+                                                 + " WHERE t.state IN ('WAITING', 'OFFERED', 'RUNNING') ORDER BY t.id";
 
         @Override
         public Promise<List<HostServed>> hosts() {

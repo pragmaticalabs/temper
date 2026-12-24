@@ -96,6 +96,10 @@ sealed interface WireMixins {
     abstract class AnswerBodyMixin {
         @JsonProperty("H_ctl_override")
         abstract Option<Long> hCtlOverride();
+
+        /// O-1224: an answer to a host that is not overbooked writes the wire shape it had before the field existed.
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        abstract Option<Integer> overbookPercent();
     }
 
     record unused() implements WireMixins {}
