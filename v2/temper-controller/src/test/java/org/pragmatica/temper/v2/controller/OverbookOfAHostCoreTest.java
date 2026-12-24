@@ -75,12 +75,19 @@ class OverbookOfAHostCoreTest {
         var retired = draining.retired().unwrap();
         List<UnaryOperator<Host>> copies = List.of(host -> host.reserved(NOW),
                                                    host -> host.unreserved(NOW),
-                                                   host -> host.withTunnel(TunnelEvent.starting(NOW)));
+                                                   host -> host.withTunnel(TunnelEvent.starting(NOW)),
+                                                   host -> host.asPolled(Fixtures.emptyPoll(3, 25 * GIB, GIB)),
+                                                   host -> answered(host).host());
 
         assertThat(copies).allSatisfy(copy -> assertThat(copy.apply(active).overbook()).isEqualTo(Option.some(PAIR)));
         assertThat(List.of(draining, draining.undrained().unwrap(), retired, retired.readmitted().unwrap()))
             .allSatisfy(copy -> assertThat(copy.overbook()).isEqualTo(Option.some(PAIR)));
         assertThat(retired.readmitted().unwrap().polled()).isInstanceOfSatisfying(HostPoll.Admitted.class,
                                                                                   admitted -> assertThat(admitted.host().overbook()).isEqualTo(Option.some(PAIR)));
+    }
+
+    /// The host as a poll leaves it (`Host.reported`): the row that is written, so a pair dropped there is gone from the table.
+    private static PollRound.Answered answered(Host host) {
+        return (PollRound.Answered) PollRound.round(host, Fixtures.emptyPoll(3, 25 * GIB, GIB), List.of(), Fleet.fleet(List.of(host)), Fixtures.clock(0, 1));
     }
 }
