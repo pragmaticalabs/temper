@@ -450,7 +450,7 @@ public record SourceWorkspace(SourceFetch fetch,
         var notMade = SourceError.NotMade.notMade("git " + arguments[0], cause.message());
 
         return care.cleared(mirror, ticket)
-                   .fold(_ -> notMade.<CommandOutput> result(),
+                   .fold(Cause::<CommandOutput> result,
                          _ -> cause instanceof ScopedGit.OutOfMemory && cleansUp(arguments)
                               ? withoutCleanup(cause, directory, arguments)
                               : notMade.<CommandOutput> result());

@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -62,6 +63,12 @@ public final class MirrorCare {
                                                   Path.of("objects", "info", "commit-graph.lock"),
                                                   Path.of("objects", "info", "commit-graphs", "commit-graph-chain.lock"),
                                                   Path.of("objects", "pack", "multi-pack-index.lock"));
+
+    private static final Path PACKS = Path.of("objects", "pack");
+
+    /// What git was writing in `objects/pack` when it was killed (git 2.43, tried on a host: `tmp_pack_ZbOlkh` survives the next whole cleanup). A
+    /// finished pack is `pack-<hash>.<kind>` and never matches. With the slice empty nobody writes one of these.
+    private static final Pattern HALF_WRITTEN = Pattern.compile("tmp_(pack|idx|rev|mtimes|bitmap)_[A-Za-z0-9]{6}|\\.tmp-[0-9]+-pack-[0-9a-f]+\\.[a-z]+");
 
     /// The `systemctl` calls on the slice.
     private record Slice(CommandRunner host, String uid) {
@@ -302,13 +309,13 @@ public final class MirrorCare {
     private static boolean named(Path file, Option<Path> own) {
         var name = file.getFileName().toString();
 
-        return LOCKS.contains(file) || file.startsWith("refs") || own.map(file::startsWith)
-                                                                     .or(false) || file.getNameCount() == 1
-                                                                                   && name.startsWith("bundle-")
-                                                                                   && name.endsWith(".bundle");
+        return LOCKS.contains(file) || halfWritten(file) || file.startsWith("refs") || own.map(file::startsWith)
+                                                                                          .or(false) || file.getNameCount() == 1
+                                                                                                        && name.startsWith("bundle-")
+                                                                                                        && name.endsWith(".bundle");
     }
 
-    /// The lock files and left bundles of the mirror, relative to it; the worktrees of other tickets are not entered.
+    /// The lock files, half-written packs and left bundles of the mirror, relative to it; the worktrees of other tickets are not entered.
     private static Result<List<Path>> locks(Path mirror, Option<Path> own) {
         var found = new ArrayList<Path>();
         var visitor = new SimpleFileVisitor<Path>() {
@@ -345,7 +352,11 @@ public final class MirrorCare {
     private static boolean leftover(Path file) {
         var name = file.getFileName().toString();
 
-        return LOCKS.contains(file) || name.endsWith(".lock") || name.startsWith("bundle-") && name.endsWith(".bundle");
+        return LOCKS.contains(file) || halfWritten(file) || name.endsWith(".lock") || name.startsWith("bundle-") && name.endsWith(".bundle");
+    }
+
+    private static boolean halfWritten(Path file) {
+        return PACKS.equals(file.getParent()) && HALF_WRITTEN.matcher(file.getFileName().toString()).matches();
     }
 
     /// A directory and everything under it; one that is not there is already gone.
