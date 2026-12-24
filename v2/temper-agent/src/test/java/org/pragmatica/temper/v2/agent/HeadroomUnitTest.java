@@ -5,8 +5,12 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.memory.Headroom;
+import org.pragmatica.temper.v2.agent.memory.Overbook;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -79,7 +83,33 @@ class HeadroomUnitTest {
 
     @Test
     void freeIsHMinusBook() {
-        assertThat(Headroom.free(6100, 2500)).isEqualTo(3600);
+        assertThat(Headroom.free(6100, 2500, Option.none())).isEqualTo(3600);
+    }
+
+    /// O-1224 at 150 percent, all figures in bytes with 1 GiB = 1073741824. `available` empty: `MemAvailable` cannot be read.
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({
+        "book at H,                          8589934592,  8589934592, 42949672960,          0, false, 4294967296",
+        "book above H,                       8589934592, 10737418240, 42949672960,          0, false, 2147483648",
+        "one byte under the percent,         8589934592, 12884901887, 42949672960,          0, false, 1",
+        "book at the percent,                8589934592, 12884901888, 42949672960,          0, false, 0",
+        "book above the percent,             8589934592, 13958643712, 42949672960,          0, false, 0",
+        "one byte under the 6 GiB kept,      8589934592,  8589934592,  6442450943,          0, false, 0",
+        "the 6 GiB kept,                     8589934592,  8589934592,  6442450944,          0, false, 0",
+        "one byte above the 6 GiB kept,      8589934592,  8589934592,  6442450945,          0, false, 1",
+        "memory one byte under the percent,  8589934592,  8589934592, 10737418239,          0, false, 4294967295",
+        "memory one byte above the percent,  8589934592,  8589934592, 10737418241,          0, false, 4294967296",
+        "accepted and not started counts,    8589934592,  8589934592, 11811160064, 4294967296, false, 1073741824",
+        "never less than H - book,           8589934592,  4294967296,           0, 4294967296, false, 4294967296",
+        "memory unreadable under H,          8589934592,  2147483648,            ,          0, false, 6442450944",
+        "memory unreadable above H,          8589934592, 10737418240,            ,          0, false, 0",
+        "H is 0,                                      0,           0, 42949672960,          0, false, 0",
+        "H is 0 with a book,                          0,  2147483648, 42949672960,          0, false, 0",
+        "loaded,                             8589934592,           0, 42949672960,          0, true,  0"})
+    void freeOnAnOverbookedHost(String name, long h, long book, Long available, long unstarted, boolean loaded, long free) {
+        var overbook = Overbook.overbook(150, Option.option(available), unstarted, loaded);
+
+        assertThat(Headroom.free(h, book, Option.some(overbook))).isEqualTo(free);
     }
 
     @Test

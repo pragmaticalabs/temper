@@ -86,6 +86,12 @@ public sealed interface BookStores {
         }
 
         @Override
+        public Result<Boolean> started(TicketId id) {
+            return files.find(id, BookPaths.UNIT)
+                        .map(Option::isPresent);
+        }
+
+        @Override
         public Result<Boolean> recorded(TicketId id) {
             return files.find(id, BookPaths.SEALED)
                         .map(Option::isPresent);

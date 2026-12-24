@@ -82,6 +82,12 @@ final class EntryFixtures {
             this.withAccept = withAccept;
         }
 
+        /// Not recorded: `OverbookedHostTest` pins it through the production book, so the call lists of the loop's order stay as they were.
+        @Override
+        public Unit overbook(Option<Integer> percent) {
+            return unit();
+        }
+
         @Override
         public Result<Unit> accept(AnswerBody.Offer offer) {
             calls.add("accept:" + offer.id().value());
