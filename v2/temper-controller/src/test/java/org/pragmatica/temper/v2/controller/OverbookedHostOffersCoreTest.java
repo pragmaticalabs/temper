@@ -75,7 +75,7 @@ class OverbookedHostOffersCoreTest {
     void anExclusiveTicket_neverStartsBesideAJob_whateverFreeTheHostReports() {
         assertThat(offered(List.of(paired("h1", 100)), job("job000000001", 50, 600), exclusive("alone0000000"))).isEmpty();
         assertThat(offered(List.of(paired("h1", 120)), job("job000000001", 30, 600), exclusive("alone0000000"))).isEmpty();
-        assertThat(offered(List.of(idle(paired("h1", 150))), offered("open00000000", "h1", 1, 1, NOW), exclusive("alone0000000"))).isEmpty();
+        assertThat(offered(List.of(idle(paired("h1", 150))), Fixtures.offered("open00000000", "h1", 1, 1, NOW), exclusive("alone0000000"))).isEmpty();
     }
 
     /// The agent books all of `H` for an exclusive job, and `percent` of `H` leaves free above that.
