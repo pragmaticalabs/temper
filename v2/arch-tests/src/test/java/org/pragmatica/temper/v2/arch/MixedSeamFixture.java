@@ -21,6 +21,11 @@ final class MixedSeamFixture implements JobBook {
     }
 
     @Override
+    public Unit overbook(Option<Integer> percent) {
+        return real.overbook(percent);
+    }
+
+    @Override
     public Result<Unit> accept(Offer offer) {
         return AgentError.Pending.pending("the mixed fixture's accept").result();
     }

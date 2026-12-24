@@ -5,6 +5,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.memory.Headroom;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
@@ -79,7 +80,7 @@ class HeadroomUnitTest {
 
     @Test
     void freeIsHMinusBook() {
-        assertThat(Headroom.free(6100, 2500)).isEqualTo(3600);
+        assertThat(Headroom.free(6100, 2500, Option.none())).isEqualTo(3600);
     }
 
     @Test
