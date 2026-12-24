@@ -13,7 +13,7 @@ public sealed interface EventsCopy {
     /// What systemd reads as one word of a command line without a quote, a specifier or an expansion: the only characters a copied path may hold.
     String PLAIN_PATH = "[A-Za-z0-9/._@:+-]+";
 
-    /// `-/bin/cp <the cgroup's memory.events> <target>`; the `-` makes a failed copy invisible to the unit's result. `none` for a cgroup name that is no cgroup name, or a path systemd would parse instead of pass.
+    /// `-/bin/cp -n <the cgroup's memory.events> <target>`; `-n` keeps the copy the job made itself as its last act (#577: after exit 0 the unit's cgroup is gone and this step sees a new empty one), the `-` makes a failed copy invisible to the unit's result. `none` for a cgroup name that is no cgroup name, or a path systemd would parse instead of pass.
     static Option<String> events(String cgroup, String target) {
         return command(HostPath.CGROUP_MEMORY_EVENTS, cgroup, target);
     }
@@ -37,7 +37,7 @@ public sealed interface EventsCopy {
     private static Option<String> plain(String source, String target) {
         return Result.all(word(source),
                           word(target))
-                     .map((from, to) -> "-/bin/cp " + from + " " + to)
+                     .map((from, to) -> "-/bin/cp -n " + from + " " + to)
                      .fold(_ -> Option.<String> none(),
                            Option::some);
     }

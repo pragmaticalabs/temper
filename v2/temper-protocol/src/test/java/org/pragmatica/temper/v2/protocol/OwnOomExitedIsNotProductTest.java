@@ -3,9 +3,12 @@ package org.pragmatica.temper.v2.protocol;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.pragmatica.temper.v2.protocol.record.MutateBlock;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.verdict.CauseTable;
 import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
@@ -82,10 +85,57 @@ class OwnOomExitedIsNotProductTest {
         }
     }
 
+    /// #577: a test fork killed at the run's limit leaves a zero exit when Maven is told to ignore failures: a build or a mutate that lost a
+    /// child to its own limit is `FAILED(oom)`, with or without testcases that failed, never a test result.
+    private static TicketRecord exitedZero(Spec spec, int testcases, int failed) {
+        return Rec.rec().spec(spec).window(WindowKills.OWN).ownOomKill(1).testcases(testcases, failed).build();
+    }
+
     @Test
-    void anOwnKillWithAZeroExit_isNotFailedOom() {
-        var record = Rec.rec().window(WindowKills.OWN).ownOomKill(1).build();
+    void aBuildExitedZeroWithAnOwnKill_isFailedOomOwn() {
+        assertOwnOom(exitedZero(Specs.buildVerify(), 40, 0));
+        assertOwnOom(exitedZero(Specs.buildVerify(), 40, 3));
+        assertOwnOom(exitedZero(Specs.buildVerify(), 0, 0));
+    }
+
+    @Test
+    void aMutateExitedZeroWithAnOwnKill_isFailedOomOwn() {
+        assertOwnOom(exitedZero(Specs.mutate(), 40, 0));
+        assertOwnOom(exitedZero(Specs.mutate(), 40, 3));
+    }
+
+    @Test
+    void anExecOrAnUnknownSpecExitedZeroAfterAnOwnKill_isNotFailedOom() {
+        assertThat(VerdictRules.verdict(exitedZero(Specs.execVerify(), 40, 0)).unwrap().text()).isEqualTo("PASSED");
+        assertThat(VerdictRules.verdict(Rec.rec().window(WindowKills.OWN).ownOomKill(1).build()).unwrap().text()).isEqualTo("PASSED");
+    }
+
+    @Test
+    void aZeroExitWithoutAnOwnKill_isNotFailedOom() {
+        var record = Rec.rec().spec(Specs.buildVerify()).window(WindowKills.OWN).ownOomKill(0).build();
+        var hostWide = Rec.rec().spec(Specs.buildVerify()).window(WindowKills.HOST_OOM).ownOomKill(0).build();
 
         assertThat(VerdictRules.verdict(record).unwrap().text()).isEqualTo("PASSED");
+        assertThat(VerdictRules.verdict(hostWide).unwrap().text()).as("the kill was not inside this run").isEqualTo("PASSED");
+    }
+
+    /// #577: a kill inside a build or a mutate that its own limit does not explain loses the run, whatever exit 0 says; a kill of unknown origin (`none`, `unreadable`) does not blame the host.
+    @ParameterizedTest
+    @CsvSource({"DOCKER_RESTART,LOST(docker-restart)", "HOST_OOM,LOST(host-oom)", "OOMD,LOST(oomd)", "STANDING_OOM,LOST(standing-oom)",
+                "QUEUE_OOM,LOST(queue-oom)", "OTHER,LOST(host-oom)", "NONE,LOST(signal)", "UNREADABLE,LOST(signal)"})
+    void aZeroExitWithAKillInsideThatIsNotTheRunsOwn_isLost(WindowKills window, String verdict) {
+        for (var spec : List.of(Specs.buildVerify(), Specs.mutate())) {
+            assertThat(VerdictRules.verdict(Rec.rec().spec(spec).window(window).ownOomKill(1).build()).unwrap().text()).isEqualTo(verdict);
+        }
+
+        var exec = Rec.rec().spec(Specs.execVerify()).window(window).ownOomKill(1).build();
+        assertThat(VerdictRules.verdict(exec).unwrap().text()).as("an exec keeps its exit 0").isEqualTo("PASSED");
+    }
+
+    @Test
+    void aZeroExitWithAFailedTestAndAKillThatNoWindowExplains_keepsItsTestResult() {
+        var record = Rec.rec().spec(Specs.buildVerify()).window(WindowKills.OTHER).ownOomKill(1).testcases(40, 3).build();
+
+        assertThat(VerdictRules.verdict(record).unwrap().text()).isEqualTo("FAILED(tests)");
     }
 }

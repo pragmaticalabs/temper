@@ -49,6 +49,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class CliMutateEndToEndTest {
     private static final String REPO = "pragmaticalabs/temper";
     private static final String LANE = "lane-e2e";
+    private static final String BROKEN_BASE = "\n    @Test\n    void brokenBeforeAnyMutant() {\n        fail(\"control\");\n    }\n";
+    private static final String OUT_OF_HEAP = "\n    @Test\n    void runsOutOfHeapUnderM1() {\n        if (Calc.add(2, 3) != 5) {\n            System.out.println(\"java.lang.OutOfMemoryError: Java heap space\");\n        }\n    }\n";
 
     @TempDir
     Path directory;
@@ -104,7 +106,7 @@ class CliMutateEndToEndTest {
     /// with real Maven on a fixture module, and seals one row per mutant. m1 breaks what `CalcTest` asserts (killed), m2 breaks what no test asserts (survives). The record's mutate block holds those verdicts.
     @Test
     void theRealDriver_killsM1_survivesM2_andTheirVerdictsAreTheRecordsMutateBlock() throws Exception {
-        var work = fixture(false);
+        var work = fixture("");
         var stored = submitted(work);
         var ran = runUnit(work, stored, Option.none());
 
@@ -121,7 +123,7 @@ class CliMutateEndToEndTest {
     /// `FAILED(control-red)`.
     @Test
     void aRedControl_makesTheRealDriverExit16_andARecordWithAMutateBlockOfZeroKills() throws Exception {
-        var work = fixture(true);
+        var work = fixture(BROKEN_BASE);
         var stored = submitted(work);
         var ran = runUnit(work, stored, Option.none());
 
@@ -132,6 +134,38 @@ class CliMutateEndToEndTest {
         assertThat(record.mutate().isPresent()).as("the record's mutate block of a control-red mutate ticket").isTrue();
         assertThat(record.mutate().unwrap().rows().values()).as("no kill, no row with a verdict").noneMatch(MutantOutcome::carriesVerdict);
         assertThat(VerdictRules.verdict(record).unwrap()).isEqualTo(Verdict.Failed.failed(FailureKind.CONTROL_RED));
+    }
+
+    /// C-T-MEMBOOK am2 (temper#577): the unit is booked at 4 GiB, below the 8 GiB asked, and m1's build is red with a JVM's OutOfMemoryError in its log: m1 is not checked, the run is INCOMPLETE (15) and the record's cause leads with
+    /// `oom-jvm`, by which the controller runs the ticket once more at asked. From `UnitArgv`'s flag through `job.sh`, the job file and the driver to the sealed record.
+    @Test
+    void aMutantOutOfHeapBelowAsked_isNotChecked_andTheRecordNamesOomJvm() throws Exception {
+        var work = fixture(OUT_OF_HEAP);
+        var stored = submitted(work);
+        var ran = runUnit(work, bookedAt(stored, 4L << 30), Option.none());
+
+        assertThat(ran.code()).as("job.sh: " + ran.output()).isEqualTo(15);
+
+        var record = sealed(ran, stored, Exit.Exited.exited(ran.code()));
+
+        assertThat(record.mutate().unwrap().rows()).containsExactlyInAnyOrderEntriesOf(Map.of("m1", MutantOutcome.OOM, "m2", MutantOutcome.SURVIVED));
+        assertThat(record.cause().or("")).startsWith("oom-jvm").endsWith("mutants: m1");
+    }
+
+    /// The other arm: at the asked memory the same mutant counts as killed, because the control passed at that same memory.
+    @Test
+    void theSameMutantAtAskedIsKilled() throws Exception {
+        var work = fixture(OUT_OF_HEAP);
+        var stored = submitted(work);
+        var ran = runUnit(work, stored, Option.none());
+
+        assertThat(ran.code()).as("job.sh: " + ran.output()).isZero();
+        assertThat(sealed(ran, stored, Exit.Exited.exited(ran.code())).mutate().unwrap().rows())
+                .containsExactlyInAnyOrderEntriesOf(Map.of("m1", MutantOutcome.RED, "m2", MutantOutcome.SURVIVED));
+    }
+
+    private static LiveTemperd.Stored bookedAt(LiveTemperd.Stored stored, long budget) {
+        return new LiveTemperd.Stored(stored.id(), stored.spec(), budget, stored.source());
     }
 
     private LiveTemperd.Stored submitted(Path work) throws Exception {
@@ -145,16 +179,16 @@ class CliMutateEndToEndTest {
         return temperd.onlyTicket();
     }
 
-    /// The seal as the agent does it: the findings from the production `ReportFindings` (a failed read is `unreadable`, the seal's own degrade, `Sealer.expected`), the record from `RecordBuilder`.
+    /// The seal as the agent does it: the findings from the production `ReportFindings` (a failed read is `unreadable`, the seal's own degrade, `Sealer.expected`), the cause from the same source (`Sealer.assembled`), the record from `RecordBuilder`.
     private TicketRecord sealed(Ran ran, LiveTemperd.Stored stored, Exit exit) {
-        var found = ReportFindings.reportFindings(ran.workspaces(), directory.resolve("out"), _ -> {})
-                                  .findings(ran.id(), Option.some(stored.spec()))
-                                  .fold(cause -> RecordFindings.absent(FindingsAbsent.unreadable(cause.message())), findings -> findings);
+        var source = ReportFindings.reportFindings(ran.workspaces(), directory.resolve("out"), _ -> {});
+        var found = source.findings(ran.id(), Option.some(stored.spec()))
+                          .fold(cause -> RecordFindings.absent(FindingsAbsent.unreadable(cause.message())), findings -> findings);
         var window = Window.window(WindowKills.NONE, new WindowDeltas(0, List.of(), 0, 0, 0, 0, 0, false, false));
         var at = UtcInstant.fromWire("2026-12-07T08:00:00Z");
 
         return RecordBuilder.recordBuilder(ran.id(), "e2e-host", 1, "agent", at, Option.some(stored.spec()), false)
-                            .record(SealFacts.sealFacts(exit, Option.some(at), Option.some(at), window, JobMemory.absent()), found, Option.none(), Option.none())
+                            .record(SealFacts.sealFacts(exit, Option.some(at), Option.some(at), window, JobMemory.absent()), found, Option.none(), source.cause(ran.id(), Option.some(stored.spec()), exit))
                             .unwrap();
     }
 
@@ -294,8 +328,8 @@ class CliMutateEndToEndTest {
     }
 
     /// A one-module Maven fixture, committed as base then as head with the definitions: `Calc.add` is asserted by `CalcTest`, `Calc.isPositive` only at 5 and -5. m1 turns `a + b` into `a - b` (the test fails: killed); m2 turns `n > 0`
-    /// into `n >= 0` (no test sees 0: it survives). `brokenBase` adds a test that fails before any mutant, the control arm's red.
-    private Path fixture(boolean brokenBase) throws Exception {
+    /// into `n >= 0` (no test sees 0: it survives). `moreTests` is the text of more tests: `BROKEN_BASE` fails before any mutant, the control arm's red; `OUT_OF_HEAP` prints a JVM's OutOfMemoryError under m1 only.
+    private Path fixture(String moreTests) throws Exception {
         var work = Files.createDirectories(directory.resolve("work"));
 
         git(work, "init", "-q", "-b", "main");
@@ -307,7 +341,7 @@ class CliMutateEndToEndTest {
         Files.writeString(work.resolve("src/test/java/CalcTest.java"),
                           "import org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.*;\n\nclass CalcTest {\n    @Test\n    void adds() {\n        assertEquals(5, Calc.add(2, 3));\n    }\n\n"
                           + "    @Test\n    void signs() {\n        assertTrue(Calc.isPositive(5));\n        assertFalse(Calc.isPositive(-5));\n    }\n"
-                          + (brokenBase ? "\n    @Test\n    void brokenBeforeAnyMutant() {\n        fail(\"control\");\n    }\n" : "") + "}\n");
+                          + moreTests + "}\n");
         git(work, "add", "-A");
         commit(work, "base");
         // #387: the base must be reachable from a remote-tracking ref, as it is in a real clone
