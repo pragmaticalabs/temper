@@ -110,7 +110,20 @@ class VerdictRulesDigestTest {
         records.addAll(ownKillRecords());
         records.addAll(skippedRecords());
         records.addAll(jvmOomRecords());
+        records.addAll(noOutputRecords());
         return records;
+    }
+
+    /// temper#596 (version 11): a job its watcher ended (a non-zero exit whose cause leads with `no-output`), alone, with a failed testcase, with an own OOM kill, with the cancel flag, of a mutate, and with a later reason; and the same cause under exit 0.
+    private static List<TicketRecord> noOutputRecords() {
+        return List.of(Rec.rec().exited(10).cause("no-output").build(),
+                       Rec.rec().exited(10).cause("no-output; window unreadable: x").testcases(40, 3).build(),
+                       Rec.rec().exited(10).cause("no-output").window(WindowKills.OWN).ownOomKill(1).build(),
+                       Rec.rec().exited(10).cause("no-output").window(WindowKills.HOST_OOM).build(),
+                       Rec.rec().exited(10).cause("no-output").cancel(true).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(10).cause("no-output").build(),
+                       Rec.rec().exited(10).build(),
+                       Rec.rec().exited(0).cause("no-output").build());
     }
 
     /// L2 (version 4): a mutate unit that exited 16 (control-red) or 12 (a job refused before the control), with no kill verdict recorded (rule 7 reads
