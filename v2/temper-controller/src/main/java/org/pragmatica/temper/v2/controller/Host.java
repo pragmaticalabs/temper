@@ -47,7 +47,8 @@ public record Host(HostName name,
                         Option.none());
     }
 
-    /// The host side of a poll: `RETIRED` answers `410`; `NEW` turns `ACTIVE` with the next epoch; any other is admitted as is.
+    /// The host side of a poll: `RETIRED` answers `410`; `NEW` turns `DRAINING` with the next epoch, so a host gets
+    /// no job before an operator checked it and opens it with `undrain` (temper#603); any other is admitted as is.
     public HostPoll polled() {
         return switch (state) {
             case RETIRED -> HostPoll.Gone.gone(this);
@@ -231,7 +232,7 @@ public record Host(HostName name,
                : HostTransitionRefused.hostTransitionRefused(name, "retire").result();
     }
 
-    /// `temper host readmit h`: `RETIRED -> NEW`; the next poll issues a new epoch.
+    /// `temper host readmit h`: `RETIRED -> NEW`; the next poll issues a new epoch and leaves the host closed (`DRAINING`).
     public Result<Host> readmitted() {
         return transition(HostState.RETIRED, HostState.NEW, "readmit");
     }
@@ -245,7 +246,7 @@ public record Host(HostName name,
         var next = epoch.map(issued -> issued + 1).or(1L);
 
         return HostPoll.Admitted.admitted(new Host(name,
-                                                   HostState.ACTIVE,
+                                                   HostState.DRAINING,
                                                    hNominal,
                                                    Option.some(next),
                                                    lastPoll,
