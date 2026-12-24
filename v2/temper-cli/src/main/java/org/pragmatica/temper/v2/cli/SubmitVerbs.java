@@ -103,13 +103,15 @@ public sealed interface SubmitVerbs {
         return Flags.parse(before(arguments),
                            valued("build"),
                            Set.of("--exclusive", "--fresh"))
-                    .flatMap(flags -> options("build", flags).flatMap(options -> buildChecked("build", command, options).map(argv -> spec("build",
-                                                                                                                                          repo,
-                                                                                                                                          sha,
-                                                                                                                                          argv,
-                                                                                                                                          List.of(),
-                                                                                                                                          flags,
-                                                                                                                                          options))));
+                    .flatMap(flags -> options("build", flags, command).flatMap(options -> buildChecked("build",
+                                                                                                       command,
+                                                                                                       options).map(argv -> spec("build",
+                                                                                                                                 repo,
+                                                                                                                                 sha,
+                                                                                                                                 argv,
+                                                                                                                                 List.of(),
+                                                                                                                                 flags,
+                                                                                                                                 options))));
     }
 
     private static List<String> before(List<String> args) {
