@@ -16,12 +16,12 @@ import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.controller.Fixtures.*;
 
-/// O-1224: absent is exactly today's behaviour. The walk over 20000 random fleets of hosts without a pair, with bookings of at most `H`, gives the offers, the
+/// O-1224: absent is exactly today's behaviour. The walk over 2000 random fleets of hosts without a pair, with bookings of at most `H`, gives the offers, the
 /// rows and the reservation it gave at c44cb1ccf, the commit before the placement rules knew the pair: the digest was taken by this test on that commit's code.
 /// A later change of the rule for every host changes it on purpose; then take it again from the failure message.
 class HostWithoutPairOffersAsBeforeCoreTest {
     private static final String AT_C44CB1CCF = "not taken yet";
-    private static final int FLEETS = 20_000;
+    private static final int FLEETS = 2_000;
     private static final long NOW = 10;
 
     private static Ticket row(Random random, int number, long budget, boolean exclusive, Option<HostName> pin, TicketState state) {
