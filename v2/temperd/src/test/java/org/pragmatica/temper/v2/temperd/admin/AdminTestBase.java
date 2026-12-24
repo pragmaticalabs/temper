@@ -116,9 +116,9 @@ abstract class AdminTestBase {
         start();
     }
 
-    /// The controller stopped and started again over the same database.
+    /// The controller stopped and started again over the same database, on a port of its own choice: every request reads the current number.
     void restart() throws Exception {
-        server.close().await(timeSpan(10).seconds()).unwrap();
+        close();
         start();
     }
 
@@ -131,12 +131,15 @@ abstract class AdminTestBase {
                                 .unwrap();
     }
 
-    @AfterEach
-    void close() throws Exception {
+    void close() {
         if (server != null) {
             server.close().await(timeSpan(10).seconds()).unwrap();
         }
+    }
 
+    @AfterEach
+    void closeAndDropTheSchema() throws Exception {
+        close();
         execute(baseUrl, "DROP SCHEMA IF EXISTS " + schema + " CASCADE");
     }
 
