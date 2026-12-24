@@ -39,7 +39,7 @@ public sealed interface VerdictRules {
     /// Version 8 (#484): rule 4 reads a second clause, a non-zero exit whose cause leads with `oom-jvm` (a JVM's own `OutOfMemoryError` in the build log, read by the agent) is `FAILED(oom)`, after the own-kill clause, which keeps `oom-own`; the digest moved and is pinned under 8.
     /// Version 9 (#563): rule 2 reads a `lost` exit with the cancel flag as `CANCELLED`, like a `stopped` one: the agent stops the unit and reads it after systemd unloaded it, so a cancelled run's exit is `lost(unit-vanished)`.
     /// Version 10 (#577): rule 4 reads a build or a mutate that exited 0 while its own subtree recorded an OOM kill as `FAILED(oom)`: a test fork killed at the run's limit under `-Dmaven.test.failure.ignore` or `-fn` is no test result.
-    /// Also version 10 (#577): rule 3 reads such a build or mutate as `LOST` when its own limit does not explain the kill: with the window's reason, or `host-oom` for a window that has none. A kill inside it never leaves it `PASSED`.
+    /// Also version 10 (#577): rule 3 reads such a build or mutate as `LOST` when its own limit does not explain the kill: with the window's reason, `host-oom` for `other`, and `signal` for `none` or `unreadable`, where the origin of the kill is not known (the agent writes no such record today; `signal` blames no host and is never re-booked). A kill inside it never leaves it `PASSED`.
     int VERDICT_RULES_VERSION = 10;
 
     /// One rule: its number in VR1 and its match, `none` when it does not apply.
@@ -175,7 +175,8 @@ public sealed interface VerdictRules {
 
     /// Rule 3, clauses in this order: the exit's own `lost(r)`; a run that would not pass inside a kill window the run's limit
     /// does not explain, or a build or mutate with a kill inside it that exited 0 in one (#577); `oom` with no window of the run's own
-    /// (`unreadable` proves none), and such an exit 0 that would otherwise pass; a stop no cancel asked for (C-V1).
+    /// (`unreadable` proves none), and such an exit 0 in `other` that would otherwise pass; a stop no cancel asked for (C-V1), and such an exit 0 whose kill
+    /// has no known origin.
     private static Option<Verdict> lost(TicketRecord record) {
         return lostExit(record).orElse(() -> lostInWindow(record))
                        .orElse(() -> lostOomWithoutOwnWindow(record))
@@ -197,7 +198,7 @@ public sealed interface VerdictRules {
     }
 
     private static Option<Verdict> lostOomWithoutOwnWindow(TicketRecord record) {
-        return matching((record.exit() instanceof Exit.Oom || wouldPassOverAKill(record)) && isNoneOrOther(record.window()),
+        return matching((record.exit() instanceof Exit.Oom && isNoneOrOther(record.window())) || (wouldPassOverAKill(record) && record.window() == WindowKills.OTHER),
                         Verdict.Lost.lost(LostReason.HOST_OOM));
     }
 
@@ -209,8 +210,12 @@ public sealed interface VerdictRules {
         return window == WindowKills.NONE || window == WindowKills.OTHER || window == WindowKills.UNREADABLE;
     }
 
+    private static boolean originUnknown(WindowKills window) {
+        return window == WindowKills.NONE || window == WindowKills.UNREADABLE;
+    }
+
     private static Option<Verdict> lostSignal(TicketRecord record) {
-        return matching(record.exit() instanceof Exit.Stopped && !record.cancelRequested(),
+        return matching((record.exit() instanceof Exit.Stopped && !record.cancelRequested()) || (wouldPassOverAKill(record) && originUnknown(record.window())),
                         Verdict.Lost.lost(LostReason.SIGNAL));
     }
 

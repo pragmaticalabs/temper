@@ -119,10 +119,10 @@ class OwnOomExitedIsNotProductTest {
         assertThat(VerdictRules.verdict(hostWide).unwrap().text()).as("the kill was not inside this run").isEqualTo("PASSED");
     }
 
-    /// #577: a kill inside a build or a mutate that its own limit does not explain is the host's: the run is lost, whatever exit 0 says.
+    /// #577: a kill inside a build or a mutate that its own limit does not explain loses the run, whatever exit 0 says; a kill of unknown origin (`none`, `unreadable`) does not blame the host.
     @ParameterizedTest
     @CsvSource({"DOCKER_RESTART,LOST(docker-restart)", "HOST_OOM,LOST(host-oom)", "OOMD,LOST(oomd)", "STANDING_OOM,LOST(standing-oom)",
-                "QUEUE_OOM,LOST(queue-oom)", "OTHER,LOST(host-oom)", "NONE,LOST(host-oom)", "UNREADABLE,LOST(host-oom)"})
+                "QUEUE_OOM,LOST(queue-oom)", "OTHER,LOST(host-oom)", "NONE,LOST(signal)", "UNREADABLE,LOST(signal)"})
     void aZeroExitWithAKillInsideThatIsNotTheRunsOwn_isLost(WindowKills window, String verdict) {
         for (var spec : List.of(Specs.buildVerify(), Specs.mutate())) {
             assertThat(VerdictRules.verdict(Rec.rec().spec(spec).window(window).ownOomKill(1).build()).unwrap().text()).isEqualTo(verdict);
