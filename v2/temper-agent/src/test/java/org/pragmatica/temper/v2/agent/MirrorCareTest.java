@@ -340,7 +340,7 @@ class MirrorCareTest {
     }
 
     @Test
-    void aMirrorThatOriginCannotRepair_isNotMade_andAlarmsToDrainTheHost() throws Exception {
+    void aMirrorThatOriginCannotRepair_isNotMade_andItsRepositoryIsNotNamed() throws Exception {
         var only = commit("c.txt", "only here\n");
         git(work, "push", "-q", mirror.toString(), only + ":refs/heads/only");
         git(work, "reset", "-q", "--hard", base);
