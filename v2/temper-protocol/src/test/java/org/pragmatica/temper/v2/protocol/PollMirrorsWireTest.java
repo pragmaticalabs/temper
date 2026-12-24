@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.protocol;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.regex.Matcher;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
@@ -37,7 +38,7 @@ class PollMirrorsWireTest {
     }
 
     private static String naming(List<String> names) {
-        return json(poll()).replaceFirst("\\{", "{\"mirrors\":" + ProtocolJson.mapper().writeAsString(names).unwrap() + ",");
+        return json(poll()).replaceFirst("\\{", Matcher.quoteReplacement("{\"mirrors\":" + ProtocolJson.mapper().writeAsString(names).unwrap() + ","));
     }
 
     @Test

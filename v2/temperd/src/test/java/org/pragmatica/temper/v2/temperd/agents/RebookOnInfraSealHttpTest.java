@@ -251,6 +251,8 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
     void disk_onAScriptThatNeverStarted_rebooks() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         insertHost(HOST_B, "ACTIVE", 1);
+        sql("UPDATE hosts SET last_poll = now(), report = '{\"h\":100,\"free\":100,\"local_alarms\":[],\"revoked_held\":[],"
+            + "\"kinds\":[\"script\"]}'::jsonb WHERE name = '" + HOST_B + "'");
         runningScript(ORIGINAL);
 
         upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(4), Option.some(0L), Option.some("script-not-started")));
