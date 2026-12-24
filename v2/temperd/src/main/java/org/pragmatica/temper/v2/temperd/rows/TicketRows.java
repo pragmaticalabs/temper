@@ -50,9 +50,11 @@ public sealed interface TicketRows {
     String AUDIT = "UPDATE tickets SET audit = audit || ? WHERE id = ?";
 
     /// The `submit` row: `pin` and `dedup_key` are written through `NULLIF(?, '')` (none is the empty text, which neither a
-    /// host name nor a key's JSON can be; `parent` likewise, an empty one being refused at parse), so no parameter is ever a null.
+    /// host name nor a key's JSON can be; `parent` likewise, an empty one being refused at parse; `budget_learned` through
+    /// `NULLIF(?, -1)`), so no parameter is ever a null.
     String INSERT = "INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, pin, source, dedup_key, last_seq, state,"
-                  + " state_detail, lane, parent) VALUES (?, ?::jsonb, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), 0, ?, ?::jsonb, ?, NULLIF(?, ''))";
+                  + " state_detail, lane, parent, budget_learned) VALUES (?, ?::jsonb, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), 0, ?, ?::jsonb, ?,"
+                  + " NULLIF(?, ''), NULLIF(?, -1))";
 
     /// The V011 columns of a row as read: the original's id and the host to avoid (none for a ticket that is not a re-book), and the two flags.
     record Rebooked(Option<String> of, Option<String> avoid, boolean hard, boolean exhausted) {
@@ -330,8 +332,12 @@ public sealed interface TicketRows {
                                                                                                .text()});
     }
 
-    /// The values of [#INSERT], in its order: the ticket as `submit` leaves it (`WAITING`, sequence 0) in `lane`, asked for by `parent`.
-    static Result<Object[]> insertParameters(Submission submission, String lane, Option<String> parent) {
+    /// The values of [#INSERT], in its order: the ticket as `submit` leaves it (`WAITING`, sequence 0) in `lane`, asked for by `parent`,
+    /// with the booking `learned` for it (#576), when one was.
+    static Result<Object[]> insertParameters(Submission submission,
+                                             String lane,
+                                             Option<String> parent,
+                                             Option<Long> learned) {
         return Result.all(ProtocolJson.mapper().writeAsString(submission.spec()),
                           Parsing.optionally(submission.dedupKey(),
                                              key -> ProtocolJson.mapper().writeAsString(key)),
@@ -341,7 +347,7 @@ public sealed interface TicketRows {
                                                                                                                        .value(), submission.deadline()
                                                                                                                                            .value(), submission.budget(), submission.pin()
                                                                                                                                                                                     .map(HostName::text)
-                                                                                                                                                                                    .or(""), submission.source(), key.or(""), state.state(), state.detail(), lane, parent.or("")});
+                                                                                                                                                                                    .or(""), submission.source(), key.or(""), state.state(), state.detail(), lane, parent.or(""), learned.or(-1L)});
     }
 
     private static Result<Raw> columns(RowAccessor row) {

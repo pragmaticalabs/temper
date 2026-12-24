@@ -121,6 +121,11 @@ class BootstrapFlagTest {
                            }
 
                            @Override
+                           public Result<String> booking(String mode, String cause) {
+                               throw new AssertionError("a submit sets no booking mode");
+                           }
+
+                           @Override
                            public Result<String> upload(byte[] content) {
                                calls.add("upload");
 

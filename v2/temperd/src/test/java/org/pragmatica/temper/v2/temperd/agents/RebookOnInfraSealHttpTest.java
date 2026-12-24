@@ -200,6 +200,21 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
         assertThat(query("SELECT budget::text FROM tickets WHERE id = '" + ORIGINAL + "'")).isEqualTo("1");
     }
 
+    /// temper#576: with a failed test beside the heap error, the lane's list shows the repeat alone, so `prove` never reads the replaced run's red.
+    @Test
+    void aFailedTestOutOfHeap_belowAsked_isListedAsItsRepeatAlone() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+        var counts = Counts.counts(PluginCount.pluginCount(3, 1), PluginCount.pluginCount(0, 0));
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.none(), Option.some("oom-jvm; java.lang.OutOfMemoryError"), counts));
+
+        var booked = query("SELECT rebooked_as FROM tickets WHERE id = '" + ORIGINAL + "'");
+        assertThat(booked).isNotEmpty();
+        assertThat(get(SUBMIT_KEY, "/api/v1/tickets").body()).contains("\"id\":\"" + booked + "\"").contains("\"original\":\"" + ORIGINAL + "\"")
+                                                             .doesNotContain("\"id\":\"" + ORIGINAL + "\"");
+    }
+
     private void runningScript(String id) throws Exception {
         running(id);
         sql("UPDATE tickets SET spec = spec || '{\"kind\":\"script\",\"args\":[\"ops/check.sh\"],\"tests\":[],\"its\":[],\"mem_gi_b\":1,\"repeat\":1,\"run_deadline_seconds\":600}'::jsonb WHERE id = '" + id + "'");

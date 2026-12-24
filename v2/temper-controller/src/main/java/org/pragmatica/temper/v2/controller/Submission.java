@@ -50,6 +50,11 @@ public record Submission(TicketId id,
         return new Submission(id, spec, priority, submittedAt, deadline, budget, pin, source, dedupKey, rebook);
     }
 
+    /// This submission booking `booked` instead (#576: a learned booking); everything else, the dedup key included, is unchanged.
+    public Submission withBudget(long booked) {
+        return new Submission(id, spec, priority, submittedAt, deadline, booked, pin, source, dedupKey, rebook);
+    }
+
     /// What the lane asked for, in bytes: `--mem`, or the default of the kind. `budget` may be below it (temper#576).
     public long asked() {
         return spec.asked();

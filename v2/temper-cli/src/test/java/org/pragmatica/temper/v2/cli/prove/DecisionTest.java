@@ -220,6 +220,41 @@ class DecisionTest {
         assertThat(words(state(failed, passed("t2")))).isEqualTo("Failed");
     }
 
+    /// #576: a test failed in a run booked below the memory asked; the controller repeated it, so only the replacement counts.
+    private static GroupRun outOfHeap(Spec spec, String ticket) {
+        return of(spec, ticket, Option.some(Verdict.Failed.failed(FailureKind.OOM)), Option.some(record(clean().rc(1).failedTest())));
+    }
+
+    private static GroupRun replacing(String original, Spec spec, Verdict verdict, TicketRecord record) {
+        return GroupRun.groupRun("t2", 50, Option.some(spec), Option.some(verdict), Option.some(record), false, Option.some(original));
+    }
+
+    @Test
+    void ignores_aFailedTestOfARunTheControllerReplaced() {
+        var decided = grouped(outOfHeap(asBuilt(), "t1"), replacing("t1", asBuilt(), Verdict.Passed.passed(), record(clean())));
+
+        assertThat(words(decided.jobs().getFirst().state())).isEqualTo("Passed");
+        assertThat(decided.outcome()).isEqualTo(Decision.Outcome.PASSED);
+        assertThat(decided.against()).isEmpty();
+    }
+
+    @Test
+    void ignores_aFailedTestOfAReplacedRunThatNoJobMatches() {
+        var decided = grouped(passed("t0"), outOfHeap(filtered(), "t1"), replacing("t1", filtered(), Verdict.Passed.passed(), record(clean())));
+
+        assertThat(decided.outcome()).isEqualTo(Decision.Outcome.PASSED);
+    }
+
+    @Test
+    void fails_byAFailedTestOfTheReplacement_andOfARunNobodyReplaced() {
+        var red = Verdict.Failed.failed(FailureKind.TESTS);
+
+        assertThat(grouped(outOfHeap(asBuilt(), "t1"), replacing("t1", asBuilt(), red, record(clean().failedTest()))).outcome())
+                .isEqualTo(Decision.Outcome.FAILED);
+        assertThat(grouped(outOfHeap(asBuilt(), "t1"), replacing("t9", asBuilt(), Verdict.Passed.passed(), record(clean()))).outcome())
+                .isEqualTo(Decision.Outcome.FAILED);
+    }
+
     @Test
     void lists_allRunsOldestFirst() {
         assertThat(decide(JOB, passed("t1"), passed("t2")).jobs().getFirst().runs()).extracting(GroupRun::ticket)

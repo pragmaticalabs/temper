@@ -174,6 +174,15 @@ class RebookUnderBookedOomCoreTest {
         assertThat(exhausted(at, ownKill())).as("the second kill at asked is the ticket's own").isFalse();
     }
 
+    /// The re-book is the last run, so a learned booking must not limit it: a kill there would end the ticket with no run at asked.
+    @ParameterizedTest
+    @CsvSource({"build", "mutate"})
+    void aRunLostBelowAsked_isBookedAgainAtAsked(String kind) {
+        var lost = record(Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.none(), WindowKills.NONE, WindowDeltas.quiet(), Option.none(), Counts.none(), false);
+
+        assertThat(rebookedBudget(under(kind), lost)).isEqualTo(Option.some(4 * GIB));
+    }
+
     @Test
     void aHostsMemoryLoss_isNotTheTicketsOwnLimit() {
         var lost = record(Exit.Lost.lost(LostReason.HOST_OOM), Option.none(), WindowKills.HOST_OOM, WindowDeltas.quiet(), Option.none(), Counts.none(), false);

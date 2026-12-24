@@ -92,6 +92,12 @@ Evidence: `EV/05-agent.txt`.
   7. To `<TIP>` again with `LIB`'s own `agent-install`: the figures of (e), and a pinned build is `PASSED`.
   `LIB` itself stays at `<TIP>` in all of this: the agent does not read it. Going back with `LIB` too is the provisioner's `--rollback` with `--tip <OLD>` from a full clone at `<OLD>` (a linked worktree is refused; root, one step only); after it `LIB.prev` holds `<TIP>`, and by the ledger's rule the host then takes only a newer tip, not `<TIP>` again.
   Red: the old agent does not start, or one of the four files differs.
+- (h) The way back of the CONTROLLER to a release without learned bookings (before temper#576) while the mode is `on`. The older release keeps the learned budget of a ticket that already waits, and it never runs a ticket again at the memory it asked for. So, in this order:
+  1. Mode off: `temper admin booking off --cause ours`. From here every submit books what was asked.
+  2. Drain every host, and wait until no ticket is `OFFERED` or `RUNNING`.
+  3. Tickets that still wait with a learned budget: `docker exec temper2-pg psql -U temper -d temper -Atc "select id, lane from tickets where state='WAITING' and budget = budget_learned and budget is distinct from (spec->>'mem_gi_b')::bigint * 1073741824"`. Cancel each one and submit it again (`--fresh`); it then books what it asked for. Expected before the switch: no row.
+  4. Then switch the controller. Migrations 13 and 14 stay in the database; the older release does not read them.
+  With the mode `shadow` or `off` since the start no ticket has a learned budget: step 3 shows no row that matters, and only the ordinary drain is needed.
 Never create a slice of your own at the top of the control groups on an agent host: the agent then reports `partition-drift` and takes no ticket.
 Evidence: `EV/05-memory-split.txt`.
 

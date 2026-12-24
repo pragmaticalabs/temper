@@ -88,6 +88,14 @@ class ShowBriefTest {
 
     /// #550: a script reports no tests, so zero counts would read as a run that tested nothing.
     @Test
+    void aBookingBelowAsked_isPrintedBesideWhatWasAsked() {
+        var body = sealed("PASSED", "none", record(0, "", 0, ""));
+        var booked = body.substring(0, body.lastIndexOf('}')) + ",\"budget\":" + (3L << 30) + ",\"asked\":" + (8L << 30) + "}";
+
+        assertThat(brief(booked).out()).isEqualTo("t10000000000 SEALED PASSED sf 120/0/3 fs 8/0/0 booked 3.0 of 8.0 GiB asked\n");
+    }
+
+    @Test
     void passedScript_saysNoTestCountsAreExpected() {
         var answer = brief(sealedOfKind("script", "PASSED", record(0, "", 0, ",\"rc\":0")));
 
@@ -366,6 +374,11 @@ class ShowBriefTest {
         @Override
         public Result<String> log(String ticketId) {
             throw new AssertionError("show reads one route");
+        }
+
+        @Override
+        public Result<String> booking(String mode, String cause) {
+            return Result.success("{}");
         }
 
         @Override

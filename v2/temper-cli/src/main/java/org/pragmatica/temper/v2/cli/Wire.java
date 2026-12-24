@@ -14,6 +14,8 @@ public interface Wire {
     Result<String> alarmsServed();
     Result<String> log(String ticketId);
     Result<String> cancel(String ticketId, String lane);
+    /// `POST /api/v1/admin/booking/{mode}` (#576): the key must hold the admin role.
+    Result<String> booking(String mode, String cause);
     /// `POST /api/v1/sources`: stores the bundle's bytes and answers the sha256 the controller names them by.
     Result<String> upload(byte[] bundle);
     /// `POST /api/v1/tickets`: the submit body (JSON) in, the controller's answer (JSON) out.

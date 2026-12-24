@@ -23,6 +23,7 @@ import org.pragmatica.temper.v2.controller.ControllerError.TicketAlreadySealed;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.temperd.fault.FaultLog;
 import org.pragmatica.temper.v2.temperd.admin.Admin.Acted;
+import org.pragmatica.temper.v2.temperd.admin.Admin.BookingCommand;
 import org.pragmatica.temper.v2.temperd.admin.Admin.CancelCommand;
 import org.pragmatica.temper.v2.temperd.admin.Admin.HostCommand;
 import org.pragmatica.temper.v2.temperd.admin.Admin.PrioCommand;
@@ -38,6 +39,7 @@ import static org.pragmatica.lang.Option.option;
 /// `prio` query parameter are MARKED GUESSES):
 /// `POST /api/v1/hosts/{h}/{drain|undrain|retire|readmit}`, `POST /api/v1/admin/tickets/{id}/cancel` (the submit role's
 /// `POST /api/v1/tickets/{id}/cancel` stays the lane's own), `POST /api/v1/lanes/{l}/prio?prio=N`.
+/// `POST /api/v1/admin/booking/{off|shadow|on}` (#576).
 /// The core's refusals keep their own types and get their status here: a transition the host's state does not allow and a cancel of
 /// a sealed ticket are `409`.
 public record AdminRoutes() implements SliceRouterFactory<Admin> {
@@ -73,7 +75,8 @@ public record AdminRoutes() implements SliceRouterFactory<Admin> {
                                                        hostRoute("retire", slice::retire),
                                                        hostRoute("readmit", slice::readmit),
                                                        cancelRoute(slice),
-                                                       prioRoute(slice)),
+                                                       prioRoute(slice),
+                                                       bookingRoute(slice)),
                                errors(),
                                ProtocolJson.mapper(),
                                mountMode);
@@ -127,6 +130,17 @@ public record AdminRoutes() implements SliceRouterFactory<Admin> {
                                                                                                                             keyOf(request),
                                                                                                                             queryOf(request,
                                                                                                                                     CAUSE)))))
+                                             .withSecurity(SecurityPolicy.roleRequired(ADMIN_ROLE))
+                                             .asJson());
+    }
+
+    private static Route<Acted> bookingRoute(Admin slice) {
+        return Route.withRequestContext(Route.<Handler<Acted>> post("/api/v1/admin/booking/")
+                                             .withPath(PathParameter.aString())
+                                             .to(mode -> Promise.success(request -> slice.booking(BookingCommand.bookingCommand(mode,
+                                                                                                                                keyOf(request),
+                                                                                                                                queryOf(request,
+                                                                                                                                        CAUSE)))))
                                              .withSecurity(SecurityPolicy.roleRequired(ADMIN_ROLE))
                                              .asJson());
     }

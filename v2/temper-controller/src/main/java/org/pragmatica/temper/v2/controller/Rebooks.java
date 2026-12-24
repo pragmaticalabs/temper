@@ -20,7 +20,7 @@ import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 /// transaction that writes the seal. A re-book is never re-booked: a second seal with a re-bookable cause is final and `exhausted`.
 /// #553: a run whose record counts a failed testcase is a result, whatever its cause: it is neither re-booked nor `exhausted`, so no later green hides it.
 /// #550: a script counts no testcases, so a script that started and exited non-zero is a result in the same way. One that never started, or was lost, is not.
-/// temper#576: one more cause re-books, an own-limit kill (kernel or JVM) of a build or mutate run booked below what it asked; it is booked again at asked, under the same rules.
+/// temper#576: one more cause re-books, an own-limit kill (kernel or JVM) of a build or mutate run booked below what it asked; under the same rules. Every re-book is booked at asked.
 /// #563: a run somebody cancelled is never booked again, whatever its cause: the lane asked for the end, so it is neither re-booked nor `exhausted`.
 public sealed interface Rebooks {
     /// What a ticket sealed with, as far as a re-book reads it: the cause, unchanged for every reader, and whether the run is a result that stands: its record counts a failed testcase, it is a script's own non-zero exit, or a cancel was asked for.
@@ -110,6 +110,7 @@ public sealed interface Rebooks {
                      .isPresent() && seal.rebook() != Rebook.NO;
     }
 
+    /// Every re-book is booked at what the lane asked (temper#576): it is the last run, so an own-limit kill below asked would end it without one at asked.
     /// The submission that replaces `original`, sealed with `seal` on `ranOn`, at `now`; none when the seal never re-books or `original` is a re-book.
     static Option<Result<Submission>> replacing(Ticket original,
                                                 SealCause seal,
@@ -120,17 +121,10 @@ public sealed interface Rebooks {
                                                      .isPresent()
                ? Option.none()
                : Option.some(booked(original.submission(),
-                                    budgetOf(original.submission(), seal),
+                                    original.submission().asked(),
                                     seal.rebook() == Rebook.OTHER_HOST,
                                     ranOn,
                                     now));
-    }
-
-    /// The one difference of a re-book for an under-booked run: it is booked at what the lane asked.
-    private static long budgetOf(Submission original, SealCause seal) {
-        return seal.underBooked()
-               ? original.asked()
-               : original.budget();
     }
 
     private static Result<Submission> booked(Submission original,
