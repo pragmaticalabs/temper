@@ -33,7 +33,8 @@ public record HostMirrors(HostDirectory directories, String root, MirrorCare car
     }
 
     public Result<List<String>> usable() {
-        return success(List.of());
+        return under(root).flatMap(owners -> Result.allOf(owners.stream().map(this::ownedBy).toList()))
+                    .map(this::offered);
     }
 
     private Result<List<String>> ownedBy(String owner) {

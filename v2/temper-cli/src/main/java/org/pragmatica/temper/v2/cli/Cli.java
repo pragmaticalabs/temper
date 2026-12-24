@@ -50,7 +50,7 @@ public sealed interface Cli {
     /// The same run with what `prove` reads a repository through: it needs no controller, so it does not come with `Env`.
     static Answer run(List<String> args, Result<Env> env, Fallback fallback, ProofSources proofs) {
         return args.isEmpty()
-               ? usage(SYNOPSIS)
+               ? usage(SYNOPSIS + "\n" + EXCLUSIVE)
                : dispatch(args.getFirst(),
                           args.subList(1, args.size()),
                           env,

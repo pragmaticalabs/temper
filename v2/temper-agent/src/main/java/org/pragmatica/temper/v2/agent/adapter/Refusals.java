@@ -41,6 +41,7 @@ public final class Refusals {
     /// `why` is what the count and the journal say; the controller is told the refusal's own reason.
     public Unit record(Refused refused, String why) {
         byId.put(refused.id(), refused);
+        journal.accept("temper-agent refused " + refused.id().value() + ": " + why + "; since start " + counted(why));
 
         return unit();
     }

@@ -189,7 +189,10 @@ public final class MirrorCare {
 
     /// Whether a job of `repo` may come to this host: its mirror was not found damaged within the last `UNLISTED`.
     public boolean usable(String repo) {
-        return true;
+        return Option.option(damaged.get(repo))
+                     .filter(found -> clock.instant()
+                                           .isBefore(found.plus(UNLISTED)))
+                     .isEmpty();
     }
 
     private static String alarmStep(String repo) {
