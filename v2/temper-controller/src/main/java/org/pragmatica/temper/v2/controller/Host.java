@@ -112,7 +112,10 @@ public record Host(HostName name,
 
     /// Whether the host's agent holds a mirror of `repository`, compared without case (#565). An agent that reports no list is taken to hold every repository.
     public boolean holds(String repository) {
-        return true;
+        return report.flatMap(Report::mirrors)
+                     .filter(names -> names.stream()
+                                           .noneMatch(repository::equalsIgnoreCase))
+                     .isEmpty();
     }
 
     /// This host with what `poll` says of its agent (version, kinds, mirrors): what a refusal in that same poll is judged at.
@@ -123,7 +126,9 @@ public record Host(HostName name,
                         epoch,
                         lastPoll,
                         tunnel,
-                        report.map(last -> last.withAgentVersion(poll.agentVersion())));
+                        report.map(last -> last.withAgentVersion(poll.agentVersion())
+                                               .withKinds(poll.kinds())
+                                               .withMirrors(poll.mirrors())));
     }
 
     private long nominalAfter(PollBody poll) {
