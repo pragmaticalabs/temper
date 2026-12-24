@@ -78,17 +78,23 @@ public record Host(HostName name,
                         epoch,
                         Option.some(at),
                         tunnel,
-                        Option.some(Report.report(poll.h(),
-                                                  poll.free(),
-                                                  poll.localAlarms(),
-                                                  statement.revokedHeld(),
-                                                  report,
-                                                  at,
-                                                  poll.agentVersion())
-                                          .withKinds(poll.kinds())
-                                          .withIdleSince(idleAfter(poll, at))
-                                          .withMirrors(poll.mirrors())),
+                        Option.some(released(Report.report(poll.h(),
+                                                           poll.free(),
+                                                           poll.localAlarms(),
+                                                           statement.revokedHeld(),
+                                                           report,
+                                                           at,
+                                                           poll.agentVersion())).withKinds(poll.kinds())
+                                            .withIdleSince(idleAfter(poll, at))
+                                            .withMirrors(poll.mirrors())),
                         overbook);
+    }
+
+    /// The free of an overbooked host rises with its really free memory, no job ended: such a rise is no release, or it would mute `slot-unfilled` at every poll (O-1224).
+    /// MARKED GUESS: a real release is not told apart either, so the slot is as old as the first report; the ticket's own waiting time then opens the alarm.
+    private Report released(Report next) {
+        return overbook.map(_ -> next.keepingRelease(report))
+                       .or(next);
     }
 
     /// `Report.idleSince` as this poll leaves it. A host that is not ACTIVE is not asked to work, so its idle time starts at the first poll after its undrain; polls
@@ -103,6 +109,22 @@ public record Host(HostName name,
                                      .flatMap(_ -> report.flatMap(Report::idleSince))
                                      .or(at))
                : Option.none();
+    }
+
+    /// Whether the host's latest poll had an empty book. The free of an overbooked host does not say it: it is above `H` with an empty book and can be `H` beside a job,
+    /// so there the poll must also have held no job (O-1224).
+    public boolean bookEmpty() {
+        return report.filter(last -> overbook.isPresent()
+                                     ? last.free() >= last.h() && last.idleSince()
+                                                                      .isPresent()
+                                     : last.bookEmpty())
+                     .isPresent();
+    }
+
+    /// Whether the host is overbooked and its latest poll was held by a reservation.
+    public boolean reservingOverbooked() {
+        return overbook.isPresent() && report.filter(Report::reserving)
+                                             .isPresent();
     }
 
     /// The agent version of the host's latest poll; none for a host that never polled or whose report was stored before the version was kept (#352).

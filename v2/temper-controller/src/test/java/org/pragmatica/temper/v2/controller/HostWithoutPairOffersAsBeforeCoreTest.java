@@ -20,7 +20,7 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 /// rows and the reservation it gave at c44cb1ccf, the commit before the placement rules knew the pair: the digest was taken by this test on that commit's code.
 /// A later change of the rule for every host changes it on purpose; then take it again from the failure message.
 class HostWithoutPairOffersAsBeforeCoreTest {
-    private static final String AT_C44CB1CCF = "not taken yet";
+    private static final String AT_C44CB1CCF = "ae0d4a07da19248aacfd5cb2f92becc3ef66737d03eb0da864ed2cfc9d26b647";
     private static final int FLEETS = 2_000;
     private static final long NOW = 10;
 
