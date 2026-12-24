@@ -132,6 +132,19 @@ class RunEvidenceHttpTest extends AgentsTestBase {
         assertThat(query("SELECT mode FROM booking_mode")).isEqualTo("on");
     }
 
+    /// A run booked at asked says nothing about the learned bookings, so its kill does not count against them.
+    @Test
+    void killsOfRunsBookedAtAsked_doNotCount() throws Exception {
+        modeOn("now() - interval '1 minute'");
+        pastRuns(60, true, "now()");
+        sql("UPDATE tickets SET run_below_asked = false WHERE run_own_limit");
+        pastRuns(50, false, "now()");
+
+        ingest(2 * GIB, Exit.Exited.exited(1), Option.some(GIB), Option.some(1L));
+
+        assertThat(query("SELECT mode FROM booking_mode")).isEqualTo("on");
+    }
+
     @Test
     void killsFromBeforeTheUtcDay_doNotCount() throws Exception {
         modeOn("now() - interval '3 days'");
