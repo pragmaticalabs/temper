@@ -264,6 +264,7 @@ public sealed interface BriefLine {
 
     record Stored(Option<Integer> rc,
                   Option<String> window,
+                  Option<Deltas> deltas,
                   Option<Counts> counts,
                   Option<Summary> summary,
                   Option<Mutate> mutate) {}
