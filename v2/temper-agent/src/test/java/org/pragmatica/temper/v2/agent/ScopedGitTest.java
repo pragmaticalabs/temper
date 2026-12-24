@@ -43,6 +43,16 @@ class ScopedGitTest {
         assertThat(argv.subList(argv.size() - GIT.size(), argv.size())).isEqualTo(GIT);
     }
 
+    /// temper#589: git starts its own cleanup of the mirror from a fetch, in the fetch's scope; it peaked at 414 MiB and was killed at 519.
+    @Test
+    void aFetchMayUseTwiceTheLimit_forTheCleanupItStarts_andItsCauseNamesThatLimit() {
+        var fetch = GitCommand.gitCommand(Path.of("/srv/mirror"), "fetch", "--quiet", "origin");
+        var answer = answering(137, ENTERED).run(fetch, GitCommand.ENVIRONMENT);
+
+        assertThat(argv).containsSequence("-p", "MemoryMax=1073741824").doesNotContain("MemoryMax=536870912");
+        assertThat(answer.fold(Cause::message, CommandOutput::output)).isEqualTo("git fetch ran out of its memory limit of 1024 MiB");
+    }
+
     @Test
     void theOnlyAddedVariableIsTheUserManagersDirectory_andItIsUnsetBeforeGit() {
         answering(0, ENTERED).run(GIT, GitCommand.ENVIRONMENT);
