@@ -19,7 +19,6 @@ import static org.pragmatica.temper.v2.agent.book.Refusal.OVER_SCORE_BOUND;
 public sealed interface AdmissionRule {
     static Decision decide(Offer offer, Option<Long> hCtlOverride, long memTotal, Standing standing) {
         var budget = budget(offer, memTotal, standing);
-
         var h = bound(standing.h(), hCtlOverride);
 
         return refusal(offer, h, memTotal, standing, budget).fold(() -> Decision.accepted(offer, budget),
@@ -52,17 +51,13 @@ public sealed interface AdmissionRule {
                : offer.budget();
     }
 
-    private static Option<Refusal> refusal(Offer offer,
-                                           long h,
-                                           long memTotal,
-                                           Standing standing,
-                                           long budget) {
+    private static Option<Refusal> refusal(Offer offer, long h, long memTotal, Standing standing, long budget) {
         return refuse(offer.spec().exclusive() && standing.book() > 0,
                       EXCLUSIVE_NOT_ALONE).orElse(() -> refuse(budget <= 0, NON_POSITIVE_BUDGET))
                      .orElse(() -> refuse(budget > scoreBound(memTotal),
                                           OVER_SCORE_BOUND))
                      .orElse(() -> refuse(budget > Math.min(h,
-                                                                   standing.free(h)),
+                                                            standing.free(h)),
                                           OVER_HEADROOM));
     }
 

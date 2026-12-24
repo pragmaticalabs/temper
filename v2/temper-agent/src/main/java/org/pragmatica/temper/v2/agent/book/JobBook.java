@@ -87,6 +87,14 @@ public final class JobBook {
                       .sum();
     }
 
+    /// What the accepted tickets without a grant are booked for: none of them has a unit, so none uses memory yet.
+    public long unstarted() {
+        return entries().stream()
+                      .filter(entry -> !entry.running())
+                      .mapToLong(BookEntry::budget)
+                      .sum();
+    }
+
     public List<String> jobCgroups(AgentCgroup agent) {
         return entries().stream()
                       .filter(BookEntry::running)

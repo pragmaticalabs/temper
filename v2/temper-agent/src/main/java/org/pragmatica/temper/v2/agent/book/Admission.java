@@ -34,7 +34,12 @@ public record Admission(HostFiles files,
 
     private static final Cause NEGATIVE_TERM = Causes.cause("The agent term A is a byte count and cannot be negative");
 
-    public Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, AgentCgroup agentCgroup, long agentTerm, Option<Integer> overbookPercent) {
+    public Admission(HostFiles files,
+                     Cgroups cgroups,
+                     TicketStore tickets,
+                     AgentCgroup agentCgroup,
+                     long agentTerm,
+                     Option<Integer> overbookPercent) {
         this.files = files;
         this.cgroups = cgroups;
         this.tickets = tickets;
@@ -116,12 +121,14 @@ public record Admission(HostFiles files,
                                           book.jobCgroups(agentCgroup)))
                      .map((queue, residue) -> Standing.standing(Headroom.h(queue, agentTerm, residue),
                                                                 residue,
-                                                                book.sum()).withOverbook(overbook()));
+                                                                book.sum())
+                                                      .withOverbook(overbook(book)));
     }
 
-    private Option<Overbook> overbook() {
+    private Option<Overbook> overbook(JobBook book) {
         return overbookPercent.map(percent -> Overbook.read(files,
                                                             percent,
+                                                            book.unstarted(),
                                                             Runtime.getRuntime().availableProcessors()));
     }
 

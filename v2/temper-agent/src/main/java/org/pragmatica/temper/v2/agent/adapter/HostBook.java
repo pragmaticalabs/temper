@@ -82,7 +82,17 @@ public record HostBook(HostFiles files,
                                     Overbooking overbooking,
                                     Consumer<TicketAlarm> alarms,
                                     ImageGate images) {
-        return new HostBook(files, tickets, agentCgroup, disk, terms, writer, refusals, unknowns, overbooking, alarms, images);
+        return new HostBook(files,
+                            tickets,
+                            agentCgroup,
+                            disk,
+                            terms,
+                            writer,
+                            refusals,
+                            unknowns,
+                            overbooking,
+                            alarms,
+                            images);
     }
 
     @Override
@@ -166,7 +176,8 @@ public record HostBook(HostFiles files,
                           Admission.admission(files,
                                               tickets,
                                               agentCgroup,
-                                              read.a()).map(admission -> admission.withOverbook(overbooking.percent())))
+                                              read.a())
+                                   .map(admission -> admission.withOverbook(overbooking.percent())))
                      .flatMap((guards, admission) -> admission.decide(offer,
                                                                       override(guards))
                                                               .flatMap(decision -> diskGated(offer, guards, decision))
@@ -198,9 +209,7 @@ public record HostBook(HostFiles files,
                                                                       writer.accept(accepted.record().withSpec(offer.spec()).withSource(offer.source()))).map(done -> refusals.forget(accepted.record()
                                                                                                                                                                                               .id())),
                                                         unit());
-            case Decision.Refused refused -> success(refusals.record(refused.listed(),
-                                                                     why(guards,
-                                                                         refused.why())));
+            case Decision.Refused refused -> success(refusals.record(refused.listed(), why(guards, refused.why())));
         };
     }
 
