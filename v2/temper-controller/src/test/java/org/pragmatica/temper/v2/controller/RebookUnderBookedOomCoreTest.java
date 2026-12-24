@@ -184,9 +184,57 @@ class RebookUnderBookedOomCoreTest {
     }
 
     @Test
-    void aHostsMemoryLoss_isNotTheTicketsOwnLimit() {
+    void aHostsMemoryLoss_isNotTheTicketsOwnLimit_andIsBookedAgain() {
         var lost = record(Exit.Lost.lost(LostReason.HOST_OOM), Option.none(), WindowKills.HOST_OOM, WindowDeltas.quiet(), Option.none(), Counts.none(), false);
 
-        assertThat(rebookedBudget(under("build"), lost)).isEqualTo(Option.none());
+        assertThat(Rebooks.causeOf(under("build"), lost).unwrap().underBooked()).isFalse();
+        assertThat(rebookedBudget(under("build"), lost)).isEqualTo(Option.some(4 * GIB));
+    }
+
+    /// The kernel's counters of a victim: `oom_kill` 1 and `oom` 0 in its own cgroup, `oom` 1 at the limit of `temper.slice`.
+    private static final WindowDeltas NEIGHBOURS_KILL = WindowDeltas.windowDeltas(1, List.of(), 1, 0, 1, 0, 0, false, false);
+    private static final WindowDeltas KILL_ELSEWHERE = WindowDeltas.windowDeltas(1, List.of(), 1, 0, 0, 0, 0, false, false);
+
+    private static TicketRecord sliceKill(WindowKills window, WindowDeltas deltas, Counts counts, boolean cancelled) {
+        return record(Exit.Exited.exited(1), Option.some(1), window, deltas, Option.none(), counts, cancelled);
+    }
+
+    /// At asked, so only the neighbour's kill can book it again.
+    private static Ticket atAsked(String kind, Option<RebookLink> link) {
+        return ticket(kind, Option.some(4), 4 * GIB, link);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"build,QUEUE_OOM", "mutate,QUEUE_OOM", "exec,QUEUE_OOM", "build,HOST_OOM", "mutate,HOST_OOM"})
+    void aRunKilledForItsNeighbours_isBookedAgain_alsoOverATestThatFailedAroundTheKill(String kind, WindowKills window) {
+        for (var counts : List.of(Counts.none(), Counts.counts(ONE_FAILED, GREEN), Counts.counts(GREEN, ONE_FAILED))) {
+            var killed = sliceKill(window, NEIGHBOURS_KILL, counts, false);
+
+            assertThat(Rebooks.causeOf(atAsked(kind, Option.none()), killed).unwrap().cause()).isEqualTo(TicketCause.OOM);
+            assertThat(rebookedBudget(atAsked(kind, Option.none()), killed)).isEqualTo(Option.some(4 * GIB));
+        }
+    }
+
+    @Test
+    void aMutateWhoseMutantANeighbourKilled_isBookedAgain_andItsRowIsNoResult() {
+        var block = Option.some(MutateBlock.mutateBlock(Map.of("m1", MutantOutcome.OOM)));
+        var killed = record(Exit.Exited.exited(15), Option.some(15), WindowKills.QUEUE_OOM, NEIGHBOURS_KILL, Option.none(), Counts.counts(GREEN, GREEN), false, block);
+
+        assertThat(rebookedBudget(atAsked("mutate", Option.none()), killed)).isEqualTo(Option.some(4 * GIB));
+    }
+
+    @Test
+    void aRunThatLostNoProcess_keepsItsFailedTestcase() {
+        assertThat(rebookedBudget(atAsked("build", Option.none()), sliceKill(WindowKills.QUEUE_OOM, KILL_ELSEWHERE, Counts.counts(ONE_FAILED, GREEN), false))).isEqualTo(Option.none());
+        assertThat(rebookedBudget(atAsked("build", Option.none()), sliceKill(WindowKills.QUEUE_OOM, KILL_ELSEWHERE, Counts.none(), false))).isEqualTo(Option.some(4 * GIB));
+    }
+
+    @Test
+    void aCancelledOrSecondNeighboursKill_isNotBookedAgain() {
+        var killed = sliceKill(WindowKills.QUEUE_OOM, NEIGHBOURS_KILL, Counts.none(), false);
+
+        assertThat(rebookedBudget(atAsked("build", Option.none()), sliceKill(WindowKills.QUEUE_OOM, NEIGHBOURS_KILL, Counts.none(), true))).isEqualTo(Option.none());
+        assertThat(rebookedBudget(atAsked("build", link()), killed)).isEqualTo(Option.none());
+        assertThat(exhausted(atAsked("build", link()), killed)).isTrue();
     }
 }
