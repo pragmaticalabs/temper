@@ -25,7 +25,7 @@ public sealed interface GitCommand {
 
     /// What stands between `git` and the call: the options every call carries. `gc.autoDetach=false` (temper#589): the cleanup that a fetch starts ends before the fetch does, inside
     /// the mirror's exclusion; detached, it met a worktree being added, and the `gc.log` it left stopped every cleanup for a day. The price is 17 to 19 s in one of about 50 fetches,
-    /// and that a cleanup killed for its memory now ends the fetch and with it the preparation (`NotMade`).
+    /// and that a cleanup killed for its memory now ends the fetch, which `SourceWorkspace` then repeats without the cleanup.
     List<String> OPTIONS = List.of("-c",
                                    "core.hooksPath=/dev/null",
                                    "-c",

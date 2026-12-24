@@ -37,7 +37,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// mirror that cannot be repaired. One instance per agent.
 ///
 /// The clearing ([#cleared]) removes a lock only when both hold: this process runs no git on the mirror (the exclusion) and
-/// `temper-git.slice`, stopped, reads as empty (a fetch's detached maintenance is outside the exclusion). Never the age of a file. A clearing
+/// `temper-git.slice`, stopped, reads as empty (git of an older agent may have left its maintenance running). Never the age of a file. A clearing
 /// that is refused, whatever the step, stays owed.
 ///
 /// MARKED GUESSES: the slice is shared by every mirror, so stopping it ends git of other mirrors too; all preparations run on one thread,
@@ -108,6 +108,8 @@ public final class MirrorCare {
         private final Set<Option<Path>> refused = new HashSet<>();
         /// A kill that no complete clearing has followed yet.
         private volatile boolean uncleared;
+        /// The name of the bundle a preparation has in the mirror now: in use, so no clearing takes it for a left one.
+        private volatile Option<String> bundle = Option.none();
         /// Cleared since the last proof.
         private volatile boolean unproven;
     }
@@ -154,6 +156,37 @@ public final class MirrorCare {
         return state(mirror).uncleared
                ? cleared(mirror, worktree)
                : success(unit());
+    }
+
+    /// The preparation's own bundle, which outlives a clearing in the middle of it (temper#589), until [#released].
+    Unit inUse(Path mirror, Path bundle) {
+        state(mirror).bundle = Option.some(bundle.getFileName().toString());
+
+        return unit();
+    }
+
+    Unit released(Path mirror) {
+        state(mirror).bundle = Option.none();
+
+        return unit();
+    }
+
+    /// The mirror's cleanup needs more memory than a fetch may use (temper#589): listed until a fetch with its cleanup is whole.
+    Unit outgrown(String repo, Cause cause) {
+        return failures.map(known -> known.recordHost(outgrownStep(repo),
+                                                      "mirror of " + repo
+                                                     + ": " + cause.message()
+                                                     + "; it is repeated without git's cleanup: tell the temper lead to repack it"))
+                       .or(unit());
+    }
+
+    Unit fetched(String repo) {
+        return failures.map(known -> known.clear(outgrownStep(repo)))
+                       .or(unit());
+    }
+
+    private static String outgrownStep(String repo) {
+        return "mirror memory " + repo;
     }
 
     boolean unproven(Path mirror) {
@@ -233,7 +266,15 @@ public final class MirrorCare {
         state.unproven = true;
         var own = worktree.map(path -> Path.of("worktrees").resolve(path.getFileName()));
 
-        return resolved(mirror).flatMap(root -> locks(root, own).flatMap(found -> removed(root, found, own)));
+        return resolved(mirror).flatMap(root -> locks(root, own).map(found -> unused(state, found))
+                                                     .flatMap(found -> removed(root, found, own)));
+    }
+
+    private static List<Path> unused(Mirror state, List<Path> found) {
+        return found.stream()
+                    .filter(file -> !state.bundle.map(name -> file.equals(Path.of(name)))
+                                                 .or(false))
+                    .toList();
     }
 
     /// The directory itself: a walk does not enter a root that is a symbolic link, and would find nothing there.

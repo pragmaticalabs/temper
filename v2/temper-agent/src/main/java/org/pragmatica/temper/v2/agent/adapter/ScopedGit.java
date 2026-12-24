@@ -140,7 +140,8 @@ public record ScopedGit(CommandRunner runner, long limit, String uid) implements
         }
     }
 
-    private record OutOfMemory(String step, long mib, String message) implements Cause {
+    /// What `SourceWorkspace` tells apart: only this end of a fetch is worth a repeat without the cleanup.
+    record OutOfMemory(String step, long mib, String message) implements Cause {
         static OutOfMemory outOfMemory(String step, long mib) {
             return new OutOfMemory(step, mib, "git " + step + " ran out of its memory limit of " + mib + " MiB");
         }

@@ -5,7 +5,9 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
@@ -46,6 +48,8 @@ public record SourceWorkspace(SourceFetch fetch,
     /// The deadline of one git call of the production runner (MARKED GUESS: a fetch of a 64 MiB bundle and a checkout finish well inside it).
     public static final Duration GIT_DEADLINE = Duration.ofMinutes(5);
     private static final String SHA = "[0-9a-f]{40}";
+    private static final String FETCH = "fetch";
+    private static final String NO_CLEANUP = "--no-auto-gc";
 
     /// The workspace maker whose git is the agent's bounded runner (`HostAdapters.boundedRunner`).
     public static SourceWorkspace sourceWorkspace(SourceFetch fetch, Path mirror) {
@@ -170,12 +174,21 @@ public record SourceWorkspace(SourceFetch fetch,
     private Result<Path> stored(byte[] content) {
         return Result.lift(failed("store the bundle"),
                            (ThrowingFn0<Path>)() -> Files.write(Files.createTempFile(mirror, "bundle-", ".bundle"),
-                                                                content));
+                                                                content))
+                     .map(this::inUse);
+    }
+
+    private Path inUse(Path file) {
+        care.inUse(mirror, file);
+
+        return file;
     }
 
     /// The bundle file is removed whatever the outcome was (the removal is attempted before `outcome` is looked at); the outcome's own
     /// failure is the one reported when both fail.
-    private static Result<Unit> cleaned(Path file, Result<Unit> outcome) {
+    private Result<Unit> cleaned(Path file, Result<Unit> outcome) {
+        care.released(mirror);
+
         return reported(outcome,
                         Result.lift(failed("remove the bundle"), (ThrowingFn0<Boolean>)() -> Files.deleteIfExists(file)));
     }
@@ -414,15 +427,41 @@ public record SourceWorkspace(SourceFetch fetch,
     private Result<CommandOutput> called(Path directory, String... arguments) {
         return git.run(GitCommand.gitCommand(directory, arguments),
                        GitCommand.ENVIRONMENT)
-                  .mapError(cause -> SourceError.NotMade.notMade("git " + arguments[0],
-                                                                 cause.message()))
-                  .fold(this::clearedAfter, Result::success);
+                  .fold(cause -> unanswered(cause, directory, arguments),
+                        output -> answered(output, arguments));
     }
 
-    private Result<CommandOutput> clearedAfter(Cause cause) {
+    /// A fetch with its cleanup that git ended itself with 0 shows that the mirror's cleanup fits its memory.
+    private Result<CommandOutput> answered(CommandOutput output, String... arguments) {
+        if (output.exit() == 0 && cleansUp(arguments)) {
+            care.fetched(repo);
+        }
+
+        return Result.success(output);
+    }
+
+    private static boolean cleansUp(String... arguments) {
+        return FETCH.equals(arguments[0]) && !List.of(arguments).contains(NO_CLEANUP);
+    }
+
+    /// FER (degrade forward, temper#589): a fetch killed for its memory is repeated ONCE without the cleanup it starts, after the clearing. The cleanup stays due, so without
+    /// this every later preparation of the host would end the same way; the alarm names the mirror. A clearing that was refused allows no further git.
+    private Result<CommandOutput> unanswered(Cause cause, Path directory, String... arguments) {
+        var notMade = SourceError.NotMade.notMade("git " + arguments[0], cause.message());
+
         return care.cleared(mirror, ticket)
-                   .fold(Cause::result,
-                         _ -> cause.result());
+                   .fold(_ -> notMade.<CommandOutput> result(),
+                         _ -> cause instanceof ScopedGit.OutOfMemory && cleansUp(arguments)
+                              ? withoutCleanup(cause, directory, arguments)
+                              : notMade.<CommandOutput> result());
+    }
+
+    private Result<CommandOutput> withoutCleanup(Cause cause, Path directory, String... arguments) {
+        care.outgrown(repo, cause);
+
+        return called(directory,
+                      Stream.concat(Stream.of(FETCH, NO_CLEANUP),
+                                    Stream.of(arguments).skip(1)).toArray(String[]::new));
     }
 
     private static Result<String> succeeded(CommandOutput output, Fn1<Cause, String> refusal) {
