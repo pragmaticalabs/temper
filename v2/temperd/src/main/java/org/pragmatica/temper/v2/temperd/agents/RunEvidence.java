@@ -16,7 +16,7 @@ import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 sealed interface RunEvidence {
     /// `run_use` and `run_sampled_max` are written through `NULLIF(?, -1)`: a run that is no evidence, or has no sample, has none.
     /// `run_sampled_max` is the record's pinned maximum as sampled; `run_use` may instead be the limit the run hit.
-    String WRITE = "UPDATE tickets SET shape_key = ?, run_use = NULLIF(?, -1), run_own_limit = ?, run_below_asked = ?, run_ended_at = ?, "
+    String WRITE = "UPDATE tickets SET shape_key = ?, run_use = NULLIF(?, -1), run_complete = ?, run_own_limit = ?, run_below_asked = ?, run_ended_at = ?, "
                  + "run_asked = ?, run_sampled_max = NULLIF(?, -1) WHERE id = ?";
 
     static Promise<Unit> written(SqlConnector tx, Ticket ticket, TicketRecord record, UtcInstant now) {
@@ -28,12 +28,15 @@ sealed interface RunEvidence {
         return tx.update(WRITE,
                          ShapeKey.shapeKey(submission.spec()).text(),
                          use.or(-1L),
+                         LearnedBooking.completed(submission.spec(),
+                                                  record,
+                                                  verdict),
                          LearnedBooking.hitOwnLimit(verdict,
                                                     record.memOwnOomKills()),
                          submission.budget() < asked,
                          now.value(),
                          asked,
-                         record.memPinnedMaxBytes().or(-1L),
+                         LearnedBooking.reading(record.memPinnedMaxBytes()).or(-1L),
                          ticket.id().text())
                  .map(_ -> Unit.unit());
     }

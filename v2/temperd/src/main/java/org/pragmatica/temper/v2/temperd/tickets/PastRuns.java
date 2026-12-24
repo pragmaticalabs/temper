@@ -1,12 +1,12 @@
 package org.pragmatica.temper.v2.temperd.tickets;
 
-import java.util.List;
-
 import org.pragmatica.aether.resource.db.SqlConnector;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
+import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.controller.BookingMode;
 import org.pragmatica.temper.v2.controller.LearnedBooking;
+import org.pragmatica.temper.v2.controller.LearnedBooking.Past;
 import org.pragmatica.temper.v2.controller.ShapeKey;
 import org.pragmatica.temper.v2.controller.Submission;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
@@ -15,9 +15,14 @@ import org.pragmatica.temper.v2.temperd.rows.BookingModes;
 
 /// The booking a submit learns from the past runs of its shape (#576).
 sealed interface PastRuns {
-    /// The newest [LearnedBooking#RUNS] runs of a shape that are evidence, by the index of V013.
-    String LAST_USES = "SELECT run_use FROM tickets WHERE md5(shape_key) = md5(?) AND shape_key = ? AND run_use IS NOT NULL"
-                     + " ORDER BY run_ended_at DESC LIMIT " + LearnedBooking.RUNS;
+    /// The highest use of the newest [LearnedBooking#RUNS] completed runs of a shape, and of the incomplete ones since the oldest of those (all of them
+    /// while there are fewer completed runs): an incomplete run takes no place, so it pushes nothing out. 0 is none; no stored use is 0.
+    String HIGHEST_USES = "WITH runs AS (SELECT run_use, run_complete, run_ended_at FROM tickets"
+                        + " WHERE md5(shape_key) = md5(?) AND shape_key = ? AND run_use IS NOT NULL),"
+                        + " oldest AS (SELECT run_ended_at FROM runs WHERE run_complete ORDER BY run_ended_at DESC OFFSET " + (LearnedBooking.RUNS - 1)
+                        + " LIMIT 1) SELECT coalesce(max(run_use) FILTER (WHERE run_complete), 0) AS completed,"
+                        + " coalesce(max(run_use) FILTER (WHERE NOT run_complete), 0) AS incomplete FROM runs"
+                        + " WHERE run_ended_at >= coalesce((SELECT run_ended_at FROM oldest), '-infinity'::timestamptz)";
 
     /// What a submit does with the learned value: `stored` is written beside the ticket, and booked when `booked`.
     record Booking(Option<Long> stored, boolean booked) {
@@ -52,16 +57,26 @@ sealed interface PastRuns {
     private static Promise<Option<Long>> fromRuns(SqlConnector connector, Spec spec) {
         var key = ShapeKey.shapeKey(spec).text();
 
-        return connector.queryList(LAST_USES,
-                                   row -> row.getLong("run_use"),
-                                   key,
-                                   key)
-                        .map(uses -> Option.some(booking(spec, uses)))
+        return connector.queryOne(HIGHEST_USES,
+                                  row -> Result.all(row.getLong("completed"),
+                                                    row.getLong("incomplete"))
+                                               .map(PastRuns::past),
+                                  key,
+                                  key)
+                        .map(past -> Option.some(booking(spec, past)))
                         .recover(_ -> Option.none());
     }
 
-    private static long booking(Spec spec, List<Long> uses) {
-        return LearnedBooking.booking(spec.asked(), spec.kind(), LearnedBooking.filtered(spec), uses);
+    private static Past past(long completed, long incomplete) {
+        return Past.past(use(completed), use(incomplete));
+    }
+
+    private static Option<Long> use(long highest) {
+        return Option.some(highest).filter(bytes -> bytes > 0);
+    }
+
+    private static long booking(Spec spec, Past past) {
+        return LearnedBooking.booking(spec.asked(), spec.kind(), LearnedBooking.filtered(spec), past);
     }
 
     record unused() implements PastRuns {}

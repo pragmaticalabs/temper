@@ -40,6 +40,47 @@ class LearnedBookingHttpTest extends SubmitTestBase {
     }
 
     @Test
+    void submit_afterOnlyAnIncompleteRun_learnsNothingSmall() throws Exception {
+        host("h1", "ACTIVE", 64, "now()");
+        incompleteRun("past00000001", "" + GIB / 2, "now()");
+
+        assertThat(column(idOf(submit(raw(8))), "budget_learned")).isEqualTo("" + 8 * GIB);
+    }
+
+    @Test
+    void incompleteRuns_pushNoCompletedRunOut() throws Exception {
+        host("h1", "ACTIVE", 64, "now()");
+        pastRun("past00000001", raw(8), "" + 3 * GIB, "now() - interval '2 hours'");
+
+        for (var run = 0; run < 25; run++) {
+            incompleteRun("stop000000%02d".formatted(run), "" + GIB, "now()");
+        }
+
+        assertThat(column(idOf(submit(raw(8))), "budget_learned")).isEqualTo("" + LEARNED);
+    }
+
+    @Test
+    void anIncompleteRunThatUsedMore_raisesTheBooking() throws Exception {
+        host("h1", "ACTIVE", 64, "now()");
+        pastRun("past00000001", raw(8), "" + 3 * GIB, "now()");
+        incompleteRun("stop00000001", "" + 5 * GIB, "now() - interval '1 hour'");
+
+        assertThat(column(idOf(submit(raw(8))), "budget_learned")).isEqualTo("" + 7 * GIB);
+    }
+
+    @Test
+    void anIncompleteRunOlderThanTheLastTwentyCompleted_isForgotten() throws Exception {
+        host("h1", "ACTIVE", 64, "now()");
+        incompleteRun("stop00000001", "" + 5 * GIB, "now() - interval '2 hours'");
+
+        for (var run = 0; run < 20; run++) {
+            pastRun("evid000000%02d".formatted(run), raw(8), "" + 3 * GIB, "now() - interval '1 hour'");
+        }
+
+        assertThat(column(idOf(submit(raw(8))), "budget_learned")).isEqualTo("" + LEARNED);
+    }
+
+    @Test
     void submit_whenTheHistoryCannotBeRead_booksAsked_andSucceeds() throws Exception {
         host("h1", "ACTIVE", 64, "now()");
         harness.executeInSchema("ALTER TABLE tickets RENAME COLUMN run_use TO run_gone");
@@ -150,13 +191,21 @@ class LearnedBookingHttpTest extends SubmitTestBase {
         harness.executeInSchema("INSERT INTO booking_mode(mode, set_at) VALUES ('" + mode + "', now())");
     }
 
-    /// A finished run of `spec`'s shape as the ingest leaves it: `use` and `endedAt` are SQL expressions.
     private void pastRun(String id, RawSpec spec, String use, String endedAt) throws Exception {
+        endedRun(id, spec, use, true, endedAt);
+    }
+
+    private void incompleteRun(String id, String use, String endedAt) throws Exception {
+        endedRun(id, raw(8), use, false, endedAt);
+    }
+
+    /// A finished run of `spec`'s shape as the ingest leaves it: `use` and `endedAt` are SQL expressions.
+    private void endedRun(String id, RawSpec spec, String use, boolean complete, String endedAt) throws Exception {
         var shape = ShapeKey.shapeKey(Spec.parse(spec, 1L << 50).unwrap()).text();
 
         harness.executeInSchema("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state,"
-                                + " state_detail, shape_key, run_use, run_ended_at) VALUES ('" + id + "', '{}'::jsonb, 5, now(), now(), 1,"
-                                + " 'source', 0, 'PAST', '{}'::jsonb, '" + shape + "', " + use + ", " + endedAt + ")");
+                                + " state_detail, shape_key, run_use, run_complete, run_ended_at) VALUES ('" + id + "', '{}'::jsonb, 5, now(), now(), 1,"
+                                + " 'source', 0, 'PAST', '{}'::jsonb, '" + shape + "', " + use + ", " + complete + ", " + endedAt + ")");
     }
 
     private String column(String id, String name) throws Exception {

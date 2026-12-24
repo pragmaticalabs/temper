@@ -224,13 +224,13 @@ public record Ticket(Submission submission,
                : this;
     }
 
-    /// #563: whatever way the controller ends a running row, a requested cancel is what ended it; only `CANCELLED` is never booked again.
     /// Whether a run that ended with `verdict` says nothing about what its job needs (#576, [LearnedBooking]): it is lost, cancelled
     /// or refused. A booking reads nothing else of a lost verdict, its reason included, so a host OOM moves no booking.
     static boolean saysNothingAboutItsUse(Verdict verdict) {
         return verdict instanceof Verdict.Lost || verdict instanceof Verdict.Cancelled || verdict instanceof Verdict.Refused;
     }
 
+    /// #563: whatever way the controller ends a running row, a requested cancel is what ended it; only `CANCELLED` is never booked again.
     private Verdict cancelledOr(LostReason reason) {
         return cancelRequested()
                ? Verdict.Cancelled.cancelled()
