@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.unit;
 
+import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.book.AcceptRecord;
@@ -24,17 +25,20 @@ public record JobStart(TicketStore tickets,
                        UnitIdentities identities,
                        UnitStarter starter,
                        Preparations preparations,
-                       TicketProbe probe) {
+                       TicketProbe probe,
+                       Fn1<Result<String>, TicketId> confirm) {
     public JobStart(TicketStore tickets,
                     UnitIdentities identities,
                     UnitStarter starter,
                     Preparations preparations,
-                    TicketProbe probe) {
+                    TicketProbe probe,
+                    Fn1<Result<String>, TicketId> confirm) {
         this.tickets = tickets;
         this.identities = identities;
         this.starter = starter;
         this.preparations = preparations;
         this.probe = probe;
+        this.confirm = confirm;
         Components.nonNull(this);
     }
 
@@ -42,8 +46,9 @@ public record JobStart(TicketStore tickets,
                                     UnitIdentities identities,
                                     UnitStarter starter,
                                     Preparations preparations,
-                                    TicketProbe probe) {
-        return new JobStart(tickets, identities, starter, preparations, probe);
+                                    TicketProbe probe,
+                                    Fn1<Result<String>, TicketId> confirm) {
+        return new JobStart(tickets, identities, starter, preparations, probe, confirm);
     }
 
     public Result<Unit> start(TicketId id) {
@@ -57,7 +62,16 @@ public record JobStart(TicketStore tickets,
         return tickets.sealed(id)
                       .flatMap(sealed -> sealed
                                          ? success(unit())
-                                         : prepared(id));
+                                         : unsealed(id));
+    }
+
+    /// A record that is there without its durable marker (a kill between the two) is confirmed, and nothing is prepared.
+    private Result<Unit> unsealed(TicketId id) {
+        return tickets.recorded(id)
+                      .flatMap(recorded -> recorded
+                                           ? confirm.apply(id)
+                                                    .mapToUnit()
+                                           : prepared(id));
     }
 
     private Result<Unit> prepared(TicketId id) {
@@ -84,9 +98,12 @@ public record JobStart(TicketStore tickets,
                                      : success(unit()));
     }
 
-    /// The ticket's start: its accept is read; a ticket with one has its docker probe begun (#414: off the poll, recorded once with the ticket) and its preparation begun, one with none starts nothing.
+    /// The ticket's start. A unit already there (temper#568) is picked up and nothing is prepared; while that read fails nothing is prepared either. Otherwise its accept is read; a ticket with one has its docker probe begun (#414: off the poll, recorded once with the ticket) and its preparation begun, one with none starts nothing.
     private Result<Unit> begun(TicketId id) {
-        return accepted(id);
+        return starter.adopt(id)
+                      .flatMap(found -> found.isPresent()
+                                        ? success(unit())
+                                        : accepted(id));
     }
 
     private Result<Unit> accepted(TicketId id) {

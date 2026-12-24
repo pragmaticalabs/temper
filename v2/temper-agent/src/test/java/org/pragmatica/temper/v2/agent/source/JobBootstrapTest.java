@@ -69,7 +69,7 @@ class JobBootstrapTest {
         assertThat(done.exit()).as(done.output()).isZero();
         assertThat(fx.calls()).hasSize(3);
         assertThat(fx.calls().get(0)).contains("install -DskipTests -pl core -am").doesNotContain("-Dtest").doesNotContain("-pl app");
-        assertThat(fx.calls().get(1)).contains("MAVEN_ARGS= ARGS=-B help:effective-pom").doesNotContain("install");
+        assertThat(fx.calls().get(1)).contains("MAVEN_ARGS=-Daether.connector.connectTimeout=10000 -Daether.connector.requestTimeout=60000 ARGS=-B help:effective-pom").doesNotContain("install");
         assertThat(fx.calls().get(2)).contains("-pl app -am test -Dtest=FooTest").doesNotContain("install");
     }
 

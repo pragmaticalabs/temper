@@ -423,7 +423,7 @@ public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
         return switch (cause) {
             case OOM_OWN -> stepAbove(memory);
             case OOM, ARCHIVE_FAILED -> Option.some(memory);
-            case DEPS_TRANSFER, DOCKER_RESTART, ORPHANED, DISK -> Option.none();
+            case DEPS_TRANSFER, DOCKER_RESTART, ORPHANED, NO_OUTPUT, DISK -> Option.none();
             case HOST_SILENT, REFUSED, CANCELLED, EXPIRED, KILLED, TIMEOUT, OOM_JVM, BOOTSTRAP, DOCKER_UNAVAILABLE, DOCKER_PROBE_INFRA, DEPS_UNRESOLVED, UNDECIDED, PRODUCT, NONE -> Option.none();
         };
     }
