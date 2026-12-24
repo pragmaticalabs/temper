@@ -460,8 +460,9 @@ public record SourceWorkspace(SourceFetch fetch,
         care.outgrown(repo, cause);
 
         return called(directory,
-                      Stream.concat(Stream.of(FETCH, NO_CLEANUP),
-                                    Stream.of(arguments).skip(1)).toArray(String[]::new));
+                      Stream.concat(Stream.of(arguments[0], NO_CLEANUP),
+                                    Stream.of(arguments).skip(1))
+                            .toArray(String[]::new));
     }
 
     private static Result<String> succeeded(CommandOutput output, Fn1<Cause, String> refusal) {
