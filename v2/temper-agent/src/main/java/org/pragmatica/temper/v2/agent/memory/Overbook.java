@@ -13,8 +13,8 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 
 /// O-1224: how far bookings may pass `H` on a host whose last answer stated a percent, with what the host says at this decision.
 /// `free = max(H - book, min(H * percent / 100 - book, MemAvailable - 6 GiB - unstarted))`, never below 0: never less than without a percent,
-/// and the part above `H` only into memory that is free now. `unstarted` is what accepted jobs whose unit has not started are booked for, the
-/// earlier offers of the same answer among them: they use nothing yet, so `MemAvailable` does not show them. Named limit: a started job that has not
+/// and the part above `H` only into memory that is free now. `unstarted` is what accepted jobs without a grant are booked for, the earlier
+/// offers of the same answer among them: they use nothing yet, so `MemAvailable` does not show them. Named limit: a started job that has not
 /// grown to its peak is counted by what it uses now; only the percent and the job limit hold for the rest.
 public record Overbook(int percent, Option<Long> available, long unstarted, boolean loaded) {
     /// Memory that overbooking leaves free on the host.

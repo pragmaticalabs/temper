@@ -118,25 +118,18 @@ public record Admission(HostFiles files,
         return Result.all(cgroups.memoryMax(Cgroups.QUEUE),
                           cgroups.residue(Cgroups.QUEUE,
                                           agentCgroup.unit(),
-                                          book.jobCgroups(agentCgroup)),
-                          overbook(book))
-                     .map((queue, residue, overbook) -> Standing.standing(Headroom.h(queue, agentTerm, residue),
-                                                                          residue,
-                                                                          book.sum())
-                                                                .withOverbook(overbook));
+                                          book.jobCgroups(agentCgroup)))
+                     .map((queue, residue) -> Standing.standing(Headroom.h(queue, agentTerm, residue),
+                                                                residue,
+                                                                book.sum())
+                                                      .withOverbook(overbook(book)));
     }
 
-    private Result<Option<Overbook>> overbook(JobBook book) {
-        return overbookPercent.map(percent -> overbook(book, percent).map(Option::some))
-                              .or(success(Option.none()));
-    }
-
-    private Result<Overbook> overbook(JobBook book, int percent) {
-        return book.unstarted(tickets)
-                   .map(unstarted -> Overbook.read(files,
-                                                   percent,
-                                                   unstarted,
-                                                   Runtime.getRuntime().availableProcessors()));
+    private Option<Overbook> overbook(JobBook book) {
+        return overbookPercent.map(percent -> Overbook.read(files,
+                                                            percent,
+                                                            book.unstarted(),
+                                                            Runtime.getRuntime().availableProcessors()));
     }
 
     private Result<Long> memTotal() {

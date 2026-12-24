@@ -23,8 +23,6 @@ public interface TicketStore {
     Result<Boolean> recorded(TicketId id);
     /// Whether the agent recorded a cancel of the ticket (`BookPaths.CANCEL` is there).
     Result<Boolean> cancelRequested(TicketId id);
-    /// Whether the ticket's unit has started (`BookPaths.UNIT` is there): a grant comes first, and the source is prepared between the two.
-    Result<Boolean> started(TicketId id);
     /// The instant of the ticket's grant (the window baseline's `at` in its `grant.json`), or `none` when the file is proven absent. A `grant.json` that is there and does not parse (one written by an agent of an older shape,
     /// #364 F4) is the failure `GrantUnparseable`, apart from a file that cannot be read.
     Result<Option<UtcInstant>> grantedAt(TicketId id);
