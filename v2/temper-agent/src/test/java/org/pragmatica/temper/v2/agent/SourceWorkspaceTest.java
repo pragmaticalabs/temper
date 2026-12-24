@@ -225,7 +225,32 @@ class SourceWorkspaceTest {
                                                                            .contains(" LC_ALL=C ")
                                                                            .contains(" -c core.hooksPath=/dev/null ")
                                                                            .contains(" -c transfer.fsckObjects=true ")
-                                                                           .contains(" -c core.fsmonitor=false "));
+                                                                           .contains(" -c core.fsmonitor=false ")
+                                                                           .contains(" -c gc.autoDetach=false "));
+    }
+
+    /// temper#589: git's own cleanup ends before the fetch that starts it does, so it lies inside the mirror's exclusion and no worktree is added beside it. A detached cleanup
+    /// would skip its work for a day because of the `gc.log` an earlier failure left; real git shows here that this one does not.
+    @Test
+    void theCleanupThatAFetchStarts_isDoneWhenThePreparationReturns_andAnOldFailureDoesNotStopIt() throws Exception {
+        git(mirror, "config", "gc.autoPackLimit", "1");
+        git(mirror, "config", "fetch.unpackLimit", "1");
+        git(work, "branch", "second", "HEAD~1");
+        git(mirror, "fetch", "-q", work.toString(), "second:refs/heads/second");
+        Files.writeString(mirror.resolve("gc.log"), "fatal: bad object worktrees/x/HEAD\n");
+        assertThat(packs()).as("before").isEqualTo(1);
+
+        var made = prepare(bundle, sha256(bundle), head, directory.resolve("ws/t-15b"));
+
+        assertThat(made.isSuccess()).as(describe(made)).isTrue();
+        assertThat(packs()).as("the bundle's pack and the older one are one pack now").isEqualTo(1);
+        assertThat(mirror.resolve("gc.log")).doesNotExist();
+    }
+
+    private long packs() throws IOException {
+        try (var files = Files.list(mirror.resolve("objects/pack"))) {
+            return files.filter(file -> file.toString().endsWith(".pack")).count();
+        }
     }
 
     @Test
