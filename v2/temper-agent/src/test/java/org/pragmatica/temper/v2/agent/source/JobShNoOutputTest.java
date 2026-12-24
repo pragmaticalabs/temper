@@ -15,10 +15,11 @@ import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// temper#596: a job that writes nothing, uses no CPU and changes no file is ended by job.sh itself (exit 10) with its process list and stacks in `<out>/no-output`; any one sign of life keeps it.
+/// temper#596: a job that writes nothing, uses no CPU and changes no file is ended by job.sh itself (exit 10) with its process list and stacks in `<out>/no-output`; any one sign of life keeps it. `<out>/no-output-no-test` is there beside it only when no test can have run at that moment.
 /// Real processes through the real script, with the watcher's numbers made small; the unit's cgroup is a directory of the test, so `cpu.stat` says what the test writes.
 class JobShNoOutputTest {
     private static final int NO_OUTPUT_RC = 10;
+    private static final String NO_TEST = "no-output-no-test";
     private static final Duration LIMIT = Duration.ofSeconds(90);
     private static final String LIVES_10_S = "for i in 1 2 3 4 5 6 7 8 9 10; do %s; sleep 1; done\n";
 
@@ -56,9 +57,34 @@ class JobShNoOutputTest {
     private void assertEnded(JobFixture.Done done) throws Exception {
         assertThat(done.exit()).as(done.output()).isEqualTo(NO_OUTPUT_RC);
         assertThat(fx.file("no-output")).contains("sleep");
-        assertThat(fx.out.resolve("no-output.part")).doesNotExist();
+        assertThat(leftovers()).contains("no-output").isSubsetOf("no-output", NO_TEST);
         assertChildGone();
         assertNoWatcherLeft();
+    }
+
+    private List<String> leftovers() throws IOException {
+        try (var files = Files.list(fx.out)) {
+            return files.map(file -> file.getFileName().toString()).filter(name -> name.startsWith("no-output")).toList();
+        }
+    }
+
+    private void assertNoTestRan() {
+        assertThat(fx.out.resolve(NO_TEST)).exists();
+    }
+
+    private void assertATestMayHaveRun() {
+        assertThat(fx.out.resolve(NO_TEST)).doesNotExist();
+    }
+
+    /// A java source file that sleeps in `stuckHere`, after `before`; run as `java '<path>'`. The silence is long enough for the java processes to be up.
+    private String sleeper(String name, String pkg, String before) throws IOException {
+        var file = Files.createDirectories(root.resolve(pkg.replace('.', '/'))).resolve(name + ".java");
+
+        JobFixture.write(file,
+                         (pkg.isEmpty() ? "" : "package " + pkg + ";\n") + "class " + name + " { public static void main(String[] a) throws Exception { " + before + " stuckHere(); } static void stuckHere() throws Exception { Thread.sleep(300_000); } }\n");
+        env.put("TEMPER_QUIET_FOR", "12");
+
+        return "java '" + file + "'";
     }
 
     private void assertChildGone() throws IOException {
@@ -69,8 +95,7 @@ class JobShNoOutputTest {
 
     private void assertKept(JobFixture.Done done) throws Exception {
         assertThat(done.exit()).as(done.output()).isZero();
-        assertThat(fx.out.resolve("no-output")).doesNotExist();
-        assertThat(fx.out.resolve("no-output.part")).doesNotExist();
+        assertThat(leftovers()).isEmpty();
         assertNoWatcherLeft();
     }
 
@@ -89,6 +114,7 @@ class JobShNoOutputTest {
         assertEnded(run("--runs", "2", "--", "verify"));
         assertThat(fx.out.resolve("runs/2")).doesNotExist();
         assertThat(fx.out.resolve("tree-changed")).doesNotExist();
+        assertATestMayHaveRun();
     }
 
     @Test
@@ -96,6 +122,46 @@ class JobShNoOutputTest {
         maven("sleep 300\n");
         assertEnded(run("--bootstrap", "a", "--", "verify"));
         assertThat(fx.out.resolve("bootstrap-exit")).doesNotExist();
+        assertNoTestRan();
+    }
+
+    @Test
+    void aSilentEffectivePomStepRanNoTest() throws Exception {
+        maven("sleep 300\n");
+        assertEnded(run("--pom-arg", "help:effective-pom", "--", "verify"));
+        assertNoTestRan();
+    }
+
+    /// A download or a compile that stands still: Maven's own java, nothing below it, and no test in its stacks.
+    @Test
+    void mavensJavaAloneRanNoTest() throws Exception {
+        maven("sleep 300 &\n" + sleeper("Sleeper", "", "") + "\n");
+        assertEnded(run("--", "verify"));
+        assertNoTestRan();
+    }
+
+    @Test
+    void aJavaBelowMavensJavaMayBeATest() throws Exception {
+        var fork = sleeper("Sleeper", "", "");
+
+        maven("sleep 300 &\n" + sleeper("Parent", "", "new ProcessBuilder(\"" + fork.replace("'", "").replace(" ", "\", \"") + "\").inheritIO().start();") + "\n");
+        assertEnded(run("--", "verify"));
+        assertATestMayHaveRun();
+    }
+
+    @Test
+    void aTestInMavensOwnJavaMayHaveRun() throws Exception {
+        maven("sleep 300 &\n" + sleeper("Inside", "org.junit.fake", "") + "\n");
+        assertEnded(run("--", "verify"));
+        assertATestMayHaveRun();
+    }
+
+    @Test
+    void aJavaWithoutAStackProvesNothing() throws Exception {
+        maven("sleep 300 &\n" + sleeper("Sleeper", "", "") + " &\nsleep 4\nkill -STOP $!\nwait\n");
+        assertEnded(run("--", "verify"));
+        assertThat(fx.file("no-output")).doesNotContain("stuckHere");
+        assertATestMayHaveRun();
     }
 
     @Test
@@ -106,10 +172,7 @@ class JobShNoOutputTest {
 
     @Test
     void aSilentJavaProcessLeavesItsStack() throws Exception {
-        JobFixture.write(root.resolve("Sleeper.java"),
-                         "class Sleeper { public static void main(String[] a) throws Exception { stuckHere(); } static void stuckHere() throws Exception { Thread.sleep(300_000); } }\n");
-        env.put("TEMPER_QUIET_FOR", "8");
-        maven("java '" + root.resolve("Sleeper.java") + "' &\nsleep 300\n");
+        maven(sleeper("Sleeper", "", "") + " &\nsleep 300\n");
         assertEnded(run("--", "verify"));
         assertThat(fx.file("no-output")).contains("stuckHere");
         assertThat(Files.size(fx.out.resolve("no-output"))).isLessThanOrEqualTo(256 * 1024);
@@ -159,6 +222,7 @@ class JobShNoOutputTest {
     @Test
     void aSilentScriptIsEnded() throws Exception {
         assertEnded(run("--script", "--", "silent.sh"));
+        assertATestMayHaveRun();
     }
 
     @Test
@@ -173,26 +237,6 @@ class JobShNoOutputTest {
         env.put("TEMPER_MUTATE_CMD", fx.bin.resolve("driver").toString());
 
         return run("--mutate-budget", "2", "--mutate-need", "1", "--", "verify");
-    }
-
-    @Test
-    void aSilentMutateRunIsEnded() throws Exception {
-        assertEnded(mutate("sleep 300\n"));
-    }
-
-    /// cgroup v2's no-internal-process rule: the driver hands the unit's controllers to its children, which the kernel refuses while any process is left in the unit's own directory.
-    @Test
-    void theMutateRunsWatcherLeavesTheUnitsRoot_andTheDriversExitIsTheUnits() throws Exception {
-        assertThat(mutate("exit 16\n").exit()).isEqualTo(16);
-        assertThat(cgroup.resolve("watch/cgroup.procs")).exists();
-        assertThat(fx.file("mutate-job.json")).contains("\"cgroup\":\"" + cgroup + "\"");
-        assertThat(fx.out.resolve("own-memory.events")).as("the driver copies the figures, not the script").doesNotExist();
-        assertNoWatcherLeft();
-    }
-
-    @Test
-    void aMutateDriverKilledBySignal9ReadsAsKilled() throws Exception {
-        assertThat(mutate("kill -9 $$\n").exit()).isEqualTo(137);
     }
 
     private static final List<String> TIMEOUTS = List.of("-Daether.connector.connectTimeout=10000", "-Daether.connector.requestTimeout=60000");

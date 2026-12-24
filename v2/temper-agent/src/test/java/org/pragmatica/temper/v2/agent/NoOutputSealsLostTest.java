@@ -21,7 +21,7 @@ import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// temper#596: a job the watcher of `job.sh` ended (exit 10 and `<out>/no-output`) seals `LOST(no-output)`, also with a failed test on record, whose count stays; and its log tail holds every log it has, the list and stacks last.
+/// temper#596: a job the watcher of `job.sh` ended (exit 10 and `<out>/no-output`) seals `LOST(no-output)` only with `job.sh`'s proof that no test ran (`<out>/no-output-no-test`), `FAILED(no-output)` without it; and its log tail holds every log it has, the list and stacks last.
 class NoOutputSealsLostTest {
     private static final TicketId ID = SealFixture.TICKET;
     private static final String EXIT_10 = UnitShowFixture.shown("failed", "failed", "exit-code", "exited", 10);
@@ -59,8 +59,8 @@ class NoOutputSealsLostTest {
     }
 
     @Test
-    void theWatchersEndingIsLost(@TempDir Path root, @TempDir Path state) throws Exception {
-        var record = sealed(root, state, EXIT_10, Map.of("no-output", "list"));
+    void aHangWithNoTestRunningIsLost(@TempDir Path root, @TempDir Path state) throws Exception {
+        var record = sealed(root, state, EXIT_10, Map.of("no-output", "list", "no-output-no-test", ""));
 
         assertThat(record.exit()).isEqualTo(Exit.Exited.exited(10));
         assertThat(verdict(record)).isEqualTo("LOST(no-output)");
@@ -68,8 +68,16 @@ class NoOutputSealsLostTest {
     }
 
     @Test
-    void aScriptThatHungIsLostToo(@TempDir Path root, @TempDir Path state) throws Exception {
-        assertThat(verdict(sealed(root, state, EXIT_10, Map.of("no-output", "list", "script.log", "")))).isEqualTo("LOST(no-output)");
+    void aHangThatMayBeATestsIsFailed(@TempDir Path root, @TempDir Path state) throws Exception {
+        var record = sealed(root, state, EXIT_10, Map.of("no-output", "list"));
+
+        assertThat(verdict(record)).isEqualTo("FAILED(no-output)");
+        assertThat(cause(record)).isEqualTo("product");
+    }
+
+    @Test
+    void aScriptThatHungIsFailedToo(@TempDir Path root, @TempDir Path state) throws Exception {
+        assertThat(verdict(sealed(root, state, EXIT_10, Map.of("no-output", "list", "script.log", "")))).isEqualTo("FAILED(no-output)");
     }
 
     @Test
@@ -78,12 +86,12 @@ class NoOutputSealsLostTest {
     }
 
     @Test
-    void aFailedTestOnRecordDoesNotMakeItAVerdict_andStaysCounted(@TempDir Path root, @TempDir Path state) throws Exception {
+    void aFailedTestOnRecordIsNeverLost(@TempDir Path root, @TempDir Path state) throws Exception {
         var report = "<testsuite name=\"p.T\" tests=\"1\"><testcase name=\"a\" classname=\"p.T\"><failure message=\"m\" type=\"t\">boom</failure></testcase></testsuite>";
-        var record = sealed(root, state, EXIT_10, Map.of("no-output", "list", "marker", "1\n", "runs/1/reports/target/surefire-reports/TEST-p.T.xml", report));
+        var record = sealed(root, state, EXIT_10, Map.of("no-output", "list", "no-output-no-test", "", "marker", "1\n", "runs/1/reports/target/surefire-reports/TEST-p.T.xml", report));
 
         assertThat(record.counts().failed()).isEqualTo(1);
-        assertThat(verdict(record)).isEqualTo("LOST(no-output)");
+        assertThat(verdict(record)).isEqualTo("FAILED(tests)");
     }
 
     private static String tail(Path root, Map<String, String> files) throws Exception {
