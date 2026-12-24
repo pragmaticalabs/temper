@@ -30,7 +30,10 @@ public record Fleet(List<Host> hosts) {
     /// True when every host that is not RETIRED reports its mirrors and none holds `repository` (#565). A drained or silent host counts with its last list; with no
     /// such host at all, or one that reports no list, nothing is known to lack it.
     public boolean lacks(String repository) {
-        return false;
+        var counted = notRetired().toList();
+
+        return ! counted.isEmpty() && counted.stream()
+                                             .noneMatch(host -> host.holds(repository));
     }
 
     /// The repositories the hosts that are not RETIRED report, sorted, each once without case.
