@@ -61,7 +61,7 @@ class QuickJobsGoFirstCoreTest {
         assertThat(against(spec("build", List.of("FooTest"), List.of("FooIT"), false, SHORT), 4 * GIB)).as("an IT").isEqualTo("older0000000");
         assertThat(against(spec("build", List.of("FooTest"), List.of(), false, Option.some(2701)), 4 * GIB)).as("over 45 min").isEqualTo("older0000000");
         assertThat(against(spec("build", List.of("FooTest"), List.of(), false, Option.none()), 4 * GIB)).as("no bound").isEqualTo("older0000000");
-        assertThat(against(spec("exec", List.of(), List.of(), false, SHORT), 1 * GIB)).as("exec").isEqualTo("older0000000");
+        assertThat(against(spec("exec", List.of(), List.of(), false, SHORT), 4 * GIB)).as("exec").isEqualTo("older0000000");
         assertThat(WalkOrder.quick(named(), 6 * GIB + 1)).as("over 6 GiB").isFalse();
         assertThat(WalkOrder.quick(spec("build", List.of("FooTest"), List.of(), true, SHORT), 4 * GIB)).as("exclusive").isFalse();
     }
