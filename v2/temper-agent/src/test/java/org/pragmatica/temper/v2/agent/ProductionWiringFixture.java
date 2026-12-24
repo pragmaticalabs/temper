@@ -117,6 +117,10 @@ final class ProductionWiringFixture {
         this(dir, runner, windowHost, Option.some((FindingsSource) (id, spec) -> Result.success(SealFixture.FINDINGS)), controller, prepareDeadline, Option.none(), Clock.systemUTC());
     }
 
+    ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, String controller, UnaryOperator<AgentSeams> shaped) {
+        this(dir, runner, windowHost, Option.some((FindingsSource) (id, spec) -> Result.success(SealFixture.FINDINGS)), controller, AgentSeams.PREPARE_DEADLINE, Option.none(), Clock.systemUTC(), shaped);
+    }
+
     private ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, Option<FindingsSource> findings, String controller) {
         this(dir, runner, windowHost, findings, controller, AgentSeams.PREPARE_DEADLINE, Option.none(), Clock.systemUTC());
     }

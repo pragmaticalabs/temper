@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent;
 
+import org.pragmatica.lang.Option;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -65,14 +66,14 @@ class StoredRawArgumentIsNotRunTest {
         var files = DiskTickets.diskTickets(HostDirectories.rootedDirectories(base), HostAdapters.rootedFiles(base), tickets.toString());
         var identities = UnitIdentityFile.unitIdentityFile(tickets);
         var argv = UnitArgv.unitArgv(UnitFixture.UID, UnitFixture.SCRIPT).unwrap();
-        var starter = UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, identities, IdentityStop.identityStop(host, StopFixture.MANAGER, identities), BookFixture.AGENT_CG);
+        var starter = UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, identities, IdentityStop.identityStop(host, StopFixture.MANAGER, identities), BookFixture.AGENT_CG, _ -> Result.success(Option.none()));
         var offer = UnitFixture.offer("build", B);
         var accept = tickets.resolve(id.value()).resolve(BookPaths.ACCEPT);
 
         Files.createDirectories(accept.getParent());
         Files.writeString(accept, BookStores.acceptText(AcceptRecord.acceptRecord(offer.id(), offer.seq(), B).withSpec(offer.spec())).unwrap());
         withRawSelector(accept);
-        var start = JobStart.jobStart(BookStores.jsonStore(files), identities, starter, new ReadyPreparations(), new DoneProbe());
+        var start = JobStart.jobStart(BookStores.jsonStore(files), identities, starter, new ReadyPreparations(), new DoneProbe(), _ -> Result.success(""));
 
         start.start(id);
 

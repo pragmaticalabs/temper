@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent;
 
+import org.pragmatica.lang.Result;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -24,7 +25,7 @@ class IdentityRecordedAtStartTest {
     private static UnitStarter starter(StopFixture host, UnitIdentitiesOf identities) {
         var argv = UnitArgv.unitArgv(UnitFixture.UID, UnitFixture.SCRIPT).unwrap();
 
-        return UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, identities.value(), IdentityStop.identityStop(host, StopFixture.MANAGER, identities.value()), BookFixture.AGENT_CG);
+        return UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, identities.value(), IdentityStop.identityStop(host, StopFixture.MANAGER, identities.value()), BookFixture.AGENT_CG, _ -> Result.success(Option.none()));
     }
 
     private interface UnitIdentitiesOf {
@@ -39,8 +40,8 @@ class IdentityRecordedAtStartTest {
 
         assertThat(started).isEqualTo(StopFixture.STARTED);
         assertThat(host.identities.held.get("t00000000001")).isEqualTo(StopFixture.STARTED);
-        assertThat(host.commands.get(0)).startsWith("env XDG_RUNTIME_DIR=/run/user/1001 systemd-run --user --unit=temper-job-t00000000001");
-        assertThat(host.commands.get(1)).startsWith(StopFixture.CTL + "show");
+        assertThat(host.commands.get(1)).startsWith("env XDG_RUNTIME_DIR=/run/user/1001 systemd-run --user --unit=temper-job-t00000000001");
+        assertThat(host.commands.get(2)).startsWith(StopFixture.CTL + "show");
         assertThat(host.stopped()).isFalse();
     }
 

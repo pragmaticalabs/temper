@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.agent;
 
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Option;
 import java.util.List;
 
 import org.pragmatica.temper.v2.agent.unit.IdentityStop;
@@ -24,7 +26,7 @@ class UnitPlacementIsProvenByTheKernelTest {
     private static UnitStarter starter(StopFixture host) {
         var argv = UnitArgv.unitArgv(UnitFixture.UID, UnitFixture.SCRIPT).unwrap();
 
-        return UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, host.identities, IdentityStop.identityStop(host, StopFixture.MANAGER, host.identities), BookFixture.AGENT_CG);
+        return UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, host.identities, IdentityStop.identityStop(host, StopFixture.MANAGER, host.identities), BookFixture.AGENT_CG, _ -> Result.success(Option.none()));
     }
 
     @Test
@@ -55,7 +57,7 @@ class UnitPlacementIsProvenByTheKernelTest {
         UnitFixture.started(starter(host), UnitFixture.offer("build", 2 * UnitFixture.GIB));
 
         var stopAt = host.commands.indexOf(StopFixture.CTL + "stop temper-job-t00000000001");
-        assertThat(host.commands.subList(0, stopAt).stream().filter(command -> command.startsWith(StopFixture.CTL + "show")).count()).isEqualTo(2);
+        assertThat(host.commands.subList(0, stopAt).stream().filter(command -> command.startsWith(StopFixture.CTL + "show")).count()).isEqualTo(3);
         assertThat(host.identities.held).containsKey("t00000000001");
     }
 
