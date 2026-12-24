@@ -66,13 +66,13 @@ class JobBookWriterStartsTheJobTest {
             var stop = new ProductionWiringFixture.Stop();
             var revocation = Revocation.revocation(store, stop, FileTicketWrites.fileTicketWrites(tickets), id -> unit());
             var argv = UnitArgv.unitArgv(UnitFixture.UID, UnitFixture.SCRIPT).unwrap();
-            var starter = UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, identities, IdentityStop.identityStop(host, StopFixture.MANAGER, identities), BookFixture.AGENT_CG);
+            var starter = UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, identities, IdentityStop.identityStop(host, StopFixture.MANAGER, identities), BookFixture.AGENT_CG, _ -> Result.success(Option.none()));
             var window = WindowFixture.under(root).vmstat(10).root("user.slice", 4, 0).root("temper.slice", 1, 1).queueLocal(2)
                                       .docker(3, ENTERED, WindowFixture.DOCKER_GROUP, 5).own("temper.slice/temper-job-1.service", 0, 0).reader();
             var writer = JobBookWriter.jobBookWriter(store,
                                                      DiskTicketCreation.diskTicketCreation(tickets),
                                                      RunWindow.runWindow(files, window, BookFixture.AGENT_CG, "no-copy-of-the-unit"),
-                                                     JobStart.jobStart(store, identities, starter, new ReadyPreparations(), TicketProbe.recording(ProbeFile.probeFile(tickets))),
+                                                     JobStart.jobStart(store, identities, starter, new ReadyPreparations(), TicketProbe.recording(ProbeFile.probeFile(tickets)), _ -> Result.success("")),
                                                      EpochDiscard.epochDiscard(store, files, revocation),
                                                      revocation,
                                                      Retirement.retirement(store, revocation),

@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.agent;
 
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.unit.IdentityStop;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.unit.UnitError;
@@ -42,10 +44,10 @@ class JobManagerIsAParameterTest {
                                                                          "/system.slice/temper-job-t00000000001.service"));
         var argv = UnitArgv.unitArgv(OTHER, UnitFixture.SCRIPT).unwrap();
 
-        var result = UnitFixture.started(UnitStarter.unitStarter(host, OTHER_MANAGER, argv, host.identities, IdentityStop.identityStop(host, OTHER_MANAGER, host.identities), BookFixture.AGENT_CG), UnitFixture.offer("build", 2 * UnitFixture.GIB));
+        var result = UnitFixture.started(UnitStarter.unitStarter(host, OTHER_MANAGER, argv, host.identities, IdentityStop.identityStop(host, OTHER_MANAGER, host.identities), BookFixture.AGENT_CG, _ -> Result.success(Option.none())), UnitFixture.offer("build", 2 * UnitFixture.GIB));
 
         assertThat(UnitFixture.causeOf(result)).isInstanceOf(UnitError.CgroupMisplaced.class);
-        assertThat(host.commands).hasSize(5);
+        assertThat(host.commands).hasSize(6);
         assertAllAddressOther(host);
     }
 
@@ -54,7 +56,7 @@ class JobManagerIsAParameterTest {
         var host = new StopFixture();
         var argv = UnitArgv.unitArgv(OTHER, UnitFixture.SCRIPT).unwrap();
 
-        var result = UnitFixture.started(UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, host.identities, IdentityStop.identityStop(host, StopFixture.MANAGER, host.identities), BookFixture.AGENT_CG), UnitFixture.offer("build", 2 * UnitFixture.GIB));
+        var result = UnitFixture.started(UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, host.identities, IdentityStop.identityStop(host, StopFixture.MANAGER, host.identities), BookFixture.AGENT_CG, _ -> Result.success(Option.none())), UnitFixture.offer("build", 2 * UnitFixture.GIB));
 
         assertThat(UnitFixture.causeOf(result)).isInstanceOf(UnitError.ManagerMismatch.class);
         assertThat(host.commands).isEmpty();

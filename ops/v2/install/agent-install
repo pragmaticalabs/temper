@@ -82,7 +82,7 @@ mkdir "$work/x" && tar -xf "$work/bundle.tar" -C "$work/x" || refuse "bundle can
 derive() {
   local v rc
   v=$(python3 -I "$work/x/temper-terms" derive agent "$1" 2>"$work/derive.err"); rc=$?
-  [ $rc -eq 0 ] || refuse "temper-terms derive agent $1 failed (rc $rc): $(head -n 1 "$work/derive.err")"
+  [ $rc -eq 0 ] || refuse "temper-terms derive agent $1 failed (rc $rc): $(head -n 1 "$work/derive.err"); a bundle of the release before this one is installed by that release's own $LIB.prev/install/agent-install"
   [[ "$v" =~ ^[1-9][0-9]*$ ]] || refuse "temper-terms derive agent $1 printed '$v', not a decimal count"
   printf '%s' "$v"
 }

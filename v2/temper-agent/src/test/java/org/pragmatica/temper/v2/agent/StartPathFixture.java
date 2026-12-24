@@ -18,6 +18,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.UnaryOperator;
 
 import com.sun.net.httpserver.HttpServer;
 import org.pragmatica.lang.Result;
@@ -51,7 +52,7 @@ final class StartPathFixture implements AutoCloseable {
     /// The answers a loop holds: one per poll, enough for a test that polls every 50 ms for seconds.
     private static final int POLLS = 600;
     static final String HEAD = "a".repeat(40);
-    private static final String UNIT_SHOW = UnitShowFixture.identified(StopFixture.FRAGMENT, StopFixture.INVOCATION, StopFixture.CGROUP);
+    private static final String UNIT_SHOW = UnitShowFixture.adoptable(StopFixture.INVOCATION, StopFixture.CGROUP);
     /// How long the wrapper keeps reading the state of a prepare before it gives up (longer than any wait on it).
     private static final long PREPARE_BOUND = 60;
     private static final String PREREQUISITES = "error: Repository lacks these prerequisite commits:\nerror: " + "b".repeat(40) + " \n";
@@ -59,6 +60,14 @@ final class StartPathFixture implements AutoCloseable {
     /// Every git call (the arguments after `-C <dir>`), and every `systemd-run` line, in order.
     final List<String> git = new CopyOnWriteArrayList<>();
     final List<String> started = new CopyOnWriteArrayList<>();
+    /// Every `systemctl stop` of a unit, in order.
+    final List<String> stops = new CopyOnWriteArrayList<>();
+    /// What the unit's `show` answers instead of what the host holds (not loaded before `systemd-run`, running after it).
+    private volatile String shown = "";
+    /// The next `show` of the unit after `systemd-run` fails, this many times.
+    private volatile int showFails;
+    /// The unit whose `show` ends in an `Error`, not in an answer.
+    private volatile String crashing = "";
     /// The first git call waits here when a test holds it; `entered` counts down when one has reached the gate.
     final CountDownLatch entered = new CountDownLatch(1);
     /// The source step of `wiringObservingEnd`: counts down when the prepare of the ticket has ended.
@@ -223,6 +232,10 @@ final class StartPathFixture implements AutoCloseable {
         return observed.ended.await(seconds, TimeUnit.SECONDS);
     }
 
+    ProductionWiringFixture wiring(Path state, UnaryOperator<AgentSeams> shaped) throws IOException {
+        return mirrored(new ProductionWiringFixture(state, this::run, host.root(), controllerUrl(), shaped));
+    }
+
     ProductionWiringFixture wiring(Path state, Duration prepareDeadline) throws IOException {
         return mirrored(new ProductionWiringFixture(state, this::run, host.root(), controllerUrl(), prepareDeadline));
     }
@@ -245,12 +258,50 @@ final class StartPathFixture implements AutoCloseable {
         var line = String.join(" ", argv);
 
         if (line.contains("systemd-run")) {
+            var taken = !started.isEmpty();
+
             started.add(line);
-            return Result.success(CommandOutput.commandOutput(0, ""));
+            return Result.success(CommandOutput.commandOutput(taken ? 1 : 0, ""));
+        }
+        if (argv.contains(crashing)) {
+            throw new StackOverflowError("a read that breaks");
+        }
+        if (argv.contains(StopFixture.NAME)) {
+            return unit(argv);
+        }
+        if (argv.contains("temper-git.slice")) {
+            return Result.success(CommandOutput.commandOutput(0, argv.contains("show") ? "ActiveState=inactive\nTasksCurrent=[not set]\n" : ""));
         }
         return argv.contains("-C")
                ? gitCall(argv.subList(argv.indexOf("-C") + 2, argv.size()))
                : host.runner().run(argv);
+    }
+
+    private Result<CommandOutput> unit(List<String> argv) {
+        if (!argv.contains("show")) {
+            stops.add(String.join(" ", argv));
+            return Result.success(CommandOutput.commandOutput(0, ""));
+        }
+        if (showFails > 0 && !started.isEmpty()) {
+            showFails--;
+            return Result.success(CommandOutput.commandOutput(1, "Failed to connect to bus\n"));
+        }
+        var held = started.isEmpty() ? "LoadState=not-found\n" : UNIT_SHOW;
+
+        return Result.success(CommandOutput.commandOutput(0, shown.isEmpty() ? held : shown));
+    }
+
+    /// The unit's `show` from now on is this text; an empty one is what the host holds again.
+    void showing(String text) {
+        shown = text;
+    }
+
+    void crashingShowsOf(TicketId id) {
+        crashing = "temper-job-" + id.value();
+    }
+
+    void failingShows(int times) {
+        showFails = times;
     }
 
     private Result<CommandOutput> gitCall(List<String> args) {

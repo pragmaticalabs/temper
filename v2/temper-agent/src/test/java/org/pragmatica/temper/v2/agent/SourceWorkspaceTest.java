@@ -103,6 +103,7 @@ class SourceWorkspaceTest {
 
         git(directory, "init", "-q", "--bare", behind.toString());
         git(behind, "remote", "add", "origin", work.toString());
+        quiet(behind);
         var workspace = directory.resolve("ws/t-3b");
         var counted = counting();
         var made = unguarded(fetching(bundle), counted, behind).prepare(sha256(bundle), head, workspace);
@@ -225,7 +226,34 @@ class SourceWorkspaceTest {
                                                                            .contains(" LC_ALL=C ")
                                                                            .contains(" -c core.hooksPath=/dev/null ")
                                                                            .contains(" -c transfer.fsckObjects=true ")
-                                                                           .contains(" -c core.fsmonitor=false "));
+                                                                           .contains(" -c core.fsmonitor=false ")
+                                                                           .contains(" -c gc.autoDetach=false "));
+    }
+
+    /// temper#589: git's own cleanup ends before the fetch that starts it does, so it lies inside the mirror's exclusion and no worktree is added beside it. A detached cleanup
+    /// would skip its work for a day because of the `gc.log` an earlier failure left; real git shows here that this one does not.
+    @Test
+    void theCleanupThatAFetchStarts_isDoneWhenThePreparationReturns_andAnOldFailureDoesNotStopIt() throws Exception {
+        // a newer git (seen: 2.54, and 2.56 on GitHub's runner) repacks geometrically by itself and knows no pack limit; told to, it runs `gc` as the hosts' 2.43 does
+        git(mirror, "config", "maintenance.strategy", "gc");
+        git(mirror, "config", "gc.autoPackLimit", "1");
+        git(mirror, "config", "fetch.unpackLimit", "1");
+        git(work, "branch", "second", "HEAD~1");
+        git(mirror, "fetch", "-q", work.toString(), "second:refs/heads/second");
+        Files.writeString(mirror.resolve("gc.log"), "fatal: bad object worktrees/x/HEAD\n");
+        assertThat(packs()).as("before").isEqualTo(1);
+
+        var made = prepare(bundle, sha256(bundle), head, directory.resolve("ws/t-15b"));
+
+        assertThat(made.isSuccess()).as(describe(made)).isTrue();
+        assertThat(packs()).as("the bundle's pack and the older one are one pack now").isEqualTo(1);
+        assertThat(mirror.resolve("gc.log")).doesNotExist();
+    }
+
+    private long packs() throws IOException {
+        try (var files = Files.list(mirror.resolve("objects/pack"))) {
+            return files.filter(file -> file.toString().endsWith(".pack")).count();
+        }
     }
 
     @Test
@@ -381,6 +409,13 @@ class SourceWorkspaceTest {
 
     private static String describe(Result<Path> result) {
         return result.fold(Cause::message, Path::toString);
+    }
+
+    /// The product's own git fetches into this mirror without the fixture's `-c` flags: its detached maintenance would write below `directory` while JUnit deletes it (#288).
+    private static void quiet(Path repository) throws Exception {
+        git(repository, "config", "gc.auto", "0");
+        git(repository, "config", "maintenance.auto", "false");
+        git(repository, "config", "gc.autoDetach", "false");
     }
 
     private Path bareMirrorHolding(String commit) throws Exception {

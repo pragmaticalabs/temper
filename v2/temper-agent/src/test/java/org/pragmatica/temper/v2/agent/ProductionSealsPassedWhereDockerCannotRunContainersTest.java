@@ -117,6 +117,10 @@ class ProductionSealsPassedWhereDockerCannotRunContainersTest {
                                   ? CommandOutput.commandOutput(125, SCOPE_FAILURE)
                                   : CommandOutput.commandOutput(0, "[]"));
         }
+        // The read by name that looks for a unit to pick up (temper#568): none until one is run; a run one is recorded.
+        if (line.contains(",Environment ")) {
+            return Result.success(CommandOutput.commandOutput(0, "LoadState=not-found\n"));
+        }
         if (line.contains("systemd-run")) {
             return Result.success(CommandOutput.commandOutput(0, ""));
         }

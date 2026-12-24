@@ -202,8 +202,8 @@ public sealed interface HostAdapters {
 
     /// The three-way presence read, by reading the file's attributes and classifying how the read ended (never a file-existence probe,
     /// which answers `false` for a file it cannot see): `NoSuchFileException` is `false`, any other `IOException` is `Unreadable`.
-    private static Result<Boolean> presence(Path file, String path) {
-        return attributes(file, readFailure(path)).fold(HostAdapters::absentIsNotThere, _ -> success(true));
+    static Result<Boolean> presence(Path file, String path, LinkOption... options) {
+        return attributes(file, readFailure(path), options).fold(HostAdapters::absentIsNotThere, _ -> success(true));
     }
 
     /// The attributes of a path, by a read that can fail (never a file-existence probe, which answers `false` for a path it cannot
