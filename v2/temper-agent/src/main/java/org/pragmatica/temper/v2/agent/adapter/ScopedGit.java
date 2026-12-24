@@ -20,6 +20,10 @@ import org.pragmatica.temper.v2.agent.seam.HostText;
 /// exits 1 without a user bus, which is also how git says "no such object" and "missing prerequisite"). A death by signal is no answer either; the runner's own deadline is not
 /// among them, since `runner` reports that as its failure. Each is a failure, which `SourceWorkspace` reads as `NotMade`.
 ///
+/// A fetch has twice the limit (temper#589): git starts its own cleanup of the mirror from it (`gc --auto`), in the same scope and still running after the fetch has ended. That
+/// repack peaked at 414 MiB for the pragmatica mirror and was once killed at 519 MiB; `worktree add` peaked at 286 MiB. MARKED GUESS: twice. It is a limit, not a booking: what a
+/// fetch uses above git's share of the agent's memory comes from the host's reserve, never from the memory of the jobs.
+///
 /// `limit` is in bytes; `uid` is the user whose manager makes the scope.
 public record ScopedGit(CommandRunner runner, long limit, String uid) implements CommandRunner {
     /// The line that says git was reached. MARKED GUESS: what `systemd-run` itself writes comes before it, and is dropped.
@@ -30,6 +34,8 @@ public record ScopedGit(CommandRunner runner, long limit, String uid) implements
                                       + "; unset XDG_RUNTIME_DIR INVOCATION_ID; exec \"$@\"";
 
     private static final long MIB = 1024 * 1024;
+    private static final String FETCH = "fetch";
+    private static final int FETCH_SHARES = 2;
     /// `128 + signal`: what a caller reads for a child that a signal ended. MARKED GUESS: 137 is read as the memory limit, though a kill by hand or by the host's own shortage looks the same.
     private static final int KILLED = 137;
     private static final int FIRST_SIGNAL = 129;
@@ -63,7 +69,7 @@ public record ScopedGit(CommandRunner runner, long limit, String uid) implements
                                              "--collect",
                                              "--slice=temper-git.slice",
                                              "-p",
-                                             "MemoryMax=" + limit,
+                                             "MemoryMax=" + limitOf(step(argv)),
                                              "-p",
                                              "MemorySwapMax=0",
                                              "-p",
@@ -81,6 +87,12 @@ public record ScopedGit(CommandRunner runner, long limit, String uid) implements
         scoped.addAll(argv);
 
         return List.copyOf(scoped);
+    }
+
+    private long limitOf(String step) {
+        return FETCH.equals(step)
+               ? FETCH_SHARES * limit
+               : limit;
     }
 
     /// The subcommand of a `GitCommand` vector (`git .. -C <dir> <subcommand>`), as a cause names it. Here and not in `GitCommand`: any
@@ -105,7 +117,7 @@ public record ScopedGit(CommandRunner runner, long limit, String uid) implements
 
     private Result<CommandOutput> ended(String step, int exit, String said) {
         if (exit == KILLED) {
-            return OutOfMemory.outOfMemory(step, limit / MIB).result();
+            return OutOfMemory.outOfMemory(step, limitOf(step) / MIB).result();
         }
 
         if (exit >= FIRST_SIGNAL && exit <= LAST_SIGNAL) {
