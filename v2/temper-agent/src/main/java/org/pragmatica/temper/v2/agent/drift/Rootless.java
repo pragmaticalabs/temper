@@ -30,8 +30,12 @@ public sealed interface Rootless {
     }
 
     private static List<String> compare(String securityOptions, String rootDir, String expected) {
-        return Differences.concat(Differences.unless(securityOptions.contains(OPTION), "temper-docker is not rootless"),
-                                  Differences.unless(rootDir.equals(expected), "temper-docker root is not " + expected));
+        return Differences.concat(Differences.unless(securityOptions.contains(OPTION),
+                                                     "temper-docker SecurityOptions is " + securityOptions
+                                                    + ", the terms say it has " + OPTION),
+                                  Differences.unless(rootDir.equals(expected),
+                                                     "temper-docker DockerRootDir is " + rootDir
+                                                    + ", the terms say " + expected));
     }
 
     record unused() implements Rootless {}

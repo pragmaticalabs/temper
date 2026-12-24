@@ -62,6 +62,7 @@ public record HostPollSource(HostFiles files,
                              Consumer<Alarm> alarms,
                              ImageGate images) implements PollSource {
     public static final String AGENT_VERSION = "v2-s2wp9";
+    private static final int DRIFT_TEXTS = 3;
 
     public HostPollSource(HostFiles files,
                           TicketStore tickets,
@@ -240,8 +241,20 @@ public record HostPollSource(HostFiles files,
         return Stream.concat(Stream.<WireName> concat(guards.alarms().stream(),
                                                       drifted.alarms().stream())
                                    .map(WireName::text),
-                             unreadAlarms(capacity))
+                             Stream.concat(driftTexts(drifted.differences()),
+                                           unreadAlarms(capacity)))
                      .toList();
+    }
+
+    /// What differs, each with the field, its value and the terms' value, beside `partition-drift`: a drift of one poll is otherwise gone before anybody can read the host.
+    /// The controller refuses a poll of more than 64 alarms, so only the first `DRIFT_TEXTS` are listed and the rest counted (MARKED GUESS: 3); the journal has them all (`LoggedDrift`).
+    private static Stream<String> driftTexts(List<String> differences) {
+        var listed = differences.stream().limit(DRIFT_TEXTS).map(difference -> oneLine("drift: " + difference));
+
+        return differences.size() > DRIFT_TEXTS
+               ? Stream.concat(listed,
+                               Stream.of("drift: " + (differences.size() - DRIFT_TEXTS) + " more in the agent's journal"))
+               : listed;
     }
 
     private static Stream<String> unreadAlarms(Capacity capacity) {

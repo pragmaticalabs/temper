@@ -21,6 +21,9 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// latest poll was held by a reservation; the next poll that is not clears it and takes its own time as `reservedAt`.
 /// `kinds` (#550) are the job kinds the latest poll said its agent runs, only those this controller knows, each once, so a poll cannot grow the row; absent when the
 /// poll named none and in a report stored before it existed.
+/// `idleSince` is the controller's time of the first of the unbroken polls, up to the latest, in which the ACTIVE host held no job, neither accepted nor running
+/// (`Host.reported`, `host-idle`). `releasedAt` cannot say it: a job that ends while the host reports `H=0` raises no `free`. Absent while the latest poll holds
+/// a job and in a report stored before it existed (the next poll then starts it).
 public record Report(long h,
                      long free,
                      List<String> localAlarms,
@@ -29,12 +32,14 @@ public record Report(long h,
                      Option<UtcInstant> reservedAt,
                      Option<Boolean> reservingStored,
                      Option<String> agentVersion,
-                     Option<List<String>> kinds) {
+                     Option<List<String>> kinds,
+                     Option<UtcInstant> idleSince) {
     public static Report report(long h, long free, List<String> localAlarms, List<TicketId> revokedHeld) {
         return new Report(h,
                           free,
                           List.copyOf(localAlarms),
                           List.copyOf(revokedHeld),
+                          Option.none(),
                           Option.none(),
                           Option.none(),
                           Option.none(),
@@ -58,6 +63,7 @@ public record Report(long h,
                           previous.flatMap(Report::reservedAt),
                           previous.flatMap(Report::reservingStored),
                           Option.some(agentVersion),
+                          Option.none(),
                           Option.none());
     }
 
@@ -77,7 +83,8 @@ public record Report(long h,
                           Option.some(at),
                           Option.some(true),
                           agentVersion,
-                          kinds);
+                          kinds,
+                          idleSince);
     }
 
     /// The poll at `at` found no reservation holding the host: if the poll before was held, this poll observes the lift.
@@ -91,7 +98,8 @@ public record Report(long h,
                             Option.some(at),
                             Option.none(),
                             agentVersion,
-                            kinds)
+                            kinds,
+                            idleSince)
                : this;
     }
 
@@ -110,7 +118,8 @@ public record Report(long h,
                           reservedAt,
                           reservingStored,
                           Option.some(version),
-                          kinds);
+                          kinds,
+                          idleSince);
     }
 
     /// This report with the kinds a poll named.
@@ -123,7 +132,22 @@ public record Report(long h,
                           reservedAt,
                           reservingStored,
                           agentVersion,
-                          named.map(Report::known));
+                          named.map(Report::known),
+                          idleSince);
+    }
+
+    /// This report with the time since which the host's polls have held no job; none while one is held.
+    public Report withIdleSince(Option<UtcInstant> since) {
+        return new Report(h,
+                          free,
+                          localAlarms,
+                          revokedHeld,
+                          releasedAt,
+                          reservedAt,
+                          reservingStored,
+                          agentVersion,
+                          kinds,
+                          since);
     }
 
     private static List<String> known(List<String> named) {

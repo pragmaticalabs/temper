@@ -25,7 +25,7 @@ class EntryPointsDriftUnitTest {
         var fixture = DriftFixture.clean(dir);
 
         fixture.commands.on(DriftFixture.CRONTAB, 1, "no crontab for temper\n");
-        assertThat(fixture.readOk().headroomZero()).isTrue();
+        assertThat(fixture.readOk().differences()).containsExactly("crontab -l for uid temper: exit 1 without the refusal text, the terms say it is refused");
     }
 
     @Test
@@ -65,6 +65,6 @@ class EntryPointsDriftUnitTest {
         var fixture = DriftFixture.clean(dir).atqInstalled();
 
         fixture.commands.on(DriftFixture.ATQ, 0, "");
-        assertThat(fixture.readOk().headroomZero()).isTrue();
+        assertThat(fixture.readOk().differences()).containsExactly("atq for uid temper: exit 0, the terms say it is refused");
     }
 }

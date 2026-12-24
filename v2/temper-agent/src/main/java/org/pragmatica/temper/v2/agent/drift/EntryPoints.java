@@ -24,7 +24,8 @@ sealed interface EntryPoints {
     private static Result<List<String>> crontab(CommandRunner runner) {
         return runner.run(List.of("crontab", "-l"))
                      .map(result -> Differences.unless(result.output().contains(CRON_REFUSAL),
-                                                       "crontab -l does not refuse uid temper"));
+                                                       "crontab -l for uid temper: exit " + result.exit()
+                                                      + " without the refusal text, the terms say it is refused"));
     }
 
     /// Design-out (D695-698) on the three-way read (C-S2-HOSTREAD M2, C-S2-WP6-GAPS GAP-4, lead's decision): `atq` is asked about
@@ -50,7 +51,7 @@ sealed interface EntryPoints {
     /// Marked guess (GAP-4): the design names no refusal text for `atq`; it refuses when it ran and exited non-zero (an empty
     /// queue exits 0).
     private static List<String> refuses(CommandOutput result) {
-        return Differences.unless(result.exit() != 0, "atq is permitted for uid temper");
+        return Differences.unless(result.exit() != 0, "atq for uid temper: exit 0, the terms say it is refused");
     }
 
     record unused() implements EntryPoints {}

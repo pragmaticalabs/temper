@@ -74,7 +74,22 @@ public record Host(HostName name,
                                                   report,
                                                   at,
                                                   poll.agentVersion())
-                                          .withKinds(poll.kinds())));
+                                          .withKinds(poll.kinds())
+                                          .withIdleSince(idleAfter(poll, at))));
+    }
+
+    /// `Report.idleSince` as this poll leaves it. A host that is not ACTIVE is not asked to work, so its idle time starts at the first poll after its undrain; polls
+    /// further apart than the silence bound start it again, because nobody saw what the host did between them (a controller update would else open the alarm at once).
+    private Option<UtcInstant> idleAfter(PollBody poll, UtcInstant at) {
+        return state == HostState.ACTIVE && poll.accepted()
+                                                .isEmpty() && poll.held()
+                                                                  .isEmpty()
+               ? Option.some(lastPoll.filter(last -> !last.value()
+                                                          .plus(HostSilence.T)
+                                                          .isBefore(at.value()))
+                                     .flatMap(_ -> report.flatMap(Report::idleSince))
+                                     .or(at))
+               : Option.none();
     }
 
     /// The agent version of the host's latest poll; none for a host that never polled or whose report was stored before the version was kept (#352).

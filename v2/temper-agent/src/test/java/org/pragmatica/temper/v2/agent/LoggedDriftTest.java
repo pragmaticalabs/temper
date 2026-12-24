@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.agent;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.utils.Causes;
@@ -26,14 +27,32 @@ class LoggedDriftTest {
     }
 
     @Test
-    void aReadThatWorksJournalsNothingAndIsPassedThrough() {
+    void aCleanReadJournalsNothingAndIsPassedThrough() {
         var journal = new ArrayList<String>();
-        var reading = DriftReading.driftReading(List.of("temper-docker root is not /var/lib/temper-docker"), List.of());
+        var reading = DriftReading.driftReading(List.of(), List.of());
         var read = LoggedDrift.loggedDrift(() -> Result.success(reading), journal::add).read();
 
         DriftReading found = read.fold(_ -> null, value -> value);
 
         assertThat(found).isEqualTo(reading);
         assertThat(journal).isEmpty();
+    }
+
+    /// Breaking input: cloudbb-18, 2026-12-24: `partition-drift` in one poll, clean in the next, and nothing on the host said what had differed.
+    @Test
+    void eachDifferenceIsJournaledOnceWhenItAppears_andTheEndOnce() {
+        var journal = new ArrayList<String>();
+        var read = new AtomicReference<>(List.<String> of());
+        var drift = LoggedDrift.loggedDrift(() -> Result.success(DriftReading.driftReading(read.get(), List.of())), journal::add);
+
+        for (var differences : List.of(List.<String> of(), List.of("a is 1\nnot 2"), List.of("a is 1\nnot 2"), List.of("a is 1\nnot 2", "b is 3, not 4"), List.<String> of(), List.<String> of())) {
+            read.set(differences);
+            assertThat(drift.read().isSuccess()).isTrue();
+        }
+
+        assertThat(journal).containsExactly("temper-agent drift: a is 1 not 2",
+                                            "temper-agent drift: a is 1 not 2",
+                                            "temper-agent drift: b is 3, not 4",
+                                            "temper-agent drift: none any more");
     }
 }
