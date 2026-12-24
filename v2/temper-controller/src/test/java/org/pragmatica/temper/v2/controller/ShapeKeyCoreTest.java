@@ -48,6 +48,7 @@ class ShapeKeyCoreTest {
         assertThat(tests).isEqualTo(shape("pragmaticalabs/temper", "build", ARGS, List.of("BTest", "ATest"), List.of()));
         assertThat(tests).isNotEqualTo(key(ARGS));
         assertThat(tests).isNotEqualTo(shape("pragmaticalabs/temper", "build", ARGS, List.of(), List.of("ATest", "BTest")));
+        assertThat(shape("pragmaticalabs/temper", "build", ARGS, List.of(), List.of("AIT"))).isNotEqualTo(key(ARGS));
     }
 
     private static ShapeKey key(List<String> args) {

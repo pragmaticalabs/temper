@@ -104,6 +104,20 @@ class LearnedBookingHttpTest extends SubmitTestBase {
         assertThat(idOf(second)).isEqualTo(first);
     }
 
+    /// The query reads every past run of the shape, not only the last twenty: 5000 runs of one shape among 30000 others, rows as wide as real
+    /// ones. The test pins the index; the time is printed for the reader of the log, since a limit on it would fail on a busy host.
+    @Test
+    void theHistoryRead_usesTheIndex() throws Exception {
+        pastRuns("'one' || n", "'the-shape'", 5000);
+        pastRuns("'all' || n", "'shape-' || (n % 300)", 30000);
+        harness.executeInSchema("ANALYZE tickets");
+
+        var plan = harness.queryString("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + PastRuns.HIGHEST_USES.replace("?", "'the-shape'"));
+
+        System.out.println("history read of 5000 runs: " + plan.replaceAll("\\s+", " "));
+        assertThat(plan).contains("tickets_shape_runs");
+    }
+
     @Test
     void submit_ofAnExec_storesNoLearnedBooking() throws Exception {
         host("h1", "ACTIVE", 64, "now()");
@@ -206,6 +220,14 @@ class LearnedBookingHttpTest extends SubmitTestBase {
         harness.executeInSchema("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state,"
                                 + " state_detail, shape_key, run_use, run_complete, run_ended_at) VALUES ('" + id + "', '{}'::jsonb, 5, now(), now(), 1,"
                                 + " 'source', 0, 'PAST', '{}'::jsonb, '" + shape + "', " + use + ", " + complete + ", " + endedAt + ")");
+    }
+
+    /// `count` finished runs, one a minute, every tenth incomplete: `id` and `shape` are SQL expressions over the run's number `n`.
+    private void pastRuns(String id, String shape, int count) throws Exception {
+        harness.executeInSchema("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state,"
+                                + " state_detail, shape_key, run_use, run_complete, run_ended_at) SELECT " + id
+                                + ", jsonb_build_object('args', repeat(md5(n::text), 30)), 5, now(), now(), 1, 'source', 0, 'PAST', '{}'::jsonb, "
+                                + shape + ", n, n % 10 <> 0, now() - n * interval '1 minute' FROM generate_series(1, " + count + ") n");
     }
 
     private String column(String id, String name) throws Exception {
