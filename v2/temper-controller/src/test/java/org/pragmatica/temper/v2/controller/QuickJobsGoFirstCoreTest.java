@@ -77,4 +77,15 @@ class QuickJobsGoFirstCoreTest {
     void amongQuickOnes_theEarlierSubmitGoesFirst() {
         assertThat(first(ticket("older0000000", named(), 0, 4 * GIB, 1), ticket("newer0000000", named(), 0, 4 * GIB, 2))).isEqualTo("older0000000");
     }
+
+    /// Breaking input: quick jobs that keep coming. An ordinary ticket is passed by those submitted up to an hour after it and by none later.
+    @Test
+    void anOrdinaryTicket_isPassedOnlyByQuickOnesOfTheNextHour() {
+        var ordinary = ticket("a0rdinary000", whole(), 0, 4 * GIB, 1);
+
+        assertThat(first(ordinary, ticket("quick0000000", named(), 0, 4 * GIB, 3600))).as("59 min 59 s later").isEqualTo("quick0000000");
+        assertThat(first(ordinary, ticket("quick0000000", named(), 0, 4 * GIB, 3602))).as("60 min 1 s later").isEqualTo("a0rdinary000");
+        assertThat(first(ticket("a0rdinary000", whole(), 5, 4 * GIB, 2), ticket("quick0000000", named(), 5, 4 * GIB, 3)))
+            .as("no head start from priority 5 on").isEqualTo("a0rdinary000");
+    }
 }
