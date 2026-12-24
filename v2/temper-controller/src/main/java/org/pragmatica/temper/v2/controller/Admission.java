@@ -401,10 +401,24 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                             List.of());
         }
 
+        /// A ticket whose fixed ports a job here holds is passed over and takes no reservation: the next poll looks at it again, and the host's memory stays open to others (temper#604).
         Walk step(Ticket ticket) {
+            if (portsTaken(ticket)) {
+                return this;
+            }
+
             return reservedHere()
                    ? backfilled(ticket)
                    : placed(ticket);
+        }
+
+        private boolean portsTaken(Ticket ticket) {
+            return field.polling()
+                        .filter(host -> Stream.concat(field.bookingsOn(host).stream(),
+                                                      offered.stream())
+                                              .anyMatch(row -> FixedPorts.clash(ticket.submission().spec(),
+                                                                                row.submission().spec())))
+                        .isPresent();
         }
 
         List<Offer> offers() {
