@@ -503,6 +503,85 @@ class ProveSendTest {
         assertThat(proving.baseMoved()).isNotEmpty();
     }
 
+    @Test
+    void again_sendsAnUndecidedJobOnceMore_andTheEarlierRunStaysInTheText() {
+        passedAllBut(0);
+        var earlier = add(0, "TIMEOUT");
+
+        assertThat(send().code()).isEqualTo(20);
+        assertThat(submits).isEmpty();
+
+        var answer = again();
+
+        assertThat(answer.code()).as(answer.out() + answer.err()).isZero();
+        assertThat(submits).hasSize(1);
+        assertThat(submits.getFirst().path("spec").path("mem_gi_b").asInt()).isEqualTo(jobs.getFirst().job().memoryGiB());
+        assertThat(answer.out()).contains(earlier.id + ": FAILED(timeout)");
+        assertThat(said).anyMatch(line -> line.contains("--again: job 1 "));
+    }
+
+    @Test
+    void again_isSpentByOneRunByHand_acrossCommands() {
+        passedAllBut(0);
+        add(0, "TIMEOUT");
+        outcome = (job, attempt) -> "TIMEOUT";
+
+        assertThat(again().code()).isEqualTo(20);
+        assertThat(submits).hasSize(1);
+        assertThat(again().code()).isEqualTo(20);
+        assertThat(submits).hasSize(1);
+        assertThat(said).last().asString().contains("no undecided job may be sent again");
+    }
+
+    @Test
+    void again_isNotSpentByTheRepeatTheCommandMadeItself() {
+        passedAllBut(0);
+        outcome = (job, attempt) -> "LOST";
+
+        assertThat(send().code()).isEqualTo(20);
+        assertThat(submits).hasSize(2);
+        assertThat(again().code()).isEqualTo(20);
+        assertThat(submits).hasSize(3);
+        assertThat(again().code()).isEqualTo(20);
+        assertThat(submits).hasSize(3);
+    }
+
+    @Test
+    void again_isForJobsUndecidedWhenTheCommandStarts() {
+        passedAllBut(0);
+        add(0, "RUNNING").finishesAt = 3;
+        runs.getLast().endsAs = "TIMEOUT";
+
+        assertThat(again().code()).isEqualTo(20);
+        assertThat(submits).isEmpty();
+    }
+
+    @Test
+    void again_neverSendsAfterAFailedTest() {
+        passedAllBut(0, 1);
+        add(0, "TIMEOUT");
+        add(1, "FAILED");
+
+        assertThat(again().code()).isEqualTo(10);
+        assertThat(submits).isEmpty();
+    }
+
+    @Test
+    void again_neverSendsForARunThatCannotBeRead() {
+        passedAllBut(0);
+        add(0, "UNREADABLE");
+
+        assertThat(again().code()).isEqualTo(20);
+        assertThat(submits).isEmpty();
+    }
+
+    @Test
+    void again_withCheckOrPlan_isRefused() {
+        assertThat(run(env(), "--check", "--base", "main", "--again").code()).isEqualTo(2);
+        assertThat(run(env(), "--plan", "--base", "main", "--again").code()).isEqualTo(2);
+        assertThat(reads).isZero();
+    }
+
     // ---- the controller in memory
 
     private BiFunction<Integer, Integer, String> outcome = (job, attempt) -> "PASSED";
@@ -528,6 +607,7 @@ class ProveSendTest {
         private String original;
         private String outcome;
         private int finishesAt = Integer.MAX_VALUE;
+        private String endsAs = "PASSED";
         private int hiddenAt;
         private int hiddenFrom = Integer.MAX_VALUE;
     }
@@ -552,17 +632,18 @@ class ProveSendTest {
 
     private String served(Run run) {
         var job = jobs.get(run.job);
-        var kind = run.outcome.equals("RUNNING") && reads >= run.finishesAt ? "PASSED" : run.outcome;
+        var kind = run.outcome.equals("RUNNING") && reads >= run.finishesAt ? run.endsAs : run.outcome;
         var verdict = switch (kind) {
             case "PASSED" -> Verdict.Passed.passed().text();
             case "FAILED" -> Verdict.Failed.failed(FailureKind.TESTS).text();
             case "LOST" -> Verdict.Lost.lost(LostReason.HOST_OOM).text();
+            case "TIMEOUT" -> Verdict.Failed.failed(FailureKind.TIMEOUT).text();
             case "OOM_OWN" -> Verdict.Failed.failed(FailureKind.OOM).text();
             case "BOOTSTRAP" -> Verdict.Failed.failed(FailureKind.RC).text();
             default -> null;
         };
         var record = switch (kind) {
-            case "PASSED", "LOST" -> record(job, 0, 0, false, "");
+            case "PASSED", "LOST", "TIMEOUT" -> record(job, 0, 0, false, "");
             case "FAILED" -> record(job, 1, 1, false, "");
             case "OOM_OWN" -> record(job, 0, 137, true, "");
             case "BOOTSTRAP" -> record(job, 0, 1, false, "[ERROR] /w/lib/src/main/java/L.java:[3,7] cannot find symbol");
@@ -580,6 +661,10 @@ class ProveSendTest {
 
     private Cli.Answer send() {
         return run(env(), "--lane", "L1", "--base", "main");
+    }
+
+    private Cli.Answer again() {
+        return run(env(), "--lane", "L1", "--base", "main", "--again");
     }
 
     private Cli.Answer run(Env env, String... flags) {
