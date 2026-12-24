@@ -42,6 +42,10 @@ final class Specs {
         return of(JobKind.MUTATE, List.of("compile"), List.of("m1"));
     }
 
+    static Spec script() {
+        return Spec.spec("pragmaticalabs/temper", SHA, JobKind.SCRIPT, List.of("ops/check.sh"), List.of(), List.of(), Option.some(4), 1, false, List.of(), false, NetMode.HOST, Option.some(600)).unwrap();
+    }
+
     private static Spec of(JobKind kind, List<String> args, List<String> mutantIds) {
         return Spec.spec("pragmaticalabs/temper", SHA, kind, args, List.of(), List.of(), Option.none(), 1, false, mutantIds, false, NetMode.HOST, Option.none()).unwrap();
     }

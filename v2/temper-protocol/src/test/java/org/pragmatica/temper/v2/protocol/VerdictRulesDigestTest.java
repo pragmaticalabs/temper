@@ -48,7 +48,7 @@ class VerdictRulesDigestTest {
                                                          9,
                                                          "c7eda12824787f0812636c16c31d6a51435c7f6841f7a23f92989961b3d7ecdb",
                                                          10,
-                                                         "d53d84d181ff3b5406e5c8040a1083a9591c21cd849d1db53663b40b3e0aef57");
+                                                         "01bb312d491393110f4a1a30e08399d425903deee5cb47666b3761e5322babbd");
 
     @Test
     void theRuleTable_decidesTheCorpusAsItsVersionPinned() {
@@ -143,7 +143,10 @@ class VerdictRulesDigestTest {
                        Rec.rec().spec(Specs.buildVerify()).window(WindowKills.OWN).ownOomKill(1).testcases(40, 0).build(),
                        Rec.rec().spec(Specs.mutate()).window(WindowKills.OWN).ownOomKill(1).testcases(40, 3).build(),
                        Rec.rec().spec(Specs.execVerify()).window(WindowKills.OWN).ownOomKill(1).testcases(40, 0).build(),
-                       Rec.rec().spec(Specs.buildVerify()).window(WindowKills.OTHER).ownOomKill(1).testcases(40, 0).build());
+                       Rec.rec().spec(Specs.buildVerify()).window(WindowKills.OTHER).ownOomKill(1).testcases(40, 0).build(),
+                       Rec.rec().spec(Specs.buildVerify()).window(WindowKills.HOST_OOM).ownOomKill(1).testcases(40, 0).build(),
+                       Rec.rec().spec(Specs.mutate()).window(WindowKills.UNREADABLE).ownOomKill(1).testcases(40, 0).build(),
+                       Rec.rec().spec(Specs.buildVerify()).window(WindowKills.HOST_OOM).ownOomKill(0).testcases(40, 0).build());
     }
 
     /// Version 7 (#414): a selection whose testcases all skipped themselves is `EMPTY` (rule 5), one with a testcase that ran stays `PASSED`, and the same

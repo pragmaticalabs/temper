@@ -39,6 +39,7 @@ public sealed interface VerdictRules {
     /// Version 8 (#484): rule 4 reads a second clause, a non-zero exit whose cause leads with `oom-jvm` (a JVM's own `OutOfMemoryError` in the build log, read by the agent) is `FAILED(oom)`, after the own-kill clause, which keeps `oom-own`; the digest moved and is pinned under 8.
     /// Version 9 (#563): rule 2 reads a `lost` exit with the cancel flag as `CANCELLED`, like a `stopped` one: the agent stops the unit and reads it after systemd unloaded it, so a cancelled run's exit is `lost(unit-vanished)`.
     /// Version 10 (#577): rule 4 reads a build or a mutate that exited 0 while its own subtree recorded an OOM kill as `FAILED(oom)`: a test fork killed at the run's limit under `-Dmaven.test.failure.ignore` or `-fn` is no test result.
+    /// Also version 10 (#577): rule 3 reads such a build or mutate as `LOST` when its own limit does not explain the kill: with the window's reason, `host-oom` for `other`, and `signal` for `none` or `unreadable`, where the origin of the kill is not known (the agent writes no such record today; `signal` blames no host and is never re-booked). A kill inside it never leaves it `PASSED`.
     int VERDICT_RULES_VERSION = 10;
 
     /// One rule: its number in VR1 and its match, `none` when it does not apply.
@@ -173,7 +174,9 @@ public sealed interface VerdictRules {
     }
 
     /// Rule 3, clauses in this order: the exit's own `lost(r)`; a run that would not pass inside a kill window the run's limit
-    /// does not explain; `oom` with no window of the run's own (`unreadable` proves none); a stop no cancel asked for (C-V1).
+    /// does not explain, or a build or mutate with a kill inside it that exited 0 in one (#577); `oom` with no window of the run's own
+    /// (`unreadable` proves none), and such an exit 0 in `other` that would otherwise pass; a stop no cancel asked for (C-V1), and such an exit 0 whose kill
+    /// has no known origin.
     private static Option<Verdict> lost(TicketRecord record) {
         return lostExit(record).orElse(() -> lostInWindow(record))
                        .orElse(() -> lostOomWithoutOwnWindow(record))
@@ -187,7 +190,7 @@ public sealed interface VerdictRules {
     }
 
     private static Option<Verdict> lostInWindow(TicketRecord record) {
-        return wouldNotPass(record)
+        return wouldNotPass(record) || killBeneathZeroExitOfARun(record)
                ? record.window()
                        .lostReason()
                        .map(Verdict.Lost::lost)
@@ -195,16 +198,24 @@ public sealed interface VerdictRules {
     }
 
     private static Option<Verdict> lostOomWithoutOwnWindow(TicketRecord record) {
-        return matching(record.exit() instanceof Exit.Oom && isNoneOrOther(record.window()),
+        return matching((record.exit() instanceof Exit.Oom && isNoneOrOther(record.window())) || (wouldPassOverAKill(record) && record.window() == WindowKills.OTHER),
                         Verdict.Lost.lost(LostReason.HOST_OOM));
+    }
+
+    private static boolean wouldPassOverAKill(TicketRecord record) {
+        return killBeneathZeroExitOfARun(record) && !wouldNotPass(record);
     }
 
     private static boolean isNoneOrOther(WindowKills window) {
         return window == WindowKills.NONE || window == WindowKills.OTHER || window == WindowKills.UNREADABLE;
     }
 
+    private static boolean originUnknown(WindowKills window) {
+        return window == WindowKills.NONE || window == WindowKills.UNREADABLE;
+    }
+
     private static Option<Verdict> lostSignal(TicketRecord record) {
-        return matching(record.exit() instanceof Exit.Stopped && !record.cancelRequested(),
+        return matching((record.exit() instanceof Exit.Stopped && !record.cancelRequested()) || (wouldPassOverAKill(record) && originUnknown(record.window())),
                         Verdict.Lost.lost(LostReason.SIGNAL));
     }
 
@@ -212,7 +223,7 @@ public sealed interface VerdictRules {
         return switch (record.exit()) {
             case Exit.Timeout _ -> some(Verdict.Failed.failed(FailureKind.TIMEOUT));
             case Exit.Oom _ -> matching(record.window() == WindowKills.OWN, Verdict.Failed.failed(FailureKind.OOM));
-            case Exit.Exited _ -> matching(ownKillBeneathNonZeroExit(record) || ownKillBeneathZeroExitOfARun(record) || jvmOomeBeneathNonZeroExit(record),
+            case Exit.Exited _ -> matching(ownKillBeneathNonZeroExit(record) || (killBeneathZeroExitOfARun(record) && ownKill(record)) || jvmOomeBeneathNonZeroExit(record),
                                            Verdict.Failed.failed(FailureKind.OOM));
             case Exit.Stopped _, Exit.Refused _, Exit.Lost _ -> none();
         };
@@ -225,20 +236,24 @@ public sealed interface VerdictRules {
         return record.rcIsNonZero() && ownKill(record);
     }
 
-    /// #577 (CTO): an own-limit kill is never a test result, so a build or a mutate that lost a child and still exited 0 (Maven told to ignore failures) is `FAILED(oom)`, not `PASSED` or `FAILED(tests)`. An exec or a script keeps its exit 0 (older
+    /// #577 (CTO): a kill is never a test result, so a build or a mutate that lost a child and still exited 0 (Maven told to ignore failures) never passes: `FAILED(oom)` at its own limit, else `LOST`. An exec or a script keeps its exit 0 (older
     /// ruling for exec; MARKED GUESS for script), and so does a record whose spec is not known.
-    private static boolean ownKillBeneathZeroExitOfARun(TicketRecord record) {
+    private static boolean killBeneathZeroExitOfARun(TicketRecord record) {
         return record.rcIsZero()
                && record.spec()
                         .map(Spec::kind)
                         .filter(kind -> kind == JobKind.BUILD || kind == JobKind.MUTATE)
                         .isPresent()
-               && ownKill(record);
+               && killInside(record);
     }
 
     private static boolean ownKill(TicketRecord record) {
-        return record.window() == WindowKills.OWN && record.deltas()
-                                                           .ownOomKill() > 0;
+        return record.window() == WindowKills.OWN && killInside(record);
+    }
+
+    private static boolean killInside(TicketRecord record) {
+        return record.deltas()
+                     .ownOomKill() > 0;
     }
 
     /// #484: a unit that exited non-zero and whose cause leads with `oom-jvm` (the agent's whole-log scan found a JVM's own `OutOfMemoryError` message) lost to the JVM's heap or metaspace limit, not to a product result: `FAILED(oom)` instead of
