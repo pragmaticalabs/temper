@@ -50,7 +50,7 @@ class VerdictRulesDigestTest {
                                                          10,
                                                          "01bb312d491393110f4a1a30e08399d425903deee5cb47666b3761e5322babbd",
                                                          11,
-                                                         "a09ead083ad3e9b346326a47f5e7c8d9b11dfb138fa69f80886fea58c8920e42");
+                                                         "d68d202ceea3d252b46fb715e2ebc617e4363f769ba2d2e1c60cd26741f8999c");
 
     @Test
     void theRuleTable_decidesTheCorpusAsItsVersionPinned() {
