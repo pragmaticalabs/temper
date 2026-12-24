@@ -37,7 +37,11 @@ public sealed interface AdmissionRule {
     }
 
     private static Decision refused(Offer offer, Refusal reason, Standing standing, long h, long budget) {
-        return Decision.Refused.refused(offer, reason);
+        return Decision.Refused.refused(offer, reason).withBound(standing.overbook()
+                                                                         .filter(_ -> reason == OVER_HEADROOM)
+                                                                         .map(over -> over.refusing(h,
+                                                                                                    standing.book(),
+                                                                                                    budget)));
     }
 
     private static long budget(Offer offer, long memTotal, Standing standing) {

@@ -86,8 +86,8 @@ public record PollLoop(PollSource source,
     }
 
     private Result<Unit> applyAnswer(long epoch, AnswerBody answer) {
-        return overbook(Option.none()).flatMap(done -> sequence(answer.offers(),
-                                                                this::accept))
+        return overbook(answer.overbookPercent()).flatMap(done -> sequence(answer.offers(),
+                                                                           this::accept))
                        .flatMap(done -> sequence(answer.running(),
                                                  id -> start(epoch,
                                                              answer.answerSeq(),
