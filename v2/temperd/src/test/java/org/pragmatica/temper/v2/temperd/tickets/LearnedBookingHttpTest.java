@@ -26,13 +26,14 @@ class LearnedBookingHttpTest extends SubmitTestBase {
         assertThat(column(id, "budget")).isEqualTo("" + 8 * GIB);
     }
 
+    /// The highest use is on the oldest of the twenty, and every run has an end of its own, so a read in the other order learns another value.
     @Test
     void submit_readsTheNewestTwentyRunsThatAreEvidence() throws Exception {
         host("h1", "ACTIVE", 64, "now()");
         pastRun("past00000001", raw(8), "" + 5 * GIB, "now() - interval '2 hours'");
 
         for (var run = 0; run < 20; run++) {
-            pastRun("evid000000%02d".formatted(run), raw(8), "" + 3 * GIB, "now() - interval '1 hour'");
+            pastRun("evid000000%02d".formatted(run), raw(8), "" + (run == 19 ? 3 : 2) * GIB, "now() - interval '" + (run + 1) + " minutes'");
             pastRun("none000000%02d".formatted(run), raw(8), "NULL", "now()");
         }
 
