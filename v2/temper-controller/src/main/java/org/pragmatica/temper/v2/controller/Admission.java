@@ -26,7 +26,7 @@ import org.pragmatica.temper.v2.protocol.spec.JobKind;
 /// AD3-AD4 and AD8: `offers(queue, hosts, poll) -> offers`, called by the Agents slice in the poll's transaction, and the
 /// submit's guard (F14). Pure: the caller reads the rows and writes `changed`.
 ///
-/// The order (AD4) is [WalkOrder]'s: priority descending, below priority 5 the quick jobs first, then submit time. Each poll first applies the lazy rows to the whole queue (an offer
+/// The order (AD4) is [WalkOrder]'s: priority descending, then submit time, where a quick job below priority 5 counts as submitted an hour earlier. Each poll first applies the lazy rows to the whole queue (an offer
 /// older than `K` returns to `WAITING`, a `WAITING` ticket past its deadline seals `EXPIRED`; IB3, AD8), then walks the
 /// `WAITING` tickets in order:
 /// - a ticket that fits the polling host's `free` (less what this poll and the host's open offers already hold) is offered

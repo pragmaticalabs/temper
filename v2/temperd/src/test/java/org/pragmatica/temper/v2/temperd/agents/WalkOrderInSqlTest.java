@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// The walk's order is written twice, in Java (`WalkOrder.ORDER`) and in SQL (`PollTransaction.WALK`, and its index of V015). A poll reads only the first
 /// `SCAN_CAP` rows of the SQL order, so a difference hides tickets from the walk. The table here holds every combination of the rule's inputs, at and
-/// beside each limit, and both orders must give the same list.
+/// beside each limit, submitted over two hours in steps that hit the head start exactly, and both orders must give the same list.
 class WalkOrderInSqlTest extends AgentsTestBase {
     private static final long GIB = 1L << 30;
 
@@ -65,7 +65,7 @@ class WalkOrderInSqlTest extends AgentsTestBase {
         for (var priority : List.of(0, 4, 5, 10)) {
             for (var budget : List.of(4 * GIB, 6 * GIB, 6 * GIB + 1)) {
                 for (var spec : specs()) {
-                    tickets.add(ticket(tickets.size() % 97, tickets.size() + 1, spec, priority, budget));
+                    tickets.add(ticket(tickets.size() % 97 * 75, tickets.size() + 1, spec, priority, budget));
                 }
             }
         }
@@ -164,7 +164,7 @@ class WalkOrderInSqlTest extends AgentsTestBase {
             sql("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state, state_detail)"
                 + " VALUES ('w00000000001', '" + spec + "'::jsonb, 0, now(), now(), 1, 'source-sha256', 0, 'WAITING', '{}'::jsonb)");
 
-            assertThat(query("SELECT " + PollTransaction.GOES_FIRST + " FROM tickets t")).as(spec).isEqualTo("1");
+            assertThat(query("SELECT " + PollTransaction.HEAD_START + " FROM tickets t")).as(spec).isEqualTo("00:00:00");
         }
     }
 }

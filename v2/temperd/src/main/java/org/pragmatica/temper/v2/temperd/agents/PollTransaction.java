@@ -68,16 +68,16 @@ sealed interface PollTransaction {
     /// the number of rounds is bounded by the hosts that poll at once, not by the queue.
     int MAX_REREADS = 8;
 
-    /// `WalkOrder.goesFirst` in SQL, 0 for a ticket that goes first. It is the key of the index `tickets_waiting_order` (V015) word for word, so its
+    /// `WalkOrder`'s head start of a quick job in SQL, no time for any other. It is in the key of the index `tickets_waiting_order` (V015) word for word, so its
     /// numbers are literals; `WalkOrderInSqlTest` holds it equal to the Java rule and to the index.
-    String GOES_FIRST = "(CASE WHEN t.priority < 5 AND t.budget <= 6442450944 AND t.spec->'exclusive' = 'false'::jsonb"
+    String HEAD_START = "(CASE WHEN t.priority < 5 AND t.budget <= 6442450944 AND t.spec->'exclusive' = 'false'::jsonb"
                       + " AND jsonb_typeof(t.spec->'run_deadline_seconds') = 'number' AND t.spec->'run_deadline_seconds' <= '2700'::jsonb"
                       + " AND (t.spec->'kind' = '\"mutate\"'::jsonb"
                       + " OR (t.spec->'kind' = '\"build\"'::jsonb AND t.spec->'tests' <> '[]'::jsonb AND t.spec->'its' = '[]'::jsonb))"
-                      + " THEN 0 ELSE 1 END)";
+                      + " THEN interval '60 minutes' ELSE interval '0 minutes' END)";
 
-    /// The walk's order, `WalkOrder.ORDER` in SQL.
-    String WALK = " ORDER BY t.priority DESC, " + GOES_FIRST + ", t.submitted_at, t.id";
+    /// The walk's order, `WalkOrder.ORDER` in SQL. The time is taken in UTC because an index takes only an expression that no session setting changes.
+    String WALK = " ORDER BY t.priority DESC, ((t.submitted_at AT TIME ZONE 'UTC') - " + HEAD_START + "), t.id";
     String ORDER = WALK + " LIMIT " + SCAN_CAP;
 
     String OWN_ROWS = " WHERE t.id = ANY (string_to_array(?, ',')) OR (t.state IN ('RUNNING', 'OFFERED') AND t.state_detail->>'host' = ?)"
