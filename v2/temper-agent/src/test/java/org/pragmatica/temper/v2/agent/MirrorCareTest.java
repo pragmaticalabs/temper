@@ -15,6 +15,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +28,7 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.adapter.Failures;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 import org.pragmatica.temper.v2.agent.adapter.MirrorCare;
+import org.pragmatica.temper.v2.agent.adapter.ScopedGit;
 import org.pragmatica.temper.v2.agent.source.SourceFetch;
 import org.pragmatica.temper.v2.agent.unit.PrepareExits;
 import org.pragmatica.temper.v2.protocol.record.Exit;
@@ -38,6 +40,7 @@ import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.source.SourceError;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.InstanceOfAssertFactories.LIST;
 import static org.assertj.core.api.InstanceOfAssertFactories.STRING;
 
 
@@ -138,6 +141,30 @@ class MirrorCareTest {
         assertThat(cleared.isSuccess()).isTrue();
         assertThat(left).noneMatch(Files::exists);
         assertThat(failures.listed()).isEmpty();
+    }
+
+    /// The names as a host showed them after a kill in the middle of a repack (git 2.43): git keeps them through the next whole cleanup.
+    @Test
+    void theHalfWrittenPacksOfAKilledGit_areRemoved_andNoFinishedPackIs() throws Exception {
+        git(mirror, "repack", "-q", "-a", "-d");
+        var left = new ArrayList<Path>();
+        for (var name : List.of("tmp_pack_ZbOlkh",
+                                "tmp_idx_gNlE9P",
+                                "tmp_rev_a1B2c3",
+                                ".tmp-4711-pack-" + head + ".pack",
+                                ".tmp-4711-pack-" + head + ".idx")) {
+            left.add(plant(mirror.resolve("objects/pack").resolve(name)));
+        }
+        var elsewhere = plant(mirror.resolve("objects/tmp_pack_ZbOlkh"));
+        var finished = packs();
+
+        var cleared = care.cleared(mirror, Option.none());
+
+        assertThat(cleared.isSuccess()).as(String.valueOf(cleared)).isTrue();
+        assertThat(left).noneMatch(Files::exists);
+        assertThat(elsewhere).as("only in objects/pack").exists();
+        assertThat(finished).isNotEmpty().allMatch(Files::exists);
+        assertThat(prepare(real(), directory.resolve("ws/t-14")).isSuccess()).isTrue();
     }
 
     @Test
@@ -403,6 +430,70 @@ class MirrorCareTest {
         assertThat(cause(refused)).isInstanceOf(SourceError.NotMade.class);
         assertThat(cause(refused).message()).contains("exceeded the deadline");
         assertThat(hostCommands).isNotEmpty();
+    }
+
+    /// temper#589: the cleanup is due again at every fetch until it is made, so a mirror that outgrew the limit would fail every preparation of the host.
+    @Test
+    void aFetchKilledForItsMemory_isRepeatedOnceWithoutTheCleanup_andThePreparationGoesOn_withAnAlarmUntilAFetchIsWhole() throws Exception {
+        var made = prepare(outOfMemory(argv -> argv.contains("fetch") && !argv.contains("--no-auto-gc")), directory.resolve("ws/t-10"));
+
+        assertThat(made.isSuccess()).as(String.valueOf(made)).isTrue();
+        assertThat(fetches()).hasSize(2).last().asInstanceOf(LIST).contains("--no-auto-gc");
+        assertThat(failures.listed()).singleElement(STRING)
+                                     .contains("acme/app", "git fetch ran out of its memory limit of 1024 MiB", "tell the temper lead");
+        assertThat(prepare(real(), directory.resolve("ws/t-11")).isSuccess()).isTrue();
+        assertThat(failures.listed()).as("a whole fetch ends the alarm").isEmpty();
+        assertThat(leftBundles()).isEmpty();
+    }
+
+    @Test
+    void aFetchKilledAgainWithoutTheCleanup_isNotMade_andNotRepeatedAgain() throws Exception {
+        var refused = prepare(outOfMemory(argv -> argv.contains("fetch")), directory.resolve("ws/t-12"));
+
+        assertThat(cause(refused)).isInstanceOf(SourceError.NotMade.class);
+        assertThat(fetches()).hasSize(2);
+        assertThat(failures.listed()).singleElement(STRING).contains("acme/app");
+        assertThat(leftBundles()).isEmpty();
+    }
+
+    @Test
+    void aKilledFetchWhoseClearingIsRefused_isNotRepeated() throws Exception {
+        care = MirrorCare.mirrorCare(slice(0, "ActiveState=active\nTasksCurrent=3\n"), "1000", failures);
+
+        var refused = prepare(outOfMemory(argv -> argv.contains("fetch")), directory.resolve("ws/t-13"));
+
+        assertThat(cause(refused)).isInstanceOf(SourceError.NotMade.class);
+        assertThat(cause(refused).message()).as("the refusal of the clearing").contains("not empty: active, tasks 3");
+        assertThat(fetches()).hasSize(1);
+    }
+
+    private List<List<String>> fetches() {
+        return gitCommands.stream().filter(argv -> argv.contains("fetch")).toList();
+    }
+
+    private List<Path> packs() throws IOException {
+        try (var files = Files.list(mirror.resolve("objects/pack"))) {
+            return files.filter(file -> file.getFileName().toString().startsWith("pack-")).toList();
+        }
+    }
+
+    private List<Path> leftBundles() throws IOException {
+        try (var files = Files.list(mirror)) {
+            return files.filter(file -> file.getFileName().toString().startsWith("bundle-")).toList();
+        }
+    }
+
+    /// Real git behind the production runner; a call that `killed` accepts does its work and then ends as the memory limit ends it, which is how a cleanup is killed after the fetch.
+    private CommandRunner outOfMemory(Predicate<List<String>> killed) {
+        SeenEnvironment scope = (argv, _) -> {
+            var git = argv.subList(argv.indexOf("git"), argv.size());
+
+            return real().run(git)
+                         .map(output -> CommandOutput.commandOutput(killed.test(git) ? 137 : output.exit(),
+                                                                    "temper-git-entered\n" + output.output()));
+        };
+
+        return ScopedGit.scopedGit(scope, 512L * 1024 * 1024, "1000");
     }
 
     private void assertNothingRemoved(CommandRunner host) throws Exception {
