@@ -18,6 +18,7 @@ import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.Rebook;
+import org.pragmatica.temper.v2.temperd.rows.HostRows;
 import org.pragmatica.temper.v2.temperd.rows.StateCodec;
 
 
@@ -33,8 +34,9 @@ sealed interface Rebookings {
                   + " rebook_of, rebook_avoid, rebook_hard)"
                   + " SELECT ?, spec, priority, ?, ?, ?, pin, source, NULL, 0, ?, ?::jsonb, lane, parent, id, NULLIF(?, ''), ? FROM tickets WHERE id = ?";
 
-    /// ACTIVE hosts other than the one the original ran on (all of them when it kept no host); a disk re-book needs one (C-T538 ruling 2026-12-22).
-    String OTHER_HOSTS = "SELECT count(*) AS n FROM hosts WHERE state = 'ACTIVE' AND name <> ?";
+    /// ACTIVE hosts other than the one the original ran on (all of them when it kept no host); a disk re-book needs one that builds the spec (C-T538
+    /// ruling 2026-12-22, temper#565).
+    String OTHER_HOSTS = HostRows.SELECT + " WHERE state = 'ACTIVE' AND name <> ?";
     String FINAL = "UPDATE tickets SET rebook_final = TRUE WHERE id = ?";
 
     /// The host seal: `ticket` was ingested from `record`, which ran on `host`.
@@ -83,7 +85,7 @@ sealed interface Rebookings {
                                                                                                                 ranOn)));
     }
 
-    /// A disk re-book (never onto the host it ran on) needs another ACTIVE host: with none no second ticket is made, the original seals final and
+    /// A disk re-book (never onto the host it ran on) needs another ACTIVE host that builds its spec: with none no second ticket is made, the original seals final and
     /// `rebook-no-host(<id>)` opens (`rebook_final` on a row that is not a re-book). Every other class is placed by Admission, which prefers another host.
     private static Promise<Unit> placed(SqlConnector tx,
                                         Ticket ticket,
@@ -99,17 +101,18 @@ sealed interface Rebookings {
                                             Ticket ticket,
                                             Submission submission,
                                             Option<HostName> ranOn) {
-        return otherHost(tx, ranOn).flatMap(found -> found
-                                                     ? claimed(tx, ticket, submission)
-                                                     : stranded(tx, ticket));
+        return otherHost(tx, ticket, ranOn).flatMap(found -> found
+                                                             ? claimed(tx, ticket, submission)
+                                                             : stranded(tx, ticket));
     }
 
-    private static Promise<Boolean> otherHost(SqlConnector tx, Option<HostName> ranOn) {
-        return tx.queryOptional(OTHER_HOSTS,
-                                row -> row.getLong("n"),
-                                ranOn.map(HostName::text).or(""))
-                 .map(count -> count.filter(n -> n > 0)
-                                    .isPresent());
+    private static Promise<Boolean> otherHost(SqlConnector tx, Ticket ticket, Option<HostName> ranOn) {
+        return tx.queryList(OTHER_HOSTS,
+                            HostRows::stored,
+                            ranOn.map(HostName::text).or(""))
+                 .map(others -> others.stream()
+                                      .anyMatch(other -> other.host()
+                                                              .builds(ticket.submission().spec())));
     }
 
     private static Promise<Unit> stranded(SqlConnector tx, Ticket ticket) {
