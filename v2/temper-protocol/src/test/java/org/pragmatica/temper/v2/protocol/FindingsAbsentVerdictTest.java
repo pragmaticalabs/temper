@@ -34,8 +34,8 @@ class FindingsAbsentVerdictTest {
     }
 
     @Test
-    void rule10IsStillTheLastRuleEvaluated_andNoExistingRuleChangedItsNumber_rule11WasAddedBeforeRule9() {
-        assertThat(VerdictRules.RULES.stream().map(VerdictRules.Rule::number).toList()).containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 11, 9, 10);
+    void rule10IsStillTheLastRuleEvaluated_andNoExistingRuleChangedItsNumber_rule11WasAddedBeforeRule9_rule12BeforeRule6() {
+        assertThat(VerdictRules.RULES.stream().map(VerdictRules.Rule::number).toList()).containsExactly(1, 2, 3, 4, 5, 12, 6, 7, 8, 11, 9, 10);
         assertThat(VerdictRules.firstMatch(Rec.rec().findingsAbsent("not produced").build()).unwrap().rule()).isEqualTo(10);
     }
 
