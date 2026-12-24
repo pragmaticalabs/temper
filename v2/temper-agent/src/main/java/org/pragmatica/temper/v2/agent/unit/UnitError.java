@@ -357,6 +357,23 @@ public sealed interface UnitError extends Cause {
         }
     }
 
+    /// The pick-up of a ticket's unit threw (`UnitAdoption`): nothing is recorded, prepared or started for it, and it is asked again.
+    record AdoptionBroke(String ticket, String reason, String message) implements UnitError {
+        public AdoptionBroke(String ticket, String reason, String message) {
+            this.ticket = ticket;
+            this.reason = reason;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<AdoptionBroke, String, String> FACTORY = Causes.forTwoValues("The pick-up of the unit of ticket %s broke: %s",
+                                                                                      AdoptionBroke::new);
+
+        public static AdoptionBroke adoptionBroke(String ticket, String reason) {
+            return FACTORY.apply(ticket, reason);
+        }
+    }
+
     /// A unit that did not load right after `systemd-run` returned: there is no unit to record or to place.
     record NotStarted(String unit, String message) implements UnitError {
         public NotStarted(String unit, String message) {

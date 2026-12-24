@@ -31,6 +31,10 @@ import static org.pragmatica.lang.Result.success;
 /// A ticket id is granted at most once on a host, so the name and the variable identify the grant. MARKED GUESSES: a unit with no main
 /// start time (it failed before its process ran) is refused; the start time and the grant compare to the second, the precision
 /// `systemctl` prints.
+///
+/// Design-out: a pick-up that throws (an `Error` too) is the failure `AdoptionBroke` of its ticket. Unguarded it would end the agent before
+/// its first poll, and again at every restart while the unit stays loaded. The guard is here, not in the caller, because the start of the
+/// agent and every later poll ask the same question of the same unit.
 public record UnitAdoption(CommandRunner runner,
                            UnitManager manager,
                            UnitIdentities identities,
@@ -59,6 +63,16 @@ public record UnitAdoption(CommandRunner runner,
 
     /// The recorded identity of the ticket's unit, else that of the loaded unit of its name, recorded now; `none` when there is neither.
     public Result<Option<UnitIdentity>> adopt(TicketId id) {
+        try {
+            return recordedOrRead(id);
+        } catch (Throwable thrown) {
+            return UnitError.AdoptionBroke.adoptionBroke(id.value(),
+                                                         thrown.toString())
+                                          .result();
+        }
+    }
+
+    private Result<Option<UnitIdentity>> recordedOrRead(TicketId id) {
         return identities.find(id)
                          .flatMap(found -> found.isPresent()
                                            ? success(found)

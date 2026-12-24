@@ -52,8 +52,9 @@ public record UnitProperties(Map<String, String> values) {
                                                                86_400_000_000_000L);
 
     private static final String WHAT = "systemctl show";
-    /// A double-quoted item of a list property (a value with a space).
-    private static final Pattern QUOTED = Pattern.compile("\"(?:\\\\.|[^\"\\\\])*\"");
+    /// A double-quoted item of a list property (a value with a space). The loop is possessive: a greedy one takes a stack frame per
+    /// character, and the `MAVEN_ARGS` of a job is thousands of them on the agent's 512k stack.
+    private static final Pattern QUOTED = Pattern.compile("\"(?:\\\\.|[^\"\\\\])*+\"");
 
     public UnitProperties(Map<String, String> values) {
         this.values = Map.copyOf(values);
