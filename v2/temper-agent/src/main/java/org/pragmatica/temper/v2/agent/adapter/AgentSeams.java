@@ -112,7 +112,7 @@ public record AgentSeams(CommandRunner runner,
     /// The care of the mirrors: the scoped git is what leaves a slice to stop and read through `runner`; unscoped git only excludes.
     public MirrorCare mirrorCare(CommandRunner runner, String uid, Failures failures) {
         return gitScoped
-               ? MirrorCare.mirrorCare(runner, uid, failures)
+               ? MirrorCare.mirrorCare(runner, uid, failures, clock)
                : MirrorCare.untouched();
     }
 

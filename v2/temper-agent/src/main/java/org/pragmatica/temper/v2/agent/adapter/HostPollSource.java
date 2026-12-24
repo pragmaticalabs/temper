@@ -45,6 +45,8 @@ import static org.pragmatica.lang.Unit.unit;
 /// `localAlarms`; a host input that cannot be read sends no poll (the next period tries again) and is never read as a quiet guard.
 /// `slab-high` (`SlabWatch`) is listed beside them and leaves `H` as it is.
 /// `kinds` names every job kind of this build (#550): a kind the controller must see announced is offered to no agent that did not name it.
+/// `mirrors` names the repositories this host holds a usable mirror of (#565): the controller offers it a job of no other. A listing that cannot be read
+/// names nothing and makes the capacity unknown (`h = 0`, `headroom-unknown` with the reason): no job is offered, and no submit is refused over a read error.
 /// MARKED GUESS G5: `accepted[]` lists the book's entries that have an `accept.json`; `held[]` lists the entries held under a grant (the
 /// controller states each, IB1 step 3, and alarms `revoked-held` for one it revoked); `unknown[]` is `Unknowns`' (the last answer's running
 /// ids that have no directory, IB2); `sealed[]` is `SealedHashes`' (each durable record with the hash of its bytes, D1005).
@@ -60,7 +62,8 @@ public record HostPollSource(HostFiles files,
                              Restarts restarts,
                              DriftSource drift,
                              Consumer<Alarm> alarms,
-                             ImageGate images) implements PollSource {
+                             ImageGate images,
+                             HostMirrors mirrors) implements PollSource {
     public static final String AGENT_VERSION = "v2-s2wp9";
     private static final int DRIFT_TEXTS = 3;
 
@@ -76,7 +79,8 @@ public record HostPollSource(HostFiles files,
                           Restarts restarts,
                           DriftSource drift,
                           Consumer<Alarm> alarms,
-                          ImageGate images) {
+                          ImageGate images,
+                          HostMirrors mirrors) {
         this.files = files;
         this.tickets = tickets;
         this.bytes = bytes;
@@ -90,6 +94,7 @@ public record HostPollSource(HostFiles files,
         this.drift = drift;
         this.alarms = alarms;
         this.images = images;
+        this.mirrors = mirrors;
         Components.nonNull(this);
     }
 
@@ -106,7 +111,8 @@ public record HostPollSource(HostFiles files,
                                                 Restarts restarts,
                                                 DriftSource drift,
                                                 Consumer<Alarm> alarms,
-                                                ImageGate images) {
+                                                ImageGate images,
+                                                HostMirrors mirrors) {
         return new HostPollSource(files,
                                   tickets,
                                   bytes,
@@ -119,7 +125,8 @@ public record HostPollSource(HostFiles files,
                                   restarts,
                                   drift,
                                   alarms,
-                                  images);
+                                  images,
+                                  mirrors);
     }
 
     @Override
@@ -163,14 +170,40 @@ public record HostPollSource(HostFiles files,
                         .flatMap(admission -> Result.all(JobBook.jobBook(tickets),
                                                          SealedHashes.sealedHashes(bytes),
                                                          retired())
-                                                    .map((book, sealed, _) -> body(epoch,
-                                                                                   read,
-                                                                                   guards,
-                                                                                   drifted,
-                                                                                   Capacity.read(admission,
-                                                                                                 Cgroups.cgroups(files)),
-                                                                                   book,
-                                                                                   sealed)));
+                                                    .map((book, sealed, _) -> named(epoch,
+                                                                                    read,
+                                                                                    guards,
+                                                                                    drifted,
+                                                                                    Capacity.read(admission,
+                                                                                                  Cgroups.cgroups(files)),
+                                                                                    book,
+                                                                                    sealed)));
+    }
+
+    private PollBody named(long epoch,
+                           AgentTerms read,
+                           GuardReading guards,
+                           DriftReading drifted,
+                           Capacity capacity,
+                           JobBook book,
+                           List<Sealed> sealed) {
+        return mirrors.listing()
+                      .fold(cause -> body(epoch,
+                                          read,
+                                          guards,
+                                          drifted,
+                                          Capacity.Unknown.unknown(cause),
+                                          book,
+                                          sealed,
+                                          List.of()),
+                            listed -> body(epoch,
+                                           read,
+                                           guards,
+                                           drifted,
+                                           capacity,
+                                           book,
+                                           sealed,
+                                           listed.leftOut()).withMirrors(listed.names()));
     }
 
     /// #505: the local alarms of a ticket whose directory is gone leave the list before it is read (the ticket was collected). A listing that fails retires nothing: the sweep raises its own alarm for it.
@@ -190,7 +223,8 @@ public record HostPollSource(HostFiles files,
                           DriftReading drifted,
                           Capacity capacity,
                           JobBook book,
-                          List<Sealed> sealed) {
+                          List<Sealed> sealed,
+                          List<String> leftOut) {
         var h = reportedH(guards, drifted, capacity);
 
         return new PollBody(epoch,
@@ -210,6 +244,7 @@ public record HostPollSource(HostFiles files,
                             Stream.of(alarmTexts(guards, drifted, capacity),
                                       restarts.alarms(),
                                       SlabWatch.alarms(files),
+                                      leftOut.stream().map(HostPollSource::oneLine).toList(),
                                       failures.listed())
                                   .flatMap(List::stream)
                                   .toList()).withKinds(List.of(JobKind.values()));

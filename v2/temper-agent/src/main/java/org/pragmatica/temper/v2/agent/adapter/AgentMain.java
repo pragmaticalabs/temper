@@ -179,7 +179,7 @@ public sealed interface AgentMain {
         var terms = TermsProgram.installed(dir.toString(),
                                            WriteRoots.roots(dir.toString()));
         var disk = HostAdapters.fileStoreDisk();
-        var refusals = Refusals.refusals();
+        var refusals = Refusals.refusals(System.err::println);
         var identities = UnitIdentityFile.unitIdentityFile(onDisk);
         var stop = seams.stopping().apply(IdentityStop.identityStop(runner, argv.manager(), identities));
         var pinned = PinnedSampler.pinnedSampler(files,
@@ -321,7 +321,10 @@ public sealed interface AgentMain {
                                                                                                            terms),
                                                                                        System.err::println),
                                                                raised,
-                                                               imageGate),
+                                                               imageGate,
+                                                               HostMirrors.hostMirrors(HostDirectories.rootedDirectories(host),
+                                                                                       dir.resolve("mirror").toString(),
+                                                                                       care)),
                                  HttpPollTransport.httpPollTransport(client, config.controller(), config.key(), hooks),
                                  HostBook.hostBook(files,
                                                    tickets,

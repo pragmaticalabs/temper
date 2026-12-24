@@ -63,12 +63,12 @@ class AgentCgroupFromTheKernelTest {
                                              cgroup,
                                              PLENTY,
                                              WiredFixture.terms(),
-                                             Refusals.refusals(),
+                                             Refusals.refusals(_ -> {}),
                                              Unknowns.unknowns(),
                                              Failures.failures(),
                                              WiredFixture.quietRestarts(),
                                              WiredFixture.quietDrift(),
-                                             alarm -> {}, ImageGate.unguarded());
+                                             alarm -> {}, ImageGate.unguarded(), WiredFixture.noMirrors());
     }
 
     /// The poll of `epoch`: it must commit (an assertion, so a poll that fails is a red test and not an exception).
@@ -127,12 +127,12 @@ class AgentCgroupFromTheKernelTest {
                                              AgentCgroup.read(host.files()).unwrap(),
                                              PLENTY,
                                              WiredFixture.terms(),
-                                             Refusals.refusals(),
+                                             Refusals.refusals(_ -> {}),
                                              Unknowns.unknowns(),
                                              Failures.failures(),
                                              WiredFixture.quietRestarts(),
                                              WiredFixture.quietDrift(),
-                                             alarm -> {}, ImageGate.unguarded());
+                                             alarm -> {}, ImageGate.unguarded(), WiredFixture.noMirrors());
     }
 
     @ParameterizedTest

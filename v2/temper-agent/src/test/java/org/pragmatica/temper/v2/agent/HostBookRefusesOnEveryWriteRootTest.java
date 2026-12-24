@@ -33,7 +33,7 @@ class HostBookRefusesOnEveryWriteRootTest {
 
     private static Run offerOnce(Path root, FakeDisk disk) {
         var writer = new WiredFixture.RecordingWriter();
-        var refusals = Refusals.refusals();
+        var refusals = Refusals.refusals(_ -> {});
         var raised = new ArrayList<Alarm>();
         var host = WiredFixture.quiet(root);
         var book = WiredFixture.book(host, FakeTickets.empty(), disk, writer, refusals);

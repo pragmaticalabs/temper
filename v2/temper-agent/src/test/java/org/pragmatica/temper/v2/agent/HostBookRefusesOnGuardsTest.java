@@ -33,7 +33,7 @@ class HostBookRefusesOnGuardsTest {
 
     private static Run offerOnce(FakeHost host, DiskProbe disk) {
         var writer = new WiredFixture.RecordingWriter();
-        var refusals = Refusals.refusals();
+        var refusals = Refusals.refusals(_ -> {});
         var raised = new ArrayList<Alarm>();
         var book = WiredFixture.book(host, FakeTickets.empty(), disk, writer, refusals);
         var source = WiredFixture.source(host, FakeTickets.empty(), disk, refusals, raised);
@@ -122,7 +122,7 @@ class HostBookRefusesOnGuardsTest {
     @Test
     void diskLow_doesNotRefuseAnIdTheBookAlreadyAccepted(@TempDir Path root) {
         var writer = new WiredFixture.RecordingWriter();
-        var refusals = Refusals.refusals();
+        var refusals = Refusals.refusals(_ -> {});
         var tickets = FakeTickets.empty().accepted("o00000000000", BookFixture.SEQ, GIB);
         var book = WiredFixture.book(WiredFixture.quiet(root), tickets, FakeDisk.uniform(0L), writer, refusals);
 
@@ -134,12 +134,32 @@ class HostBookRefusesOnGuardsTest {
     @Test
     void unreadableDiskProbe_refusesDiskLow_failClosed(@TempDir Path root) {
         var writer = new WiredFixture.RecordingWriter();
-        var refusals = Refusals.refusals();
+        var refusals = Refusals.refusals(_ -> {});
         var book = WiredFixture.book(WiredFixture.quiet(root), FakeTickets.empty(), FakeDisk.uniform(PLENTY_BYTES).freeFails(WiredFixture.WORKSPACE), writer, refusals);
 
         assertThat(book.accept(BookFixture.offer("o00000000000", GIB)).isSuccess()).isTrue();
 
         assertThat(writer.accepted).isEmpty();
         assertThat(refusals.listed()).containsExactly(Refused.refused(TicketId.fromWire("o00000000000"), "disk-low"));
+    }
+
+    /// Each refusal is a journal line with the counts since the start; one made while the reserve is low says so, so it is not read as a full host.
+    @Test
+    void theJournal_countsRefusalsByReason_andNamesTheOpenReserveAlarm(@TempDir Path low, @TempDir Path full) {
+        var journal = new ArrayList<String>();
+        var refusals = Refusals.refusals(journal::add);
+        var writer = new WiredFixture.RecordingWriter();
+        var closed = WiredFixture.book(WiredFixture.host(low, BookFixture.DEFAULT_QUEUE_MAX, BookFixture.DEFAULT_MEM_TOTAL, 1_034_240_000L, Option.none(), 0),
+                                       FakeTickets.empty(), PLENTY, writer, refusals);
+        var open = WiredFixture.book(WiredFixture.quiet(full), FakeTickets.empty(), PLENTY, writer, refusals);
+
+        closed.accept(BookFixture.offer("o00000000000", GIB)).unwrap();
+        closed.accept(BookFixture.offer("o00000000001", GIB)).unwrap();
+        open.accept(BookFixture.offer("o00000000002", 10 * GIB)).unwrap();
+
+        assertThat(journal).containsExactly("temper-agent refused o00000000000: over-headroom while closed [reserve-low]; since start {over-headroom while closed [reserve-low]=1}",
+                                            "temper-agent refused o00000000001: over-headroom while closed [reserve-low]; since start {over-headroom while closed [reserve-low]=2}",
+                                            "temper-agent refused o00000000002: over-headroom; since start {over-headroom=1, over-headroom while closed [reserve-low]=2}");
+        assertThat(refusals.listed()).as("the controller is told the reason alone").extracting(Refused::reason).containsOnly("over-headroom");
     }
 }

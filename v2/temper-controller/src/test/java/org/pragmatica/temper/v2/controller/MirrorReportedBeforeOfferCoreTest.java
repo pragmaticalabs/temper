@@ -171,6 +171,58 @@ class MirrorReportedBeforeOfferCoreTest {
             assertThat(alarms(naming(h1(), OTHER))).noneMatch(text -> text.startsWith("budget-exceeds-fleet"));
         }
 
+        private static List<String> missing(Ticket ticket, Host... fleet) {
+            return Alarms.list(List.of(ticket), Fleet.fleet(List.of(fleet)), Option.none(), List.of(), clock(0, 5))
+                         .stream()
+                         .map(Alarm::text)
+                         .filter(text -> text.startsWith("no-host"))
+                         .toList();
+        }
+
+        @Test
+        void aWaitingJobWhoseMirrorLeftEveryActiveHost_isNamedWithItsRepository() {
+            assertThat(missing(waiting(JOB, 0, 1), naming(h1(), OTHER), naming(h2()))).containsExactly("no-host-holds-repository(t00000000001: pragmaticalabs/temper)");
+            assertThat(missing(waiting(JOB, 0, 1), naming(h1(), OTHER), inState(naming(h2(), TEMPER), HostState.DRAINING)))
+                .as("a drained host starts nothing").containsExactly("no-host-holds-repository(t00000000001: pragmaticalabs/temper)");
+        }
+
+        @Test
+        void aRepositoryOneActiveHostHolds_orMayHold_raisesNothing() {
+            assertThat(missing(waiting(JOB, 0, 1), naming(h1(), OTHER), naming(h2(), "PragmaticaLabs/Temper"))).isEmpty();
+            assertThat(missing(waiting(JOB, 0, 1), naming(h1(), OTHER), h2())).as("an agent that names no mirrors").isEmpty();
+        }
+
+        @Test
+        void aPinnedJob_asksItsOwnHostOnly() {
+            var pinned = Ticket.waiting(submitted(Option.some(host("h1"))));
+
+            assertThat(missing(pinned, naming(h1(), OTHER), naming(h2(), TEMPER))).containsExactly("no-host-holds-repository(t00000000001: pragmaticalabs/temper)");
+            assertThat(missing(pinned, naming(h1(), TEMPER), naming(h2(), OTHER))).isEmpty();
+        }
+
+        @Test
+        void withNoActiveHost_theRepositoryIsNotWhatTheJobWaitsFor() {
+            assertThat(missing(waiting(JOB, 0, 1), inState(naming(h1(), OTHER), HostState.DRAINING))).isEmpty();
+        }
+
+        @Test
+        void aJobThatIsNotWaiting_raisesNothing() {
+            assertThat(missing(waiting(JOB, 0, 1).offeredTo(host("h1"), 1, at(0)), naming(h1(), OTHER))).isEmpty();
+        }
+
+        /// The mirror is on a host that does not run the kind: no host can start the job, and the budget alarm would not say why.
+        @Test
+        void aScriptWhoseRepositoryIsOnlyOnAHostThatRunsNoScripts_isNamed() {
+            var script = Spec.parse(RawSpec.rawSpec(TEMPER, SHA, "script", List.of("ops/check.sh"), List.of(), List.of(), Option.some(1), 1, false, List.of(), false,
+                                                    "host", Option.some(600)), 64L << 30).unwrap();
+            var runsIt = Host.host(host("h1"), HostState.ACTIVE, 10, Option.some(1L), Option.some(at(0)), Option.none(),
+                                   naming(h1(), OTHER).report().map(last -> last.withKinds(Option.some(List.of("script")))));
+            var job = Ticket.waiting(submission(JOB, script, 0, 1, 0, 3600, Option.none()));
+
+            assertThat(missing(job, runsIt, naming(h2(), TEMPER))).containsExactly("no-host-holds-repository(t00000000001: pragmaticalabs/temper)");
+            assertThat(missing(job, naming(h2(), OTHER))).as("the kind is what it waits for").containsExactly("no-host-runs-kind(t00000000001: script)");
+        }
+
         @Test
         void aJobTooBigForTheOnlyHostWithTheMirror_exceedsTheFleet() {
             var small = naming(active("h1", 5, 1, 0), TEMPER);

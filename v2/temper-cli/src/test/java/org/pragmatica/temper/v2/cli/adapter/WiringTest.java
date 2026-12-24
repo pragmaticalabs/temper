@@ -199,5 +199,6 @@ class WiringTest {
         assertThat(Main.run(List.of("--version"), homeOnly()::get).code()).isZero();
         assertThat(Main.run(List.of("--version"), Map.<String, String>of()::get).code()).isZero();
         assertThat(Main.run(List.of(), homeOnly()::get).err()).contains("usage: temper");
+        assertThat(Main.run(List.of(), homeOnly()::get).err()).as("what --exclusive costs").contains("--exclusive").contains("only on a host with no other job");
     }
 }

@@ -37,7 +37,7 @@ class DriftIsReadAtEveryPollTest {
     private static HostPollSource source(Path root, DriftFixture drift) {
         var host = HostDrift.hostDrift(drift.host.files(), drift.tree(), drift.commands, () -> success(DriftFixture.terms()));
 
-        return WiredFixture.source(pollHost(root), FakeTickets.empty(), PLENTY, Refusals.refusals(), host, new ArrayList<>());
+        return WiredFixture.source(pollHost(root), FakeTickets.empty(), PLENTY, Refusals.refusals(_ -> {}), host, new ArrayList<>());
     }
 
     @Test

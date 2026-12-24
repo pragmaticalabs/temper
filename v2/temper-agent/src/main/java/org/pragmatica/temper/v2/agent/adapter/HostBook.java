@@ -1,8 +1,8 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
 import java.util.List;
-import java.util.stream.IntStream;
 import java.util.function.Consumer;
+import java.util.stream.IntStream;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -22,6 +22,7 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
+import org.pragmatica.temper.v2.protocol.wire.WireName;
 
 import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
@@ -83,8 +84,7 @@ public record HostBook(HostFiles files,
     @Override
     public Result<Unit> accept(Offer offer) {
         return terms.read()
-                    .flatMap(read -> decided(offer, read))
-                    .flatMap(decision -> recorded(offer, decision));
+                    .flatMap(read -> decided(offer, read));
     }
 
     @Override
@@ -150,7 +150,7 @@ public record HostBook(HostFiles files,
                : success(true);
     }
 
-    private Result<Decision> decided(Offer offer, AgentTerms read) {
+    private Result<Unit> decided(Offer offer, AgentTerms read) {
         return Result.all(Guards.read(files,
                                       disk,
                                       read.guard()).map(images::applied),
@@ -160,7 +160,8 @@ public record HostBook(HostFiles files,
                                               read.a()))
                      .flatMap((guards, admission) -> admission.decide(offer,
                                                                       override(guards))
-                                                              .flatMap(decision -> diskGated(offer, guards, decision)));
+                                                              .flatMap(decision -> diskGated(offer, guards, decision))
+                                                              .flatMap(decision -> recorded(offer, guards, decision)));
     }
 
     /// An open ARC or reserve alarm is `H=0`: the one way to say it to `Admission` is the controller's override, which only lowers.
@@ -180,7 +181,7 @@ public record HostBook(HostFiles files,
         };
     }
 
-    private Result<Unit> recorded(Offer offer, Decision decision) {
+    private Result<Unit> recorded(Offer offer, GuardReading guards, Decision decision) {
         return switch (decision) {
             case Decision.Accepted accepted -> isolated("accept",
                                                         offer.id(),
@@ -188,8 +189,20 @@ public record HostBook(HostFiles files,
                                                                       writer.accept(accepted.record().withSpec(offer.spec()).withSource(offer.source()))).map(done -> refusals.forget(accepted.record()
                                                                                                                                                                                               .id())),
                                                         unit());
-            case Decision.Refused refused -> success(refusals.record(refused.listed()));
+            case Decision.Refused refused -> success(refusals.record(refused.listed(),
+                                                                     why(guards,
+                                                                         refused.listed().reason())));
         };
+    }
+
+    /// A refusal while the headroom is held at zero is the host's, whatever the size of the job: `over-headroom while closed [reserve-low]`; no name between the brackets is the image gate.
+    private static String why(GuardReading guards, String reason) {
+        return guards.headroomZero()
+               ? reason + " while closed " + guards.alarms()
+                                                   .stream()
+                                                   .map(WireName::text)
+                                                   .toList()
+               : reason;
     }
 
     /// A step that fails for one ticket is that ticket's outcome and never the poll's (C-POLL-ISOLATE): the failure is the ticket's local

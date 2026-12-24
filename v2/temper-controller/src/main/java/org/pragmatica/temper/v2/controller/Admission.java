@@ -127,13 +127,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     /// since a ticket that fits only a host that cannot run it would wait to its deadline with no alarm. #565: so does the mirror, unless no such host holds the
     /// repository: then the memory is not what the ticket waits for, and it is judged as if the mirror were there.
     public static boolean exceedsFleet(Ticket ticket, Fleet fleet) {
-        var asked = fleet.hosts()
-                         .stream()
-                         .filter(host -> host.state() == HostState.ACTIVE)
-                         .filter(host -> !ticket.submission()
-                                                .pinnedElsewhere(host.name()))
-                         .filter(host -> host.runs(ticket.submission().spec().kind()))
-                         .toList();
+        var asked = asked(ticket, fleet);
         var fitting = asked.stream().filter(host -> host.builds(ticket.submission().spec())).toList();
 
         return (fitting.isEmpty()
@@ -153,6 +147,26 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                                         .filter(host -> !ticket.submission()
                                                                .pinnedElsewhere(host.name()))
                                         .noneMatch(host -> host.runs(kind));
+    }
+
+    /// `no-host-holds-repository` (#565): ACTIVE hosts (the pinned one, when pinned) run the ticket's kind and none of them has a mirror of its repository. A host that
+    /// names no mirrors counts as having it, and with no such host at all the repository is not what the ticket waits for.
+    public static boolean noHostHoldsRepository(Ticket ticket, Fleet fleet) {
+        var asked = asked(ticket, fleet);
+
+        return ! asked.isEmpty() && asked.stream()
+                                         .noneMatch(host -> host.holds(ticket.submission().spec().repo()));
+    }
+
+    /// The ACTIVE hosts (the pinned one, when pinned) that run the ticket's kind.
+    private static List<Host> asked(Ticket ticket, Fleet fleet) {
+        return fleet.hosts()
+                    .stream()
+                    .filter(host -> host.state() == HostState.ACTIVE)
+                    .filter(host -> !ticket.submission()
+                                           .pinnedElsewhere(host.name()))
+                    .filter(host -> host.runs(ticket.submission().spec().kind()))
+                    .toList();
     }
 
     private static Result<Submission> pinnedAdmissible(Submission submission, HostName pin, Fleet fleet) {

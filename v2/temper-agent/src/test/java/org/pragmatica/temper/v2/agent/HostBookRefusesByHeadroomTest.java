@@ -24,7 +24,7 @@ class HostBookRefusesByHeadroomTest {
     @Test
     void offerOneByteOverTheScoreBound_isRefusedAndNothingIsWritten(@TempDir Path root) {
         var writer = new WiredFixture.RecordingWriter();
-        var refusals = Refusals.refusals();
+        var refusals = Refusals.refusals(_ -> {});
         var host = WiredFixture.host(root, 40 * GIB, BookFixture.DEFAULT_MEM_TOTAL, WiredFixture.RESERVE, Option.none(), 0);
         var book = WiredFixture.book(host, FakeTickets.empty(), PLENTY, writer, refusals);
 
@@ -37,7 +37,7 @@ class HostBookRefusesByHeadroomTest {
     @Test
     void offerExactlyAtTheScoreBound_isAcceptedWithThatBudget(@TempDir Path root) {
         var writer = new WiredFixture.RecordingWriter();
-        var refusals = Refusals.refusals();
+        var refusals = Refusals.refusals(_ -> {});
         var host = WiredFixture.host(root, 40 * GIB, BookFixture.DEFAULT_MEM_TOTAL, WiredFixture.RESERVE, Option.none(), 0);
         var book = WiredFixture.book(host, FakeTickets.empty(), PLENTY, writer, refusals);
 
@@ -50,7 +50,7 @@ class HostBookRefusesByHeadroomTest {
     @Test
     void offerThatDoesNotFitTheBookPlusItself_isRefusedOverHeadroom(@TempDir Path root) {
         var writer = new WiredFixture.RecordingWriter();
-        var refusals = Refusals.refusals();
+        var refusals = Refusals.refusals(_ -> {});
         var tickets = FakeTickets.empty().accepted("held00000000", 3, 5 * GIB);
         var book = WiredFixture.book(WiredFixture.quiet(root), tickets, PLENTY, writer, refusals);
 
@@ -64,7 +64,7 @@ class HostBookRefusesByHeadroomTest {
     @Test
     void residueThatMakesHNegative_refusesEvenOneByte(@TempDir Path root) {
         var writer = new WiredFixture.RecordingWriter();
-        var refusals = Refusals.refusals();
+        var refusals = Refusals.refusals(_ -> {});
         var host = BookFixture.queuePinned(WiredFixture.quiet(root), 11 * GIB);
         var book = WiredFixture.book(host, FakeTickets.empty(), PLENTY, writer, refusals);
 
@@ -77,7 +77,7 @@ class HostBookRefusesByHeadroomTest {
     @Test
     void jobCgroupsNamedByTheBook_areSubtractedFromTheResidue(@TempDir Path root) {
         var writer = new WiredFixture.RecordingWriter();
-        var refusals = Refusals.refusals();
+        var refusals = Refusals.refusals(_ -> {});
         var tickets = FakeTickets.empty().accepted("run000000000", 3, GIB).granted("run000000000", GIB);
         var host = BookFixture.queuePinned(WiredFixture.quiet(root), 4 * GIB)
                               .cgroup(BookFixture.AGENT_CG.jobCgroup(TicketId.fromWire("run000000000")), 2 * GIB, FakeHost.stat(0, 0, 0, 0, 0));

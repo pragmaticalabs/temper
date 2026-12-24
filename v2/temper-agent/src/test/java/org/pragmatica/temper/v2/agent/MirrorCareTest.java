@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -61,6 +62,7 @@ class MirrorCareTest {
     private final List<List<String>> hostCommands = new CopyOnWriteArrayList<>();
     private final List<List<String>> gitCommands = new CopyOnWriteArrayList<>();
     private final Failures failures = Failures.failures();
+    private final SteppedClock clock = new SteppedClock(Instant.parse("2026-12-24T15:00:00Z"));
     private MirrorCare care;
 
     @BeforeEach
@@ -77,7 +79,7 @@ class MirrorCareTest {
         git(work, "bundle", "create", "-q", directory.resolve("b.bundle").toString(), base + "..HEAD");
         bundle = Files.readAllBytes(directory.resolve("b.bundle"));
         git(work, "reset", "-q", "--hard", base);
-        care = MirrorCare.mirrorCare(slice(0, EMPTY_SLICE), "1000", failures);
+        care = MirrorCare.mirrorCare(slice(0, EMPTY_SLICE), "1000", failures, clock);
     }
 
     @Test
@@ -220,7 +222,7 @@ class MirrorCareTest {
     void aClearingThatWasRefused_isOwed_andNoGitRunsBeforeIt() throws Exception {
         var lock = plant(mirror.resolve("HEAD.lock"));
         var shown = new AtomicReference<>("ActiveState=active\nTasksCurrent=2\n");
-        care = MirrorCare.mirrorCare(argv -> slice(0, shown.get()).run(argv), "1000", failures);
+        care = MirrorCare.mirrorCare(argv -> slice(0, shown.get()).run(argv), "1000", failures, clock);
         prepare(killing("bundle"), directory.resolve("ws/t-10"));
         gitCommands.clear();
 
@@ -256,7 +258,7 @@ class MirrorCareTest {
     @Test
     void refusedClearings_withASuccessBetweenThem_doNotAlarm() {
         var shown = new AtomicReference<>("ActiveState=active\nTasksCurrent=2\n");
-        care = MirrorCare.mirrorCare(argv -> slice(0, shown.get()).run(argv), "1000", failures);
+        care = MirrorCare.mirrorCare(argv -> slice(0, shown.get()).run(argv), "1000", failures, clock);
         care.cleared(mirror, Option.some(directory.resolve("ws/t-23")));
         shown.set(EMPTY_SLICE);
         care.cleared(mirror, Option.some(directory.resolve("ws/t-24")));
@@ -319,7 +321,8 @@ class MirrorCareTest {
                                              ? HostError.NotRun.notRun("systemctl", "interrupted").result()
                                              : slice(0, EMPTY_SLICE).run(argv),
                                      "1000",
-                                     failures);
+                                     failures,
+                                     clock);
         Thread.currentThread().interrupt();
 
         var cleared = care.cleared(mirror, Option.none());
@@ -393,11 +396,11 @@ class MirrorCareTest {
         assertThat(cause(refused)).isInstanceOf(SourceError.NotMade.class);
         assertThat(cause(refused).message()).contains("damaged");
         assertThat(gitCommands).noneMatch(argv -> argv.contains("bundle"));
-        assertThat(failures.listed()).singleElement(STRING).contains("drain this host now");
+        assertThat(failures.listed()).singleElement(STRING).contains("damaged and could not be repaired");
     }
 
     @Test
-    void aMirrorThatOriginCannotRepair_isNotMade_andAlarmsToDrainTheHost() throws Exception {
+    void aMirrorThatOriginCannotRepair_isNotMade_andItsRepositoryIsNotNamed() throws Exception {
         var only = commit("c.txt", "only here\n");
         git(work, "push", "-q", mirror.toString(), only + ":refs/heads/only");
         git(work, "reset", "-q", "--hard", base);
@@ -407,14 +410,31 @@ class MirrorCareTest {
         var refused = SourceWorkspace.sourceWorkspace(fetch(), real(), mirror, care, REPO).fromSha(only, directory.resolve("ws/t-8"));
 
         assertThat(cause(refused)).isInstanceOf(SourceError.NotMade.class);
-        assertThat(failures.listed()).containsExactly("the mirror of acme/app on this host is damaged and could not be repaired: drain this host now"
-                                                      + " and tell the temper lead; its tickets for acme/app fail one by one until then");
+        assertThat(failures.listed()).containsExactly("the mirror of acme/app on this host is damaged and could not be repaired: tell the temper lead;"
+                                                      + " this host takes no job of acme/app but one every 30 minutes, which tries the repair again");
+        assertThat(care.usable(REPO)).as("the poll does not name it").isFalse();
+        assertThat(care.usable("acme/other")).as("the host's other mirror").isTrue();
         assertThat(PrepareExits.exitOf(cause(refused))).isEqualTo(Exit.Lost.lost(LostReason.START_FAILED));
         git(work, "branch", "found", only);
         assertThat(SourceWorkspace.sourceWorkspace(fetch(), real(), mirror, care, REPO)
                                   .fromSha(only, directory.resolve("ws/t-8"))
                                   .isSuccess()).isTrue();
         assertThat(failures.listed()).as("a proven mirror ends its alarm").isEmpty();
+        assertThat(care.usable(REPO)).as("a proven mirror is named again at once").isTrue();
+    }
+
+    @Test
+    void aDamagedMirror_isNamedAgainAfterHalfAnHour_andItsAlarmStays() {
+        care.damaged(REPO);
+
+        clock.advance(Duration.ofMinutes(30).minusSeconds(1));
+        assertThat(care.usable(REPO)).isFalse();
+        clock.advance(Duration.ofSeconds(1));
+        assertThat(care.usable(REPO)).isTrue();
+        assertThat(failures.listed()).singleElement(STRING).contains("damaged");
+
+        care.damaged(REPO);
+        assertThat(care.usable(REPO)).as("found damaged again").isFalse();
     }
 
     @Test
@@ -458,7 +478,7 @@ class MirrorCareTest {
 
     @Test
     void aKilledFetchWhoseClearingIsRefused_isNotRepeated() throws Exception {
-        care = MirrorCare.mirrorCare(slice(0, "ActiveState=active\nTasksCurrent=3\n"), "1000", failures);
+        care = MirrorCare.mirrorCare(slice(0, "ActiveState=active\nTasksCurrent=3\n"), "1000", failures, clock);
 
         var refused = prepare(outOfMemory(argv -> argv.contains("fetch")), directory.resolve("ws/t-13"));
 
@@ -499,7 +519,7 @@ class MirrorCareTest {
     private void assertNothingRemoved(CommandRunner host) throws Exception {
         var lock = plant(mirror.resolve("HEAD.lock"));
 
-        var refused = MirrorCare.mirrorCare(host, "1000", failures).cleared(mirror, Option.none());
+        var refused = MirrorCare.mirrorCare(host, "1000", failures, clock).cleared(mirror, Option.none());
 
         assertThat(cause(refused)).isInstanceOf(SourceError.NotMade.class);
         assertThat(lock).exists();
