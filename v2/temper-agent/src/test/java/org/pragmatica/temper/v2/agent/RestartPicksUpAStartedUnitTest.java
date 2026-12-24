@@ -16,6 +16,7 @@ import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -23,6 +24,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `unit.json` is a unit that runs and a ticket with no identity.
 class RestartPicksUpAStartedUnitTest {
     private static final String OTHER_GROUP = "/somewhere.else/temper-job-t00000000001.service";
+    /// The stack of the agent's threads (`-Xss512k` in `temper-agent.service`).
+    private static final long AGENT_STACK = 512 * 1024;
     private static final UnaryOperator<AgentSeams> REAL_STOP = seams -> AgentSeams.agentSeams(seams.runner(),
                                                                                               seams.git(),
                                                                                               real -> real,
@@ -91,6 +94,51 @@ class RestartPicksUpAStartedUnitTest {
         polls(loop(next), 10);
         assertThat(host.git).hasSize(git);
         assertThat(host.started).hasSize(1);
+    }
+
+    @Test
+    void aUnitWithVeryLongArguments_isAdopted_onTheAgentsOwnStack() throws Exception {
+        killedAfterTheStart();
+        host.showing(UnitShowFixture.adoptable(StopFixture.INVOCATION, StopFixture.CGROUP)
+                                    .replace("-B verify", "-B verify -Dit.test=\\\"" + "SomeLongIT,".repeat(10_000) + "\\\""));
+        var next = new ArrayList<ProductionWiringFixture>();
+        var broke = new ArrayList<Throwable>();
+        var start = new Thread(null,
+                               () -> {
+                                   try {
+                                       next.add(agent());
+                                   } catch (Throwable thrown) {
+                                       broke.add(thrown);
+                                   }
+                               },
+                               "agent-start",
+                               AGENT_STACK);
+
+        start.start();
+        start.join();
+        assertThat(broke).isEmpty();
+        assertThat(identity(next.getFirst())).contains(StopFixture.INVOCATION);
+    }
+
+    @Test
+    void aPickUpThatBreaks_isTheAlarmOfItsTicket_andTheOthersArePickedUp() throws Exception {
+        var broken = TicketId.fromWire("a00000000001");
+
+        killedAfterTheStart();
+        agent().grantedFrom(broken, StartPathFixture.SOURCE);
+        Files.deleteIfExists(agentTicket(BookPaths.UNIT));
+        host.crashingShowsOf(broken);
+        var next = agent();
+
+        assertThat(next.has(StartPathFixture.ID, BookPaths.UNIT)).as("the other ticket is picked up at the start").isTrue();
+        polls(loop(next), 3);
+        assertAlarmed("adopt-failed " + broken.value());
+        assertThat(next.has(broken, BookPaths.UNIT)).isFalse();
+        assertThat(host.started).as("nothing is started while the answer is unknown").hasSize(1);
+    }
+
+    private Path agentTicket(String name) {
+        return host.root().resolve("state/tickets").resolve(StartPathFixture.ID.value()).resolve(name);
     }
 
     @Test

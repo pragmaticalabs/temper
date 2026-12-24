@@ -264,6 +264,15 @@ class MirrorCareTest {
     }
 
     @Test
+    void aLinkThatPointsNowhere_isNotTakenForAbsent() throws Exception {
+        var dangling = Files.createSymbolicLink(mirror.resolveSibling("dangling.git"), mirror.resolveSibling("nowhere.git"));
+
+        var cleared = care.cleared(dangling, Option.none());
+
+        assertThat(cleared.isFailure()).as("a link is there, so the mirror is not absent").isTrue();
+    }
+
+    @Test
     void aMirrorThatIsASymbolicLink_isClearedWhereItPoints() throws Exception {
         var real = mirror.resolveSibling("real.git");
         Files.move(mirror, real);

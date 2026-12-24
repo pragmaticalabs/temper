@@ -66,6 +66,8 @@ final class StartPathFixture implements AutoCloseable {
     private volatile String shown = "";
     /// The next `show` of the unit after `systemd-run` fails, this many times.
     private volatile int showFails;
+    /// The unit whose `show` ends in an `Error`, not in an answer.
+    private volatile String crashing = "";
     /// The first git call waits here when a test holds it; `entered` counts down when one has reached the gate.
     final CountDownLatch entered = new CountDownLatch(1);
     /// The source step of `wiringObservingEnd`: counts down when the prepare of the ticket has ended.
@@ -261,6 +263,9 @@ final class StartPathFixture implements AutoCloseable {
             started.add(line);
             return Result.success(CommandOutput.commandOutput(taken ? 1 : 0, ""));
         }
+        if (argv.contains(crashing)) {
+            throw new StackOverflowError("a read that breaks");
+        }
         if (argv.contains(StopFixture.NAME)) {
             return unit(argv);
         }
@@ -289,6 +294,10 @@ final class StartPathFixture implements AutoCloseable {
     /// The unit's `show` from now on is this text; an empty one is what the host holds again.
     void showing(String text) {
         shown = text;
+    }
+
+    void crashingShowsOf(TicketId id) {
+        crashing = "temper-job-" + id.value();
     }
 
     void failingShows(int times) {
