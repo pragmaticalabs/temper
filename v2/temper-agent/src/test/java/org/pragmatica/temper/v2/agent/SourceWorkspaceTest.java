@@ -234,6 +234,8 @@ class SourceWorkspaceTest {
     /// would skip its work for a day because of the `gc.log` an earlier failure left; real git shows here that this one does not.
     @Test
     void theCleanupThatAFetchStarts_isDoneWhenThePreparationReturns_andAnOldFailureDoesNotStopIt() throws Exception {
+        // a newer git (seen: 2.54, and 2.56 on GitHub's runner) repacks geometrically by itself and knows no pack limit; told to, it runs `gc` as the hosts' 2.43 does
+        git(mirror, "config", "maintenance.strategy", "gc");
         git(mirror, "config", "gc.autoPackLimit", "1");
         git(mirror, "config", "fetch.unpackLimit", "1");
         git(work, "branch", "second", "HEAD~1");
