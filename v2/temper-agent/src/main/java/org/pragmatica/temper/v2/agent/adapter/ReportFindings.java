@@ -197,7 +197,8 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
         return switch (rc) {
             case TOOLCHAIN_MISSING_RC -> Option.some(toolchainCause(ticketOut));
             case REFUSED_RC, MutateBlock.PREFLIGHT_REFUSED_RC -> refusedCause(ticketOut);
-            case BOOTSTRAP_RC -> Option.some(BOOTSTRAP_CAUSE);
+            case BOOTSTRAP_RC -> oomLed(List.of(ticketOut.resolve(ArchiveParts.BOOTSTRAP_LOG)),
+                                        Option.some(BOOTSTRAP_CAUSE));
             case MAVEN_REPORTED_FAILURE_RC -> oomLed(buildLogs(ticketOut),
                                                      led(depsCause(buildReadings(ticketOut)),
                                                          Option.some(mavenCause(ticketOut))));
@@ -210,7 +211,7 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
         };
     }
 
-    /// #484 (CTO ruling): a build or control that exited non-zero (these three exits are the only ones that read a Maven log) and whose WHOLE log holds a JVM's own `OutOfMemoryError` message leads the cause with `oom-jvm`; what the other readers said follows.
+    /// #484 (CTO ruling): a build, its bootstrap pre-step (#577) or a control that exited non-zero (these four exits are the only ones that read a Maven log) and whose WHOLE log holds a JVM's own `OutOfMemoryError` message leads the cause with `oom-jvm`; what the other readers said follows.
     /// The verdict reads the leading reason (`VerdictRules` rule 4, `CauseTable`): `FAILED(oom)`, never `oom-own` unless the kernel's kill is recorded too. A log that cannot be read says nothing: FER (degrade forward), the guarantee being that the
     /// verdict, the cause class and the exit are what they were without this scan, the mechanism that `jvmOome` is a read that only adds a leading reason (`JvmOomCauseTest.anUnreadableLogLeavesTheCauseAsItWas` pins it).
     private static Option<String> oomLed(List<Path> logs, Option<String> rest) {

@@ -10,6 +10,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.cli.wait.ReadFailure;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.record.WindowKills;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
 
 
@@ -80,7 +81,7 @@ public sealed interface BriefLine {
                 + " " + state + served.verdict()
                                       .map(v -> " " + cut(v, MAX_FIELD) + causeSuffix(v,
                                                                                       served.cause()))
-                                      .or("") + result(served)
+                                      .or("") + result(served) + windowNote(served)
                : id
                 + " " + state + served.lane()
                                       .map(lane -> " lane=" + cut(lane, MAX_FIELD))
@@ -104,6 +105,15 @@ public sealed interface BriefLine {
                      .filter(JobKind.SCRIPT.text()::equals)
                      .map(_ -> failedExit(served) + " (script: no test counts expected)")
                      .or(() -> counts(served));
+    }
+
+    /// #577: a run whose kernel counters could not be read keeps its verdict, and the line says that no memory kill could be looked for.
+    private static String windowNote(Served served) {
+        return served.record()
+                     .flatMap(Stored::window)
+                     .filter(WindowKills.UNREADABLE.text()::equals)
+                     .map(_ -> " (window unreadable)")
+                     .or("");
     }
 
     /// The exit code of a run that ended with one other than 0; nothing for a pass, or for a run that never exited (a timeout, a lost host).
@@ -240,7 +250,11 @@ public sealed interface BriefLine {
 
     record Asked(Option<String> kind) {}
 
-    record Stored(Option<Integer> rc, Option<Counts> counts, Option<Summary> summary, Option<Mutate> mutate) {}
+    record Stored(Option<Integer> rc,
+                  Option<String> window,
+                  Option<Counts> counts,
+                  Option<Summary> summary,
+                  Option<Mutate> mutate) {}
 
     record Counts(Option<Plugin> surefire, Option<Plugin> failsafe) {}
 

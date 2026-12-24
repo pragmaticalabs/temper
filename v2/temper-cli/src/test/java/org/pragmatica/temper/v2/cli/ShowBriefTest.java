@@ -55,6 +55,16 @@ class ShowBriefTest {
         assertThat(answer.out()).isEqualTo("t10000000000 SEALED PASSED sf 120/0/3 fs 8/0/0\n");
     }
 
+    /// #577: the verdict stands, but nobody could look for a memory kill, and the line says so.
+    @Test
+    void aRunWhoseWindowCouldNotBeRead_keepsItsVerdictAndSaysSo() {
+        var unreadable = brief(sealed("PASSED", "none", record(0, "", 0, ",\"rc\":0,\"window\":\"unreadable\"")));
+        var quiet = brief(sealed("PASSED", "none", record(0, "", 0, ",\"rc\":0,\"window\":\"none\"")));
+
+        assertThat(unreadable.out()).isEqualTo("t10000000000 SEALED PASSED sf 120/0/3 fs 8/0/0 (window unreadable)\n");
+        assertThat(quiet.out()).isEqualTo("t10000000000 SEALED PASSED sf 120/0/3 fs 8/0/0\n");
+    }
+
     private static String sealedOfKind(String kind, String verdict, String record) {
         return sealed(verdict, "none", record).replace("\"spec\":null", "\"spec\":{\"kind\":\"" + kind + "\",\"args\":[\"ops/check.sh\"]}");
     }
