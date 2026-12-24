@@ -142,6 +142,30 @@ class MirrorCareTest {
         assertThat(failures.listed()).isEmpty();
     }
 
+    /// The names as a host showed them after a kill in the middle of a repack (git 2.43): git keeps them through the next whole cleanup.
+    @Test
+    void theHalfWrittenPacksOfAKilledGit_areRemoved_andNoFinishedPackIs() throws Exception {
+        git(mirror, "repack", "-q", "-a", "-d");
+        var left = new ArrayList<Path>();
+        for (var name : List.of("tmp_pack_ZbOlkh",
+                                "tmp_idx_gNlE9P",
+                                "tmp_rev_a1B2c3",
+                                ".tmp-4711-pack-" + head + ".pack",
+                                ".tmp-4711-pack-" + head + ".idx")) {
+            left.add(plant(mirror.resolve("objects/pack").resolve(name)));
+        }
+        var elsewhere = plant(mirror.resolve("objects/tmp_pack_ZbOlkh"));
+        var finished = packs();
+
+        var cleared = care.cleared(mirror, Option.none());
+
+        assertThat(cleared.isSuccess()).as(String.valueOf(cleared)).isTrue();
+        assertThat(left).noneMatch(Files::exists);
+        assertThat(elsewhere).as("only in objects/pack").exists();
+        assertThat(finished).isNotEmpty().allMatch(Files::exists);
+        assertThat(prepare(real(), directory.resolve("ws/t-14")).isSuccess()).isTrue();
+    }
+
     @Test
     void anUnknownLock_staysAndIsNamed() throws Exception {
         var unknown = plant(mirror.resolve("config.lock"));
@@ -405,11 +429,18 @@ class MirrorCareTest {
         var refused = prepare(outOfMemory(argv -> argv.contains("fetch")), directory.resolve("ws/t-13"));
 
         assertThat(cause(refused)).isInstanceOf(SourceError.NotMade.class);
+        assertThat(cause(refused).message()).as("the refusal of the clearing").contains("not empty: active, tasks 3");
         assertThat(fetches()).hasSize(1);
     }
 
     private List<List<String>> fetches() {
         return gitCommands.stream().filter(argv -> argv.contains("fetch")).toList();
+    }
+
+    private List<Path> packs() throws IOException {
+        try (var files = Files.list(mirror.resolve("objects/pack"))) {
+            return files.filter(file -> file.getFileName().toString().startsWith("pack-")).toList();
+        }
     }
 
     private List<Path> leftBundles() throws IOException {
