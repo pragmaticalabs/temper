@@ -172,7 +172,7 @@ final class ProductionWiringFixture {
         return built;
     }
 
-    private HostPollSource productionSource() {
+    HostPollSource productionSource() {
         return (HostPollSource) production().source();
     }
 

@@ -97,7 +97,8 @@ class ImageGateTest {
                                                    WiredFixture.quietRestarts(),
                                                    WiredFixture.quietDrift(),
                                                    alarm -> {},
-                                                   gate);
+                                                   gate,
+                                                   WiredFixture.noMirrors());
 
         return source.snapshot(1).fold(cause -> -1L, body -> body.free());
     }

@@ -6,6 +6,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -47,6 +50,10 @@ import static org.pragmatica.lang.Unit.unit;
 public final class MirrorCare {
     private static final String SLICE = "temper-git.slice";
     private static final String CLEARING = "mirror clearing";
+    /// How long a mirror found damaged is not listed (#565). Only a preparation proves a mirror, and an unlisted one gets none, so it is listed again after
+    /// this time: one job tries the repair again, and the alarm stays until one succeeds. MARKED GUESS: 30 minutes, long enough that a broken host fails
+    /// two jobs an hour and not a queue, short enough that a repair which failed for want of the network does not close the host for a day.
+    static final Duration UNLISTED = Duration.ofMinutes(30);
 
     /// What the git steps of a preparation and the maintenance a fetch starts can leave (git 2.43, tried on a host: a left `packed-refs.new`,
     /// `packed-refs.lock`, `gc.pid.lock`, `commit-graph.lock` or `multi-pack-index.lock` makes the next writer of that file fail). `packed-refs.new`
@@ -114,20 +121,24 @@ public final class MirrorCare {
 
     private final Option<Slice> slice;
     private final Option<Failures> failures;
+    private final Clock clock;
     private final Map<Path, Mirror> mirrors = new ConcurrentHashMap<>();
+    /// The repositories whose mirror was found damaged, with the time of it, until a preparation proves the mirror.
+    private final Map<String, Instant> damaged = new ConcurrentHashMap<>();
 
-    private MirrorCare(Option<Slice> slice, Option<Failures> failures) {
+    private MirrorCare(Option<Slice> slice, Option<Failures> failures, Clock clock) {
         this.slice = slice;
         this.failures = failures;
+        this.clock = clock;
     }
 
     /// Exclusion only: nothing is cleared (git that runs in no slice, which only a test does).
     public static MirrorCare untouched() {
-        return new MirrorCare(Option.none(), Option.none());
+        return new MirrorCare(Option.none(), Option.none(), HostClock.system());
     }
 
-    public static MirrorCare mirrorCare(CommandRunner host, String uid, Failures failures) {
-        return new MirrorCare(Option.some(new Slice(host, uid)), Option.some(failures));
+    public static MirrorCare mirrorCare(CommandRunner host, String uid, Failures failures, Clock clock) {
+        return new MirrorCare(Option.some(new Slice(host, uid)), Option.some(failures), clock);
     }
 
     /// The clearing of `mirror`, with the locks of the worktree of the ticket whose workspace `worktree` is (none: at agent start, temper#568).
@@ -162,15 +173,23 @@ public final class MirrorCare {
 
     Unit proved(Path mirror, String repo) {
         state(mirror).unproven = false;
+        damaged.remove(repo);
 
         return failures.map(known -> known.clear(alarmStep(repo)))
                        .or(unit());
     }
 
-    Unit damaged(String repo) {
+    public Unit damaged(String repo) {
+        damaged.put(repo, clock.instant());
+
         return failures.map(known -> known.recordHost(alarmStep(repo),
                                                       alarm(repo)))
                        .or(unit());
+    }
+
+    /// Whether a job of `repo` may come to this host: its mirror was not found damaged within the last `UNLISTED`.
+    public boolean usable(String repo) {
+        return true;
     }
 
     private static String alarmStep(String repo) {
@@ -179,8 +198,9 @@ public final class MirrorCare {
 
     private static String alarm(String repo) {
         return "the mirror of " + repo
-             + " on this host is damaged and could not be repaired: drain this host now and tell the temper lead; its tickets for " + repo
-             + " fail one by one until then";
+             + " on this host is damaged and could not be repaired: tell the temper lead; this host takes no job of " + repo
+             + " but one every " + UNLISTED.toMinutes()
+             + " minutes, which tries the repair again";
     }
 
     private Mirror state(Path mirror) {

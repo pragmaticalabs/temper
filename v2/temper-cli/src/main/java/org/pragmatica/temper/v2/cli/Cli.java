@@ -19,6 +19,9 @@ public sealed interface Cli {
 
     String SYNOPSIS = "usage: temper <build|mutate|exec|script|wait|show|log|cancel|queue|hosts|alarms|lane|admin|prove> [args] | --version";
 
+    /// What `--exclusive` costs, said where the verbs are listed.
+    String EXCLUSIVE = "--exclusive (build, mutate, exec, script): the job runs alone; it starts only on a host with no other job, so behind a full queue it can wait for hours";
+
     /// What a run answers: the exit code (§10.2), the text for stdout and the text for stderr.
     record Answer(int code, String out, String err) {
         public static Answer answer(int code, String out, String err) {

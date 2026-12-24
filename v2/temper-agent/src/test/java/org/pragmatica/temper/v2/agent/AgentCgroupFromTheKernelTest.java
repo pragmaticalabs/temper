@@ -68,7 +68,7 @@ class AgentCgroupFromTheKernelTest {
                                              Failures.failures(),
                                              WiredFixture.quietRestarts(),
                                              WiredFixture.quietDrift(),
-                                             alarm -> {}, ImageGate.unguarded());
+                                             alarm -> {}, ImageGate.unguarded(), WiredFixture.noMirrors());
     }
 
     /// The poll of `epoch`: it must commit (an assertion, so a poll that fails is a red test and not an exception).
@@ -132,7 +132,7 @@ class AgentCgroupFromTheKernelTest {
                                              Failures.failures(),
                                              WiredFixture.quietRestarts(),
                                              WiredFixture.quietDrift(),
-                                             alarm -> {}, ImageGate.unguarded());
+                                             alarm -> {}, ImageGate.unguarded(), WiredFixture.noMirrors());
     }
 
     @ParameterizedTest
