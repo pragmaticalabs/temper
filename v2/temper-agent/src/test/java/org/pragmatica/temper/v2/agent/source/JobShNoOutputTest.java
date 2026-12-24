@@ -202,6 +202,10 @@ class JobShNoOutputTest {
         assertThat(run("--bootstrap", "a", "--pom-arg", "help:effective-pom", "--", "verify").exit()).isZero();
         assertThat(fx.calls()).hasSize(3).allSatisfy(call -> assertThat(call).contains(TIMEOUTS));
         assertThat(fx.calls().get(1)).contains("ARGS=help:effective-pom").doesNotContain("maven.repo.local");
+    }
+
+    @Test
+    void aMutateRunsBuildsCarryTheDownloadTimeouts() throws Exception {
         assertThat(mutate("exit 0\n").exit()).isZero();
         assertThat(Files.readString(root.resolve("child.args"))).contains(TIMEOUTS).contains("maven.repo.local");
     }

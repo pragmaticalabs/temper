@@ -32,6 +32,7 @@ class NoOutputSealsLostTest {
         var out = wiring.ticket(ID).getParent().getParent().resolve("out").resolve(ID.value());
 
         Files.createDirectories(out);
+        Files.createDirectories(out.getParent().resolveSibling("ws").resolve(ID.value()));
         Files.writeString(out.resolve("own-memory.events"), SealedRealRun.QUIET_COPY);
         for (var file : files.entrySet()) {
             Files.createDirectories(out.resolve(file.getKey()).getParent());
