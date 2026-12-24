@@ -21,7 +21,6 @@ import org.pragmatica.temper.v2.agent.guard.GuardReading;
 import org.pragmatica.temper.v2.agent.guard.Guards;
 import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
-import org.pragmatica.temper.v2.agent.memory.Headroom;
 import org.pragmatica.temper.v2.agent.seam.DiskProbe;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.protocol.check.Components;
@@ -58,6 +57,7 @@ public record HostPollSource(HostFiles files,
                              TermsSource terms,
                              Refusals refusals,
                              Unknowns unknowns,
+                             Overbooking overbooking,
                              Failures failures,
                              Restarts restarts,
                              DriftSource drift,
@@ -75,6 +75,7 @@ public record HostPollSource(HostFiles files,
                           TermsSource terms,
                           Refusals refusals,
                           Unknowns unknowns,
+                          Overbooking overbooking,
                           Failures failures,
                           Restarts restarts,
                           DriftSource drift,
@@ -89,6 +90,7 @@ public record HostPollSource(HostFiles files,
         this.terms = terms;
         this.refusals = refusals;
         this.unknowns = unknowns;
+        this.overbooking = overbooking;
         this.failures = failures;
         this.restarts = restarts;
         this.drift = drift;
@@ -107,6 +109,7 @@ public record HostPollSource(HostFiles files,
                                                 TermsSource terms,
                                                 Refusals refusals,
                                                 Unknowns unknowns,
+                                                Overbooking overbooking,
                                                 Failures failures,
                                                 Restarts restarts,
                                                 DriftSource drift,
@@ -121,6 +124,7 @@ public record HostPollSource(HostFiles files,
                                   terms,
                                   refusals,
                                   unknowns,
+                                  overbooking,
                                   failures,
                                   restarts,
                                   drift,
@@ -167,6 +171,7 @@ public record HostPollSource(HostFiles files,
                                    tickets,
                                    agentCgroup,
                                    read.a())
+                        .map(admission -> admission.withOverbook(overbooking.percent()))
                         .flatMap(admission -> Result.all(JobBook.jobBook(tickets),
                                                          SealedHashes.sealedHashes(bytes),
                                                          retired())
@@ -252,8 +257,7 @@ public record HostPollSource(HostFiles files,
 
     private static long free(Capacity capacity, long h) {
         return switch (capacity) {
-            case Capacity.Known known -> Headroom.free(h,
-                                                       known.standing().book());
+            case Capacity.Known known -> known.standing().free(h);
             case Capacity.Unknown _ -> 0;
         };
     }

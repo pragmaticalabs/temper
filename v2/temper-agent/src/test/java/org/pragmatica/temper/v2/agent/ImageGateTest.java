@@ -15,6 +15,7 @@ import org.pragmatica.temper.v2.agent.adapter.HostBook;
 import org.pragmatica.temper.v2.agent.adapter.HostPollSource;
 import org.pragmatica.temper.v2.agent.adapter.ImagePuller;
 import org.pragmatica.temper.v2.agent.adapter.Refusals;
+import org.pragmatica.temper.v2.agent.adapter.Overbooking;
 import org.pragmatica.temper.v2.agent.adapter.Unknowns;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
@@ -75,7 +76,7 @@ class ImageGateTest {
                                      WiredFixture.terms(),
                                      writer,
                                      refusals,
-                                     Unknowns.unknowns(),
+                                     Unknowns.unknowns(), Overbooking.overbooking(),
                                      alarm -> {},
                                      gate);
 
@@ -92,7 +93,7 @@ class ImageGateTest {
                                                    WiredFixture.PLENTY,
                                                    WiredFixture.terms(),
                                                    Refusals.refusals(_ -> {}),
-                                                   Unknowns.unknowns(),
+                                                   Unknowns.unknowns(), Overbooking.overbooking(),
                                                    Failures.failures(),
                                                    WiredFixture.quietRestarts(),
                                                    WiredFixture.quietDrift(),

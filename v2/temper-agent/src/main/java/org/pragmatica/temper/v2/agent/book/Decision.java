@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.agent.book;
 
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.memory.Bound;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
@@ -22,10 +24,12 @@ public sealed interface Decision {
         }
     }
 
-    record Refused(RefusalReason reason, PollBody.Refused listed) implements Decision {
-        public Refused(RefusalReason reason, PollBody.Refused listed) {
+    /// `bound` names what refused an `over-headroom` offer on an overbooked host; the wire says the reason alone.
+    record Refused(RefusalReason reason, PollBody.Refused listed, Option<Bound> bound) implements Decision {
+        public Refused(RefusalReason reason, PollBody.Refused listed, Option<Bound> bound) {
             this.reason = reason;
             this.listed = listed;
+            this.bound = bound;
             Components.nonNull(this);
         }
 
@@ -36,7 +40,18 @@ public sealed interface Decision {
         /// A refusal the host decides, not the admission rules: `disk-low` is in S1's table and in none of AD3's six.
         public static Refused refused(Offer offer, RefusalReason reason) {
             return new Refused(reason,
-                               PollBody.Refused.refused(offer.id(), reason.text()));
+                               PollBody.Refused.refused(offer.id(), reason.text()),
+                               Option.none());
+        }
+
+        public Refused withBound(Option<Bound> refusing) {
+            return new Refused(reason, listed, refusing);
+        }
+
+        /// The reason as the agent's journal states it: `over-headroom`, or `over-headroom: percent of H`.
+        public String why() {
+            return reason.text() + bound.map(refusing -> ": " + refusing.text())
+                                        .or("");
         }
     }
 

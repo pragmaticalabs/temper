@@ -9,6 +9,7 @@ import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.memory.Headroom;
 import org.pragmatica.temper.v2.agent.memory.MemInfo;
+import org.pragmatica.temper.v2.agent.memory.Overbook;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
@@ -24,7 +25,8 @@ public record Admission(HostFiles files,
                         Cgroups cgroups,
                         TicketStore tickets,
                         AgentCgroup agentCgroup,
-                        long agentTerm) {
+                        long agentTerm,
+                        Option<Integer> overbookPercent) {
     /// D_max: the longest run deadline the agent accepts, so a unit is stopped (`RuntimeMaxSec`) before the collection could reach its ticket: `GcPlan.TICKET_LIFE` (L_gc, 7 days) exceeds `Ticket.OFFER_LIFETIME` (15 s, controller) + D_max + `GcPlan.RUN_MARGIN` (2 days), pinned by `TicketLifeCoversTheOfferAndTheRunTest` (e2e-tests; `GcLimitsTest` pins D_max + RUN_MARGIN alone).
     /// [guess: 24 hours, the longest legitimate v1 run; no v1 duration figure is recorded in cutover-metrics.md; settle: CTO from the v1 queue]
     public static final int DEADLINE_MAX_SECONDS = Spec.RUN_DEADLINE_MAX_SECONDS;
@@ -32,12 +34,13 @@ public record Admission(HostFiles files,
 
     private static final Cause NEGATIVE_TERM = Causes.cause("The agent term A is a byte count and cannot be negative");
 
-    public Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, AgentCgroup agentCgroup, long agentTerm) {
+    public Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, AgentCgroup agentCgroup, long agentTerm, Option<Integer> overbookPercent) {
         this.files = files;
         this.cgroups = cgroups;
         this.tickets = tickets;
         this.agentCgroup = agentCgroup;
         this.agentTerm = agentTerm;
+        this.overbookPercent = overbookPercent;
         Components.nonNull(this);
     }
 
@@ -49,10 +52,16 @@ public record Admission(HostFiles files,
                                                                                                          Cgroups.cgroups(files),
                                                                                                          tickets,
                                                                                                          agentCgroup,
-                                                                                                         term));
+                                                                                                         term,
+                                                                                                         Option.none()));
     }
 
-    /// D761-762: `H = Q - A - pinned_residue` and the book, read now. `free = H - book` is what a poll reports.
+    /// This admission on a host whose last answer stated how far its bookings may pass `H` (`Overbook`); none: they end at `H`.
+    public Admission withOverbook(Option<Integer> percent) {
+        return new Admission(files, cgroups, tickets, agentCgroup, agentTerm, percent);
+    }
+
+    /// D761-762: `H = Q - A - pinned_residue` and the book, read now. `Standing.free` is what a poll reports.
     public Result<Standing> standing() {
         return JobBook.jobBook(tickets).flatMap(this::standingOf);
     }
@@ -107,7 +116,13 @@ public record Admission(HostFiles files,
                                           book.jobCgroups(agentCgroup)))
                      .map((queue, residue) -> Standing.standing(Headroom.h(queue, agentTerm, residue),
                                                                 residue,
-                                                                book.sum()));
+                                                                book.sum()).withOverbook(overbook()));
+    }
+
+    private Option<Overbook> overbook() {
+        return overbookPercent.map(percent -> Overbook.read(files,
+                                                            percent,
+                                                            Runtime.getRuntime().availableProcessors()));
     }
 
     private Result<Long> memTotal() {

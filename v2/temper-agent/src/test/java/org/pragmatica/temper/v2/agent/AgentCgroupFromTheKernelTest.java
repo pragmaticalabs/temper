@@ -15,6 +15,7 @@ import org.pragmatica.temper.v2.agent.adapter.AgentSeams;
 import org.pragmatica.temper.v2.agent.adapter.Failures;
 import org.pragmatica.temper.v2.agent.adapter.HostPollSource;
 import org.pragmatica.temper.v2.agent.adapter.Refusals;
+import org.pragmatica.temper.v2.agent.adapter.Overbooking;
 import org.pragmatica.temper.v2.agent.adapter.Unknowns;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
@@ -64,7 +65,7 @@ class AgentCgroupFromTheKernelTest {
                                              PLENTY,
                                              WiredFixture.terms(),
                                              Refusals.refusals(_ -> {}),
-                                             Unknowns.unknowns(),
+                                             Unknowns.unknowns(), Overbooking.overbooking(),
                                              Failures.failures(),
                                              WiredFixture.quietRestarts(),
                                              WiredFixture.quietDrift(),
@@ -128,7 +129,7 @@ class AgentCgroupFromTheKernelTest {
                                              PLENTY,
                                              WiredFixture.terms(),
                                              Refusals.refusals(_ -> {}),
-                                             Unknowns.unknowns(),
+                                             Unknowns.unknowns(), Overbooking.overbooking(),
                                              Failures.failures(),
                                              WiredFixture.quietRestarts(),
                                              WiredFixture.quietDrift(),

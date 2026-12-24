@@ -2,12 +2,14 @@ package org.pragmatica.temper.v2.agent.memory;
 
 import java.util.List;
 
+import org.pragmatica.lang.Option;
+
 
 /// AD1 (D710-712) and D762: the agent's bound at each decision.
 ///
 /// - `pinned_residue = pinned(temper.slice) - pinned(temper-agent.service) - sum pinned(job cgroups)`
 /// - `H = Q - A - pinned_residue`
-/// - `free = H - book`
+/// - `free = H - book`; on an overbooked host, `Overbook`'s
 ///
 /// `Q` is a plain number here: the bound taken from the terms file (C-AG4-R3 (b)), which `Cgroups.memoryMax` measures and the
 /// drift guard (WP6) compares; `A` is a term (the agent unit's pinned peak with its margin), not a host reading;
@@ -26,8 +28,10 @@ public sealed interface Headroom {
         return q - a - residue;
     }
 
-    static long free(long h, long book) {
-        return h - book;
+    /// The one figure a poll reports and every offer is judged by. Without an overbook it is not clamped.
+    static long free(long h, long book, Option<Overbook> overbook) {
+        return overbook.map(over -> over.free(h, book))
+                       .or(h - book);
     }
 
     record unused() implements Headroom {}

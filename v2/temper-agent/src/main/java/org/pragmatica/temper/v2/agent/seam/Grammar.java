@@ -273,10 +273,24 @@ public record Grammar(String what,
                                                          Shape.KILOBYTES,
                                                          "KReclaimable",
                                                          Shape.KILOBYTES,
+                                                         "MemAvailable",
+                                                         Shape.KILOBYTES,
                                                          "HugePages_Total",
                                                          Shape.COUNT),
                                                   List.of(Shape.COUNT, Shape.KILOBYTES),
                                                   List.of("MemTotal", "MemFree", "KReclaimable"));
+
+    /// The 15-minute figure of `LOADAVG`.
+    public static final String LOAD_FIFTEEN = "fifteen";
+
+    /// `/proc/loadavg`: the one record `0.52 0.58 0.59 2/1234 56789`; only the third figure, the 15-minute load, is read.
+    public static final Grammar LOADAVG = grammar("loadavg",
+                                                  Form.records(" ",
+                                                               List.of(Field.ANY_WORD,
+                                                                       Field.ANY_WORD,
+                                                                       Field.field(LOAD_FIFTEEN, Field.Kind.WORD),
+                                                                       Field.ANY_WORD,
+                                                                       Field.ANY_WORD)));
 
     /// The root cgroup's `memory.stat`: `key bytes`; the five figures the reserve charges and subtracts are required.
     public static final Grammar ROOT_MEMORY_STAT = grammar("memory.stat",
