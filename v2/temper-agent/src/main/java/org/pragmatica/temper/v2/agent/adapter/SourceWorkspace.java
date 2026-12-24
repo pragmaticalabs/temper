@@ -441,7 +441,7 @@ public record SourceWorkspace(SourceFetch fetch,
     }
 
     private static boolean cleansUp(String... arguments) {
-        return FETCH.equals(arguments[0]) && !List.of(arguments).contains(NO_CLEANUP);
+        return FETCH.equals(arguments[0]) && Stream.of(arguments).noneMatch(NO_CLEANUP::equals);
     }
 
     /// FER (degrade forward, temper#589): a fetch killed for its memory is repeated ONCE without the cleanup it starts, after the clearing. The cleanup stays due, so without

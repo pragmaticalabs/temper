@@ -15,7 +15,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -66,9 +65,13 @@ public final class MirrorCare {
 
     private static final Path PACKS = Path.of("objects", "pack");
 
-    /// What git was writing in `objects/pack` when it was killed (git 2.43, tried on a host: `tmp_pack_ZbOlkh` survives the next whole cleanup). A
-    /// finished pack is `pack-<hash>.<kind>` and never matches. With the slice empty nobody writes one of these.
-    private static final Pattern HALF_WRITTEN = Pattern.compile("tmp_(pack|idx|rev|mtimes|bitmap)_[A-Za-z0-9]{6}|\\.tmp-[0-9]+-pack-[0-9a-f]+\\.[a-z]+");
+    /// What git was writing in `objects/pack` when it was killed, by the prefix git gives it. Git 2.43 (tried on a host) removes a `tmp_*` only once it is
+    /// two weeks old, and a `.tmp-<pid>-pack-*` never. A finished pack is `pack-<hash>.<kind>`. With the slice empty nobody writes one of these.
+    private static final List<String> HALF_WRITTEN = List.of("tmp_pack_",
+                                                             "tmp_idx_",
+                                                             "tmp_rev_",
+                                                             "tmp_mtimes_",
+                                                             "tmp_bitmap_");
 
     /// The `systemctl` calls on the slice.
     private record Slice(CommandRunner host, String uid) {
@@ -356,7 +359,10 @@ public final class MirrorCare {
     }
 
     private static boolean halfWritten(Path file) {
-        return PACKS.equals(file.getParent()) && HALF_WRITTEN.matcher(file.getFileName().toString()).matches();
+        var name = file.getFileName().toString();
+
+        return PACKS.equals(file.getParent())
+               && (HALF_WRITTEN.stream().anyMatch(name::startsWith) || name.startsWith(".tmp-") && name.contains("-pack-"));
     }
 
     /// A directory and everything under it; one that is not there is already gone.
