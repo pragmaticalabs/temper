@@ -39,7 +39,7 @@ class EffectivePomInTheRunPhaseTest {
 
         assertThat(done.exit()).as(done.output()).isZero();
         assertThat(fx.calls()).as("the pom step, two runs").hasSize(3);
-        assertThat(fx.calls().get(0)).as("the pom step carries no MAVEN_ARGS of the spec").contains("MAVEN_ARGS= ARGS=-B " + GOAL + " -Doutput=");
+        assertThat(fx.calls().get(0)).as("the pom step carries no MAVEN_ARGS of the spec").contains("MAVEN_ARGS=-Daether.connector.connectTimeout=10000 -Daether.connector.requestTimeout=60000 ARGS=-B " + GOAL + " -Doutput=");
         assertThat(fx.calls().get(1)).contains("ARGS=-B test");
         assertThat(fx.file("trace")).contains("pom\nrun\nrun\n");
         assertThat(fx.file("pom-exit")).isEqualTo("0\n");

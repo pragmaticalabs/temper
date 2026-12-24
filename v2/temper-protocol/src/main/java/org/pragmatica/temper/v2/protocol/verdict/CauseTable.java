@@ -47,6 +47,7 @@ public sealed interface CauseTable {
                              Row.row(13, CauseTable::dockerUnavailable),
                              Row.row(14, CauseTable::undecided),
                              Row.row(15, CauseTable::depsTransfer),
+                             Row.row(16, CauseTable::noOutput),
                              Row.row(9, CauseTable::product),
                              Row.row(10, CauseTable::passedRow));
 
@@ -121,6 +122,11 @@ public sealed interface CauseTable {
         return lostFor(verdict, Set.of(LostReason.DOCKER_PROBE_INFRA))
                ? some(TicketCause.DOCKER_PROBE_INFRA)
                : matching(lostFor(verdict, Set.of(LostReason.DOCKER_UNAVAILABLE)), TicketCause.DOCKER_UNAVAILABLE);
+    }
+
+    /// #596: a job that hung and was ended for it, `LOST(no-output)`. Its reason is no other row's, so its place only keeps the cited rows where they were.
+    private static Option<TicketCause> noOutput(TicketRecord record, Verdict verdict) {
+        return matching(lostFor(verdict, Set.of(LostReason.NO_OUTPUT)), TicketCause.NO_OUTPUT);
     }
 
     private static Option<TicketCause> killed(TicketRecord record, Verdict verdict) {

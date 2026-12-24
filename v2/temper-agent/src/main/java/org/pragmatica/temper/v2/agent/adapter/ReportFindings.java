@@ -65,6 +65,9 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     /// The mutate driver's INCOMPLETE (`ExitCodes`), and the file in which it names the mutants not checked for want of heap.
     static final int MUTATE_INCOMPLETE_RC = 15;
     static final String HEAP_BOUND = HeapBoundBuild.MARKER;
+    /// `job.sh`'s watcher (#596): its exit code when it ended a job that hung, and the cause; the file `ArchiveParts.NO_OUTPUT` says that the exit is the watcher's.
+    static final int NO_OUTPUT_RC = 10;
+    static final String NO_OUTPUT_CAUSE = TicketCause.NO_OUTPUT.text();
     static final String RUNS = "runs";
     static final String ROWS = "rows";
 
@@ -172,7 +175,7 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     /// such file has no cause here. #406: exit 12 is a mutate unit's `REFUSED(preflight-undecided)`; the unit wrote its reason to the same file (`absent: <path>`, `not definitions: <parse message>`), and that line is the cause. #379: exit 8 is the bootstrap pre-step's failure, the cause `bootstrap`. #404: exit 9 is a build whose Maven exited 0 over a reported failure, the cause the sentence job.sh wrote. Exit 6 carries the FAILURE modules job.sh named, when it named any. No other exit has a cause here.
     /// #550: a script that started owns its exit code, whatever job.sh means by the number: no cause is read when `<out>/<id>/script.log` is there (`job.sh` makes it only when it starts the script).
     /// A script ticket whose job ended non-zero without that file never started its script; when no other cause names the exit, `script-not-started` does. The controller reads a script's named cause so (`Rebooks`): with none, the
-    /// exit is the script's own result.
+    /// exit is the script's own result. #596: the one exit of a started script that is not its own is the watcher's, exit 10 with `<out>/<id>/no-output` there.
     @Override
     public Option<String> cause(TicketId id, Option<Spec> spec, Exit exit) {
         return exit instanceof Exit.Exited exited
@@ -183,6 +186,12 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     }
 
     private static Option<String> causeOf(Path ticketOut, Option<Spec> spec, int rc) {
+        return rc == NO_OUTPUT_RC && ArchiveParts.endedWithoutOutput(ticketOut)
+               ? Option.some(NO_OUTPUT_CAUSE)
+               : ownCause(ticketOut, spec, rc);
+    }
+
+    private static Option<String> ownCause(Path ticketOut, Option<Spec> spec, int rc) {
         return ArchiveParts.scriptStarted(ticketOut)
                ? Option.none()
                : jobCause(ticketOut, rc).orElse(() -> notStarted(spec, rc));
