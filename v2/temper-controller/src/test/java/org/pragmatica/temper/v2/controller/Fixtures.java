@@ -128,7 +128,8 @@ final class Fixtures {
 
     /// `host` whose latest poll named agent `version`.
     static Host running(Host host, String version) {
-        return host.withAgentVersion(version);
+        return Host.host(host.name(), host.state(), host.hNominal(), host.epoch(), host.lastPoll(), host.tunnel(),
+                         host.report().map(last -> last.withAgentVersion(version)));
     }
 
     static Host inState(Host host, HostState state) {

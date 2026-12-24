@@ -143,7 +143,7 @@ class ProtocolWireRoundTripTest {
         samples.put(WaitResult.class, List.of(waitResult()));
         samples.put(org.pragmatica.temper.v2.protocol.wait.WaitSubject.class, List.of(Subjects.ticket("t00000000001", WaitOutcome.LOST, Verdict.Lost.lost(LostReason.HOST_OOM)),
                                                                                     Subjects.terminal("pr:7", WaitOutcome.OK)));
-        samples.put(PollBody.class, List.of(poll(), poll().withKinds(List.of(JobKind.values()))));
+        samples.put(PollBody.class, List.of(poll(), poll().withKinds(List.of(JobKind.values())), poll().withMirrors(List.of("pragmaticalabs/temper"))));
         samples.put(PollBody.Partitions.class, List.of(PollBody.Partitions.partitions(1, 2, 3)));
         samples.put(PollBody.Accepted.class, List.of(PollBody.Accepted.accepted(ID, 5)));
         samples.put(PollBody.Refused.class, List.of(PollBody.Refused.refused(ID, "raw-selector")));

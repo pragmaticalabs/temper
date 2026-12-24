@@ -86,6 +86,10 @@ sealed interface WireMixins {
         /// #550: a poll that names no kinds writes the wire shape it had before the field existed.
         @JsonInclude(JsonInclude.Include.NON_EMPTY)
         abstract Option<List<String>> kinds();
+
+        /// #565: as for `kinds`; an empty list is written, since it says the agent holds no mirror.
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        abstract Option<List<String>> mirrors();
     }
 
     /// The design's key is `H_ctl_override` (design-v2-r13.md section 5.1).

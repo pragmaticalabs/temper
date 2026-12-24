@@ -147,7 +147,7 @@ public record Ticket(Submission submission,
     /// `WAITING` ticket, as the walk left it: when every ACTIVE host that is not pinned elsewhere has a refusal that stands at
     /// that host's current agent version in `fleet`, it seals `REFUSED(<reason>)`; the verdict's text names every distinct standing refusal as `reason@host/version` (C-352c, [VersionRefusal#detailOf]); its
     /// `reason` is the first in that order. A DRAINING host is never offered the ticket, so it can never refuse; counting it would hold the ticket silent until the drain ends (C-352d), so it does not block
-    /// the seal and its refusal, if any, is not named. RETIRED and NEW hosts, and a host whose agent does not run the ticket's kind (#550), are not asked either, and no ACTIVE host at all never seals. Any other row, and a ticket with a host that has not refused at its current version, is returned unchanged.
+    /// the seal and its refusal, if any, is not named. RETIRED and NEW hosts, and a host whose agent does not run the ticket's kind (#550) or hold its repository (#565), are not asked either, and no ACTIVE host at all never seals. Any other row, and a ticket with a host that has not refused at its current version, is returned unchanged.
     public Ticket sealedWhenRefusedByAll(Fleet fleet, UtcInstant at) {
         return isWaiting() && !refusals.isEmpty()
                ? refusedByAll(fleet).flatMap(standing -> sealedOver(standing, at))
@@ -162,10 +162,10 @@ public record Ticket(Submission submission,
                        .anyMatch(refusal -> refusal.standsAt(host));
     }
 
-    /// Whether the offer walk may place this ticket on `host`: its agent runs the ticket's kind (#550) and no refusal of the ticket stands there. The one question every
+    /// Whether the offer walk may place this ticket on `host`: its agent runs the ticket's kind (#550) and holds its repository (#565), and no refusal of the ticket stands there. The one question every
     /// placement and reservation of the walk asks, so a kind an agent has not reported is never offered to it and never holds it.
     public boolean runnableOn(Host host) {
-        return host.runs(submission.spec().kind()) && !refusedAt(host);
+        return host.builds(submission.spec()) && !refusedAt(host);
     }
 
     /// `REFUSED(<detail>)`, the detail naming every standing refusal; the verdict's reason is that of the first refusal in the detail's order, so it too is independent of arrival order.
@@ -180,7 +180,7 @@ public record Ticket(Submission submission,
                            .stream()
                            .filter(host -> host.state() == HostState.ACTIVE)
                            .filter(host -> !submission.pinnedElsewhere(host.name()))
-                           .filter(host -> host.runs(submission.spec().kind()))
+                           .filter(host -> host.builds(submission.spec()))
                            .toList();
 
         return askable.isEmpty() || !askable.stream()

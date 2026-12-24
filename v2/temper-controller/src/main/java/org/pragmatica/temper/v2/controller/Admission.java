@@ -12,6 +12,8 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.controller.ControllerError.BudgetExceedsFleet;
 import org.pragmatica.temper.v2.controller.ControllerError.BudgetExceedsHost;
 import org.pragmatica.temper.v2.controller.ControllerError.HostCannotRunKind;
+import org.pragmatica.temper.v2.controller.ControllerError.HostLacksRepository;
+import org.pragmatica.temper.v2.controller.ControllerError.NoHostHoldsRepository;
 import org.pragmatica.temper.v2.controller.ControllerError.NoHostRunsKind;
 import org.pragmatica.temper.v2.controller.ControllerError.PinnedHostUnknown;
 import org.pragmatica.temper.v2.controller.TicketState.Offered;
@@ -114,7 +116,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     }
 
     /// F14, the submit's guard: `b <= H_nominal(h)` when pinned, else `b <= max H_nominal` over the ACTIVE hosts (`ACTIVE`
-    /// excludes `DRAINING`). #550: before it, a kind that no such host has reported is refused by name. The spec's own `b <= 0.75 MemTotal` is `Spec.parse`'s (VR4).
+    /// excludes `DRAINING`). #550: before it, a kind that no such host has reported is refused by name. #565: so is a repository that every host that is not RETIRED (the pinned one, when pinned) reports no mirror of. The spec's own `b <= 0.75 MemTotal` is `Spec.parse`'s (VR4).
     public static Result<Submission> admissible(Submission submission, Fleet fleet) {
         return submission.pin()
                          .map(pin -> pinnedAdmissible(submission, pin, fleet))
@@ -122,16 +124,23 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     }
 
     /// `budget-exceeds-fleet` (AD4, §9): no ACTIVE host (the pinned one, when pinned) that runs the ticket's kind has `H_nominal >= b`. #550: the kind counts here too,
-    /// since a ticket that fits only a host that cannot run it would wait to its deadline with no alarm.
+    /// since a ticket that fits only a host that cannot run it would wait to its deadline with no alarm. #565: so does the mirror, unless no such host holds the
+    /// repository: then the memory is not what the ticket waits for, and it is judged as if the mirror were there.
     public static boolean exceedsFleet(Ticket ticket, Fleet fleet) {
-        return fleet.hosts()
-                    .stream()
-                    .filter(host -> host.state() == HostState.ACTIVE)
-                    .filter(host -> !ticket.submission()
-                                           .pinnedElsewhere(host.name()))
-                    .filter(host -> host.runs(ticket.submission().spec().kind()))
-                    .noneMatch(host -> host.hNominal() >= ticket.submission()
-                                                                .budget());
+        var asked = fleet.hosts()
+                         .stream()
+                         .filter(host -> host.state() == HostState.ACTIVE)
+                         .filter(host -> !ticket.submission()
+                                                .pinnedElsewhere(host.name()))
+                         .filter(host -> host.runs(ticket.submission().spec().kind()))
+                         .toList();
+        var fitting = asked.stream().filter(host -> host.builds(ticket.submission().spec())).toList();
+
+        return (fitting.isEmpty()
+                ? asked
+                : fitting).stream()
+                          .noneMatch(host -> host.hNominal() >= ticket.submission()
+                                                                      .budget());
     }
 
     /// `no-host-runs-kind` (#550): a kind that is announced and that no ACTIVE host (the pinned one, when pinned) has reported. More memory anywhere would not start the ticket.
@@ -152,10 +161,19 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                     .filter(HostCannotRunKind.hostCannotRunKind(pin,
                                                                 submission.spec().kind()),
                             host -> host.runs(submission.spec().kind()))
+                    .filter(HostLacksRepository.hostLacksRepository(pin,
+                                                                    submission.spec().repo(),
+                                                                    pinned(pin, fleet).mirrored()),
+                            _ -> !pinned(pin, fleet).lacks(submission.spec().repo()))
                     .filter(BudgetExceedsHost.budgetExceedsHost(pin,
                                                                 submission.budget()),
                             host -> host.hNominal() >= submission.budget())
                     .map(_ -> submission);
+    }
+
+    /// The fleet as a ticket pinned to `pin` sees it.
+    private static Fleet pinned(HostName pin, Fleet fleet) {
+        return Fleet.fleet(fleet.host(pin).stream().toList());
     }
 
     private static Result<Submission> fleetAdmissible(Submission submission, Fleet fleet) {
@@ -163,6 +181,9 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                      .filter(NoHostRunsKind.noHostRunsKind(submission.spec().kind()),
                              _ -> someHostRuns(submission.spec().kind(),
                                                fleet))
+                     .filter(NoHostHoldsRepository.noHostHoldsRepository(submission.spec().repo(),
+                                                                         fleet.mirrored()),
+                             _ -> !fleet.lacks(submission.spec().repo()))
                      .filter(BudgetExceedsFleet.budgetExceedsFleet(submission.budget()),
                              _ -> !exceedsFleet(Ticket.waiting(submission),
                                                 fleet));

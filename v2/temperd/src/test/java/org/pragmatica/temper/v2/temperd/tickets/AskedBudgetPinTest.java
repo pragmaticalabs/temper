@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.controller.Fleet;
 import org.pragmatica.temper.v2.controller.ReadClock;
 import org.pragmatica.temper.v2.controller.Submission;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
@@ -27,7 +28,7 @@ class AskedBudgetPinTest {
 
     private static void assertBooksTheDefaultOf(JobKind kind, RawSpec raw) {
         var submission = Tickets.SubmitCommand.submitCommand("lane-a", raw, "source", Option.none(), Option.none())
-                                              .submission(0, ReadClock.readClock(NOW, NOW))
+                                              .submission(0, ReadClock.readClock(NOW, NOW), Fleet.fleet(List.of()))
                                               .unwrap();
 
         assertThat(submission.budget()).isEqualTo(Submission.defaultBudget(kind)).isEqualTo(submission.asked());

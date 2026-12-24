@@ -140,9 +140,9 @@ public interface Tickets {
         }
 
         /// The ticket this command makes at `clock.now()`, in `lane`'s `priority`: a new id, the spec parsed, the budget `b`
-        /// from `--mem`, VR8's key (none for `--fresh`, `--repeat`, `mutate`, `exec`).
-        Result<Submission> submission(int priority, ReadClock clock) {
-            return Result.all(Spec.parse(spec, UNKNOWN_MEM_TOTAL),
+        /// from `--mem`, the repository spelled as `fleet`'s mirrors spell it (#565), VR8's key over that spelling (none for `--fresh`, `--repeat`, `mutate`, `exec`).
+        Result<Submission> submission(int priority, ReadClock clock, Fleet fleet) {
+            return Result.all(Spec.parse(spec, UNKNOWN_MEM_TOTAL).map(fleet::spelled),
                               Parsing.optionally(pin, this::pinName),
                               UtcInstant.utcInstant(clock.now().value().plus(QUEUE_DEADLINE)))
                          .map((parsed, pinned, deadline) -> Submission.submission(TicketId.fresh(),
@@ -663,7 +663,8 @@ public interface Tickets {
         private Promise<SubmitAnswer> submitted(SqlConnector transaction, SubmitCommand command, Booking learned) {
             return clockAndFleet(transaction).flatMap((clock, fleet) -> priority(transaction,
                                                                                  command.parent().or(command.lane())).flatMap(priority -> command.submission(priority,
-                                                                                                                                                             clock)
+                                                                                                                                                             clock,
+                                                                                                                                                             fleet)
                                                                                                                                                  .async())
                                                                                 .flatMap(submission -> decided(transaction,
                                                                                                                submission,
