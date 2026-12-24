@@ -32,7 +32,7 @@ class HostIdleAlarmCoreTest {
     }
 
     private static PollBody runs() {
-        return poll(1, 10, 9, List.of(Accepted.accepted(JOB, 1)), List.of(JOB), List.of(), List.of());
+        return poll(1, 10, 9, List.of(), List.of(JOB), List.of(), List.of());
     }
 
     private static PollBody prepares() {
