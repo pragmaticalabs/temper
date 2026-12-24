@@ -17,11 +17,11 @@ class ReadmitIssuesNewEpochCoreTest {
     private final Host retired = active("h1", 10, 1, 0).retired().unwrap();
 
     @Test
-    void aFirstPoll_issuesEpochOne() {
+    void aFirstPoll_issuesEpochOne_andLeavesTheHostClosed() {
         var admitted = (HostPoll.Admitted) Host.newHost(host("h1"), 10).polled();
 
         assertThat(admitted.issued()).isEqualTo(Option.some(1L));
-        assertThat(admitted.host().state()).isEqualTo(HostState.ACTIVE);
+        assertThat(admitted.host().state()).isEqualTo(HostState.DRAINING);
     }
 
     @Test
@@ -31,6 +31,7 @@ class ReadmitIssuesNewEpochCoreTest {
 
         assertThat(readmitted.state()).isEqualTo(HostState.NEW);
         assertThat(admitted.issued()).isEqualTo(Option.some(2L));
+        assertThat(admitted.host().state()).as("closed until an operator opens it, temper#603").isEqualTo(HostState.DRAINING);
         assertThat(admitted.host().liveEpoch()).isEqualTo(Option.some(2L));
     }
 
