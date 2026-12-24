@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The job's source phase (WP4; the step order is SourcePlan's, every step is traced to <out>/trace).
 #   job.sh --phase prepare|run --ws DIR --out DIR --sha SHA(40 lowercase hex) --mirror DIR [--bundle FILE] --maven-args STR
-#          [--runs N] [--bootstrap MODULES] [--pom-arg TOKEN]... [--mutate-budget BYTES --mutate-need BYTES] -- <mvn args>
+#          [--runs N] [--bootstrap MODULES] [--pom-arg TOKEN]... [--mutate-budget BYTES --mutate-need BYTES [--mutate-under]] -- <mvn args>
 #   job.sh ... --script -- <path in the workspace> <its args>
 # Two phases, ONE verdict authority (lead, 2026-12-04): job.sh reports facts, SourceCheckReader alone decides. `prepare` fetches or
 # unbundles, adds the worktree and writes the facts (<out>/source-head: the `git rev-parse HEAD` line; <out>/source-dirty: how many lines `git status --porcelain` printed; source-status: those lines) and exits
@@ -31,7 +31,7 @@
 # Output files: marker (the run's launch epoch in ns), trace, source-head, source-dirty, source-status, refused, pom-exit, pom.log, tree-changed (true|false), runs/<i>/exit, runs/<i>/reports/<ws path> (the reports of run i, kept before run i+1; the last run's stay in the workspace).
 set -u
 for v in $(compgen -e | grep '^GIT_'); do unset "$v"; done
-phase= ws= out= sha= mirror= bundle= margs= runs=1 pom=() mbudget= mneed= bootstrap= script=
+phase= ws= out= sha= mirror= bundle= margs= runs=1 pom=() mbudget= mneed= munder=false bootstrap= script=
 usage() { echo "job.sh: $1" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -47,6 +47,7 @@ while [ $# -gt 0 ]; do
     --pom-arg) pom+=("${2:?}"); shift 2;;
     --mutate-budget) mbudget=${2:?}; shift 2;;
     --mutate-need) mneed=${2:?}; shift 2;;
+    --mutate-under) munder=true; shift;;
     --script) script=1; shift;;
     --) shift; break;;
     *) usage "unknown argument $1";;
@@ -60,6 +61,17 @@ if [ -n "$bootstrap" ]; then [[ $bootstrap =~ ^$mod(,$mod)*$ && $bootstrap != *.
 [ -z "$script" ] || [ $# -gt 0 ] || usage "--script names no file"
 case "$phase" in prepare|run) ;; *) usage "--phase is prepare or run";; esac
 mkdir -p "$out"; [ "$phase" = run ] || : > "$out/trace"
+# own_memory (#577), the run phase's EXIT trap: the unit's own memory figures, copied as the job's last act on every way out. A unit that exits 0 is "exited" and its cgroup is removed before ExecStopPost runs, which then sees a new empty one; ExecStopPost keeps what
+# is here (cp -n) and covers a run killed before this act. A copy that failed under exit 0 is left empty (it reads as none, never 0); under another exit it is removed, so ExecStopPost, in the run's own cgroup, copies it. A mutate run execs the driver, which does the same.
+own_memory() {
+  local rc=$? proc=${TEMPER_PROC_CGROUP:-/proc/self/cgroup} root=${TEMPER_CGROUP_ROOT:-/sys/fs/cgroup} rel f to
+  rel=$(sed -n 's/^0:://p' "$proc" 2> /dev/null | head -n 1)
+  for f in events peak stat; do
+    to=$out/own-memory.$f
+    { [ -n "$rel" ] && cp "$root$rel/memory.$f" "$to" 2> /dev/null; } && continue
+    if [ "$rc" = 0 ]; then : > "$to"; else rm -f "$to"; fi
+  done
+}
 step() { echo "$1" >> "$out/trace"; }
 source_failed() { echo fetch-failed > "$out/source-failed"; exit 4; }
 mvn_in_ws() { ( cd "$ws" && MAVEN_ARGS=$margs mvn -B "$@" ); }
@@ -78,8 +90,8 @@ mutate_exec() {
   [ -n "$rel" ] || usage "mutate: no cgroup v2 path in $proc"
   argv="$(jstr mvn),$(jstr -B)"
   for a in "$@"; do argv="$argv,$(jstr "$a")"; done
-  printf '{"workspace":%s,"rows":%s,"cgroup":%s,"budget":%s,"driver_need":%s,"pl":"","argv":[%s],"mutants":".temper/mutants.json","log":%s}\n' \
-    "$(jstr "$ws")" "$(jstr "$out/rows")" "$(jstr "$root$rel")" "$mbudget" "$mneed" "$argv" "$(jstr "$out/mutate.log")" > "$job"
+  printf '{"workspace":%s,"rows":%s,"cgroup":%s,"budget":%s,"driver_need":%s,"pl":"","argv":[%s],"mutants":".temper/mutants.json","log":%s,"under_booked":%s}\n' \
+    "$(jstr "$ws")" "$(jstr "$out/rows")" "$(jstr "$root$rel")" "$mbudget" "$mneed" "$argv" "$(jstr "$out/mutate.log")" "$munder" > "$job"
   step mutate
   cd "$ws" || exit 4
   export MAVEN_ARGS=$margs
@@ -126,11 +138,12 @@ if [ "$phase" = prepare ]; then
   exit 0
 fi
 
-rm -f "$out/pom-exit" "$out/script.log"
+rm -f "$out/pom-exit" "$out/script.log" "$out"/own-memory.*
+trap own_memory EXIT
 # The run's launch marker (C-V213-R1): the epoch in nanoseconds, as text, before anything of the run; the agent counts only reports written after it. runs/ always exists once the run phase began.
 mkdir -p "$out/runs"; date +%s%N > "$out/marker"
 missing=
-for c in mvn java git sed grep find mv mkdir rm dirname date head tr; do command -v "$c" > /dev/null 2>&1 || missing="$missing$c"$'\n'; done
+for c in mvn java git sed grep find mv mkdir rm dirname date head tr cp; do command -v "$c" > /dev/null 2>&1 || missing="$missing$c"$'\n'; done
 if [ -n "$missing" ]; then printf '%s' "$missing" > "$out/toolchain-missing"; echo "job.sh: toolchain missing: $(printf '%s' "$missing" | tr '\n' ' ')" >&2; exit 7; fi
 step config-check
 if [ -f "$ws/.mvn/maven.config" ] && grep -q 'maven\.repo\.local' "$ws/.mvn/maven.config"; then

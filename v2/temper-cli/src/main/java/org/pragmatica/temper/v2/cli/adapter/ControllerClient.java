@@ -101,6 +101,13 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
     }
 
     @Override
+    public Result<String> booking(String mode, String cause) {
+        return post("/api/v1/admin/booking/" + segment(mode) + "?cause=" + segment(cause),
+                    "application/json",
+                    BodyPublishers.noBody());
+    }
+
+    @Override
     public Result<String> upload(byte[] bundle) {
         return post("/api/v1/sources", "application/octet-stream", BodyPublishers.ofByteArray(bundle));
     }

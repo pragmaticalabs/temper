@@ -100,6 +100,32 @@ class JvmOomCauseTest {
         assertThat(cause(16).or("")).startsWith("oom-jvm");
     }
 
+    /// #577: the bootstrap pre-step is a Maven run too; its log is `bootstrap.log`, and without the message the cause stays `bootstrap`.
+    @Test
+    void aBootstrapExit8WhoseLogHoldsTheJavacOomeLeadsTheCauseWithOomJvm() {
+        var fx = new RunFindingsFixture(root).marked();
+
+        ReportFixture.text(fx.out.resolve("bootstrap.log"), "[INFO] BUILD FAILURE\n");
+        assertThat(cause(8)).as("no heap error").isEqualTo(Option.some("bootstrap"));
+
+        ReportFixture.text(fx.out.resolve("bootstrap.log"), javacOome());
+
+        assertThat(cause(8).or("")).startsWith("oom-jvm").endsWith("; bootstrap");
+    }
+
+    /// C-T-MEMBOOK am2: a mutate run below asked in which a mutant's JVM ran out of heap ends INCOMPLETE (15); the driver's marker, not the log, says so, because the log of a run at asked holds the same line under a RED that counts.
+    @Test
+    void aMutateExit15LeadsTheCauseWithOomJvmOnlyByTheDriversMarker() {
+        var fx = mutateLog(javacOome());
+
+        assertThat(cause(15)).as("the log alone").isEqualTo(Option.none());
+
+        ReportFixture.text(fx.out.resolve("oom-jvm"), "m1\n");
+
+        assertThat(cause(15).or("")).startsWith("oom-jvm");
+        assertThat(cause(0)).as("exit 0 reads no marker").isEqualTo(Option.none());
+    }
+
     /// MUST-NOT (passes at base, pins the CTO ruling): the same log under exit 0 carries no cause at all; a passing run that asserts on OOME text keeps its verdict and cause.
     @Test
     void theSameLogUnderExit0CarriesNoCause() {

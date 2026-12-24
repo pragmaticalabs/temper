@@ -1,8 +1,10 @@
 package org.pragmatica.temper.v2.cli.prove;
 
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
@@ -24,6 +26,9 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 ///
 /// A run that no job matches changes nothing, except an ordinary build of this repository and commit: a failed test in it
 /// fails the commit; without one, a build that is not finished or cannot be read keeps the verdict from being passed.
+///
+/// One more run by hand (`--again`) is possible for an undecided job whose runs could all be read. It is counted from the runs: one that
+/// neither the controller made as a replacement nor the command as its own repeat was made by hand.
 ///
 /// MARKED GUESS: a module that ran no tests (`EMPTY`) is undecided, not failed.
 public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
@@ -102,10 +107,69 @@ public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
     }
 
     public static Decision decide(Matching matching, int repeatsAllowed) {
-        var jobs = matching.jobs().stream().map(job -> stated(job, repeatsAllowed)).toList();
+        return decide(matching, repeatsAllowed, Set.of());
+    }
+
+    /// `again` are the jobs, by index, that a person asked to send once more; it changes only those `again(matching)` names.
+    public static Decision decide(Matching matching, int repeatsAllowed, Set<Integer> again) {
+        var jobs = IntStream.range(0,
+                                   matching.jobs().size())
+                            .mapToObj(index -> asked(matching.jobs().get(index),
+                                                     repeatsAllowed,
+                                                     again.contains(index)))
+                            .toList();
         var noJob = matching.unmatched().stream().map(Decision::noJob).toList();
 
         return decision(outcome(jobs, noJob), jobs, noJob);
+    }
+
+    /// The jobs, by index, that may be sent once more by hand.
+    public static Set<Integer> again(Matching matching) {
+        return IntStream.range(0,
+                               matching.jobs().size())
+                        .filter(index -> takesARunByHand(matching.jobs().get(index)))
+                        .boxed()
+                        .collect(Collectors.toUnmodifiableSet());
+    }
+
+    private static Judged asked(Matching.Job job, int repeatsAllowed, boolean again) {
+        return again && takesARunByHand(job)
+               ? without(job, State.repeat(memoryByHand(job)))
+               : stated(job, repeatsAllowed);
+    }
+
+    /// The automatic repeat comes first: a job that still has it is not undecided.
+    private static boolean takesARunByHand(Matching.Job job) {
+        return stated(job, 1).state() instanceof State.Undecided
+               && job.runs()
+                     .stream()
+                     .noneMatch(GroupRun::unreadable)
+               && spent(job.runs()) - automatic(job) <= 1;
+    }
+
+    /// The runs nobody asked for: the controller's replacements, and the command's own repeat of a first run it may repeat.
+    private static int automatic(Matching.Job job) {
+        var replaced = job.runs().stream().flatMap(run -> run.original()
+                                                             .stream()).distinct().toList();
+        var first = job.runs().getFirst();
+        var repeated = job.runs().size() > 1 && first.original().isEmpty() && !replaced.contains(first.ticket()) && repeatMemory(first,
+                                                                                                                                 job.required()
+                                                                                                                                    .job()).isPresent();
+
+        return replaced.size() + (repeated
+                                  ? 1
+                                  : 0);
+    }
+
+    /// One step more after a run that needed more memory than it had, else what the last run had.
+    private static int memoryByHand(Matching.Job job) {
+        var last = job.runs().getLast();
+        var memory = memory(last,
+                            job.required().job());
+
+        return cause(last).filter(cause -> cause == TicketCause.OOM_OWN || cause == TicketCause.OOM_JVM)
+                    .flatMap(_ -> stepAbove(memory))
+                    .or(memory);
     }
 
     private static NoJob noJob(Matching.Unmatched unmatched) {
@@ -338,16 +402,26 @@ public record Decision(Outcome outcome, List<Judged> jobs, List<NoJob> noJob) {
     }
 
     private static Option<Integer> repeatMemory(GroupRun run, Plan.Job job) {
-        var memory = run.spec().flatMap(Spec::memGiB).or(job.memoryGiB());
+        var memory = memory(run, job);
 
         return cause(run).flatMap(cause -> repeatMemory(cause, memory));
+    }
+
+    private static int memory(GroupRun run, Plan.Job job) {
+        return run.spec()
+                  .flatMap(Spec::memGiB)
+                  .or(job.memoryGiB());
+    }
+
+    private static Option<Integer> stepAbove(int memory) {
+        return Option.from(MEMORY_STEPS.stream().filter(step -> step > memory).findFirst());
     }
 
     /// A lost host or a lost archive is repeated as it was, a build over its own memory limit one step higher. What the
     /// controller books again by itself is not repeated here.
     private static Option<Integer> repeatMemory(TicketCause cause, int memory) {
         return switch (cause) {
-            case OOM_OWN -> Option.from(MEMORY_STEPS.stream().filter(step -> step > memory).findFirst());
+            case OOM_OWN -> stepAbove(memory);
             case OOM, ARCHIVE_FAILED -> Option.some(memory);
             case DEPS_TRANSFER, DOCKER_RESTART, ORPHANED, DISK -> Option.none();
             case HOST_SILENT, REFUSED, CANCELLED, EXPIRED, KILLED, TIMEOUT, OOM_JVM, BOOTSTRAP, DOCKER_UNAVAILABLE, DOCKER_PROBE_INFRA, DEPS_UNRESOLVED, UNDECIDED, PRODUCT, NONE -> Option.none();

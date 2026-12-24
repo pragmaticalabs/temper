@@ -78,7 +78,7 @@ abstract class SubmitTestBase {
     }
 
     static String body(RawSpec raw, String source, Option<String> pin) {
-        return ProtocolJson.mapper().writeAsString(SubmitCommand.submitCommand(LANE, raw, source, pin)).unwrap();
+        return ProtocolJson.mapper().writeAsString(SubmitCommand.submitCommand(LANE, raw, source, pin, Option.none())).unwrap();
     }
 
     static String idOf(HttpResponse<String> response) {

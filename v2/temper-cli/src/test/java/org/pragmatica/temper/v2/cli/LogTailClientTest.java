@@ -137,6 +137,11 @@ class LogTailClientTest {
         }
 
         @Override
+        public Result<String> booking(String mode, String cause) {
+            return Result.success("{}");
+        }
+
+        @Override
         public Result<String> cancel(String ticketId, String lane) {
             throw new AssertionError("log reads only the log route");
         }

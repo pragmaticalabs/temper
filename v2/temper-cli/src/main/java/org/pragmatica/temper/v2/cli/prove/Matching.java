@@ -55,6 +55,7 @@ public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
 
     public static Result<Matching> matched(List<Plan.Required> jobs, List<GroupRun> runs, String repo, String sha) {
         var oldestFirst = runs.stream()
+                              .filter(run -> !isReplaced(run, runs))
                               .sorted(Comparator.comparingLong(GroupRun::submittedAtMillis).thenComparing(GroupRun::ticket))
                               .toList();
 
@@ -63,6 +64,15 @@ public record Matching(List<Job> jobs, List<Unmatched> unmatched) {
                                                                                                                             oldestFirst,
                                                                                                                             repo,
                                                                                                                             sha));
+    }
+
+    /// #576: a run the controller repeated by itself is no result (killed below the memory asked, a lost host): its replacement stands
+    /// for it, as in the controller's own list, so a test that failed in it fails nothing.
+    private static boolean isReplaced(GroupRun run, List<GroupRun> runs) {
+        return runs.stream()
+                   .flatMap(other -> other.original()
+                                          .stream())
+                   .anyMatch(run.ticket()::equals);
     }
 
     private static Result<RawSpec> asked(Plan.Job job, String repo, String sha) {

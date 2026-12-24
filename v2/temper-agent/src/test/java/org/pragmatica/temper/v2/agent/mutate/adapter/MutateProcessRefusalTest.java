@@ -20,7 +20,7 @@ class MutateProcessRefusalTest {
 
     private int startWith(String mutants) throws Exception {
         var workspace = Files.createDirectories(root.resolve("ws"));
-        var job = new JobFile(workspace.toString(), root.resolve("rows").toString(), root.resolve("no-cgroup").toString(), 1L << 30, 1L << 20, "", List.of("mvn"), mutants, root.resolve("log").toString());
+        var job = new JobFile(workspace.toString(), root.resolve("rows").toString(), root.resolve("no-cgroup").toString(), 1L << 30, 1L << 20, "", List.of("mvn"), mutants, root.resolve("log").toString(), false);
         var file = Files.writeString(root.resolve("job.json"), ProtocolJson.mapper().writeAsString(job).unwrap());
 
         return MutateProcess.start(List.of(file.toString()));
@@ -53,7 +53,7 @@ class MutateProcessRefusalTest {
     void aReasonThatCannotBeWritten_stillEndsRefused() throws Exception {
         Files.writeString(root.resolve("not-a-directory"), "x");
         var workspace = Files.createDirectories(root.resolve("ws"));
-        var job = new JobFile(workspace.toString(), root.resolve("rows").toString(), root.resolve("no-cgroup").toString(), 1L << 30, 1L << 20, "", List.of("mvn"), ".temper/mutants.json", root.resolve("not-a-directory/log").toString());
+        var job = new JobFile(workspace.toString(), root.resolve("rows").toString(), root.resolve("no-cgroup").toString(), 1L << 30, 1L << 20, "", List.of("mvn"), ".temper/mutants.json", root.resolve("not-a-directory/log").toString(), false);
         var file = Files.writeString(root.resolve("job.json"), ProtocolJson.mapper().writeAsString(job).unwrap());
 
         assertThat(MutateProcess.start(List.of(file.toString()))).isEqualTo(ExitCodes.exitCode(WaitOutcome.REFUSED));

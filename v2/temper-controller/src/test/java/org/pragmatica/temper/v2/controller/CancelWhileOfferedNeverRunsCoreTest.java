@@ -52,20 +52,20 @@ class CancelWhileOfferedNeverRunsCoreTest {
     void cancelledBy_theTicketsOwnLane_cancelsLikeTheRoleVariant() {
         var row = offered("t00000000001", "h1", 1, 1, 0);
 
-        assertThat(row.cancelledBy("lane-a", "lane-a", at(3)).unwrap()).isEqualTo(row.cancelledByRole(at(3)).unwrap());
+        assertThat(row.cancelledBy("lane-a", Option.none(), "lane-a", at(3)).unwrap()).isEqualTo(row.cancelledByRole(at(3)).unwrap());
     }
 
     @Test
     void cancelledBy_anotherLane_isRefused_andTheRowIsUnchanged() {
         var row = offered("t00000000001", "h1", 1, 1, 0);
 
-        assertThat(failureOf(row.cancelledBy("lane-b", "lane-a", at(3)))).isInstanceOf(LaneMismatch.class);
+        assertThat(failureOf(row.cancelledBy("lane-b", Option.none(), "lane-a", at(3)))).isInstanceOf(LaneMismatch.class);
         assertThat(row.state()).isEqualTo(offered("t00000000001", "h1", 1, 1, 0).state());
     }
 
     @Test
     void cancelledBy_anotherLane_ofAWaitingOrRunningTicket_isRefused() {
-        assertThat(failureOf(waiting("t00000000001", 0, 1).cancelledBy("lane-b", "lane-a", at(3)))).isInstanceOf(LaneMismatch.class);
-        assertThat(failureOf(running("t00000000001", "h1", 1).cancelledBy("lane-b", "lane-a", at(3)))).isInstanceOf(LaneMismatch.class);
+        assertThat(failureOf(waiting("t00000000001", 0, 1).cancelledBy("lane-b", Option.none(), "lane-a", at(3)))).isInstanceOf(LaneMismatch.class);
+        assertThat(failureOf(running("t00000000001", "h1", 1).cancelledBy("lane-b", Option.none(), "lane-a", at(3)))).isInstanceOf(LaneMismatch.class);
     }
 }

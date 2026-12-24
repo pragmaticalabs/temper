@@ -35,7 +35,7 @@ public sealed interface TicketRows {
 
     String COLUMNS = "t.id, t.spec::text AS spec, t.priority, t.submitted_at, t.deadline, t.budget, t.pin, t.pin IS NOT NULL AS pin_set, t.source,"
                    + " t.dedup_key, t.dedup_key IS NOT NULL AS dedup_key_set, t.last_seq, t.state, t.state_detail::text AS state_detail,"
-                   + " t.state_detail IS NOT NULL AS state_detail_set, t.lane, t.rebook_of, t.rebook_of IS NOT NULL AS rebook_of_set, t.rebook_avoid,"
+                   + " t.state_detail IS NOT NULL AS state_detail_set, t.lane, t.parent, t.parent IS NOT NULL AS parent_set, t.rebook_of, t.rebook_of IS NOT NULL AS rebook_of_set, t.rebook_avoid,"
                    + " t.rebook_avoid IS NOT NULL AS rebook_avoid_set, t.rebook_hard, t.rebook_final,"
                    + " t.sealed_hash IS NOT NULL AS sealed_hash_set";
 
@@ -50,9 +50,11 @@ public sealed interface TicketRows {
     String AUDIT = "UPDATE tickets SET audit = audit || ? WHERE id = ?";
 
     /// The `submit` row: `pin` and `dedup_key` are written through `NULLIF(?, '')` (none is the empty text, which neither a
-    /// host name nor a key's JSON can be), so no parameter is ever a null.
+    /// host name nor a key's JSON can be; `parent` likewise, an empty one being refused at parse; `budget_learned` through
+    /// `NULLIF(?, -1)`), so no parameter is ever a null.
     String INSERT = "INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, pin, source, dedup_key, last_seq, state,"
-                  + " state_detail, lane) VALUES (?, ?::jsonb, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), 0, ?, ?::jsonb, ?)";
+                  + " state_detail, lane, parent, budget_learned) VALUES (?, ?::jsonb, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), 0, ?, ?::jsonb, ?,"
+                  + " NULLIF(?, ''), NULLIF(?, -1))";
 
     /// The V011 columns of a row as read: the original's id and the host to avoid (none for a ticket that is not a re-book), and the two flags.
     record Rebooked(Option<String> of, Option<String> avoid, boolean hard, boolean exhausted) {
@@ -73,14 +75,15 @@ public sealed interface TicketRows {
         }
     }
 
-    /// A ticket as stored: the core's row, the lane it was submitted to and its record, when one is stored.
-    record Stored(Ticket ticket, String lane, Option<TicketRecord> record) {
-        public static Stored stored(Ticket ticket, String lane, Option<TicketRecord> record) {
-            return new Stored(ticket, lane, record);
+    /// A ticket as stored: the core's row, the lane it was submitted to, the lane that asked for it when another did, and its record,
+    /// when one is stored.
+    record Stored(Ticket ticket, String lane, Option<String> parent, Option<TicketRecord> record) {
+        public static Stored stored(Ticket ticket, String lane, Option<String> parent, Option<TicketRecord> record) {
+            return new Stored(ticket, lane, parent, record);
         }
 
         public Stored withTicket(Ticket next) {
-            return new Stored(next, lane, record);
+            return new Stored(next, lane, parent, record);
         }
     }
 
@@ -99,7 +102,8 @@ public sealed interface TicketRows {
                Option<String> stateDetail,
                String lane,
                Option<VerifiedRecord> verified,
-               Rebooked rebooked) {
+               Rebooked rebooked,
+               Option<String> parent) {
         public static Raw raw(String id,
                               String spec,
                               int priority,
@@ -128,7 +132,8 @@ public sealed interface TicketRows {
                            stateDetail,
                            lane,
                            verified,
-                           Rebooked.NONE);
+                           Rebooked.NONE,
+                           Option.none());
         }
 
         /// The columns of a row read without its record (the [#SELECT_ROWS] shape).
@@ -176,7 +181,8 @@ public sealed interface TicketRows {
                            stateDetail,
                            lane,
                            record,
-                           rebooked);
+                           rebooked,
+                           parent);
         }
 
         Raw withRebooked(Rebooked link) {
@@ -194,7 +200,27 @@ public sealed interface TicketRows {
                            stateDetail,
                            lane,
                            verified,
-                           link);
+                           link,
+                           parent);
+        }
+
+        Raw withParent(Option<String> asking) {
+            return new Raw(id,
+                           spec,
+                           priority,
+                           submittedAt,
+                           deadline,
+                           budget,
+                           pin,
+                           source,
+                           dedupKey,
+                           lastSeq,
+                           state,
+                           stateDetail,
+                           lane,
+                           verified,
+                           rebooked,
+                           asking);
         }
 
         Result<Stored> parsed() {
@@ -239,6 +265,7 @@ public sealed interface TicketRows {
                                                current,
                                                refused),
                                  lane,
+                                 parent,
                                  stored);
         }
     }
@@ -305,8 +332,12 @@ public sealed interface TicketRows {
                                                                                                .text()});
     }
 
-    /// The values of [#INSERT], in its order: the ticket as `submit` leaves it (`WAITING`, sequence 0) in `lane`.
-    static Result<Object[]> insertParameters(Submission submission, String lane) {
+    /// The values of [#INSERT], in its order: the ticket as `submit` leaves it (`WAITING`, sequence 0) in `lane`, asked for by `parent`,
+    /// with the booking `learned` for it (#576), when one was.
+    static Result<Object[]> insertParameters(Submission submission,
+                                             String lane,
+                                             Option<String> parent,
+                                             Option<Long> learned) {
         return Result.all(ProtocolJson.mapper().writeAsString(submission.spec()),
                           Parsing.optionally(submission.dedupKey(),
                                              key -> ProtocolJson.mapper().writeAsString(key)),
@@ -316,7 +347,7 @@ public sealed interface TicketRows {
                                                                                                                        .value(), submission.deadline()
                                                                                                                                            .value(), submission.budget(), submission.pin()
                                                                                                                                                                                     .map(HostName::text)
-                                                                                                                                                                                    .or(""), submission.source(), key.or(""), state.state(), state.detail(), lane});
+                                                                                                                                                                                    .or(""), submission.source(), key.or(""), state.state(), state.detail(), lane, parent.or(""), learned.or(-1L)});
     }
 
     private static Result<Raw> columns(RowAccessor row) {
@@ -334,7 +365,8 @@ public sealed interface TicketRows {
                           Parsing.nullable(row, "state_detail", String.class),
                           row.getString("lane"))
                      .map(Raw::columns)
-                     .flatMap(raw -> rebookedOf(row).map(raw::withRebooked));
+                     .flatMap(raw -> rebookedOf(row).map(raw::withRebooked))
+                     .flatMap(raw -> Parsing.nullable(row, "parent", String.class).map(raw::withParent));
     }
 
     private static Result<Rebooked> rebookedOf(RowAccessor row) {

@@ -55,11 +55,46 @@ class ShowBriefTest {
         assertThat(answer.out()).isEqualTo("t10000000000 SEALED PASSED sf 120/0/3 fs 8/0/0\n");
     }
 
+    /// #577: the verdict stands, but nobody could look for a memory kill, and the line says so.
+    @Test
+    void aRunWhoseWindowCouldNotBeRead_keepsItsVerdictAndSaysSo() {
+        var unreadable = brief(sealed("PASSED", "none", record(0, "", 0, ",\"rc\":0,\"window\":\"unreadable\"")));
+        var quiet = brief(sealed("PASSED", "none", record(0, "", 0, ",\"rc\":0,\"window\":\"none\"")));
+
+        assertThat(unreadable.out()).isEqualTo("t10000000000 SEALED PASSED sf 120/0/3 fs 8/0/0 (window unreadable)\n");
+        assertThat(quiet.out()).isEqualTo("t10000000000 SEALED PASSED sf 120/0/3 fs 8/0/0\n");
+    }
+
+    private static String killed(String window) {
+        return ",\"window\":\"" + window + "\",\"deltas\":{\"own_oom_kill\":2,\"dep_oom_kill\":0}";
+    }
+
+    /// #577: a failed test keeps its verdict beside a kill, and the line names both, whatever window the kill fell in.
+    @Test
+    void aFailedTestBesideAKill_namesTheTestAndTheKillWithItsWindow() {
+        var failed = detail("org.x.FooTest", "bar", "boom");
+
+        for (var window : List.of("other", "none", "unreadable")) {
+            assertThat(brief(sealed("FAILED(tests)", "product", record(1, failed, 1, killed(window)))).out())
+                .isEqualTo("t10000000000 SEALED FAILED(tests)(product) sf 120/1/3 fs 8/0/0 (memory kills inside: 2, window " + window + ") | FooTest#bar: boom\n");
+        }
+
+        assertThat(brief(sealed("FAILED(oom)", "oom-own", record(1, failed, 1, killed("own")))).out()).contains("FAILED(oom)(oom-own)", "(memory kills inside: 2, window own)", "FooTest#bar: boom");
+    }
+
     private static String sealedOfKind(String kind, String verdict, String record) {
         return sealed(verdict, "none", record).replace("\"spec\":null", "\"spec\":{\"kind\":\"" + kind + "\",\"args\":[\"ops/check.sh\"]}");
     }
 
     /// #550: a script reports no tests, so zero counts would read as a run that tested nothing.
+    @Test
+    void aBookingBelowAsked_isPrintedBesideWhatWasAsked() {
+        var body = sealed("PASSED", "none", record(0, "", 0, ""));
+        var booked = body.substring(0, body.lastIndexOf('}')) + ",\"budget\":" + (3L << 30) + ",\"asked\":" + (8L << 30) + "}";
+
+        assertThat(brief(booked).out()).isEqualTo("t10000000000 SEALED PASSED sf 120/0/3 fs 8/0/0 booked 3.0 of 8.0 GiB asked\n");
+    }
+
     @Test
     void passedScript_saysNoTestCountsAreExpected() {
         var answer = brief(sealedOfKind("script", "PASSED", record(0, "", 0, ",\"rc\":0")));
@@ -339,6 +374,11 @@ class ShowBriefTest {
         @Override
         public Result<String> log(String ticketId) {
             throw new AssertionError("show reads one route");
+        }
+
+        @Override
+        public Result<String> booking(String mode, String cause) {
+            return Result.success("{}");
         }
 
         @Override

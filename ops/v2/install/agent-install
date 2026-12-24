@@ -93,10 +93,11 @@ xmx=$(derive xmx) || exit $?
 nonheap=$(derive non_heap) || exit $?
 [ $((xmx + nonheap)) -le "$max" ] || refuse "heap $xmx plus non-heap budget $nonheap exceeds MemoryMax $max (nothing written)"
 printf '[Service]\nMemoryMax=%s\n' "$max" > "$work/10-limits.conf" || refuse "cannot stage the limits"
-# temper#567: git's limit, the same figure for each scope (from the env file) and for the slice that holds all of them.
+# temper#567: git's limit, for each git run (its scope takes it from the env file). temper#582: none on the slice that holds the scopes. The inodes of checked-out
+# files stay charged there after git has ended and cannot be freed while a job uses the files, so under a shared limit old checkouts killed the next git.
 gitmax=$(derive git_max) || exit $?
 printf 'TEMPER_AGENT_XMX=%s\nTEMPER_AGENT_GIT_MAX=%s\n' "$xmx" "$gitmax" > "$work/agent-limits.env" || refuse "cannot stage the limits"
-printf '[Unit]\nDescription=git of the temper agent (temper#567)\n\n[Slice]\nMemoryMax=%s\nMemorySwapMax=0\n' "$gitmax" > "$work/temper-git.slice" || refuse "cannot stage the limits"
+printf '[Unit]\nDescription=git of the temper agent (temper#567)\n\n[Slice]\nMemoryMax=infinity\nMemorySwapMax=0\n' > "$work/temper-git.slice" || refuse "cannot stage the limits"
 [ -f "$UNIT_SRC" ] || refuse "unit file $UNIT_SRC is missing"
 
 D=$T/agent-$tip

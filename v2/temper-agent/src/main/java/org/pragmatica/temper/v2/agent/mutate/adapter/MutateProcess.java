@@ -16,6 +16,7 @@ import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 import org.pragmatica.temper.v2.agent.adapter.HostClock;
 import org.pragmatica.temper.v2.agent.mutate.CgroupFs;
 import org.pragmatica.temper.v2.agent.mutate.CgroupTree;
+import org.pragmatica.temper.v2.agent.mutate.MutantBuild;
 import org.pragmatica.temper.v2.protocol.spec.MutantDef;
 import org.pragmatica.temper.v2.agent.mutate.MutateDriver;
 import org.pragmatica.temper.v2.agent.mutate.MutateMain;
@@ -61,11 +62,14 @@ public sealed interface MutateProcess {
                : ExitCodes.USAGE;
     }
 
+    /// The driver's run, then the unit's own memory figures as its last act (#577), beside the build log where the unit's copies go.
     private static int ran(Assembly assembly) {
-        return MutateMain.run(assembly.definitions(),
-                              assembly.job().argv(),
-                              assembly.job().pl(),
-                              assembly.driver());
+        return OwnMemoryCopy.kept(assembly.cgroups(),
+                                  Path.of(assembly.job().log()).getParent(),
+                                  MutateMain.run(assembly.definitions(),
+                                                 assembly.job().argv(),
+                                                 assembly.job().pl(),
+                                                 assembly.driver()));
     }
 
     private static CgroupFs hostCgroups(Path unit) {
@@ -76,9 +80,13 @@ public sealed interface MutateProcess {
         return HostAdapters.findIn(ROOT, jobPath)
                            .flatMap(found -> found.toResult(ABSENT_JOB))
                            .flatMap(MutateProcess::jobFile)
-                           .flatMap(job -> definitions(job).flatMap(definitions -> driver(job, cgroupsOf).map(driver -> Assembly.assembly(definitions,
-                                                                                                                                          job,
-                                                                                                                                          driver))));
+                           .flatMap(job -> definitions(job).flatMap(definitions -> assembly(definitions,
+                                                                                            job,
+                                                                                            cgroupsOf.apply(Path.of(job.cgroup())))));
+    }
+
+    private static Result<Assembly> assembly(List<MutantDef> definitions, JobFile job, CgroupFs cgroups) {
+        return driver(job, cgroups).map(driver -> Assembly.assembly(definitions, job, cgroups, driver));
     }
 
     private static Result<JobFile> jobFile(String text) {
@@ -120,10 +128,8 @@ public sealed interface MutateProcess {
                      .map(_ -> Unit.unit());
     }
 
-    private static Result<MutateDriver> driver(JobFile job, Fn1<CgroupFs, Path> cgroupsOf) {
-        var unit = Path.of(job.cgroup());
+    private static Result<MutateDriver> driver(JobFile job, CgroupFs cgroups) {
         var workspace = Path.of(job.workspace());
-        CgroupFs cgroups = cgroupsOf.apply(unit);
 
         return CgroupTree.cgroupTree(cgroups,
                                      job.budget(),
@@ -131,14 +137,22 @@ public sealed interface MutateProcess {
                          .flatMap(tree -> tree.joinDriver(ProcessHandle.current().pid())
                                               .map(_ -> tree))
                          .map(tree -> MutateDriver.mutateDriver(WorkspaceEdits.workspaceEdits(workspace),
-                                                                CgroupBuild.cgroupBuild(tree,
-                                                                                        ProcessLauncher.processLauncher(workspace,
-                                                                                                                        Path.of(job.log())),
-                                                                                        SurefireReports.surefireReports(workspace),
-                                                                                        HostClock.system(),
-                                                                                        MutateProcess::sleep),
+                                                                builds(job, tree, workspace),
                                                                 DiskRowSink.diskRowSink(Path.of(job.rows())),
                                                                 LogNotes.logNotes(Path.of(job.log()))));
+    }
+
+    private static MutantBuild builds(JobFile job, CgroupTree tree, Path workspace) {
+        var log = Path.of(job.log());
+        var builds = CgroupBuild.cgroupBuild(tree,
+                                             ProcessLauncher.processLauncher(workspace, log),
+                                             SurefireReports.surefireReports(workspace),
+                                             HostClock.system(),
+                                             MutateProcess::sleep);
+
+        return job.underBooked()
+               ? HeapBoundBuild.heapBoundBuild(builds, log)
+               : builds;
     }
 
     private static Result<Unit> sleep(Duration duration) {
@@ -147,16 +161,20 @@ public sealed interface MutateProcess {
 
     record unused() implements MutateProcess {}
 
-    record Assembly(List<MutantDef> definitions, JobFile job, MutateDriver driver) {
-        public Assembly(List<MutantDef> definitions, JobFile job, MutateDriver driver) {
+    record Assembly(List<MutantDef> definitions, JobFile job, CgroupFs cgroups, MutateDriver driver) {
+        public Assembly(List<MutantDef> definitions, JobFile job, CgroupFs cgroups, MutateDriver driver) {
             this.definitions = List.copyOf(definitions);
             this.job = job;
+            this.cgroups = cgroups;
             this.driver = driver;
             Components.nonNull(this);
         }
 
-        public static Assembly assembly(List<MutantDef> definitions, JobFile job, MutateDriver driver) {
-            return new Assembly(definitions, job, driver);
+        public static Assembly assembly(List<MutantDef> definitions,
+                                        JobFile job,
+                                        CgroupFs cgroups,
+                                        MutateDriver driver) {
+            return new Assembly(definitions, job, cgroups, driver);
         }
     }
 }

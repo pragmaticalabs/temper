@@ -62,18 +62,26 @@ class JobShMutateTest {
 
     /// What the unit runs after the job script: the tail of the `systemd-run` vector the agent builds for this spec.
     private List<String> unitTail(Spec spec) {
+        return unitTail(spec, BUDGET);
+    }
+
+    private List<String> unitTail(Spec spec, long budget) {
         var layout = UnitArgv.Layout.layout(root.resolve("w").toString(), root.resolve("m").toString(), root.resolve("o").toString(), root.resolve("j").toString());
-        var vector = UnitArgv.unitArgv("1001", JobFixture.JOB.toString()).unwrap().withLayout(layout).start(ID, BUDGET, spec, Option.none()).unwrap();
+        var vector = UnitArgv.unitArgv("1001", JobFixture.JOB.toString()).unwrap().withLayout(layout).start(ID, budget, spec, Option.none()).unwrap();
 
         return vector.subList(vector.indexOf(JobFixture.JOB.toString()) + 1, vector.size());
     }
 
     private int launched(Spec spec, Map<String, String> env) throws Exception {
+        return launched(spec, BUDGET, env);
+    }
+
+    private int launched(Spec spec, long budget, Map<String, String> env) throws Exception {
         var command = new ArrayList<>(List.of("bash", JobFixture.JOB.toString()));
         var proc = root.resolve("proc-cgroup");
 
         Files.writeString(proc, "0::/user.slice/user-1001.slice/user@1001.service/temper.slice/temper-job-" + ID.value() + ".service\n");
-        command.addAll(unitTail(spec));
+        command.addAll(unitTail(spec, budget));
 
         var builder = new ProcessBuilder(command).redirectErrorStream(true);
 
@@ -120,6 +128,19 @@ class JobShMutateTest {
         assertThat(code).as(output()).isZero();
         assertThat(driverSaw()).as("the driver is exec'd with `mutate <job.json>`").contains("ARGS=mutate " + out + "/mutate-job.json");
         assertThat(fx.calls()).as("job.sh itself runs no mvn for a mutate").isEmpty();
+    }
+
+    /// C-T-MEMBOOK am2: the driver learns that the unit is booked below what the lane asked, so a mutant whose JVM ran out of heap there is not checked. The spec asks for 8 GiB.
+    @Test
+    void theJobFile_saysWhetherTheUnitIsBookedBelowAsked() throws Exception {
+        prepared();
+        launched(spec("mutate", List.of("m1")), BUDGET - 1, Map.of());
+
+        assertThat(jobFile().underBooked()).isTrue();
+
+        launched(spec("mutate", List.of("m1")), BUDGET, Map.of());
+
+        assertThat(jobFile().underBooked()).as("booked at asked").isFalse();
     }
 
     @Test

@@ -20,6 +20,7 @@ import static org.pragmatica.temper.v2.ops.install.AgentInstallFixture.*;
 /// before the first write under the home, which the snapshot comparison pins.
 class AgentInstallTest {
     private static final String UNIT_DIR = ".config/systemd/user";
+    private static final String GIT_SLICE = "[Unit]\nDescription=git of the temper agent (temper#567)\n\n[Slice]\nMemoryMax=infinity\nMemorySwapMax=0\n";
 
     private static void refused(AgentInstallFixture.Outcome o, String why) {
         assertThat(o.rc()).as("out=%s err=%s", o.out(), o.err()).isEqualTo(3);
@@ -121,14 +122,15 @@ class AgentInstallTest {
         assertThat(Files.readString(host.home().resolve(".temper/agent-limits.env"))).isEqualTo(limits("1006632960"));
     }
 
-    /// temper#567: the slice of git's scopes carries the one figure the agent gets, so two git processes share one limit.
+    /// temper#582: the figure is the limit of each git run, and the slice of the scopes has none: the inodes of checked-out files stay charged to the slice after git has ended,
+    /// and under a shared limit they killed a later git that was itself small.
     @Test
-    void live_theGitFigureIsWrittenToTheAgentsLimitsAndToTheSliceOfItsScopes(@TempDir Path dir) throws Exception {
+    void live_theGitFigureIsWrittenToTheAgentsLimits_andTheSliceOfItsScopesHasNoLimit(@TempDir Path dir) throws Exception {
         var host = new AgentInstallFixture(dir);
         var out = host.live(host.bundle(TIP, "jar"), TIP);
 
         assertThat(out.rc()).as("out=%s err=%s", out.out(), out.err()).isZero();
-        assertThat(host.home().resolve(UNIT_DIR + "/temper-git.slice")).content().isEqualTo(gitSlice(STUB_GIT_MAX));
+        assertThat(host.home().resolve(UNIT_DIR + "/temper-git.slice")).content().isEqualTo(GIT_SLICE);
     }
 
     @Test
@@ -489,16 +491,12 @@ class AgentInstallTest {
         map.put(host.home().resolve(UNIT_DIR + "/temper-agent.service"), Files.readString(UNIT));
         map.put(host.home().resolve(UNIT_DIR + "/temper-agent.service.d/10-limits.conf"), "[Service]\nMemoryMax=" + STUB_MAX + "\n");
         map.put(host.home().resolve(".temper/agent-limits.env"), limits(STUB_XMX));
-        map.put(host.home().resolve(UNIT_DIR + "/temper-git.slice"), gitSlice(STUB_GIT_MAX));
+        map.put(host.home().resolve(UNIT_DIR + "/temper-git.slice"), GIT_SLICE);
         return map;
     }
 
     private static String limits(String xmx) {
         return "TEMPER_AGENT_XMX=" + xmx + "\nTEMPER_AGENT_GIT_MAX=" + STUB_GIT_MAX + "\n";
-    }
-
-    private static String gitSlice(String bytes) {
-        return "[Unit]\nDescription=git of the temper agent (temper#567)\n\n[Slice]\nMemoryMax=" + bytes + "\nMemorySwapMax=0\n";
     }
 
     private static String mode(Path p) throws Exception {

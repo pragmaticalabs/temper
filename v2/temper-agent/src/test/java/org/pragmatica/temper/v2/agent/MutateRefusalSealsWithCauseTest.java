@@ -72,7 +72,7 @@ class MutateRefusalSealsWithCauseTest {
     /// The reason a real `MutateProcess` leaves in `<out>/refused` for a definitions path, the text the seal then carries: the file is produced by the process, not typed into the test.
     private static String leftBy(Path root, String mutants) throws Exception {
         var out = Files.createDirectories(root.resolve("unit-out"));
-        var job = new JobFile(root.resolve("defs-ws").toString(), root.resolve("rows").toString(), root.resolve("no-cgroup").toString(), 1L << 30, 1L << 20, "", List.of("mvn"), mutants, out.resolve("log").toString());
+        var job = new JobFile(root.resolve("defs-ws").toString(), root.resolve("rows").toString(), root.resolve("no-cgroup").toString(), 1L << 30, 1L << 20, "", List.of("mvn"), mutants, out.resolve("log").toString(), false);
         var file = Files.writeString(root.resolve("job.json"), ProtocolJson.mapper().writeAsString(job).unwrap());
 
         assertThat(MutateProcess.start(List.of(file.toString()))).isEqualTo(12);

@@ -334,10 +334,21 @@ public sealed interface HostAdapters {
                                            int limit,
                                            Predicate<String> test,
                                            Fn1<Cause, Throwable> failure) {
+        return anyLineFromNoFollow(file, 0, limit, test, failure);
+    }
+
+    /// The same question of the part of the file from byte `skip` on; a file shorter than that is a failure.
+    static Result<Boolean> anyLineFromNoFollow(Path file,
+                                               long skip,
+                                               int limit,
+                                               Predicate<String> test,
+                                               Fn1<Cause, Throwable> failure) {
         return openedNoFollow(file, failure).flatMap(input -> closedAfter(input,
                                                                           Result.lift(failure,
-                                                                                      (ThrowingFn0<Boolean>)() -> lineScanning(limit,
-                                                                                                                               test).apply(input)),
+                                                                                      () -> input.skipNBytes(skip))
+                                                                                .flatMap(_ -> Result.lift(failure,
+                                                                                                          (ThrowingFn0<Boolean>)() -> lineScanning(limit,
+                                                                                                                                                   test).apply(input))),
                                                                           failure));
     }
 

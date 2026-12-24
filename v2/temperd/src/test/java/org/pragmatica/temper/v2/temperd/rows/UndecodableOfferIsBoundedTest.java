@@ -37,7 +37,7 @@ class UndecodableOfferIsBoundedTest {
 
     private static UnreadableRow undecodable(String id) {
         return new UnreadableRow(id, "lane-a", "OFFERED", Option.some("{\"host\":\"host-a\"}"), 5, at(Duration.ZERO), at(Duration.ofDays(1)), 60,
-                                 Option.none(), "source-sha256", 1);
+                                 Option.none(), "source-sha256", 1, Option.none());
     }
 
     private static UtcInstant at(Duration later) {

@@ -179,6 +179,35 @@ class DecisionTest {
         assertThat(words(state(finished("t1", lost, record(clean())), passed("t2")))).isEqualTo("Passed");
     }
 
+    private static GroupRun ended(String ticket, Verdict verdict, Option<String> original) {
+        return GroupRun.groupRun(ticket, ticket.charAt(1), Option.some(asBuilt()), Option.some(verdict), Option.some(record(clean())), false, original);
+    }
+
+    private static String again(GroupRun... runs) {
+        var matching = Matching.matching(List.of(Matching.Job.job(JOB, List.of(runs))), List.of());
+
+        return Decision.again(matching) + " " + words(Decision.decide(matching, 1, Decision.again(matching)).jobs().getFirst().state());
+    }
+
+    /// A run by hand is one that neither the controller nor the command made by itself.
+    @Test
+    void counts_theRunByHand_apartFromTheRepeatsMadeByThemselves() {
+        var timeout = Verdict.Failed.failed(FailureKind.TIMEOUT);
+        var lost = Verdict.Lost.lost(LostReason.HOST_OOM);
+        var orphaned = Verdict.Lost.lost(LostReason.UNIT_VANISHED);
+        Option<String> none = Option.none();
+
+        assertThat(again(ended("t1", timeout, none))).isEqualTo("[0] Repeat 4");
+        assertThat(again(ended("t1", timeout, none), ended("t2", timeout, none))).isEqualTo("[] Undecided");
+        assertThat(again(ended("t1", lost, none), ended("t2", lost, none))).isEqualTo("[0] Repeat 4");
+        assertThat(again(ended("t1", lost, none), ended("t2", lost, none), ended("t3", lost, none))).isEqualTo("[] Undecided");
+        assertThat(again(ended("t2", orphaned, Option.some("t1")))).isEqualTo("[0] Repeat 4");
+        assertThat(again(ended("t2", orphaned, Option.some("t1")), ended("t4", orphaned, Option.some("t3")))).isEqualTo("[] Undecided");
+        assertThat(again(ended("t1", lost, none), ended("t2", lost, Option.some("t1")), ended("t3", lost, none))).isEqualTo("[] Undecided");
+        assertThat(again(ended("t1", lost, none))).as("the command repeats it by itself").isEqualTo("[] Repeat 4");
+        assertThat(again(overMemory(16))).isEqualTo("[0] Repeat 16");
+    }
+
     @Test
     void isUndecided_byAnUnreadableRun_evenBesideAPass() {
         assertThat(words(state(passed("t1"), unreadable("t2")))).isEqualTo("Undecided");
@@ -189,6 +218,41 @@ class DecisionTest {
         var failed = finished("t1", Verdict.Failed.failed(FailureKind.TESTS), record(clean().failedTest()));
 
         assertThat(words(state(failed, passed("t2")))).isEqualTo("Failed");
+    }
+
+    /// #576: a test failed in a run booked below the memory asked; the controller repeated it, so only the replacement counts.
+    private static GroupRun outOfHeap(Spec spec, String ticket) {
+        return of(spec, ticket, Option.some(Verdict.Failed.failed(FailureKind.OOM)), Option.some(record(clean().rc(1).failedTest())));
+    }
+
+    private static GroupRun replacing(String original, Spec spec, Verdict verdict, TicketRecord record) {
+        return GroupRun.groupRun("t2", 50, Option.some(spec), Option.some(verdict), Option.some(record), false, Option.some(original));
+    }
+
+    @Test
+    void ignores_aFailedTestOfARunTheControllerReplaced() {
+        var decided = grouped(outOfHeap(asBuilt(), "t1"), replacing("t1", asBuilt(), Verdict.Passed.passed(), record(clean())));
+
+        assertThat(words(decided.jobs().getFirst().state())).isEqualTo("Passed");
+        assertThat(decided.outcome()).isEqualTo(Decision.Outcome.PASSED);
+        assertThat(decided.against()).isEmpty();
+    }
+
+    @Test
+    void ignores_aFailedTestOfAReplacedRunThatNoJobMatches() {
+        var decided = grouped(passed("t0"), outOfHeap(filtered(), "t1"), replacing("t1", filtered(), Verdict.Passed.passed(), record(clean())));
+
+        assertThat(decided.outcome()).isEqualTo(Decision.Outcome.PASSED);
+    }
+
+    @Test
+    void fails_byAFailedTestOfTheReplacement_andOfARunNobodyReplaced() {
+        var red = Verdict.Failed.failed(FailureKind.TESTS);
+
+        assertThat(grouped(outOfHeap(asBuilt(), "t1"), replacing("t1", asBuilt(), red, record(clean().failedTest()))).outcome())
+                .isEqualTo(Decision.Outcome.FAILED);
+        assertThat(grouped(outOfHeap(asBuilt(), "t1"), replacing("t9", asBuilt(), Verdict.Passed.passed(), record(clean()))).outcome())
+                .isEqualTo(Decision.Outcome.FAILED);
     }
 
     @Test
