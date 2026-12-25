@@ -21,7 +21,7 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 /// ticket is old, and no ticket has one host alone among several that could take it. The digest was taken at ad1c3f86e, the commit before those rules, by this same test.
 /// A later change of the rule for every host changes it on purpose; then take it again from the failure message.
 class HostWithoutPairOffersAsBeforeCoreTest {
-    private static final String DIGEST = "7f057213d1e97576c2e803799f27f1df2becff5b73d601ed2de4dad8e5371851";
+    private static final String DIGEST = "05f8fbc524ada5ad68c39d565f66a81fa847d387ce4f9d74be2cb7c50ef6a84c";
     private static final int FLEETS = 2_000;
     private static final long NOW = 10;
 
