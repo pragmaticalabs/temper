@@ -367,7 +367,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, List<Reservati
             };
         }
 
-        /// Whether `host` takes the ticket now, with `left` of its memory.
+        /// Whether `host` takes the ticket now, with `left` of its memory. The agent gives an exclusive job what the host has, also less than was asked, so the size is judged here.
         boolean takesNow(Ticket ticket, Host host, long left, List<Ticket> offered) {
             return open(ticket, host, offered) && !softAvoided(ticket, host, offered) && hasPlace(host,
                                                                                                   offered.stream()
@@ -375,7 +375,8 @@ public record Admission(List<Ticket> changed, List<Offer> offers, List<Reservati
                                                                                                                              host))
                                                                                                          .count()) && (ticket.submission()
                                                                                                                              .exclusive()
-                                                                                                                       ? bookEmpty(host)
+                                                                                                                       ? bookEmpty(host) && holds(host,
+                                                                                                                                                  ticket)
                                                                                                                        : fitsMemory(ticket,
                                                                                                                                     host,
                                                                                                                                     left));

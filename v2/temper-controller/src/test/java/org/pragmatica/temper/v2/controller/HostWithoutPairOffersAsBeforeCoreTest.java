@@ -18,7 +18,7 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 
 /// O-1224: absent is exactly today's behaviour. The walk over 2000 random fleets of hosts without a pair, with bookings of at most `H`, gives the offers, the
 /// rows and the reservations of the digest, over the fleets where the reservation rules of temper#598 and temper#570 say the same as the ones before them: no host is held yet, no
-/// ticket is old, and no ticket has one host alone among several that could take it. The digest was taken at ad1c3f86e, the commit before those rules, by this same test.
+/// ticket is old, no ticket has one host alone among several that could take it, and no exclusive ticket is larger than a host it may run on. The digest was taken at ad1c3f86e, the commit before those rules, by this same test.
 /// A later change of the rule for every host changes it on purpose; then take it again from the failure message.
 class HostWithoutPairOffersAsBeforeCoreTest {
     private static final String DIGEST = "05f8fbc524ada5ad68c39d565f66a81fa847d387ce4f9d74be2cb7c50ef6a84c";
@@ -40,6 +40,15 @@ class HostWithoutPairOffersAsBeforeCoreTest {
                       .filter(Ticket::isWaiting)
                       .map(Ticket::submission)
                       .anyMatch(asked -> hosts.stream().filter(host -> !asked.pinnedElsewhere(host.name()) && host.hNominal() >= asked.budget()).count() == 1);
+    }
+
+    /// An exclusive ticket is no longer offered to a host smaller than its memory.
+    private static boolean exclusiveOverAHost(List<Ticket> rows, List<Host> hosts) {
+        return rows.stream()
+                   .filter(Ticket::isWaiting)
+                   .map(Ticket::submission)
+                   .filter(asked -> asked.exclusive())
+                   .anyMatch(asked -> hosts.stream().anyMatch(host -> !asked.pinnedElsewhere(host.name()) && host.hNominal() < asked.budget()));
     }
 
     /// Empty for a fleet the digest leaves out.
@@ -82,7 +91,7 @@ class HostWithoutPairOffersAsBeforeCoreTest {
             rows.add(row(random, rows.size(), 1 + random.nextInt(random.nextBoolean() ? 20 : 120), random.nextInt(8) == 0, pin, Waiting.waiting()));
         }
 
-        if (oneHostAmongSeveral(rows, hosts)) {
+        if (oneHostAmongSeveral(rows, hosts) || exclusiveOverAHost(rows, hosts)) {
             return "";
         }
 
