@@ -12,8 +12,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-CG (CTO ruling 2026-12-10), the bigboy defect seen from the controller: an agent whose cgroup read fails used to send no poll, so
 /// `GET /api/v1/hosts` stayed `[]` and every submit was refused. Liveness is not capacity: the first poll lists `headroom-unknown` with `h = 0`, and the host is
-/// LISTED (state `ACTIVE`, the alarm on it and in `GET /api/v1/alarms`), is offered nothing, and its `H_nominal` is not frozen at that 0: the next poll that
-/// knows the headroom sets it, and the same ticket is then offered.
+/// LISTED (state `DRAINING`, as every new host (temper#603), the alarm on it and in `GET /api/v1/alarms`), is offered nothing, and its `H_nominal` is not frozen at that 0: the next poll that
+/// knows the headroom sets it, and once the host is opened the same ticket is offered.
 class HeadroomUnknownHostListedWithNoCapacityHttpTest extends FleetTestBase {
     private static PollBody poll(long epoch, long h, List<String> alarms) {
         return new PollBody(epoch, "v1", "terms", h, h, 0, 0, 0, Partitions.partitions(0, 0, 0),
@@ -40,15 +40,19 @@ class HeadroomUnknownHostListedWithNoCapacityHttpTest extends FleetTestBase {
         assertThat(hosts().size()).as("no host before its first poll").isZero();
         assertThat(offered(HOST_A, poll(0, 0, List.of("headroom-unknown", "headroom read failed: No such host file: x")))).isEmpty();
 
-        assertThat(host(HOST_A).path("state").asString()).isEqualTo("ACTIVE");
+        assertThat(host(HOST_A).path("state").asString()).isEqualTo("DRAINING");
         assertThat(host(HOST_A).path("local_alarms").toString()).contains("headroom-unknown");
         assertThat(alarmIds()).contains("headroom-unknown(host-a)");
         assertThat(query("SELECT state FROM tickets WHERE id = 't00000000001'")).isEqualTo("WAITING");
         assertThat(query("SELECT h_nominal FROM hosts WHERE name = 'host-a'")).isEqualTo("0");
 
-        assertThat(offered(HOST_A, poll(1, 1000, List.of()))).containsExactly("t00000000001");
+        assertThat(offered(HOST_A, poll(1, 1000, List.of()))).as("a new host is closed until it is opened").isEmpty();
         assertThat(query("SELECT h_nominal FROM hosts WHERE name = 'host-a'")).as("set by the first poll that knows it").isEqualTo("1000");
         assertThat(alarmIds()).doesNotContain("headroom-unknown(host-a)");
+
+        sql("UPDATE hosts SET state = 'ACTIVE' WHERE name = 'host-a'");
+
+        assertThat(offered(HOST_A, poll(1, 1000, List.of()))).containsExactly("t00000000001");
     }
 
     @Test
