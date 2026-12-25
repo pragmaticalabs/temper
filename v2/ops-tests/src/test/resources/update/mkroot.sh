@@ -162,9 +162,10 @@ w systemctl <<'EOF'
 D=$(cd "$(dirname "$0")/.." && pwd)
 # the agent's user unit: stop/start are logged in agent.log (a stopped agent is a state switch the fake agent-install clears, as the real enable --now starts it).
 # As systemd, a stop keeps the InvocationID and only a start of a STOPPED unit issues a new one. accept-on-stop = <ticket id>: the agent accepts a ticket while it winds down, so an
-# accept.json is in the book only AFTER the stop returned (a gate that reads the book before it stops misses it)
+# accept.json is in the book only AFTER the stop returned (a gate that reads the book before it stops misses it). book-unreadable-on-stop: the absent book becomes a link while the agent stops
 case "$*" in *"--user"*"stop temper-agent.service") echo "agent stop" >> "$D/state/agent.log"; [ -e "$D/root/var/lib/temper-update/agent-stopped" ] && : > "$D/state/marker-at-stop"; : > "$D/state/agent-stopped"; [ -f "$D/state/stop-fail" ] && exit 1
-    [ -f "$D/state/accept-on-stop" ] && { t="$D/root/home/temper/.temper/tickets/$(cat "$D/state/accept-on-stop")"; mkdir -p "$t"; : > "$t/accept.json"; }; exit 0;;
+    [ -f "$D/state/accept-on-stop" ] && { t="$D/root/home/temper/.temper/tickets/$(cat "$D/state/accept-on-stop")"; mkdir -p "$t"; : > "$t/accept.json"; }
+    [ -f "$D/state/book-unreadable-on-stop" ] && ln -s elsewhere "$D/root/home/temper/.temper/tickets"; exit 0;;
   *"--user"*"start temper-agent.service") echo "agent start" >> "$D/state/agent.log"
     [ -f "$D/state/agent-stopped" ] && { n=$(cat "$D/state/inv-seq" 2>/dev/null || echo 1); n=$((n+1)); echo $n > "$D/state/inv-seq"; echo "inv-$n" > "$D/state/inv-agent"; }
     rm -f "$D/state/agent-stopped"; exit 0;;
