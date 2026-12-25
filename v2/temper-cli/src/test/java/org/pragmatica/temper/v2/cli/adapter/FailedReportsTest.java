@@ -93,28 +93,28 @@ class FailedReportsTest {
         assertThat(answer.err()).contains("--failed").contains("--tail").contains("combined");
     }
 
-    private Cli.Answer waited(String verdict, String more) throws Exception {
+    private Cli.Answer waited(String verdict, String answered, String more) throws Exception {
         return run("/api/v1/tickets/",
-                   Reply.ok("{\"id\":\"" + ID + "\",\"state\":\"SEALED\",\"verdict\":\"" + verdict + "\"" + more + "}"),
+                   Reply.ok("{\"id\":\"" + answered + "\",\"state\":\"SEALED\",\"verdict\":\"" + verdict + "\"" + more + "}"),
                    "wait", "ticket:" + ID, "--deadline", "1", "--result", home.resolve("r.json").toString());
     }
 
     @Test
     void waitOnAFailedTest_namesTheCommand() throws Exception {
-        assertThat(waited("FAILED(tests)", "").out()).contains("ticket:" + ID + " failed tests: temper log " + ID + " --failed\n");
+        assertThat(waited("FAILED(tests)", ID, "").out()).contains("ticket:" + ID + " failed tests: temper log " + ID + " --failed\n");
     }
 
     @Test
     void waitOnAnyOtherEnd_namesNoCommand() throws Exception {
         for (var verdict : List.of("PASSED", "FAILED(rc)", "LOST(host-oom)")) {
-            assertThat(waited(verdict, "").out()).as(verdict).contains("wait: ").doesNotContain("--failed");
+            assertThat(waited(verdict, ID, "").out()).as(verdict).startsWith("wait ").doesNotContain("--failed");
         }
     }
 
     /// The re-book is the run that failed, so its reports are the ones to read.
     @Test
     void waitOnAFailedRebook_namesTheRebooksId() throws Exception {
-        assertThat(waited("FAILED(tests)", ",\"rebooked_as\":\"t20000000000\"").out()).contains("temper log t20000000000 --failed");
+        assertThat(waited("FAILED(tests)", "t20000000000", ",\"original\":\"" + ID + "\",\"rebooked_as\":\"t20000000000\"").out()).contains("temper log t20000000000 --failed");
     }
 
     private Cli.Answer brief(int failures, String cutMember) throws Exception {
