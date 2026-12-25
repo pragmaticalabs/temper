@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.temperd.agents;
 
 import java.util.List;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
@@ -473,6 +474,20 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
         var booked = query("SELECT rebooked_as FROM tickets WHERE id = '" + ORIGINAL + "'");
         assertThat(get(SUBMIT_KEY, "/api/v1/tickets/" + ORIGINAL).body()).contains("\"failed_before\":[\"org.example.FirstTest#fails\"]");
         assertThat(get(SUBMIT_KEY, "/api/v1/tickets/" + booked).body()).contains("\"failed_before\":[\"org.example.FirstTest#fails\"]");
+    }
+
+    /// The record names the first 50 failures; the number is of all.
+    @Test
+    void theRepeatOfAKilledRun_countsTheFailuresBeyondTheNames() throws Exception {
+        var deltas = WindowDeltas.windowDeltas(1, List.of(), 1, 0, 1, 0, 0, false, false);
+        var counts = Counts.counts(PluginCount.pluginCount(60, 53), PluginCount.pluginCount(0, 0));
+        var failed = IntStream.range(0, 53).mapToObj(n -> "org.example.FirstTest#fails" + n).toList();
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.none(), Option.none(), counts, WindowKills.QUEUE_OOM, deltas, Summary.summary(failed, "")));
+
+        assertThat(get(SUBMIT_KEY, "/api/v1/tickets/" + ORIGINAL).body()).contains("FirstTest#fails49\"],\"failed_before_total\":53");
     }
 
     private void sealedAgo(String id, String interval) throws Exception {
