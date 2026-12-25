@@ -280,6 +280,7 @@ public interface Tickets {
     /// A ticket as served: the row, its spec (immutable since submit, VR1; absent for a refusal, which never became a `Spec`), the record when one is stored, and the verdict and
     /// cause the core computes beside them (both present or both absent). `state` is the displayed state: a `RUNNING` ticket on
     /// a silent host reads `RUNNING(host-silent: <cause>)` (IB5). `asked` is there only when the booking (`budget`) is not what was asked (#576).
+    /// `failedBefore` are the tests that failed in the run a re-book replaces, on the ticket's own answer only: a list row leaves it empty.
     record TicketServed(String id,
                         String state,
                         String lane,
@@ -297,7 +298,8 @@ public interface Tickets {
                         Option<Verdict> verdict,
                         Option<TicketCause> cause,
                         Option<String> original,
-                        Option<String> rebookedAs) {
+                        Option<String> rebookedAs,
+                        List<String> failedBefore) {
         private static final UtcInstant EPOCH = UtcInstant.fromWire("1970-01-01T00:00:00Z");
 
         public static TicketServed ticketServed(String id,
@@ -317,7 +319,8 @@ public interface Tickets {
                                                 Option<Verdict> verdict,
                                                 Option<TicketCause> cause,
                                                 Option<String> original,
-                                                Option<String> rebookedAs) {
+                                                Option<String> rebookedAs,
+                                                List<String> failedBefore) {
             return new TicketServed(id,
                                     state,
                                     lane,
@@ -335,7 +338,8 @@ public interface Tickets {
                                     verdict,
                                     cause,
                                     original,
-                                    rebookedAs);
+                                    rebookedAs,
+                                    List.copyOf(failedBefore));
         }
 
         /// #538, C-T538: this re-book answers for `original`, the ticket the caller asked about: the one seal the lane sees, with both ids attached. `rebookedAs` is
@@ -358,7 +362,31 @@ public interface Tickets {
                                 verdict,
                                 cause,
                                 Option.some(originalId),
-                                Option.some(id));
+                                Option.some(id),
+                                failedBefore);
+        }
+
+        /// This re-book with the names of the tests that failed in the run it replaces, so the lane sees them although that run counts for nothing.
+        TicketServed withFailedBefore(List<String> names) {
+            return ticketServed(id,
+                                state,
+                                lane,
+                                parent,
+                                lastSeq,
+                                priority,
+                                submittedAt,
+                                deadline,
+                                budget,
+                                asked,
+                                pin,
+                                source,
+                                spec,
+                                record,
+                                verdict,
+                                cause,
+                                original,
+                                rebookedAs,
+                                names);
         }
 
         /// A row this release cannot decode (#556): its plain columns, state `UNREADABLE`, and no spec, record, verdict or cause, so it
@@ -403,7 +431,8 @@ public interface Tickets {
                                 Option.none(),
                                 Option.none(),
                                 Option.none(),
-                                Option.none());
+                                Option.none(),
+                                List.of());
         }
 
         /// A refusal as a sealed ticket: `SEALED`, the verdict and cause the core computes for a refused record, no spec. MARKED GUESS:
@@ -430,7 +459,8 @@ public interface Tickets {
                                                       beside.verdict(),
                                                       beside.cause(),
                                                       Option.none(),
-                                                      Option.none()));
+                                                      Option.none(),
+                                                      List.of()));
         }
 
         static Result<TicketServed> served(Stored stored, Fleet fleet, ReadClock clock) {
@@ -512,7 +542,8 @@ public interface Tickets {
                                 beside.cause(),
                                 submission.rebook().map(link -> link.of()
                                                                     .text()),
-                                Option.none());
+                                Option.none(),
+                                List.of());
         }
     }
 
@@ -806,7 +837,28 @@ public interface Tickets {
         }
 
         private Promise<TicketServed> serve(SqlConnector reader, Stored stored) {
-            return clockAndFleet(reader).flatMap((clock, fleet) -> TicketServed.served(stored, fleet, clock).async());
+            return clockAndFleet(reader).flatMap((clock, fleet) -> TicketServed.served(stored, fleet, clock).async())
+                                .flatMap(served -> stored.ticket()
+                                                         .submission()
+                                                         .rebook()
+                                                         .fold(() -> Promise.success(served),
+                                                               link -> failedIn(reader,
+                                                                                link.of()).map(served::withFailedBefore)));
+        }
+
+        /// The tests that failed in the run of `original`, none when it has no record or this release cannot read its row.
+        private Promise<List<String>> failedIn(SqlConnector reader, TicketId original) {
+            return reader.queryOptional(BY_ID,
+                                        RowRead.readingWithChain(TicketRows::stored),
+                                        original.text())
+                         .map(found -> found.stream()
+                                            .flatMap(RowRead::decodedOnly)
+                                            .flatMap(stored -> stored.record()
+                                                                     .stream())
+                                            .flatMap(run -> run.summary()
+                                                               .failures()
+                                                               .stream())
+                                            .toList());
         }
 
         private Promise.Mapper2<ReadClock, Fleet> clockAndFleet(SqlConnector reader) {

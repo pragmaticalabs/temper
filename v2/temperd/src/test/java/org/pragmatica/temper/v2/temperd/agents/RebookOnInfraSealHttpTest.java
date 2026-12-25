@@ -41,10 +41,14 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
     }
 
     private String sealedWith(String id, Exit exit, Option<Long> diskFreeEnd, Option<String> cause, Counts counts, WindowKills window, WindowDeltas deltas) {
+        return sealedWith(id, exit, diskFreeEnd, cause, counts, window, deltas, Summary.empty());
+    }
+
+    private String sealedWith(String id, Exit exit, Option<Long> diskFreeEnd, Option<String> cause, Counts counts, WindowKills window, WindowDeltas deltas, Summary summary) {
         var at = UtcInstant.fromWire("2026-12-03T10:00:00Z");
         var record = TicketRecord.ticketRecord(TicketId.fromWire(id), Option.none(), HOST_A, 1, "v1", at, Option.some(at), Option.some(at), Option.some(at),
                                                diskFreeEnd, exit, exit instanceof Exit.Exited exited ? Option.some(exited.rc()) : Option.none(), false, window,
-                                               deltas, counts, ManifestResult.unspecified(), Summary.empty(), Option.none(),
+                                               deltas, counts, ManifestResult.unspecified(), summary, Option.none(),
                                                Option.none(), Option.none(), cause, Option.none(), Option.none(), Option.none(), Option.none(),
                                                Option.none())
                                   .unwrap();
@@ -453,5 +457,54 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
         upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.some(0L)));
 
         assertNotRebooked("FAILED(rc)");
+    }
+
+    /// The killed run counts for nothing, but the lane still sees which tests failed in it, on the original's id and on the repeat's own.
+    @Test
+    void theRepeatOfAKilledRun_showsTheTestsThatFailedInIt() throws Exception {
+        var deltas = WindowDeltas.windowDeltas(1, List.of(), 1, 0, 1, 0, 0, false, false);
+        var counts = Counts.counts(PluginCount.pluginCount(3, 1), PluginCount.pluginCount(0, 0));
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.none(), Option.none(), counts, WindowKills.QUEUE_OOM, deltas,
+                                    Summary.summary(List.of("org.example.FirstTest#fails"), "")));
+
+        var booked = query("SELECT rebooked_as FROM tickets WHERE id = '" + ORIGINAL + "'");
+        assertThat(get(SUBMIT_KEY, "/api/v1/tickets/" + ORIGINAL).body()).contains("\"failed_before\":[\"org.example.FirstTest#fails\"]");
+        assertThat(get(SUBMIT_KEY, "/api/v1/tickets/" + booked).body()).contains("\"failed_before\":[\"org.example.FirstTest#fails\"]");
+    }
+
+    private void sealedAgo(String id, String interval) throws Exception {
+        sql("UPDATE tickets SET state_detail = state_detail || jsonb_build_object('at', to_char(now() AT TIME ZONE 'UTC' - interval '" + interval
+            + "', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) WHERE id = '" + id + "'");
+    }
+
+    /// Nothing can change a final seal, so its alarm ends by itself.
+    @Test
+    void theAlarmOfAFinalRepeat_endsADayAfterItsSeal() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.none()));
+        var booked = query("SELECT rebooked_as FROM tickets WHERE id = '" + ORIGINAL + "'");
+        sql("UPDATE tickets SET state = 'RUNNING', state_detail = '" + running(HOST_A, 1) + "'::jsonb, last_seq = 1 WHERE id = '" + booked + "'");
+        upload(booked, sealedWith(booked, Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.none()));
+
+        sealedAgo(booked, "23 hours");
+        assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).contains("rebook-exhausted(" + ORIGINAL + "," + booked + ")");
+        sealedAgo(booked, "25 hours");
+        assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).doesNotContain("rebook-exhausted");
+    }
+
+    @Test
+    void theAlarmOfAnOriginalWithNoOtherHost_endsADayAfterItsSeal() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.some(0L)));
+
+        sealedAgo(ORIGINAL, "23 hours");
+        assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).contains("rebook-no-host");
+        sealedAgo(ORIGINAL, "25 hours");
+        assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).doesNotContain("rebook-no-host");
     }
 }

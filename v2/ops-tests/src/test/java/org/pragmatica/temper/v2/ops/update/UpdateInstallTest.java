@@ -248,7 +248,7 @@ class UpdateInstallTest {
         assertThat(r.out()).as("<<old agent named>>").contains("the agent's running process");
     }
 
-    /// F2 (verifier v347a, CTO ruling): a /proc source that cannot be read is skipped and holds nothing, as an fd that cannot be read already was: a FAIL at worst, never a traceback.
+    /// A /proc source that cannot be read is skipped and holds nothing, as an fd that cannot be read already was: a FAIL at worst, never a traceback.
     /// maps mode 000 stands in for the open failing after the file was seen.
     static void mapsUnreadable(UpdateFixture fx, String pid) throws Exception {
         java.nio.file.Files.setPosixFilePermissions(fx.root.resolve("proc/" + pid + "/maps"), java.nio.file.attribute.PosixFilePermissions.fromString("---------"));

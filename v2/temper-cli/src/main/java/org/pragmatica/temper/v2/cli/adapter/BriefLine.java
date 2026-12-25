@@ -35,17 +35,18 @@ public sealed interface BriefLine {
                            .map(BriefLine::hardCap);
     }
 
-    /// The first candidate that fits: rows give way first (to none), then failure entries, both from the end.
+    /// The first candidate that fits: the names of the replaced run give way first (to their number), then rows (to none), then failure entries, both from the end.
     private static String line(Served served) {
         var rows = rowsOf(served);
         var failures = failuresOf(served);
         var steps = rows.size() + Math.min(failures.size(), MAX_FAILURES);
 
-        return IntStream.rangeClosed(0, steps)
-                        .mapToObj(step -> render(served, rows, failures, step))
-                        .filter(candidate -> candidate.length() <= MAX_LINE)
-                        .findFirst()
-                        .orElseGet(() -> render(served, rows, failures, steps));
+        return Stream.concat(Stream.of(render(served, rows, failures, 0) + segment(failedBefore(served, MAX_FAILURES))),
+                             IntStream.rangeClosed(0, steps).mapToObj(step -> render(served, rows, failures, step) + segment(failedBefore(served,
+                                                                                                                                          0))))
+                     .filter(candidate -> candidate.length() <= MAX_LINE)
+                     .findFirst()
+                     .orElseGet(() -> render(served, rows, failures, steps));
     }
 
     /// The last guard: whatever the input, the line is at most `MAX_LINE` code points, ending with an ellipsis when it was cut.
@@ -61,6 +62,24 @@ public sealed interface BriefLine {
 
         return head(served) + segment(failureSegment(served, failures, failuresShown)) + segment(rowSegment(rows,
                                                                                                             rowsShown));
+    }
+
+    /// The tests that failed in the run this re-book replaces: at most `shown` names, and how many more.
+    private static String failedBefore(Served served, int shown) {
+        var names = served.failedBefore().or(List.of());
+        var listed = names.stream().limit(shown).map(name -> cut(name, MAX_FIELD)).toList();
+        var rest = names.size() - listed.size();
+
+        return names.isEmpty()
+               ? ""
+               : "failed in the replaced run: " + String.join(", ",
+                                                              Stream.concat(listed.stream(),
+                                                                            rest > 0
+                                                                            ? Stream.of(listed.isEmpty()
+                                                                                        ? rest + " tests"
+                                                                                        : "+" + rest + " more")
+                                                                            : Stream.<String> empty())
+                                                                    .toList());
     }
 
     private static String segment(String text) {
@@ -273,7 +292,8 @@ public sealed interface BriefLine {
                   Option<Long> budget,
                   Option<Long> asked,
                   Option<Asked> spec,
-                  Option<Stored> record) {}
+                  Option<Stored> record,
+                  Option<List<String>> failedBefore) {}
 
     record Asked(Option<String> kind) {}
 

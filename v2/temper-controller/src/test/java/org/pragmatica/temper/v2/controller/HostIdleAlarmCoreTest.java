@@ -50,10 +50,18 @@ class HostIdleAlarmCoreTest {
     }
 
     private static List<String> alarms(Ticket ticket, Host host, long now) {
+        return alarms("host-idle", ticket, host, now);
+    }
+
+    private static List<String> closed(Ticket ticket, Host host, long now) {
+        return alarms("host-closed", ticket, host, now);
+    }
+
+    private static List<String> alarms(String name, Ticket ticket, Host host, long now) {
         return Alarms.list(List.of(ticket), Fleet.fleet(List.of(host)), Option.none(), List.of(), clock(0, now))
                      .stream()
                      .map(Alarm::text)
-                     .filter(text -> text.startsWith("host-idle"))
+                     .filter(text -> text.startsWith(name))
                      .toList();
     }
 
@@ -135,5 +143,26 @@ class HostIdleAlarmCoreTest {
         return Ticket.waiting(Submission.submission(first.id(), first.spec(), first.priority(), first.submittedAt(), first.deadline(), first.budget(), first.pin(),
                                                     first.source(), first.dedupKey(),
                                                     Option.some(RebookLink.rebookLink(id("original0001"), Option.some(host(avoided)), false, false))));
+    }
+
+    /// A host that was drained, ran empty and was not opened again.
+    @Test
+    void aHostLeftClosed_opensPastAnHour_notAtOne_andUnderItsOwnName() {
+        var left = idling(inState(fresh(), HostState.DRAINING), 10, 0, 3600);
+
+        assertThat(closed(small(), left, 3600)).isEmpty();
+        assertThat(closed(small(), left, 3601)).containsExactly("host-closed(h1)");
+        assertThat(alarms(small(), left, 3601)).isEmpty();
+        assertThat(closed(small(), idling(fresh(), 10, 0, 3600), 3601)).as("an ACTIVE host is host-idle").isEmpty();
+    }
+
+    @Test
+    void aHostLeftClosed_opensNothing_whileItFinishesAJob_orNoTicketWaitsForIt() {
+        var finishing = polled(idling(inState(fresh(), HostState.DRAINING), 10, 0, 3600), runs(), 3630);
+        var left = idling(inState(fresh(), HostState.DRAINING), 10, 0, 3600);
+
+        assertThat(closed(small(), finishing, 3631)).isEmpty();
+        assertThat(closed(waiting("t00000000001", 0, 11), left, 3601)).as("wider than the host").isEmpty();
+        assertThat(closed(Ticket.waiting(submission("t00000000001", 0, 1, 1, 7200)), left, 3601)).as("it has waited an hour, not longer").isEmpty();
     }
 }

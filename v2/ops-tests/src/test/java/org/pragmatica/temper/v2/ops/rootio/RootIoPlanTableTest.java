@@ -111,9 +111,9 @@ class RootIoPlanTableTest {
         return fx.tool(tool, "echo ran >> " + marker + "; echo out; exit 0");
     }
 
-    /// (a) the verifier's argv of v296a F1: a suffix `sysctl -n k` after any prefix used to be admitted
+    /// (a) a suffix `sysctl -n k` after any prefix used to be admitted
     @Test
-    void theNsenterTouchArgvOfTheVerifierIsRefusedAndTheToolNeverRuns() throws Exception {
+    void anNsenterTouchArgvIsRefusedAndTheToolNeverRuns() throws Exception {
         var marker = fx.base.resolve("ran");
         var out = hostRead(marked("nsenter", marker), List.of("touch", "/victim", "sysctl", "-n", "k"));
 
