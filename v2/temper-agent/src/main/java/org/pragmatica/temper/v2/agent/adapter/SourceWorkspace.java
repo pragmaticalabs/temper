@@ -262,14 +262,20 @@ public record SourceWorkspace(SourceFetch fetch,
     private Result<Boolean> fetchedById(List<String> bases) {
         return bases.isEmpty()
                ? Result.success(false)
-               : accepted(Stream.concat(Stream.of("fetch", "--quiet", "--no-tags", "origin"),
-                                        bases.stream().map(base -> base + ":refs/srcb/" + base))
-                                .toArray(String[]::new));
+               : acceptedOn(bases.stream().map(base -> base + ":refs/srcb/" + base),
+                            "fetch",
+                            "--quiet",
+                            "--no-tags",
+                            "origin");
     }
 
     /// Whether git answered zero; a call that ended without git's own answer is a failure.
     private Result<Boolean> accepted(String... arguments) {
         return ran(mirror, arguments).map(output -> output.exit() == 0);
+    }
+
+    private Result<Boolean> acceptedOn(Stream<String> refs, String... arguments) {
+        return accepted(Stream.concat(Stream.of(arguments), refs).toArray(String[]::new));
     }
 
     /// A clearing still owed is made here, before the preparation stores its bundle in the mirror: made later, it would take that bundle for
