@@ -9,6 +9,7 @@ import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.cli.LogVerb;
 import org.pragmatica.temper.v2.cli.wait.ReadFailure;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
@@ -25,6 +26,8 @@ public sealed interface BriefLine {
     int MAX_FIELD = 60;
     int MAX_FAILURES = 3;
     String ELLIPSIS = "…";
+    /// The name of the archive member that holds the build log.
+    String LOG = "log";
 
     static Result<String> brief(String body) {
         return ProtocolJson.mapper()
@@ -61,7 +64,28 @@ public sealed interface BriefLine {
         var failuresShown = Math.min(failures.size(), MAX_FAILURES) - Math.max(0, step - rows.size());
 
         return head(served) + segment(failureSegment(served, failures, failuresShown)) + segment(rowSegment(rows,
-                                                                                                            rowsShown));
+                                                                                                            rowsShown)) + segment(cutLog(served));
+    }
+
+    /// #583: the run failed tests and its log lost its beginning, so what those tests printed is read from the reports.
+    private static String cutLog(Served served) {
+        return served.record()
+                     .filter(BriefLine::failedTests)
+                     .flatMap(Stored::archive)
+                     .flatMap(Archive::cuts)
+                     .filter(cuts -> cuts.stream()
+                                         .anyMatch(cut -> cut.member()
+                                                             .filter(LOG::equals)
+                                                             .isPresent()))
+                     .flatMap(_ -> served.id())
+                     .map(id -> "log cut, read " + LogVerb.failedCommand(cut(id, MAX_FIELD)))
+                     .or("");
+    }
+
+    private static boolean failedTests(Stored stored) {
+        return stored.summary()
+                     .flatMap(Summary::failuresTotal)
+                     .or(0) > 0;
     }
 
     /// The tests that failed in the run this re-book replaces: at most `shown` names, and how many more.
@@ -313,7 +337,12 @@ public sealed interface BriefLine {
                   Option<Deltas> deltas,
                   Option<Counts> counts,
                   Option<Summary> summary,
-                  Option<Mutate> mutate) {}
+                  Option<Mutate> mutate,
+                  Option<Archive> archive) {}
+
+    record Archive(Option<List<Cut>> cuts) {}
+
+    record Cut(Option<String> member) {}
 
     record Deltas(Option<Long> ownOomKill) {}
 

@@ -411,6 +411,11 @@ class ProveCheckTest {
         }
 
         @Override
+        public Result<String> reports(String ticketId) {
+            throw new AssertionError("no reports are read here");
+        }
+
+        @Override
         public Result<String> log(String id) {
             throw new AssertionError("--check reads the group");
         }

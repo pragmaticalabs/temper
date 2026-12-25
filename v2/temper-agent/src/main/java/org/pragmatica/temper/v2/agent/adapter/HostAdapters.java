@@ -209,7 +209,9 @@ public sealed interface HostAdapters {
     /// The attributes of a path, by a read that can fail (never a file-existence probe, which answers `false` for a path it cannot
     /// see): the one place the agent stats a path, for `presence` and for the directory listing of `TreeAdapters`, which is why
     /// the stat sits here, in the adapter file the access gate names, and not in the tree adapter.
-    static Result<BasicFileAttributes> attributes(Path path, Fn1<HostError, Throwable> failure, LinkOption... options) {
+    static Result<BasicFileAttributes> attributes(Path path,
+                                                  Fn1<? extends Cause, ? super Throwable> failure,
+                                                  LinkOption... options) {
         return Result.lift(failure, () -> Files.readAttributes(path, BasicFileAttributes.class, options));
     }
 
@@ -411,13 +413,51 @@ public sealed interface HostAdapters {
                                                                           failure));
     }
 
-    /// The first `limit` bytes of a file and the file's whole length: a file longer than the limit is never read whole.
+    /// `count` bytes of a file from `skip` on appended to the target stream, by an open that does not follow a link in its last name; a file that ends before them is a failure.
+    static Result<Unit> rangeAppendedNoFollow(Path file,
+                                              long skip,
+                                              long count,
+                                              OutputStream target,
+                                              Fn1<Cause, Throwable> failure) {
+        return openedNoFollow(file, failure).flatMap(input -> closedAfter(input,
+                                                                          Result.lift(failure,
+                                                                                      () -> input.skipNBytes(skip))
+                                                                                .flatMap(_ -> Result.lift(failure,
+                                                                                                          (ThrowingFn0<Long>)() -> copying(count,
+                                                                                                                                           target).apply(input)))
+                                                                                .mapToUnit(),
+                                                                          failure));
+    }
+
+    /// The bounded copy as a throwing function of the stream, so the I/O it does stays inside the lift that calls it.
+    private static ThrowingFn1<Long, InputStream> copying(long count, OutputStream target) {
+        return input -> {
+            var left = count;
+
+            while (left > 0) {
+                var chunk = input.readNBytes((int) Math.min(left, CHUNK));
+                /// At the file's end the skip of what is missing fails (`EOFException`).
+                if (chunk.length == 0) {
+                    input.skipNBytes(left);
+                }
+
+                target.write(chunk);
+                left -= chunk.length;
+            }
+
+            return count;
+        };
+    }
+
+    /// The first `limit` bytes of a file and the file's whole length, no link followed: a file longer than the limit is never read whole.
     static Result<Head> headOf(Path file, int limit, Fn1<Cause, Throwable> failure) {
-        return opened(file, failure).flatMap(input -> closedAfter(input,
-                                                                  Result.lift(failure,
-                                                                              (ThrowingFn0<Head>)() -> Head.head(input.readNBytes(limit),
-                                                                                                                 Files.size(file))),
-                                                                  failure));
+        return openedNoFollow(file, failure).flatMap(input -> closedAfter(input,
+                                                                          Result.lift(failure,
+                                                                                      (ThrowingFn0<Head>)() -> Head.head(input.readNBytes(limit),
+                                                                                                                         Files.readAttributes(file,
+                                                                                                                                              BasicFileAttributes.class,
+                                                                                                                                              LinkOption.NOFOLLOW_LINKS).size())),
+                                                                          failure));
     }
 
     /// A file opened without following a link at the leaf: the host reads above, and the test reports `ReportCounter` counts (build output under a

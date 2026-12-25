@@ -42,8 +42,7 @@ public sealed interface DiskArchiveStore {
                 return ArchiveParts.written(ticket,
                                             workspaces.resolve(id.value()),
                                             out.resolve(id.value()))
-                                   .flatMap(_ -> logOf(ticket))
-                                   .flatMap(tail -> assembled(ticket, tail));
+                                   .flatMap(leftOut -> logOf(ticket).flatMap(tail -> assembled(ticket, tail, leftOut)));
             }
 
             /// The archive of a ticket whose archive failed twice: the tar of an empty log and empty reports (no cut: nothing was read).
@@ -60,12 +59,12 @@ public sealed interface DiskArchiveStore {
         };
     }
 
-    private static Result<Archive> assembled(Path ticket, LogTail tail) {
+    private static Result<Archive> assembled(Path ticket, LogTail tail, long leftOut) {
         return reportsOf(ticket,
                          ArchiveTars.reportsRoomAfter(tail.last())).flatMap(reports -> ArchiveTars.archive(tail.last(),
                                                                                                            tail.length(),
                                                                                                            reports.first(),
-                                                                                                           reports.length()));
+                                                                                                           reports.length() + leftOut));
     }
 
     /// The last bytes of the log on the disk (at most the archive's bound) and the log's whole length; a log proven absent is empty.

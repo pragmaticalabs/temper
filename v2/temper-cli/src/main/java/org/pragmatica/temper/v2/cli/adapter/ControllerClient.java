@@ -33,6 +33,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 /// wire has no API version field yet, so the "unknown version" of 32 is an unreadable body.
 public record ControllerClient(String baseUrl, String key, Duration timeout, HttpClient http) implements Reads, Wire {
     private static final String UNREADABLE = "UNREADABLE";
+    private static final String REPORTS = "<reports>\n";
 
     private static final TypeToken<List<AlarmServedRead>> ALARMS = new TypeToken<List<AlarmServedRead>>() {};
 
@@ -93,6 +94,14 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
     @Override
     public Result<String> log(String ticketId) {
         return exchange(request("/api/v1/tickets/" + segment(ticketId) + "/log", "GET")).flatMap(ControllerClient::logAnswer);
+    }
+
+    /// The reports lie in the log's archive, so the route answers by the same status table.
+    @Override
+    public Result<String> reports(String ticketId) {
+        return exchange(request("/api/v1/tickets/" + segment(ticketId) + "/reports",
+                                "GET")).flatMap(ControllerClient::logAnswer)
+                       .flatMap(ControllerClient::reportsDocument);
     }
 
     @Override
@@ -191,6 +200,13 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
             default -> ReadFailure.ofStatus(response.statusCode(),
                                             response.request().uri().getRawPath()).map(_ -> response.body());
         };
+    }
+
+    /// A controller older than the route answers it 200 with another resource's body: that is no document, and never "nothing failed". A run without reports has an empty one.
+    private static Result<String> reportsDocument(String body) {
+        return body.isEmpty() || body.startsWith(REPORTS)
+               ? Result.success(body)
+               : ReadFailure.Protocol.protocol("reports", "the controller has no reports route").result();
     }
 
     /// O-1224: a refused overbooking (its values, an unknown host, a host below the floor or retired) says why, in the controller's words.

@@ -54,6 +54,11 @@ public sealed interface ArchiveTars {
         return reportsRoom(lastOf(logTail, LOG_LIMIT).length);
     }
 
+    /// The same, from the length of the whole log.
+    static int reportsRoomAfter(long logLength) {
+        return reportsRoom((int) Math.min(logLength, LOG_LIMIT));
+    }
+
     private static Result<Archive> archive(byte[] tar, List<Cut> cuts) {
         return RecordDigest.sha256(tar)
                            .flatMap(hash -> ArchiveRef.archiveRef(hash, tar.length, cuts))

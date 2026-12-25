@@ -13,9 +13,12 @@ import org.pragmatica.lang.parse.Number;
 import org.pragmatica.temper.v2.cli.wait.WaitSpec;
 import org.pragmatica.temper.v2.cli.wait.Waiter;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.FailureKind;
+import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
 import org.pragmatica.temper.v2.protocol.wait.WaitEnd;
 import org.pragmatica.temper.v2.protocol.wait.WaitResult;
+import org.pragmatica.temper.v2.protocol.wait.WaitSubject;
 
 
 /// `temper wait <subject>... --deadline <min> --result <file> [--unreach N]` (§10.3): the arguments into a `WaitSpec`, the
@@ -139,7 +142,7 @@ public sealed interface WaitVerb {
         return Cli.Answer.answer(result.code(),
                                  "wait " + result.outcome()
                                 + " (exit " + result.code()
-                                + ")\n" + rebooked(result) + unreadable(result),
+                                + ")\n" + rebooked(result) + failed(result) + unreadable(result),
                                  "");
     }
 
@@ -151,6 +154,25 @@ public sealed interface WaitVerb {
                                                 .map(id -> subject.subject() + " re-booked as " + id + "\n")
                                                 .stream())
                      .collect(Collectors.joining());
+    }
+
+    /// #583: one line per subject whose tests failed, naming the command that prints their output; a re-booked one is read under its re-book's id.
+    private static String failed(WaitResult result) {
+        return result.subjects()
+                     .stream()
+                     .filter(WaitVerb::testsFailed)
+                     .map(subject -> subject.subject()
+                                    + " failed tests: " + LogVerb.failedCommand(subject.rebookedAs()
+                                                                                       .or(subject.subject()
+                                                                                                  .substring(TICKET.length())))
+                                    + "\n")
+                     .collect(Collectors.joining());
+    }
+
+    private static boolean testsFailed(WaitSubject subject) {
+        return subject.verdict()
+                      .filter(verdict -> verdict instanceof Verdict.Failed(var kind) && kind == FailureKind.TESTS)
+                      .isPresent();
     }
 
     private static String unreadable(WaitResult result) {

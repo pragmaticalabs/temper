@@ -7,6 +7,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiPredicate;
+import java.util.function.Predicate;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import javax.xml.stream.XMLInputFactory;
@@ -56,12 +57,37 @@ public sealed interface ReportCounter {
     /// The report files of the run under the root, sorted by path. A directory that cannot be listed fails the walk.
     static Result<List<Path>> reports(Path root, LaunchMarker marker) {
         return Result.lift(thrown -> unreadable(root, thrown),
-                           () -> drained(Files.find(root, Integer.MAX_VALUE, writtenAfter(marker))));
+                           () -> drained(Files.find(root,
+                                                    Integer.MAX_VALUE,
+                                                    writtenAfter(marker, ReportCounter::isReportName))));
+    }
+
+    /// The dumps of the run under the root, sorted by path (#583): what surefire writes beside the reports when a test JVM crashes or is stopped, a JVM's own `hs_err` file, and heap dumps. Regular files only: a directory named like one is not a dump.
+    static Result<List<Path>> dumps(Path root, LaunchMarker marker) {
+        return Result.lift(thrown -> unreadable(root, thrown),
+                           () -> drained(Files.find(root,
+                                                    Integer.MAX_VALUE,
+                                                    writtenAfter(marker, ReportCounter::isDumpName).and((_, attributes) -> attributes.isRegularFile()))));
+    }
+
+    private static boolean isDumpName(Path path) {
+        var name = name(path);
+
+        return isHeapDump(path) || name.startsWith("hs_err_pid") || (name.endsWith(".dump") || name.endsWith(".dumpstream")) && inReportsDirectory(option(path.getParent()));
+    }
+
+    static boolean isHeapDump(Path path) {
+        return name(path).endsWith(".hprof");
+    }
+
+    /// What surefire's own channel to the test JVM logged: many small files, and rarely the cause.
+    static boolean isDumpStream(Path path) {
+        return name(path).endsWith(".dumpstream");
     }
 
     /// A file the run wrote: named like a report, and neither a link nor a special file (their attributes are those of the entry itself: a walk does not follow a link), modified after the marker.
-    private static BiPredicate<Path, BasicFileAttributes> writtenAfter(LaunchMarker marker) {
-        return (path, attributes) -> isReportName(path)
+    private static BiPredicate<Path, BasicFileAttributes> writtenAfter(LaunchMarker marker, Predicate<Path> named) {
+        return (path, attributes) -> named.test(path)
                                      && !attributes.isSymbolicLink()
                                      && !attributes.isOther()
                                      && marker.precedes(attributes.lastModifiedTime().to(TimeUnit.NANOSECONDS));
