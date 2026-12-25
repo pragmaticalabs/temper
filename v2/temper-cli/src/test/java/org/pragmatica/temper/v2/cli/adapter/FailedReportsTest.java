@@ -6,7 +6,6 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.cli.Cli;
-import org.pragmatica.temper.v2.cli.Main;
 import org.pragmatica.temper.v2.cli.adapter.FakeController.Reply;
 
 import static org.assertj.core.api.Assertions.assertThat;
