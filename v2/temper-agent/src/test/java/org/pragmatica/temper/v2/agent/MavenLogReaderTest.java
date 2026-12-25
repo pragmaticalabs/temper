@@ -259,6 +259,31 @@ class MavenLogReaderTest {
         assertThat(cause(fx, root, 6)).isEqualTo(Option.none());
     }
 
+    /// #608: the shape of a build whose repository answered 429 while Maven read the POMs: no goal ran, no `BUILD FAILURE` line.
+    @Test
+    void aRepositoryThatRefusesForNowReadsDepsTransfer() {
+        for (var status : new String[] {"429, reason phrase: Too Many Requests (429)", "500, reason phrase: Internal Server Error (500)", "502, reason phrase: Bad Gateway (502)", "503, reason phrase: Service Unavailable (503)", "504, reason phrase: Gateway Timeout (504)"}) {
+            assertThat(cause(buildLog(fx(), 1, pomLog(status)), root, 6).or("")).as(status)
+                      .startsWith("deps-transfer; io.netty:netty-bom:pom:4.2.22.Final; status code: " + status.substring(0, 3) + "; ");
+        }
+    }
+
+    @Test
+    void aRepositoryThatRefusesForGoodStaysDepsUnresolved() {
+        for (var status : new String[] {"401, reason phrase: Unauthorized (401)", "403, reason phrase: Forbidden (403)", "404, reason phrase: Not Found (404)", "501, reason phrase: HTTPS Required (501)"}) {
+            assertThat(cause(buildLog(fx(), 1, pomLog(status)), root, 6).or("")).as(status).startsWith("deps-unresolved; ");
+        }
+    }
+
+    private static String pomLog(String status) {
+        return """
+            [ERROR] [ERROR] Some problems were encountered while processing the POMs:
+            [ERROR] Unresolveable build extension: Plugin org.example:p:1.0 or one of its dependencies could not be resolved:
+            [ERROR] Non-resolvable import POM: The following artifacts could not be resolved: io.netty:netty-bom:pom:4.2.22.Final (absent): Could not transfer artifact io.netty:netty-bom:pom:4.2.22.Final from/to central (https://repo.maven.apache.org/maven2): status code: %s @ line 587, column 25
+            [ERROR] The build could not read 1 project -> [Help 1]
+            """.formatted(status);
+    }
+
     @Test
     void couldNotFindArtifactStaysDepsUnresolved() {
         var fx = buildLog(fx(), 1, PLUGIN_LOG);
