@@ -113,8 +113,8 @@ public record Grammar(String what,
         }
 
         /// One text that opens with the line `line`, whatever follows (the refusal of `git bundle verify` opens with the line that names the
-        /// missing prerequisite commits and then lists them): the table holds the opening line. Any other opening, an empty text included,
-        /// is unreadable.
+        /// missing prerequisite commits and then lists them): the table holds the opening line and the commits listed. Any other
+        /// opening, an empty text included, is unreadable.
         static Form opening(String line) {
             return new Opening(line);
         }

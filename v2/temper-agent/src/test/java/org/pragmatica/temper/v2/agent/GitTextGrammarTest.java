@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.agent;
 
 import org.pragmatica.temper.v2.agent.seam.Grammar;
+import org.pragmatica.temper.v2.agent.seam.HostTable;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 
 import org.junit.jupiter.api.Test;
@@ -41,6 +42,15 @@ class GitTextGrammarTest {
         assertThat(HostText.table(Grammar.CLEAN_TREE, "").isSuccess()).isTrue();
         assertThat(HostText.table(Grammar.CLEAN_TREE, " M a.txt\n").isFailure()).isTrue();
         assertThat(HostText.table(Grammar.CLEAN_TREE, "?? new.txt\n").isFailure()).isTrue();
+    }
+
+    @Test
+    void theMissingBaseRefusal_namesItsCommitsInOrder_andNoOtherLineNamesOne() {
+        var second = "c".repeat(40);
+        var text = PREREQUISITES + "\nerror: " + SHA + " \nerror: " + second + " a subject\nerror: no commit " + SHA + "\nerror: " + SHA + "0\n";
+
+        assertThat(HostText.table(Grammar.PREREQUISITES_MISSING, text).flatMap(HostTable::list).unwrap()).containsExactly(SHA, second);
+        assertThat(HostText.table(Grammar.PREREQUISITES_MISSING, PREREQUISITES + "\n").flatMap(HostTable::list).unwrap()).isEmpty();
     }
 
     @Test
