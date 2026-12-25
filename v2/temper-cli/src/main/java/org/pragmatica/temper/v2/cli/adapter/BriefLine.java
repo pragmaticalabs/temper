@@ -67,8 +67,9 @@ public sealed interface BriefLine {
     /// The tests that failed in the run this re-book replaces: at most `shown` names, and how many more.
     private static String failedBefore(Served served, int shown) {
         var names = served.failedBefore().or(List.of());
-        var listed = names.stream().limit(shown).map(name -> cut(name, MAX_FIELD)).toList();
-        var rest = names.size() - listed.size();
+        var listed = names.stream().limit(shown).map(BriefLine::shortName).toList();
+        var rest = Math.max(names.size(),
+                            served.failedBeforeTotal().or(0)) - listed.size();
 
         return names.isEmpty()
                ? ""
@@ -80,6 +81,15 @@ public sealed interface BriefLine {
                                                                                         : "+" + rest + " more")
                                                                             : Stream.<String> empty())
                                                                     .toList());
+    }
+
+    /// `Class#method` of a test's full name: with its package a name is longer than one field, and the cut would take the method.
+    private static String shortName(String test) {
+        var hash = test.indexOf('#');
+
+        return hash < 0
+               ? cut(test, MAX_FIELD)
+               : cut(simpleName(test.substring(0, hash)), MAX_FIELD) + "#" + cut(test.substring(hash + 1), MAX_FIELD);
     }
 
     private static String segment(String text) {
@@ -293,7 +303,8 @@ public sealed interface BriefLine {
                   Option<Long> asked,
                   Option<Asked> spec,
                   Option<Stored> record,
-                  Option<List<String>> failedBefore) {}
+                  Option<List<String>> failedBefore,
+                  Option<Integer> failedBeforeTotal) {}
 
     record Asked(Option<String> kind) {}
 
