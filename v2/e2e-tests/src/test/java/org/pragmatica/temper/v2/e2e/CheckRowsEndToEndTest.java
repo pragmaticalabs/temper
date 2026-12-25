@@ -400,7 +400,8 @@ class CheckRowsEndToEndTest {
                            .filter(line -> line.matches("(TERRA_API_KEYS__.*__KEY|POSTGRES_PASSWORD)=.*"))
                            .map(line -> line.substring(line.indexOf('=') + 1))
                            .toList();
-        assertThat(secrets).hasSize(7);
+        assertThat(secrets).as("<<three keys for each controller; only the empty database of a dump is given a password, a copy of the files has the source's>>")
+                           .hasSize(List.of(origin).contains("--dump") ? 7 : 6);
         for (var secret : secrets) {
             assertThat(calls).doesNotContain(secret);
             assertThat(ran.out()).doesNotContain(secret);
