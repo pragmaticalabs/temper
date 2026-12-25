@@ -10,6 +10,7 @@ import org.pragmatica.temper.v2.controller.PollRound.Answered;
 import org.pragmatica.temper.v2.controller.TicketState.Offered;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.controller.Fixtures.*;
@@ -43,10 +44,18 @@ class ReservationKeptCoreTest {
             hosts.set(index, answer.host());
             return answer.admission().offers().stream().map(offer -> offer.id().text()).toList();
         }
+
+        Option<TicketId> held(String name) {
+            return Option.from(hosts.stream().filter(host -> host.name().text().equals(name)).findFirst()).flatMap(Host::report).flatMap(Report::hold);
+        }
     }
 
     private static Host full(String name) {
-        return active(name, 100, 1, 0, 100, 0);
+        return fullAt(name, 0);
+    }
+
+    private static Host fullAt(String name, long lastPoll) {
+        return active(name, 100, 1, lastPoll, 100, 0);
     }
 
     private static Ticket row(String id, long budget, int deadline, int priority, long submitted, Option<String> pin, TicketState state) {
@@ -120,20 +129,74 @@ class ReservationKeptCoreTest {
         assertThat(rounds.poll("h1", HOUR + 30, 100, old, queued("raised000006", 40, 9, HOUR + 26))).as("the job has ended").containsExactly(HEAD);
     }
 
-    /// At most one host in the fleet is held against higher priorities.
+    /// Each old ticket has a host of its own: what waits longest is not made to share one.
     @Test
-    void ofTwoOldTickets_onlyTheOldestHoldsAgainstAHigherPriority() {
+    void ofTwoOldTickets_eachHoldsAHostAgainstAHigherPriority() {
         var rounds = new Rounds(full("h1"), full("h2"));
         var rows = new Ticket[]{queued(HEAD, 90, 0, 0), queued("second000000", 90, 0, 1), queued("raised000000", 40, 9, 100), job("job000000001", "h1", 50, 7000)};
 
         assertThat(rounds.poll("h1", HOUR + 10, 50, rows)).as("held for the oldest").isEmpty();
-        assertThat(rounds.poll("h2", HOUR + 11, 50, rows)).as("not held for the second").containsExactly("raised000000");
+        assertThat(rounds.poll("h2", HOUR + 11, 50, rows)).as("held for the second").isEmpty();
+        assertThat(rounds.held("h1")).isEqualTo(Option.some(id(HEAD)));
+        assertThat(rounds.held("h2")).isEqualTo(Option.some(id("second000000")));
     }
 
-    /// The hour gives a host, not a place in the order: a small ticket that fits needs no host kept for it.
+    /// Past the hour the submit time decides alone, for a small ticket as for a large one.
     @Test
-    void aSmallTicketThatWaitedAnHour_doesNotPassARaisedOne() {
-        assertThat(new Rounds(full("h1")).poll("h1", HOUR + 10, 50, queued("small0000000", 30, 0, 0), queued("raised000000", 40, 9, 100))).containsExactly("raised000000");
+    void aSmallTicketThatWaitedAnHour_startsBeforeARaisedOne_andNotBefore() {
+        var rows = new Ticket[]{queued("small0000000", 30, 0, 0), queued("raised000000", 40, 9, 100)};
+
+        assertThat(new Rounds(full("h1")).poll("h1", HOUR - 10, 50, rows)).as("before the hour").containsExactly("raised000000");
+        assertThat(new Rounds(full("h1")).poll("h1", HOUR + 10, 50, rows)).as("past it").containsExactly("small0000000");
+    }
+
+    /// A hold says where a ticket waits, not that it is ahead of an older one.
+    @Test
+    void anOlderTicket_takesTheHostOverFromTheOneItIsHeldFor() {
+        var rounds = new Rounds(full("h1").reserved(id("second000000"), at(1)));
+        var rows = new Ticket[]{queued("second000000", 90, 9, 5), queued(HEAD, 90, 0, 0), job("job000000001", "h1", 50, 7000)};
+
+        assertThat(rounds.poll("h1", HOUR + 10, 50, rows)).isEmpty();
+        assertThat(rounds.held("h1")).isEqualTo(Option.some(id(HEAD)));
+        assertThat(rounds.poll("h1", HOUR + 20, 100, rows[0], rows[1])).as("and starts first").containsExactly(HEAD);
+    }
+
+    /// Too large, pinned elsewhere, or a repeat that avoids it: each is older than the next one, which is offered or holds the host.
+    @Test
+    void anOldTicketThatTheHostCouldNotTakeWhenEmpty_isSkipped_andDoesNotEndTheWalk() {
+        var tooLarge = queued(HEAD, 150, 0, 0);
+        var pinned = row(HEAD, 90, LONG, 0, 0, Option.some("h2"), Waiting.waiting());
+        var avoiding = avoidingH1(queued(HEAD, 90, 0, 0).submission());
+        var next = queued("next00000000", 90, 0, 1);
+        var small = queued("small0000000", 40, 0, 1);
+        var raised = queued("raised000000", 40, 9, 100);
+
+        for (var skipped : List.of(tooLarge, pinned, avoiding)) {
+            var holding = new Rounds(full("h1"), fullAt("h2", HOUR));
+
+            assertThat(holding.poll("h1", HOUR + 10, 50, skipped, next, raised, job("job000000001", "h1", 50, 7000))).as("%s: h1 is held", skipped).isEmpty();
+            assertThat(holding.held("h1")).as("%s: for the next one", skipped).isEqualTo(Option.some(id("next00000000")));
+            assertThat(new Rounds(full("h1"), fullAt("h2", HOUR)).poll("h1", HOUR + 10, 50, skipped, small, raised)).as("%s: the next one is offered", skipped).containsExactly("small0000000");
+        }
+    }
+
+    private static Ticket avoidingH1(Submission base) {
+        return Ticket.waiting(Submission.submission(base.id(), base.spec(), base.priority(), base.submittedAt(), base.deadline(), base.budget(), base.pin(), base.source(),
+                                                    base.dedupKey(), Option.some(RebookLink.rebookLink(id("original0001"), Option.some(host("h1")), false, false))));
+    }
+
+    /// The other host takes the old ticket at its next poll, so nothing is kept for it here.
+    @Test
+    void anOldTicketThatFitsOnAnotherHostNow_holdsNothingHere_andStopsNoLaterOldTicket() {
+        var old = queued(HEAD, 90, 0, 0);
+        var next = queued("next00000000", 40, 0, 1);
+        var raised = queued("raised000000", 40, 9, 100);
+        var rounds = new Rounds(full("h1"), active("h2", 100, 1, HOUR, 100, 95));
+
+        assertThat(rounds.poll("h1", HOUR + 10, 50, old, next, raised)).as("the next old one").containsExactly("next00000000");
+        assertThat(rounds.held("h1")).isEqualTo(Option.none());
+        assertThat(rounds.poll("h1", HOUR + 12, 50, old, raised)).as("and without it a raised one").containsExactly("raised000000");
+        assertThat(rounds.poll("h2", HOUR + 14, 95, old, raised)).as("the old one starts on the other host").containsExactly(HEAD);
     }
 
     /// temper#570: the pinned head took the only reservation, and the small ticket the room that the next large one waits for on the other host.

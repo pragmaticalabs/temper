@@ -26,7 +26,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// a job and in a report stored before it existed (the next poll then starts it).
 /// `mirrors` (#565) are the repositories the latest poll said its agent holds a mirror of, as it spelled them; absent when the poll named no list and in a report
 /// stored before it existed, which is not the same as an empty list (`Host.holds`).
-/// `hold` (temper#598) is the reservation itself, kept from poll to poll until the ticket starts, ends, or the walk of this host's own poll no longer gives it the host
+/// `hold` (temper#598) is the ticket a reservation keeps the host for: only its name, since how long a ticket has waited is counted from its submission. It is kept from poll to poll until the ticket starts, ends, or the walk of this host's own poll no longer gives it the host
 /// (`Admission`). Absent while no reservation holds the host and in a report stored before it existed; a controller that does not know it ignores and drops it.
 public record Report(long h,
                      long free,
@@ -39,14 +39,7 @@ public record Report(long h,
                      Option<List<String>> kinds,
                      Option<UtcInstant> idleSince,
                      Option<List<String>> mirrors,
-                     Option<Hold> hold) {
-    /// The ticket a reservation keeps the host for, and since when it has done so.
-    public record Hold(TicketId ticket, UtcInstant since) {
-        static Hold hold(TicketId ticket, UtcInstant since) {
-            return new Hold(ticket, since);
-        }
-    }
-
+                     Option<TicketId> hold) {
     public static Report report(long h, long free, List<String> localAlarms, List<TicketId> revokedHeld) {
         return new Report(h,
                           free,
@@ -107,7 +100,7 @@ public record Report(long h,
                           hold);
     }
 
-    /// The poll at `at` found the host reserved for `ticket`: the hold keeps its first time while it is the same ticket's.
+    /// The poll at `at` found the host reserved for `ticket`.
     public Report reservedAt(TicketId ticket, UtcInstant at) {
         return new Report(h,
                           free,
@@ -120,8 +113,7 @@ public record Report(long h,
                           kinds,
                           idleSince,
                           mirrors,
-                          hold.filter(held -> held.ticket()
-                                                  .equals(ticket)).orElse(Option.some(Hold.hold(ticket, at))));
+                          Option.some(ticket));
     }
 
     /// The poll at `at` found no reservation holding the host: if the poll before was held, this poll observes the lift.

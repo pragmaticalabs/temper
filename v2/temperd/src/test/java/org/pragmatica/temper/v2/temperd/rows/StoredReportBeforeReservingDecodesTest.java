@@ -34,7 +34,7 @@ class StoredReportBeforeReservingDecodesTest {
     /// The way back (temper#598): the row a newer controller wrote names a ticket this one may not know of. A key that no version knows shows the same for the next one.
     @Test
     void aReportWithKeysOfANewerController_decodes_withWhatIsKnown() {
-        var report = decode(OLD_REPORT_WITH_TIMES.replace("}", ",\"hold\":{\"ticket\":\"head00000000\",\"since\":\"2026-12-01T10:00:00Z\"},\"of_a_later_version\":{\"a\":[1]}}")).host()
+        var report = decode(OLD_REPORT_WITH_TIMES.replace("}", ",\"hold\":\"head00000000\",\"of_a_later_version\":{\"a\":[1]}}")).host()
                                                                                                                                                                           .report()
                                                                                                                                                                           .unwrap();
 

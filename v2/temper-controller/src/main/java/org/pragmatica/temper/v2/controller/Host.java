@@ -123,12 +123,11 @@ public record Host(HostName name,
                      .isPresent();
     }
 
-    /// Since when a reservation has held the host for `ticket` (temper#598); none when it holds it for another one or for none.
-    public Option<UtcInstant> heldSince(TicketId ticket) {
+    /// Whether a reservation holds the host for `ticket` (temper#598).
+    public boolean heldFor(TicketId ticket) {
         return report.flatMap(Report::hold)
-                     .filter(hold -> hold.ticket()
-                                         .equals(ticket))
-                     .map(Report.Hold::since);
+                     .filter(ticket::equals)
+                     .isPresent();
     }
 
     /// The agent version of the host's latest poll; none for a host that never polled or whose report was stored before the version was kept (#352).

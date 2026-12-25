@@ -133,8 +133,7 @@ sealed interface PollTransaction {
                                                  .report()
                                                  .flatMap(Report::hold)
                                                  .stream())
-                        .map(hold -> hold.ticket()
-                                         .text())
+                        .map(TicketId::text)
                         .collect(Collectors.joining(","));
         }
 

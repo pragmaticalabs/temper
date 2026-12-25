@@ -11,7 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ReservationKeptInTheRowHttpTest extends AgentsTestBase {
     private static final String HEAD = "head00000000";
     private static final String SMALL = "small0000000";
-    private static final String HOLD = "SELECT coalesce(report->'hold'->>'ticket', 'none') || '|' || coalesce(report->'hold'->>'since', '-') FROM hosts WHERE name = '" + HOST_A + "'";
+    private static final String HOLD = "SELECT coalesce(report->>'hold', 'none') FROM hosts WHERE name = '" + HOST_A + "'";
 
     private void queue() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
@@ -31,18 +31,15 @@ class ReservationKeptInTheRowHttpTest extends AgentsTestBase {
 
     /// `pollFree` reports an `H` equal to its free where that is above 100; the first poll of each host sets the row's report.
     @Test
-    void thePollsOfTheSameHost_keepTheReservationAndItsFirstTime_whileAnotherHostHasMoreFree() throws Exception {
+    void thePollsOfTheSameHost_keepTheReservation_whileAnotherHostHasMoreFree() throws Exception {
         queue();
 
         assertThat(offers(HOST_A, 50)).isEmpty();
-
-        var first = query(HOLD);
-
-        assertThat(first).startsWith(HEAD + "|2");
+        assertThat(query(HOLD)).isEqualTo(HEAD);
         assertThat(offers(HOST_B, 500)).as("the other host is not held").containsExactly(SMALL);
         sql("UPDATE tickets SET state = 'WAITING', state_detail = '{}' WHERE id = '" + SMALL + "'");
         assertThat(offers(HOST_A, 60)).as("held at the second poll too").isEmpty();
-        assertThat(query(HOLD)).isEqualTo(first);
+        assertThat(query(HOLD)).isEqualTo(HEAD);
     }
 
     /// Two hosts have one free, so only the row can say which is held: B, the second by name and in no way the better one. That is what a controller finds after a restart.
@@ -53,11 +50,11 @@ class ReservationKeptInTheRowHttpTest extends AgentsTestBase {
         sql("DELETE FROM tickets WHERE id = '" + SMALL + "'");
         offers(HOST_A, 50);
         sql("UPDATE hosts SET report = report - 'hold' - 'reserving'");
-        sql("UPDATE hosts SET report = report || '{\"reserving\":true,\"hold\":{\"ticket\":\"" + HEAD + "\",\"since\":\"2026-12-01T10:00:00Z\"}}' WHERE name = '" + HOST_B + "'");
+        sql("UPDATE hosts SET report = report || '{\"reserving\":true,\"hold\":\"" + HEAD + "\"}' WHERE name = '" + HOST_B + "'");
         insertTicket("other0000000", "WAITING", "{}", 0);
 
         assertThat(offers(HOST_B, 50)).as("B is held for the head").isEmpty();
-        assertThat(query(HOLD.replace(HOST_A, HOST_B))).isEqualTo(HEAD + "|2026-12-01T10:00:00Z");
+        assertThat(query(HOLD.replace(HOST_A, HOST_B))).isEqualTo(HEAD);
         assertThat(offers(HOST_A, 50)).as("A is not").containsExactly("other0000000");
     }
 
@@ -75,7 +72,7 @@ class ReservationKeptInTheRowHttpTest extends AgentsTestBase {
             sql("UPDATE tickets SET " + end + " WHERE id = '" + HEAD + "'");
 
             assertThat(offers(HOST_A, 50)).as(end).containsExactly(SMALL);
-            assertThat(query(HOLD)).as(end).isEqualTo("none|-");
+            assertThat(query(HOLD)).as(end).isEqualTo("none");
         }
     }
 
