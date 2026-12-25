@@ -21,6 +21,7 @@ import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 
 /// AD3-AD4 and AD8: `offers(queue, hosts, poll) -> offers`, called by the Agents slice in the poll's transaction, and the
@@ -31,8 +32,13 @@ import org.pragmatica.temper.v2.protocol.spec.JobKind;
 /// `WAITING` tickets in order:
 /// - a ticket that fits the polling host's `free` (less what this poll and the host's open offers already hold) is offered
 ///   there; `--exclusive` fits only a host whose job book is empty and that holds no open offer;
-/// - the first ticket that fits no offerable host's `free` reserves the offerable host with the most `free` among those whose
-///   `H_nominal >= b`; on the reserved host the walk then offers only a backfill (C-AD4-1, EASY backfill with a shadow bound), below;
+/// - a ticket that fits no offerable host's `free` can reserve one whose `H_nominal >= b`: the host held for it already, else the one with the most `free`. On a reserved host the
+///   walk then offers only a backfill (C-AD4-1, EASY backfill with a shadow bound), below. At most one reservation is on a host, and there are three kinds:
+///   the ordinary one, of the first such ticket that more than one host could take; one for each ticket that a single host can take, on that host (temper#570); and the aged one;
+/// - the aged one (temper#598) goes, before the walk and whatever its priority, to one ticket that has waited longer than `AGED`: the oldest that a host is held for, else the oldest that
+///   fits no host now. At most one over all hosts, so at most one host at a time leaves the order of priority;
+/// - the host keeps its reservation in its report (`Report.hold`) from poll to poll. It ends when the ticket is no longer `WAITING` (it started anywhere, was cancelled, lapsed), when the host
+///   cannot be offered work or could no longer take the ticket, and when a ticket before it in the order takes the ordinary reservation;
 /// - a ticket with no such host reserves nothing (F14): it waits, raises `budget-exceeds-fleet` when no ACTIVE host has
 ///   `H_nominal >= b` (`Alarms`), and expires at its deadline.
 ///
@@ -56,7 +62,7 @@ import org.pragmatica.temper.v2.protocol.spec.JobKind;
 ///
 /// Offerable hosts are ACTIVE, with a live epoch, not `STALE` and with no unreadable OOM window (IB5's reservation row, `HostSilence.offerable`).
 /// MARKED GUESSES: "the head of the highest class that fits no host" is read as the first such ticket in the order, and a
-/// head with no reservable host passes the reservation on to the next one; the polling host is "the first host where it fits"
+/// head with no reservable host passes the ordinary reservation on to the next one; the polling host is "the first host where it fits"
 /// for the tickets it fits (offers are made only to the caller of a poll); `free` and `b` are one unit (the agent's); a row with no
 /// run deadline (the agent refuses such a spec, so only a candidate or a stale row) has no known end: it never releases its budget,
 /// and a candidate without one is never backfilled; no known end that fits the head leaves the shadow unknown and nothing is backfilled.
@@ -67,7 +73,7 @@ import org.pragmatica.temper.v2.protocol.spec.JobKind;
 /// the earliest end by which the head fits, not the latest end of all rows (with a long-running small job the latest end is after the head
 /// could start), and the room check uses the reported `free` instead of `H_nominal` less the bookings (the same when the agent's book is
 /// the host's only use, stricter when it is not). On an overbooked host the shadow and the room check count from the smaller of the two (`Walk.room`, O-1224).
-public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reservation> reservation) {
+public record Admission(List<Ticket> changed, List<Offer> offers, List<Reservation> reservations) {
     /// C-AD4-1: clock skew between controller and agent.
     static final Duration MARGIN = Duration.ofSeconds(60);
     /// At most this many jobs on a host (temper#576): RUNNING rows, open offers and this poll's offers together. A host at the cap is offered nothing.
@@ -76,6 +82,10 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     /// An overbooked host takes the number its operator set (O-1224).
     static final int JOBS_PER_HOST = 5;
     static final long MEMORY_PER_JOB = 7L<< 30;
+    /// How long a ticket waits before its reservation also holds against tickets of a higher priority (temper#598). GUESS: 60 minutes; what settles it is the wait of the
+    /// large tickets (more than half of a host) in the week after it is live: shorten it while their longest waits stay above two hours, lengthen it when raised tickets wait for them.
+    /// `PollTransaction`'s third candidate read uses it too.
+    public static final Duration AGED = Duration.ofMinutes(60);
 
     static long maxJobs(Host host) {
         return host.overbook()
@@ -93,14 +103,24 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                      .plus(MARGIN);
     }
 
-    public static Admission admission(List<Ticket> changed, List<Offer> offers, Option<Reservation> reservation) {
-        return new Admission(List.copyOf(changed), List.copyOf(offers), reservation);
+    public static Admission admission(List<Ticket> changed, List<Offer> offers, List<Reservation> reservations) {
+        return new Admission(List.copyOf(changed), List.copyOf(offers), List.copyOf(reservations));
+    }
+
+    /// The reservation that holds `host`: at most one does.
+    public Option<Reservation> reservationOn(HostName host) {
+        return Reservation.on(reservations, host);
     }
 
     /// AD4's reservation: `head` holds `host` until it runs.
     public record Reservation(TicketId head, HostName host) {
         public static Reservation reservation(TicketId head, HostName host) {
             return new Reservation(head, host);
+        }
+
+        private static Option<Reservation> on(List<Reservation> reservations, HostName host) {
+            return Option.from(reservations.stream().filter(held -> held.host()
+                                                                        .equals(host)).findFirst());
         }
     }
 
@@ -122,7 +142,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         var walk = walked(lapsed, Field.field(fleet, polling, lapsed, clock), withheld);
         var after = lapsed.stream().map(ticket -> walk.offeredRow(ticket)).toList();
 
-        return admission(changedRows(queue, after), walk.offers(), walk.reservation());
+        return admission(changedRows(queue, after), walk.offers(), walk.reservations());
     }
 
     /// F14, the submit's guard: `b <= H_nominal(h)` when pinned, else `b <= max H_nominal` over the ACTIVE hosts (`ACTIVE`
@@ -137,14 +157,27 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     /// since a ticket that fits only a host that cannot run it would wait to its deadline with no alarm. #565: so does the mirror, unless no such host holds the
     /// repository: then the memory is not what the ticket waits for, and it is judged as if the mirror were there.
     public static boolean exceedsFleet(Ticket ticket, Fleet fleet) {
+        return judged(ticket, fleet).stream()
+                     .noneMatch(host -> host.hNominal() >= ticket.submission()
+                                                                 .budget());
+    }
+
+    /// The hosts [#exceedsFleet] judges the ticket's memory by.
+    private static List<Host> judged(Ticket ticket, Fleet fleet) {
         var asked = asked(ticket, fleet);
         var fitting = asked.stream().filter(host -> host.builds(ticket.submission().spec())).toList();
 
-        return (fitting.isEmpty()
-                ? asked
-                : fitting).stream()
-                          .noneMatch(host -> host.hNominal() >= ticket.submission()
-                                                                      .budget());
+        return fitting.isEmpty()
+               ? asked
+               : fitting;
+    }
+
+    /// The largest `--mem` (whole GiB) that one of `hosts` takes; 0 without a host.
+    private static long largestMem(List<Host> hosts) {
+        return hosts.stream()
+                    .mapToLong(Host::hNominal)
+                    .max()
+                    .orElse(0L) >> 30;
     }
 
     /// `no-host-runs-kind` (#550): a kind that is announced and that no ACTIVE host (the pinned one, when pinned) has reported. More memory anywhere would not start the ticket.
@@ -196,7 +229,8 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                                                                     pinned(pin, fleet).mirrored()),
                             _ -> !pinned(pin, fleet).lacks(submission.spec().repo()))
                     .filter(BudgetExceedsHost.budgetExceedsHost(pin,
-                                                                submission.budget()),
+                                                                submission.budget(),
+                                                                largestMem(pinned(pin, fleet).hosts())),
                             host -> host.hNominal() >= submission.budget())
                     .map(_ -> submission);
     }
@@ -214,7 +248,9 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                      .filter(NoHostHoldsRepository.noHostHoldsRepository(submission.spec().repo(),
                                                                          fleet.mirrored()),
                              _ -> !fleet.lacks(submission.spec().repo()))
-                     .filter(BudgetExceedsFleet.budgetExceedsFleet(submission.budget()),
+                     .filter(BudgetExceedsFleet.budgetExceedsFleet(submission.budget(),
+                                                                   largestMem(judged(Ticket.waiting(submission),
+                                                                                     fleet))),
                              _ -> !exceedsFleet(Ticket.waiting(submission),
                                                 fleet));
     }
@@ -228,12 +264,13 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     }
 
     private static Walk walked(List<Ticket> lapsed, Field field, long withheld) {
-        return lapsed.stream()
-                     .filter(Ticket::isWaiting)
-                     .sorted(WalkOrder.ORDER)
-                     .reduce(Walk.start(field, withheld),
-                             Walk::step,
-                             (left, right) -> right);
+        var waiting = lapsed.stream().filter(Ticket::isWaiting).toList();
+
+        return waiting.stream()
+                      .sorted(WalkOrder.ORDER)
+                      .reduce(Walk.start(field, withheld).aged(waiting),
+                              Walk::step,
+                              (left, right) -> right);
     }
 
     private static List<Ticket> changedRows(List<Ticket> before, List<Ticket> after) {
@@ -371,17 +408,35 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                        .or(0L);
         }
 
-        /// The host that takes the reservation: an overbooked one that is reserving already, else the one with the most free. The free of an overbooked host follows its really
-        /// free memory and moves at every poll; were it to decide each time, the reservation would change hosts and the host it left would be filled again (O-1224).
-        /// Of two that are reserving the first by name keeps it. MARKED GUESS (the lead's ruling): an earlier start on another host is still taken, by the offer.
-        Option<Host> reservable(Ticket ticket, List<Ticket> offered) {
-            var holding = offerable.stream().filter(host -> takesOnceEmpty(ticket, host, offered)).toList();
+        /// The offerable hosts that take the ticket once their jobs are gone.
+        List<Host> ableOnceEmpty(Ticket ticket, List<Ticket> offered) {
+            return offerable.stream()
+                            .filter(host -> takesOnceEmpty(ticket, host, offered))
+                            .toList();
+        }
 
-            return Option.from(holding.stream()
-                                      .filter(Host::reservingOverbooked)
-                                      .min(Comparator.comparing(host -> host.name()
-                                                                            .text()))).orElse(() -> Option.from(holding.stream()
-                                                                                                                       .max(Comparator.comparingLong(this::free))));
+        /// The one of `able` that is held for the ticket already (temper#598). Two hosts' polls can each have taken it in the same moment: the later hold stays (of two of one time
+        /// the first by name), and the other host drops its own at its next poll.
+        static Option<Host> holder(Ticket ticket, List<Host> able) {
+            return Option.from(able.stream()
+                                   .filter(host -> host.heldSince(ticket.id())
+                                                       .isPresent())
+                                   .min(Comparator.<Host, Instant> comparing(host -> heldSince(ticket, host),
+                                                                             Comparator.reverseOrder())
+                                                  .thenComparing(host -> host.name()
+                                                                             .text())));
+        }
+
+        private static Instant heldSince(Ticket ticket, Host host) {
+            return host.heldSince(ticket.id())
+                       .map(UtcInstant::value)
+                       .or(Instant.MIN);
+        }
+
+        /// The host that takes the reservation: the one that is held for the ticket already, else the one with the most free. Were the free to decide at each poll, the reservation would
+        /// change hosts, and the host it left would be filled again (temper#598; first seen on overbooked hosts, O-1224). An earlier start on another host is still taken, by the offer.
+        Option<Host> reservable(Ticket ticket, List<Host> able) {
+            return holder(ticket, able).orElse(() -> Option.from(able.stream().max(Comparator.comparingLong(this::free))));
         }
 
         Option<Ticket> row(TicketId id) {
@@ -436,26 +491,90 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     }
 
     /// The walk's accumulator: the polling host's `free` left after this poll's offers, whether this poll made an offer there
-    /// (an `--exclusive` ticket needs an empty book), the reservation, and the offered rows.
+    /// (an `--exclusive` ticket needs an empty book), the reservations (at most one on a host), whether the ordinary one is taken, and the offered rows.
     record Walk(Field field,
                 long free,
                 long withheld,
                 boolean offeredHere,
-                Option<Reservation> reservation,
+                List<Reservation> reservations,
+                boolean ordinaryTaken,
                 List<Ticket> offered) {
         static Walk start(Field field, long withheld) {
             return new Walk(field,
                             field.polling().map(field::free).or(0L) - withheld,
                             withheld,
                             withheld > 0,
-                            Option.none(),
+                            List.of(),
+                            false,
                             List.of());
         }
 
+        /// The one reservation that holds against a higher priority, taken before the walk: of the tickets that have waited longer than [Admission#AGED], oldest first, the first that a host is
+        /// held for already, else the first that no host takes now. On the polling host it is offered first or everything else is a backfill; elsewhere it is noted and the ticket is walked at its place.
+        Walk aged(List<Ticket> waiting) {
+            var old = waiting.stream()
+                             .filter(ticket -> field.clock()
+                                                    .pastBy(ticket.submission().submittedAt(),
+                                                            AGED))
+                             .sorted(Comparator.<Ticket, Instant> comparing(ticket -> ticket.submission()
+                                                                                            .submittedAt()
+                                                                                            .value()).thenComparing(ticket -> ticket.id()
+                                                                                                                                    .value()))
+                             .toList();
+
+            return Option.from(old.stream().filter(this::isHeld).findFirst())
+                         .orElse(() -> Option.from(old.stream().filter(this::waitsForRoom).findFirst()))
+                         .map(this::agedFirst)
+                         .or(this);
+        }
+
+        private boolean isHeld(Ticket ticket) {
+            return Field.holder(ticket, able(ticket)).isPresent();
+        }
+
+        private boolean waitsForRoom(Ticket ticket) {
+            return ! able(ticket).isEmpty() && field.offerable()
+                                                    .stream()
+                                                    .noneMatch(host -> takesNow(ticket, host));
+        }
+
+        private Walk agedFirst(Ticket ticket) {
+            return field.reservable(ticket,
+                                    able(ticket))
+                        .map(host -> isPolling(host)
+                                     ? offeredHere(ticket).or(() -> reserved(ticket, host, false))
+                                     : reserved(ticket, host, false))
+                        .or(this);
+        }
+
+        private List<Host> able(Ticket ticket) {
+            return field.ableOnceEmpty(ticket, offered);
+        }
+
         Walk step(Ticket ticket) {
-            return reservedHere()
-                   ? backfilled(ticket)
-                   : placed(ticket);
+            return isOffered(ticket) || isHeadHere(ticket)
+                   ? this
+                   : reservedHere()
+                     ? backfilled(ticket)
+                     : placed(ticket);
+        }
+
+        private boolean isOffered(Ticket ticket) {
+            return offered.stream()
+                          .anyMatch(row -> row.id()
+                                              .equals(ticket.id()));
+        }
+
+        private boolean isHead(Ticket ticket) {
+            return reservations.stream()
+                               .anyMatch(held -> held.head()
+                                                     .equals(ticket.id()));
+        }
+
+        private boolean isHeadHere(Ticket ticket) {
+            return here().filter(held -> held.head()
+                                             .equals(ticket.id()))
+                       .isPresent();
         }
 
         List<Offer> offers() {
@@ -478,13 +597,13 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         }
 
         private boolean backfillSafe(Ticket ticket) {
-            return reservation.map(Reservation::head)
-                              .flatMap(field::row)
-                              .filter(head -> !FixedPorts.clash(ticket.submission().spec(),
-                                                                head.submission().spec()))
-                              .flatMap(head -> field.polling()
-                                                    .map(host -> backfillSafe(ticket, head, host)))
-                              .or(false);
+            return here().map(Reservation::head)
+                       .flatMap(field::row)
+                       .filter(head -> !FixedPorts.clash(ticket.submission().spec(),
+                                                         head.submission().spec()))
+                       .flatMap(head -> field.polling()
+                                             .map(host -> backfillSafe(ticket, head, host)))
+                       .or(false);
         }
 
         private boolean backfillSafe(Ticket ticket, Ticket head, Host host) {
@@ -570,23 +689,50 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         }
 
         private Walk placed(Ticket ticket) {
+            return offeredHere(ticket).or(() -> reservedFor(ticket));
+        }
+
+        private Option<Walk> offeredHere(Ticket ticket) {
             return field.polling()
                         .filter(host -> fitsHere(ticket, host))
-                        .flatMap(host -> offeredOn(ticket, host))
-                        .or(() -> reservedFor(ticket));
+                        .flatMap(host -> offeredOn(ticket, host));
+        }
+
+        /// The reservation that holds the polling host.
+        private Option<Reservation> here() {
+            return field.polling()
+                        .flatMap(host -> Reservation.on(reservations,
+                                                        host.name()));
         }
 
         private boolean reservedHere() {
+            return here().isPresent();
+        }
+
+        private boolean isPolling(Host host) {
             return field.polling()
-                        .flatMap(host -> reservation.filter(held -> held.host()
-                                                                        .equals(host.name())))
+                        .filter(polling -> polling.name()
+                                                  .equals(host.name()))
                         .isPresent();
+        }
+
+        private boolean isTaken(Host host) {
+            return Reservation.on(reservations,
+                                  host.name())
+                              .isPresent();
         }
 
         private boolean fitsHere(Ticket ticket, Host host) {
             return ! (ticket.submission()
                             .exclusive() && offeredHere)
                    && field.takesNow(ticket, host, free, offered);
+        }
+
+        /// Whether `host` takes the ticket at its next poll, the polling host now.
+        private boolean takesNow(Ticket ticket, Host host) {
+            return isPolling(host)
+                   ? fitsHere(ticket, host)
+                   : field.takesNow(ticket, host, field.free(host), offered);
         }
 
         private Option<Walk> offeredOn(Ticket ticket, Host host) {
@@ -596,6 +742,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                                                                 field.clock().now())));
         }
 
+        /// The offer ends a reservation the ticket has on another host.
         private Walk withOffer(Ticket row) {
             return new Walk(field,
                             row.submission().exclusive()
@@ -603,34 +750,59 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                             : free - row.submission().budget(),
                             withheld,
                             true,
-                            reservation,
+                            reservations.stream().filter(held -> !held.head()
+                                                                      .equals(row.id())).toList(),
+                            ordinaryTaken,
                             Stream.concat(offered.stream(), Stream.of(row)).toList());
         }
 
+        private Walk reserved(Ticket ticket, Host host, boolean ordinary) {
+            return new Walk(field,
+                            free,
+                            withheld,
+                            offeredHere,
+                            Stream.concat(reservations.stream(),
+                                          Stream.of(Reservation.reservation(ticket.id(),
+                                                                            host.name())))
+                                  .toList(),
+                            ordinaryTaken || ordinary,
+                            offered);
+        }
+
+        /// The reservation of a ticket that the polling host does not take. A ticket that one host alone can take reserves that host and leaves the ordinary reservation to the next one,
+        /// so it holds back no ticket that another host can take (temper#570); the ordinary one is the first other ticket's that no host takes now, or that a host is held for already.
         private Walk reservedFor(Ticket ticket) {
-            return reservation.isEmpty() && fitsNoOtherHost(ticket)
-                   ? new Walk(field,
-                              free,
-                              withheld,
-                              offeredHere,
-                              field.reservable(ticket, offered)
-                                   .map(host -> Reservation.reservation(ticket.id(),
-                                                                        host.name())),
-                              offered)
+            var able = able(ticket);
+
+            return isHead(ticket)
+                   ? this
+                   : able.size() == 1
+                     ? reservedForOne(ticket, able.getFirst())
+                     : reservedForAny(ticket,
+                                      able.stream().filter(host -> !isTaken(host)).toList());
+        }
+
+        private Walk reservedForOne(Ticket ticket, Host host) {
+            return ! isTaken(host) && (host.heldSince(ticket.id())
+                                           .isPresent() || !takesNow(ticket, host))
+                   ? reserved(ticket, host, false)
                    : this;
         }
 
-        private boolean fitsNoOtherHost(Ticket ticket) {
+        private Walk reservedForAny(Ticket ticket, List<Host> open) {
+            return ! ordinaryTaken && (Field.holder(ticket, open).isPresent() || fitsNoFreeHost(ticket))
+                   ? field.reservable(ticket, open)
+                          .map(host -> reserved(ticket, host, true))
+                          .or(this)
+                   : this;
+        }
+
+        /// Whether no host takes the ticket now. A host that is reserved in this walk does not count: it takes only what its head allows.
+        private boolean fitsNoFreeHost(Ticket ticket) {
             return field.offerable()
                         .stream()
-                        .filter(host -> field.polling()
-                                             .filter(polling -> polling.name()
-                                                                       .equals(host.name()))
-                                             .isEmpty())
-                        .noneMatch(host -> field.takesNow(ticket,
-                                                          host,
-                                                          field.free(host),
-                                                          offered));
+                        .filter(host -> !isTaken(host))
+                        .noneMatch(host -> takesNow(ticket, host));
         }
 
         private static Offer offer(Ticket row) {

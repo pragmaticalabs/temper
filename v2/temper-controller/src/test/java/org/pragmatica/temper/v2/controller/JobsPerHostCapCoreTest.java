@@ -60,7 +60,7 @@ class JobsPerHostCapCoreTest {
         var late = waiting("late00000000", 0, 1);
         var full = offers(jobs(5, 0), head, late);
 
-        assertThat(full.reservation()).isEqualTo(Option.some(Admission.Reservation.reservation(id("head00000000"), host("h1"))));
+        assertThat(full.reservations()).isEqualTo(List.of(Admission.Reservation.reservation(id("head00000000"), host("h1"))));
         assertThat(offeredIds(full)).isEmpty();
         assertThat(offeredIds(offers(jobs(4, 0), head, late))).containsExactly("head00000000");
     }
@@ -89,8 +89,8 @@ class JobsPerHostCapCoreTest {
         queue.addAll(jobs(5, 0));
         queue.add(waiting("head00000000", 5, 100));
 
-        assertThat(Admission.offers(queue, Fleet.fleet(List.of(h1, h2)), h1.name(), clock(0, NOW)).reservation())
-            .isEqualTo(Option.some(Admission.Reservation.reservation(id("head00000000"), host("h2"))));
+        assertThat(Admission.offers(queue, Fleet.fleet(List.of(h1, h2)), h1.name(), clock(0, NOW)).reservations())
+            .isEqualTo(List.of(Admission.Reservation.reservation(id("head00000000"), host("h2"))));
     }
 
     /// A re-book avoids h1 only while another host could take it, and a host without a place cannot.

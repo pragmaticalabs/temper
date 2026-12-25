@@ -55,7 +55,7 @@ class HeadroomUnknownHostHasNoCapacityCoreTest {
         var answered = round(opened(round(FRESH, unknown(), List.of())), unknown(), List.of(waiting("w00000000001", 0, 1), exclusive()));
 
         assertThat(answered.admission().offers()).isEmpty();
-        assertThat(answered.admission().reservation()).isEqualTo(Option.none());
+        assertThat(answered.admission().reservations()).isEmpty();
     }
 
     @Test

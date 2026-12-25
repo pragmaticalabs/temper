@@ -61,8 +61,8 @@ class OverbookedHostOffersCoreTest {
         return admission.offers().stream().map(offer -> offer.id().text()).toList();
     }
 
-    private static Option<Reservation> reserved(String host) {
-        return Option.some(Reservation.reservation(id("head00000000"), host(host)));
+    private static List<Reservation> reserved(String host) {
+        return List.of(Reservation.reservation(id("head00000000"), host(host)));
     }
 
     @Test
@@ -103,7 +103,7 @@ class OverbookedHostOffersCoreTest {
         var h1 = active("h1", 120, 1, 0, 120, 30).withOverbook(PAIR);
         var h2 = active("h2", 120, 1, 0, 100, 140).withOverbook(PAIR);
 
-        assertThat(offers(List.of(h1, h2), 0, job("job000000001", 100, 600), queued("head00000000", 110, 600, 9)).reservation()).isEqualTo(reserved("h1"));
+        assertThat(offers(List.of(h1, h2), 0, job("job000000001", 100, 600), queued("head00000000", 110, 600, 9)).reservations()).isEqualTo(reserved("h1"));
     }
 
     /// Book 140 of `H` 100, free 10. When both jobs have ended the host surely has 100, not 150: a job of 5 that outlives them leaves the head of 98 too little.
@@ -112,7 +112,7 @@ class OverbookedHostOffersCoreTest {
         var rows = new Ticket[]{job("job000000001", 80, 1000), job("job000000002", 60, 5000), queued("head00000000", 98, 600, 9), queued("late00000000", 5, LONG, 0)};
         var admission = offers(List.of(paired("h1", 10)), 0, rows);
 
-        assertThat(admission.reservation()).isEqualTo(reserved("h1"));
+        assertThat(admission.reservations()).isEqualTo(reserved("h1"));
         assertThat(ids(admission)).isEmpty();
     }
 
@@ -145,31 +145,31 @@ class OverbookedHostOffersCoreTest {
 
     @Test
     void theReservation_staysOnTheHostThatIsReserving_whileTheFreeOfAnotherIsHigher() {
-        var h1 = paired("h1", 10).reserved(at(0));
+        var h1 = paired("h1", 10).reserved(id("head00000000"), at(0));
         var h2 = paired("h2", 40);
         var rows = new Ticket[]{job("job000000001", 80, 5000), queued("head00000000", 90, 600, 9)};
 
-        assertThat(offers(List.of(h1, h2), 0, rows).reservation()).isEqualTo(reserved("h1"));
-        assertThat(offers(List.of(h1.unreserved(at(1)), h2), 0, rows).reservation()).isEqualTo(reserved("h2"));
+        assertThat(offers(List.of(h1, h2), 0, rows).reservations()).isEqualTo(reserved("h1"));
+        assertThat(offers(List.of(h1.unreserved(at(1)), h2), 0, rows).reservations()).isEqualTo(reserved("h2"));
     }
 
-    /// Two hosts can both be reserving (one was silent for a while). Were free to decide, each could win its own poll for ever.
+    /// Two hosts can both be held for the head (two polls at once, or one was silent for a while). Were free to decide, each could win its own poll for ever.
     @Test
-    void ofTwoReservingHosts_theNameDecides_notTheFree() {
+    void ofTwoHostsHeldAtOneTime_theNameDecides_notTheFree() {
         var rows = new Ticket[]{job("job000000001", 80, 5000), queued("head00000000", 90, 600, 9)};
 
         for (long free : List.of(10L, 30L, 50L)) {
-            assertThat(offers(List.of(paired("h2", 30).reserved(at(0)), paired("h1", free).reserved(at(0))), 0, rows).reservation()).as("free %d", free)
+            assertThat(offers(List.of(paired("h2", 30).reserved(id("head00000000"), at(0)), paired("h1", free).reserved(id("head00000000"), at(0))), 0, rows).reservations()).as("free %d", free)
                                                                                                                                  .isEqualTo(reserved("h1"));
         }
     }
 
     @Test
-    void aReservingHostWithoutAPair_isChosenByItsFree_asBefore() {
-        var h1 = active("h1", 100, 1, 0, 100, 10).reserved(at(0));
+    void aReservingHostWithoutAPair_keepsTheReservation_whileTheFreeOfAnotherIsHigher() {
+        var h1 = active("h1", 100, 1, 0, 100, 10).reserved(id("head00000000"), at(0));
 
-        assertThat(offers(List.of(h1, active("h2", 100, 1, 0, 100, 40)), 0, job("job000000001", 80, 5000), queued("head00000000", 90, 600, 9)).reservation())
-            .isEqualTo(reserved("h2"));
+        assertThat(offers(List.of(h1, active("h2", 100, 1, 0, 100, 40)), 0, job("job000000001", 80, 5000), queued("head00000000", 90, 600, 9)).reservations())
+            .isEqualTo(reserved("h1"));
     }
 
     @Test

@@ -60,7 +60,7 @@ class UnreadableWindowRefusesCoreTest {
                                          polling.name(),
                                          clock(0, 10));
 
-        assertThat(admission.reservation()).isEqualTo(Option.none());
+        assertThat(admission.reservations()).isEmpty();
     }
 
     @Test

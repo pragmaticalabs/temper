@@ -57,9 +57,9 @@ class BackfillOnReservedHostCoreTest {
         var short_ = offers(tail("short0000000", 80, 3600));
         var long_ = offers(tail("long00000000", 80, 14400));
 
-        assertThat(short_.reservation()).isEqualTo(Option.some(Admission.Reservation.reservation(id("head00000000"), host("c15"))));
+        assertThat(short_.reservations()).isEqualTo(List.of(Admission.Reservation.reservation(id("head00000000"), host("c15"))));
         assertThat(short_.offers()).extracting(offer -> offer.id().text()).containsExactly("short0000000");
-        assertThat(long_.reservation()).isEqualTo(short_.reservation());
+        assertThat(long_.reservations()).isEqualTo(short_.reservations());
         assertThat(long_.offers()).isEmpty();
     }
 

@@ -26,6 +26,8 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// a job and in a report stored before it existed (the next poll then starts it).
 /// `mirrors` (#565) are the repositories the latest poll said its agent holds a mirror of, as it spelled them; absent when the poll named no list and in a report
 /// stored before it existed, which is not the same as an empty list (`Host.holds`).
+/// `hold` (temper#598) is the reservation itself, kept from poll to poll until the ticket starts, ends, or the walk of this host's own poll no longer gives it the host
+/// (`Admission`). Absent while no reservation holds the host and in a report stored before it existed; a controller that does not know it ignores and drops it.
 public record Report(long h,
                      long free,
                      List<String> localAlarms,
@@ -36,12 +38,21 @@ public record Report(long h,
                      Option<String> agentVersion,
                      Option<List<String>> kinds,
                      Option<UtcInstant> idleSince,
-                     Option<List<String>> mirrors) {
+                     Option<List<String>> mirrors,
+                     Option<Hold> hold) {
+    /// The ticket a reservation keeps the host for, and since when it has done so.
+    public record Hold(TicketId ticket, UtcInstant since) {
+        static Hold hold(TicketId ticket, UtcInstant since) {
+            return new Hold(ticket, since);
+        }
+    }
+
     public static Report report(long h, long free, List<String> localAlarms, List<TicketId> revokedHeld) {
         return new Report(h,
                           free,
                           List.copyOf(localAlarms),
                           List.copyOf(revokedHeld),
+                          Option.none(),
                           Option.none(),
                           Option.none(),
                           Option.none(),
@@ -69,7 +80,8 @@ public record Report(long h,
                           Option.some(agentVersion),
                           Option.none(),
                           Option.none(),
-                          Option.none());
+                          Option.none(),
+                          previous.flatMap(Report::hold));
     }
 
     private static Option<UtcInstant> released(long free, Option<Report> previous, UtcInstant at) {
@@ -91,10 +103,12 @@ public record Report(long h,
                           agentVersion,
                           kinds,
                           idleSince,
-                          mirrors);
+                          mirrors,
+                          hold);
     }
 
-    public Report reservedAt(UtcInstant at) {
+    /// The poll at `at` found the host reserved for `ticket`: the hold keeps its first time while it is the same ticket's.
+    public Report reservedAt(TicketId ticket, UtcInstant at) {
         return new Report(h,
                           free,
                           localAlarms,
@@ -105,12 +119,14 @@ public record Report(long h,
                           agentVersion,
                           kinds,
                           idleSince,
-                          mirrors);
+                          mirrors,
+                          hold.filter(held -> held.ticket()
+                                                  .equals(ticket)).orElse(Option.some(Hold.hold(ticket, at))));
     }
 
     /// The poll at `at` found no reservation holding the host: if the poll before was held, this poll observes the lift.
     public Report unreserved(UtcInstant at) {
-        return reserving()
+        return reserving() || hold.isPresent()
                ? new Report(h,
                             free,
                             localAlarms,
@@ -121,7 +137,8 @@ public record Report(long h,
                             agentVersion,
                             kinds,
                             idleSince,
-                            mirrors)
+                            mirrors,
+                            Option.none())
                : this;
     }
 
@@ -142,7 +159,8 @@ public record Report(long h,
                           Option.some(version),
                           kinds,
                           idleSince,
-                          mirrors);
+                          mirrors,
+                          hold);
     }
 
     /// This report with the kinds a poll named.
@@ -157,7 +175,8 @@ public record Report(long h,
                           agentVersion,
                           named.map(Report::known),
                           idleSince,
-                          mirrors);
+                          mirrors,
+                          hold);
     }
 
     /// This report with the time since which the host's polls have held no job; none while one is held.
@@ -172,7 +191,8 @@ public record Report(long h,
                           agentVersion,
                           kinds,
                           since,
-                          mirrors);
+                          mirrors,
+                          hold);
     }
 
     /// This report with the mirrors a poll named (#565).
@@ -187,7 +207,8 @@ public record Report(long h,
                           agentVersion,
                           kinds,
                           idleSince,
-                          named);
+                          named,
+                          hold);
     }
 
     private static List<String> known(List<String> named) {

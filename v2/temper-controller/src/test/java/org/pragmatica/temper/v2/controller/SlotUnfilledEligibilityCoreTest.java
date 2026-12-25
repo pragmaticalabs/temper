@@ -26,7 +26,7 @@ class SlotUnfilledEligibilityCoreTest {
 
     /// h1 as its polls stored it: the reservation held it up to its poll at `reservedAfterT0`.
     private static Host reservedUpTo(long reservedAfterT0) {
-        return active("h1", 30, 10, 0, 60).reserved(at(reservedAfterT0));
+        return active("h1", 30, 10, 0, 60).reserved(id("t00000000001"), at(reservedAfterT0));
     }
 
     private static List<String> alarms(List<Ticket> tickets, List<Host> hosts, long nowAfterT0) {

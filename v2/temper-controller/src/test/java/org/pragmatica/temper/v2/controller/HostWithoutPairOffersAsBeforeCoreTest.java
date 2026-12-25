@@ -17,10 +17,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.controller.Fixtures.*;
 
 /// O-1224: absent is exactly today's behaviour. The walk over 2000 random fleets of hosts without a pair, with bookings of at most `H`, gives the offers, the
-/// rows and the reservation it gave at c44cb1ccf, the commit before the placement rules knew the pair: the digest was taken by this test on that commit's code.
+/// rows and the reservations of the digest. It was first taken at c44cb1ccf, the commit before the placement rules knew the pair, and again when a host began to keep its
+/// reservation (temper#598).
 /// A later change of the rule for every host changes it on purpose; then take it again from the failure message.
 class HostWithoutPairOffersAsBeforeCoreTest {
-    private static final String AT_C44CB1CCF = "ae0d4a07da19248aacfd5cb2f92becc3ef66737d03eb0da864ed2cfc9d26b647";
+    private static final String DIGEST = "ae0d4a07da19248aacfd5cb2f92becc3ef66737d03eb0da864ed2cfc9d26b647";
     private static final int FLEETS = 2_000;
     private static final long NOW = 10;
 
@@ -62,7 +63,7 @@ class HostWithoutPairOffersAsBeforeCoreTest {
             var report = report(h, h - running - unknown).withIdleSince(random.nextBoolean() ? Option.some(at(0)) : Option.none());
             var host = Host.host(host(name), HostState.ACTIVE, h + (random.nextInt(4) == 0 ? 10 : 0), Option.some(1L), Option.some(at(0)), Option.none(), Option.some(report));
 
-            hosts.add(random.nextInt(3) == 0 ? host.reserved(at(0)) : host);
+            hosts.add(random.nextInt(3) == 0 ? host.reserved(id("t%011d".formatted(random.nextInt(30))), at(0)) : host);
         }
 
         for (int ticket = 1 + random.nextInt(8); ticket > 0; ticket--) {
@@ -76,7 +77,7 @@ class HostWithoutPairOffersAsBeforeCoreTest {
 
         return admission.offers().stream().map(offer -> offer.id().text()).toList()
                + " " + admission.changed().stream().map(row -> row.id().text() + "=" + row.state().text()).toList()
-               + " " + admission.reservation().map(held -> held.head().text() + "@" + held.host().text()).or("-") + "\n";
+               + " " + admission.reservations().stream().map(held -> held.head().text() + "@" + held.host().text()).toList() + "\n";
     }
 
     @Test
@@ -88,15 +89,15 @@ class HostWithoutPairOffersAsBeforeCoreTest {
 
         for (long seed = 0; seed < FLEETS; seed++) {
             var walked = walked(seed);
-            boolean reservedHere = walked.endsWith("@h0\n");
+            boolean reservedHere = walked.contains("@h0");
 
             digest.update(walked.getBytes(StandardCharsets.UTF_8));
             offers += walked.startsWith("[]") ? 0 : 1;
-            reservations += walked.endsWith("-\n") ? 0 : 1;
+            reservations += walked.endsWith("[]\n") ? 0 : 1;
             backfills += reservedHere && !walked.startsWith("[]") ? 1 : 0;
         }
 
         assertThat(List.of(offers, reservations, backfills)).as("fleets with an offer, a reservation, an offer on the reserving host").allMatch(seen -> seen > FLEETS / 50);
-        assertThat(HexFormat.of().formatHex(digest.digest())).isEqualTo(AT_C44CB1CCF);
+        assertThat(HexFormat.of().formatHex(digest.digest())).isEqualTo(DIGEST);
     }
 }

@@ -59,7 +59,7 @@ class MirrorReportedBeforeOfferCoreTest {
         @Test
         void aPollsMirrors_areKeptByTheReport_andByEveryCopyOfIt() {
             var named = h1().reported(emptyPoll(1, 10, 10).withMirrors(List.of(TEMPER)), statement, at(5));
-            var copied = named.reserved(at(6)).unreserved(at(7)).report().map(last -> last.withAgentVersion("v2").withKinds(Option.none()).withIdleSince(Option.none()));
+            var copied = named.reserved(id("head00000000"), at(6)).unreserved(at(7)).report().map(last -> last.withAgentVersion("v2").withKinds(Option.none()).withIdleSince(Option.none()));
 
             assertThat(named.report().flatMap(Report::mirrors)).isEqualTo(Option.some(List.of(TEMPER)));
             assertThat(copied.flatMap(Report::mirrors)).isEqualTo(Option.some(List.of(TEMPER)));

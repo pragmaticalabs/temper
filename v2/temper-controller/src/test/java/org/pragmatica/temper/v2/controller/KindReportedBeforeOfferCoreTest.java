@@ -93,9 +93,9 @@ class KindReportedBeforeOfferCoreTest {
         var old = offers(List.of(script(6), behind), active("h1", 8, 1, 0, 8, 2));
         var current = offers(List.of(script(6), behind), naming(active("h1", 8, 1, 0, 8, 2), ALL));
 
-        assertThat(old.reservation()).isEqualTo(Option.none());
+        assertThat(old.reservations()).isEmpty();
         assertThat(old.offers()).extracting(offer -> offer.id()).containsExactly(id("small0000000"));
-        assertThat(current.reservation()).as("control: a host that runs it is reserved").isEqualTo(Option.some(Admission.Reservation.reservation(id("script000000"), host("h1"))));
+        assertThat(current.reservations()).as("control: a host that runs it is reserved").isEqualTo(List.of(Admission.Reservation.reservation(id("script000000"), host("h1"))));
     }
 
     /// An idle host that cannot run the script is no other place for it: the polling host is the one to reserve.
@@ -103,7 +103,7 @@ class KindReportedBeforeOfferCoreTest {
     void anIdleHostThatCannotRunTheKind_isNoOtherPlaceForIt() {
         var admission = offers(List.of(script(6)), naming(active("h1", 8, 1, 0, 8, 2), ALL), active("h2", 8, 1, 0));
 
-        assertThat(admission.reservation()).isEqualTo(Option.some(Admission.Reservation.reservation(id("script000000"), host("h1"))));
+        assertThat(admission.reservations()).isEqualTo(List.of(Admission.Reservation.reservation(id("script000000"), host("h1"))));
     }
 
     /// #538's soft avoid: the host the first run was on is skipped only while another could take the ticket, and a host that cannot run the kind could not.
@@ -128,7 +128,7 @@ class KindReportedBeforeOfferCoreTest {
         assertThat(silent.runs(JobKind.SCRIPT)).as("an agent rolled back names none").isFalse();
         assertThat(silent.runs(JobKind.BUILD)).isTrue();
         assertThat(report(10, 10).withKinds(Option.some(List.of("script", "script", "unknown"))).kinds()).isEqualTo(Option.some(List.of("script")));
-        assertThat(running(named.reserved(at(6)).unreserved(at(7)), "v2").runs(JobKind.SCRIPT)).as("every copy of the report keeps them").isTrue();
+        assertThat(running(named.reserved(id("head00000000"), at(6)).unreserved(at(7)), "v2").runs(JobKind.SCRIPT)).as("every copy of the report keeps them").isTrue();
     }
 
     @Test

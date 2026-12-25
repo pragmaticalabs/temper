@@ -18,7 +18,7 @@ class BudgetExceedsFleetRefusedHttpTest extends SubmitTestBase {
         var refused = submit(raw(16));
 
         assertThat(refused.statusCode()).as(refused.body()).isEqualTo(422);
-        assertThat(refused.body()).contains("exceeds");
+        assertThat(refused.body()).contains("exceeds").contains("the largest --mem that fits is 8");
         assertThat(tickets()).isZero();
     }
 
@@ -42,6 +42,7 @@ class BudgetExceedsFleetRefusedHttpTest extends SubmitTestBase {
         var pinnedFits = submit(raw(7), Option.some("h1"));
 
         assertThat(refused.statusCode()).as(refused.body()).isEqualTo(422);
+        assertThat(refused.body()).contains("the largest --mem that fits is 6");
         assertThat(pinnedFits.statusCode()).as(pinnedFits.body()).isEqualTo(200);
         assertThat(tickets()).isEqualTo(1);
     }
