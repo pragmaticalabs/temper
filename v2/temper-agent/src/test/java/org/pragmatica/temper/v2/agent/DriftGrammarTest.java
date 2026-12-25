@@ -208,6 +208,8 @@ class DriftGrammarTest {
         assertThat(problems).isEmpty();
     }
 
+    private static final String GIT = "temper.slice/user@1001.service/temper.slice/temper-git.slice";
+
     @Test
     void anEmptyGroupsLineIsNoGroupAndTheReadStillSucceeds(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
@@ -252,5 +254,20 @@ class DriftGrammarTest {
     @Test
     void anOomGroupOtherThanZeroIsDrift(@TempDir Path dir) {
         assertThat(DriftFixture.clean(dir).oomGroup("init.scope", 2).readOk().headroomZero()).isTrue();
+    }
+
+    @Test
+    void theScopeOfTheAgentsOwnGitCommand_isKilledAsAWhole_andIsNoDrift(@TempDir Path dir) {
+        assertThat(withGitScope(dir).readOk().differences()).isEmpty();
+    }
+
+    @Test
+    void anOomGroupOfTheGitSliceItself_orOfAScopeElsewhere_isDrift(@TempDir Path dir, @TempDir Path other) {
+        assertThat(withGitScope(dir).oomGroup(GIT, 1).readOk().headroomZero()).isTrue();
+        assertThat(DriftFixture.clean(other).cgroup("temper.slice/run-r1.scope", true, 0).oomGroup("temper.slice/run-r1.scope", 1).readOk().headroomZero()).isTrue();
+    }
+
+    private static DriftFixture withGitScope(Path dir) {
+        return DriftFixture.clean(dir).cgroup(GIT, true, 0).cgroup(GIT + "/run-r1.scope", true, 0).oomGroup(GIT + "/run-r1.scope", 1);
     }
 }
