@@ -51,9 +51,9 @@ public sealed interface MavenLog {
     /// The leading reason a build or control that ended on a JVM `OutOfMemoryError` carries (`TicketCause.OOM_JVM`), and what follows it.
     String OOM_JVM_SERVED = "a JVM ran out of memory: OutOfMemoryError in the build log (a heap or metaspace limit of the JVM, not a test result)";
 
-    /// #538 (C-T538, MARKED GUESS: the cause name `deps-transfer`): Maven's `Could not transfer artifact <coordinate> from/to <repo> (<url>): <reason>` whose reason holds a transport signature: a body cut short, a reset, a timeout, a checksum that failed. Any other transfer reason
-    /// (a 403, a 404) has no signature and stays as it was; "Could not find artifact" is not a transfer line and stays `deps-unresolved`.
-    Pattern TRANSFER = Pattern.compile("Could not transfer artifact (\\S+) from/to .*?(Premature end of Content-Length delimited message body|Connection reset|Read timed out|Checksum validation failed)");
+    /// #538 (C-T538, MARKED GUESS: the cause name `deps-transfer`): Maven's `Could not transfer artifact <coordinate> from/to <repo> (<url>): <reason>` whose reason holds a transport signature: a body cut short, a reset, a timeout, a checksum that failed, a repository that refuses for now (#608: 429, 500, 502, 503, 504). Any other transfer reason
+    /// (a 403, a 404, a 501) has no signature and stays as it was; "Could not find artifact" is not a transfer line and stays `deps-unresolved`.
+    Pattern TRANSFER = Pattern.compile("Could not transfer artifact (\\S+) from/to .*?(Premature end of Content-Length delimited message body|Connection reset|Read timed out|Checksum validation failed|status code: (?:429|500|502|503|504)\\b)");
 
     /// The text served after the coordinate and the signature: infrastructure, retryable, not a statement about the change.
     String TRANSFER_SERVED = "a download failed in transit (a transport fault of the host's network or the repository, not the change)";
