@@ -69,6 +69,11 @@ class HostIdleAlarmCoreTest {
         return waiting("t00000000001", 0, 1);
     }
 
+    /// A ticket whose deadline is past every time asked here: `small()` lapses at 3600, and a lapsed ticket waits for no host.
+    private static Ticket patient(long budget) {
+        return Ticket.waiting(submission("t00000000001", 0, budget, 0, 7200));
+    }
+
     @Test
     void aHostWithNoHeadroomAndAnOldWaiter_opensPastTenMinutes_notAtTen() {
         var host = idling(fresh(), 0, 0, TEN_MINUTES);
@@ -150,10 +155,10 @@ class HostIdleAlarmCoreTest {
     void aHostLeftClosed_opensPastAnHour_notAtOne_andUnderItsOwnName() {
         var left = idling(inState(fresh(), HostState.DRAINING), 10, 0, 3600);
 
-        assertThat(closed(small(), left, 3600)).isEmpty();
-        assertThat(closed(small(), left, 3601)).containsExactly("host-closed(h1)");
-        assertThat(alarms(small(), left, 3601)).isEmpty();
-        assertThat(closed(small(), idling(fresh(), 10, 0, 3600), 3601)).as("an ACTIVE host is host-idle").isEmpty();
+        assertThat(closed(patient(1), left, 3600)).isEmpty();
+        assertThat(closed(patient(1), left, 3601)).containsExactly("host-closed(h1)");
+        assertThat(alarms(patient(1), left, 3601)).isEmpty();
+        assertThat(closed(patient(1), idling(fresh(), 10, 0, 3600), 3601)).as("an ACTIVE host is host-idle").isEmpty();
     }
 
     /// Breaking input: a host that was idle for 50 minutes when it was drained; closed for 10, it is not one somebody forgot.
@@ -161,8 +166,8 @@ class HostIdleAlarmCoreTest {
     void aHostDrainedWhileIdle_countsFromTheDrain() {
         var drained = idling(idling(fresh(), 10, 0, 3000).drained().unwrap(), 10, 3030, 6630);
 
-        assertThat(closed(small(), drained, 6630)).isEmpty();
-        assertThat(closed(small(), drained, 6631)).containsExactly("host-closed(h1)");
+        assertThat(closed(patient(1), drained, 6630)).isEmpty();
+        assertThat(closed(patient(1), drained, 6631)).containsExactly("host-closed(h1)");
     }
 
     @Test
@@ -170,8 +175,8 @@ class HostIdleAlarmCoreTest {
         var finishing = polled(idling(inState(fresh(), HostState.DRAINING), 10, 0, 3600), runs(), 3630);
         var left = idling(inState(fresh(), HostState.DRAINING), 10, 0, 3600);
 
-        assertThat(closed(small(), finishing, 3631)).isEmpty();
-        assertThat(closed(waiting("t00000000001", 0, 11), left, 3601)).as("wider than the host").isEmpty();
+        assertThat(closed(patient(1), finishing, 3631)).isEmpty();
+        assertThat(closed(patient(11), left, 3601)).as("wider than the host").isEmpty();
         assertThat(closed(Ticket.waiting(submission("t00000000001", 0, 1, 1, 7200)), left, 3601)).as("it has waited an hour, not longer").isEmpty();
     }
 }
