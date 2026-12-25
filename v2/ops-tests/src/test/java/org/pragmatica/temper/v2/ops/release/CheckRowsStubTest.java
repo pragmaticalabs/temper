@@ -166,7 +166,7 @@ class CheckRowsStubTest {
                 .hasSize(3)
                 .allMatch(line -> line.startsWith("inspect --format {{.Image}} ") || line.matches("exec live-pg sh -c exec psql .*SELECT json_build_array\\(current_user, current_database\\(\\), .*\"")
                                   || line.matches("exec -e PGAPPNAME=check-rows-[0-9a-f]{12} live-pg sh -c exec pg_basebackup .* -D - -Ft -X fetch -c fast"));
-        assertThat(calls.stream().filter(line -> line.startsWith("run ") && line.contains("-pg ")))
+        assertThat(calls.stream().filter(line -> line.matches("run -d --name \\S+-pg .*")))
                 .as("<<the copy listens on its own loopback, and archives nothing>>")
                 .singleElement().asString().contains(" -c listen_addresses=127.0.0.1 -c archive_mode=off");
         assertThat(calls.stream().filter(line -> line.startsWith("run "))).allMatch(line -> line.contains("--label org.pragmatica.temper.check-rows.owner="));
