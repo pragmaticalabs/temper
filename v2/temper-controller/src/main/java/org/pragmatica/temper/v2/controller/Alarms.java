@@ -18,7 +18,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// |---|---|
 /// | `offer-refused(<id>)` | the ticket is `WAITING` after a `refused[]` (AD10), until its next offer; an `agent-failed` refusal carries that reason |
 /// | `budget-exceeds-fleet(<id>)` | a `WAITING` ticket has `b` above every ACTIVE host's `H_nominal` (AD4) |
-/// | `no-host-runs-kind(<id>: <kind>)` | a `WAITING` ticket's kind is one no ACTIVE host (the pinned one, when pinned) has reported (#550); its budget is then not asked about |
+/// | `no-host-runs-kind(<id>: <kind>)` | a `WAITING` ticket's kind is one no ACTIVE host (the pinned one, when pinned, also `DRAINING`) has reported (#550); its budget is then not asked about |
 /// | `no-host-holds-repository(<id>: <repo>)` | a `WAITING` ticket's repository is one no ACTIVE host that runs its kind (the pinned one, when pinned) has a mirror of (#565): its mirror left after the submit |
 /// | `host-stale(<h>)` | h is `STALE` (IB5) |
 /// | the agent's local alarms (`foreign-unit`, `container-leaked`, `partition-drift`, `arc-uncapped`, `reserve-low`, `upload-refused`, `v1-present`, and any other it reports), `<name>(<h>)` | h's latest poll lists it, h live |
@@ -28,6 +28,8 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// | `upload-refused(<id>)` | a `PUT records` of the ticket was refused (IB4: not the sealed hash, or no statement of it) and the ticket is not `INGESTED` |
 /// | `slot-unfilled(<h>)` | h is ACTIVE with a free slot, the rule that grants (`Admission.offers`, run now for h over its last report) would offer it a ticket, and more than 30 s have passed since `max(the host's latest slot release (`Report.releasedAt`), its latest poll held by a reservation (`Report.reservedAt`), the earliest `eligible_since` of the tickets it would offer)`: a free slot and an eligible waiter the polls did not join, however often h polls (C-QUEUE-CONVOY, G-S4) |
 /// | `host-idle(<h>)` | h is ACTIVE and not `STALE`, its polls have held no job for more than 10 minutes (`Report.idleSince`), and a `WAITING` ticket it could take by its `H_nominal`, its kinds and the ticket's pin has been eligible as long. It asks what the host is for, not what it reports free: a host at `H=0` offers nothing and opens no `slot-unfilled` |
+/// | `host-closed(<h>)` | h is `DRAINING` and not `STALE`, its polls have held no job for more than 60 minutes, and a `WAITING` ticket it could take has been eligible as long: a host someone forgot to open |
+/// | `fixed-ports-taken(<id>)` | a `WAITING` ticket has been eligible for more than 2 hours, and on every ACTIVE host that could take it a job with the same fixed ports runs or is offered (temper#604) |
 /// | `side-by-side-overdue` | `now - cutover_started_at > 24 h` and a host of the terms list has not moved (no epoch, or `v1-present`) |
 ///
 /// `owner-gate-open` is local to the Mac and printed by the CLI, not here. MARKED GUESS: a local alarm carries its host as
@@ -71,6 +73,12 @@ public sealed interface Alarms {
     /// MARKED GUESS: a re-book does not open it on the host it avoids, though it may go there when no other host is left.
     String HOST_IDLE = "host-idle";
     Duration HOST_IDLE_BOUND = Duration.ofMinutes(10);
+    /// A host that was drained, is empty and was not opened again while work waits for it. MARKED GUESS: 60 minutes, more than an update of a host takes (about 45).
+    String HOST_CLOSED = "host-closed";
+    Duration HOST_CLOSED_BOUND = Duration.ofMinutes(60);
+    /// temper#604: the ticket waits for ports, not for memory. MARKED GUESS: 2 hours, longer than one run of the module with fixed ports, so a normal wait behind one is not named.
+    String FIXED_PORTS_TAKEN = "fixed-ports-taken";
+    Duration FIXED_PORTS_BOUND = Duration.ofHours(2);
     /// Q12's bound (M3).
     Duration SIDE_BY_SIDE_BOUND = Duration.ofHours(24);
 
@@ -89,6 +97,8 @@ public sealed interface Alarms {
                          hostStale(fleet, clock),
                          slotUnfilled(tickets, fleet, clock),
                          hostIdle(waiting, fleet, clock),
+                         hostClosed(waiting, fleet, clock),
+                         fixedPortsTaken(waiting, tickets, fleet, clock),
                          local(fleet),
                          revokedHeld(fleet),
                          sideBySideOverdue(fleet, cutoverStartedAt, termsHosts, clock))
@@ -251,29 +261,74 @@ public sealed interface Alarms {
     }
 
     private static List<Alarm> hostIdle(List<Ticket> waiting, Fleet fleet, ReadClock clock) {
-        var overdue = waiting.stream().filter(ticket -> clock.pastBy(ticket.eligibleSince(), HOST_IDLE_BOUND)).toList();
+        return emptyBesideWork(HOST_IDLE, HostState.ACTIVE, HOST_IDLE_BOUND, waiting, fleet, clock);
+    }
+
+    private static List<Alarm> hostClosed(List<Ticket> waiting, Fleet fleet, ReadClock clock) {
+        return emptyBesideWork(HOST_CLOSED, HostState.DRAINING, HOST_CLOSED_BOUND, waiting, fleet, clock);
+    }
+
+    /// The hosts in `state` that polled and held no job for longer than `bound`, while a ticket they could take was eligible as long.
+    private static List<Alarm> emptyBesideWork(String name,
+                                               HostState state,
+                                               Duration bound,
+                                               List<Ticket> waiting,
+                                               Fleet fleet,
+                                               ReadClock clock) {
+        var overdue = waiting.stream().filter(ticket -> clock.pastBy(ticket.eligibleSince(), bound)).toList();
 
         return fleet.hosts()
                     .stream()
-                    .filter(host -> host.state() == HostState.ACTIVE)
+                    .filter(host -> host.state() == state)
                     .filter(host -> !HostSilence.stale(host, clock))
                     .filter(host -> host.report()
                                         .flatMap(Report::idleSince)
-                                        .filter(since -> clock.pastBy(since, HOST_IDLE_BOUND))
+                                        .filter(since -> clock.pastBy(since, bound))
                                         .isPresent())
                     .filter(host -> overdue.stream()
                                            .anyMatch(ticket -> takes(host, ticket)))
-                    .map(host -> Alarm.about(HOST_IDLE,
+                    .map(host -> Alarm.about(name,
                                              host.name().text()))
                     .toList();
     }
 
+    private static List<Alarm> fixedPortsTaken(List<Ticket> waiting,
+                                               List<Ticket> tickets,
+                                               Fleet fleet,
+                                               ReadClock clock) {
+        return waiting.stream()
+                      .filter(ticket -> clock.pastBy(ticket.eligibleSince(),
+                                                     FIXED_PORTS_BOUND))
+                      .filter(ticket -> portsTakenEverywhere(ticket, tickets, fleet, clock))
+                      .map(ticket -> Alarm.about(FIXED_PORTS_TAKEN,
+                                                 ticket.id().text()))
+                      .toList();
+    }
+
+    /// The host a re-book avoids counts here: with the ports taken on every other one, it is the host that takes the ticket.
+    private static boolean portsTakenEverywhere(Ticket ticket, List<Ticket> tickets, Fleet fleet, ReadClock clock) {
+        var hosts = fleet.hosts()
+                         .stream()
+                         .filter(host -> host.state() == HostState.ACTIVE)
+                         .filter(host -> !HostSilence.stale(host, clock))
+                         .filter(host -> couldTake(host, ticket))
+                         .toList();
+
+        return ! hosts.isEmpty() && hosts.stream()
+                                         .noneMatch(host -> Admission.Field.portsFree(ticket,
+                                                                                      host,
+                                                                                      tickets.stream()));
+    }
+
     private static boolean takes(Host host, Ticket ticket) {
+        return couldTake(host, ticket) && !ticket.submission()
+                                                 .avoids(host.name());
+    }
+
+    private static boolean couldTake(Host host, Ticket ticket) {
         return ticket.runnableOn(host)
                && !ticket.submission()
                          .pinnedElsewhere(host.name())
-               && !ticket.submission()
-                         .avoids(host.name())
                && ticket.submission()
                         .budget() <= host.hNominal();
     }

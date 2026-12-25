@@ -9,7 +9,7 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.assertj.core.api.Assertions.assertThat;
 
 
-/// Verifier v347a F1 (CTO ruling): unit ownership is enforced at the WRITE (`put_unit` in temper-install), not only at plan time. The plan of 20-ipfilter.conf cannot render
+/// Unit ownership is enforced at the WRITE (`put_unit` in temper-install), not only at plan time. The plan of 20-ipfilter.conf cannot render
 /// without temper2-pg's address, and the plan ran before the container was up; the write is the one place that sees the file as it is when it is replaced.
 class TemperdUnitWriteOwnershipTest {
     static final String FOREIGN = "[Service]\nIPAddressAllow=10.0.0.9\n";

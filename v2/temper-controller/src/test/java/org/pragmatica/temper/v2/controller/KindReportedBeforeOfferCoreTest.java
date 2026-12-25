@@ -205,4 +205,21 @@ class KindReportedBeforeOfferCoreTest {
         assertThat(refused.sealedWhenRefusedByAll(Fleet.fleet(List.of(active("h1", 10, 1, 0), able)), at(3)).state()).isInstanceOf(TicketState.Sealed.class);
         assertThat(refused.sealedWhenRefusedByAll(Fleet.fleet(List.of(alsoAble, able)), at(3))).as("control: another host that runs it was not asked yet").isEqualTo(refused);
     }
+
+    /// The host is closed on purpose and the ticket starts when it opens; only what that host lacks is worth an alarm.
+    @Test
+    void aTicketPinnedToADrainingHost_isAlarmedOnlyForWhatThatHostCannotDo() {
+        var able = inState(naming(active("h2", 10, 1, 0), ALL), HostState.DRAINING);
+        var unable = inState(active("h2", 10, 1, 0), HostState.DRAINING);
+        var other = naming(active("h1", 100, 1, 0), ALL);
+
+        assertThat(alarms(pinnedScript(1), other, able)).isEmpty();
+        assertThat(alarms(pinnedScript(1), other, unable)).containsExactly("no-host-runs-kind(script000000: script)");
+        assertThat(alarms(pinnedScript(50), other, able)).containsExactly("budget-exceeds-fleet(script000000)");
+        assertThat(alarms(pinnedScript(1), other, inState(able, HostState.RETIRED))).as("it never opens again").containsExactly("no-host-runs-kind(script000000: script)");
+    }
+
+    private static Ticket pinnedScript(long budget) {
+        return Ticket.waiting(of("script", "script000000", budget, Option.some(host("h2"))));
+    }
 }

@@ -50,15 +50,28 @@ class HostIdleAlarmCoreTest {
     }
 
     private static List<String> alarms(Ticket ticket, Host host, long now) {
+        return alarms("host-idle", ticket, host, now);
+    }
+
+    private static List<String> closed(Ticket ticket, Host host, long now) {
+        return alarms("host-closed", ticket, host, now);
+    }
+
+    private static List<String> alarms(String name, Ticket ticket, Host host, long now) {
         return Alarms.list(List.of(ticket), Fleet.fleet(List.of(host)), Option.none(), List.of(), clock(0, now))
                      .stream()
                      .map(Alarm::text)
-                     .filter(text -> text.startsWith("host-idle"))
+                     .filter(text -> text.startsWith(name))
                      .toList();
     }
 
     private static Ticket small() {
         return waiting("t00000000001", 0, 1);
+    }
+
+    /// A ticket whose deadline is past every time asked here: `small()` lapses at 3600, and a lapsed ticket waits for no host.
+    private static Ticket patient(long budget) {
+        return Ticket.waiting(submission("t00000000001", 0, budget, 0, 7200));
     }
 
     @Test
@@ -105,7 +118,7 @@ class HostIdleAlarmCoreTest {
     @Test
     void aDrainingHost_opensNothing_andItsIdleTimeStartsAtTheUndrain() {
         var draining = idling(inState(fresh(), HostState.DRAINING), 10, 0, 900);
-        var undrained = polled(inState(draining, HostState.ACTIVE), idle(10), 930);
+        var undrained = polled(draining.undrained().unwrap(), idle(10), 930);
 
         assertThat(alarms(small(), draining, 901)).isEmpty();
         assertThat(alarms(small(), undrained, 931)).isEmpty();
@@ -135,5 +148,35 @@ class HostIdleAlarmCoreTest {
         return Ticket.waiting(Submission.submission(first.id(), first.spec(), first.priority(), first.submittedAt(), first.deadline(), first.budget(), first.pin(),
                                                     first.source(), first.dedupKey(),
                                                     Option.some(RebookLink.rebookLink(id("original0001"), Option.some(host(avoided)), false, false))));
+    }
+
+    /// A host that was drained, ran empty and was not opened again.
+    @Test
+    void aHostLeftClosed_opensPastAnHour_notAtOne_andUnderItsOwnName() {
+        var left = idling(inState(fresh(), HostState.DRAINING), 10, 0, 3600);
+
+        assertThat(closed(patient(1), left, 3600)).isEmpty();
+        assertThat(closed(patient(1), left, 3601)).containsExactly("host-closed(h1)");
+        assertThat(alarms(patient(1), left, 3601)).isEmpty();
+        assertThat(closed(patient(1), idling(fresh(), 10, 0, 3600), 3601)).as("an ACTIVE host is host-idle").isEmpty();
+    }
+
+    /// Breaking input: a host that was idle for 50 minutes when it was drained; closed for 10, it is not one somebody forgot.
+    @Test
+    void aHostDrainedWhileIdle_countsFromTheDrain() {
+        var drained = idling(idling(fresh(), 10, 0, 3000).drained().unwrap(), 10, 3030, 6630);
+
+        assertThat(closed(patient(1), drained, 6630)).isEmpty();
+        assertThat(closed(patient(1), drained, 6631)).containsExactly("host-closed(h1)");
+    }
+
+    @Test
+    void aHostLeftClosed_opensNothing_whileItFinishesAJob_orNoTicketWaitsForIt() {
+        var finishing = polled(idling(inState(fresh(), HostState.DRAINING), 10, 0, 3600), runs(), 3630);
+        var left = idling(inState(fresh(), HostState.DRAINING), 10, 0, 3600);
+
+        assertThat(closed(patient(1), finishing, 3631)).isEmpty();
+        assertThat(closed(patient(11), left, 3601)).as("wider than the host").isEmpty();
+        assertThat(closed(Ticket.waiting(submission("t00000000001", 0, 1, 1, 7200)), left, 3601)).as("it has waited an hour, not longer").isEmpty();
     }
 }

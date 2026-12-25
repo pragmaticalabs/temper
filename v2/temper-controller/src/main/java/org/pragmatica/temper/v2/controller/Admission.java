@@ -153,9 +153,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
 
         return kind.announced() && fleet.hosts()
                                         .stream()
-                                        .filter(host -> host.state() == HostState.ACTIVE)
-                                        .filter(host -> !ticket.submission()
-                                                               .pinnedElsewhere(host.name()))
+                                        .filter(host -> waitsFor(ticket, host))
                                         .noneMatch(host -> host.runs(kind));
     }
 
@@ -168,13 +166,21 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                                          .noneMatch(host -> host.holds(ticket.submission().spec().repo()));
     }
 
-    /// The ACTIVE hosts (the pinned one, when pinned) that run the ticket's kind.
+    /// A host the ticket waits for: every ACTIVE one, or the pinned one alone, also while it is `DRAINING`. Whoever drained that host knows it, and the ticket starts when it opens again;
+    /// what the host could not do once open (its kinds, its mirrors, its `H_nominal`) is still an alarm.
+    private static boolean waitsFor(Ticket ticket, Host host) {
+        return host.state() == HostState.ACTIVE && !ticket.submission()
+                                                          .pinnedElsewhere(host.name()) || host.state() == HostState.DRAINING && ticket.submission()
+                                                                                                                                       .pin()
+                                                                                                                                       .filter(host.name()::equals)
+                                                                                                                                       .isPresent();
+    }
+
+    /// The hosts the ticket waits for that run its kind.
     private static List<Host> asked(Ticket ticket, Fleet fleet) {
         return fleet.hosts()
                     .stream()
-                    .filter(host -> host.state() == HostState.ACTIVE)
-                    .filter(host -> !ticket.submission()
-                                           .pinnedElsewhere(host.name()))
+                    .filter(host -> waitsFor(ticket, host))
                     .filter(host -> host.runs(ticket.submission().spec().kind()))
                     .toList();
     }
@@ -304,11 +310,16 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         }
 
         private boolean portsFree(Ticket ticket, Host host, List<Ticket> offered) {
-            return Stream.of(rows, elsewhere, offered)
-                         .flatMap(List::stream)
-                         .filter(row -> isOn(row, host))
-                         .noneMatch(row -> FixedPorts.clash(ticket.submission().spec(),
-                                                            row.submission().spec()));
+            return portsFree(ticket,
+                             host,
+                             Stream.of(rows, elsewhere, offered).flatMap(List::stream));
+        }
+
+        /// Whether none of `jobs` that is on `host` has the ticket's fixed ports (temper#604); `Alarms` asks it too.
+        static boolean portsFree(Ticket ticket, Host host, Stream<Ticket> jobs) {
+            return jobs.filter(row -> isOn(row, host))
+                       .noneMatch(row -> FixedPorts.clash(ticket.submission().spec(),
+                                                          row.submission().spec()));
         }
 
         private static boolean isOn(Ticket row, Host host) {
@@ -383,13 +394,11 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
             return bookingsOn(host).size() + offeredNow < maxJobs(host) && !heldAlone(host);
         }
 
-        /// An exclusive job books all of `H`, which on a host that is not overbooked leaves no free; on an overbooked one the agent still reports some (O-1224).
+        /// An exclusive job is alone on its host, also where the agent still reports free beside it: its budget is at most three quarters of the machine's memory, which on a large host is less than `H`.
         private boolean heldAlone(Host host) {
-            return host.overbook()
-                       .isPresent() && bookingsOn(host).stream()
-                                                 .anyMatch(row -> row.submission()
-                                                                     .spec()
-                                                                     .exclusive());
+            return bookingsOn(host).stream()
+                             .anyMatch(row -> row.submission()
+                                                 .exclusive());
         }
 
         /// The rows holding `host`'s budget: its `RUNNING` rows and open offers.

@@ -31,7 +31,8 @@ import org.pragmatica.temper.v2.temperd.rows.UnreadableRow;
 /// after the `tickets` rows are locked, not when the call arrived, and it is the `at` of the `admin_acts` row (one clock per act).
 sealed interface HostAct {
     String LOCKED = HostRows.SELECT + " WHERE name = ? FOR UPDATE";
-    String UPDATE_STATE = "UPDATE hosts SET state = ? WHERE name = ?";
+    /// The stored idle time was counted in the state the act ends (`Host.withState`).
+    String UPDATE_STATE = "UPDATE hosts SET state = ?, report = report - 'idle_since' WHERE name = ?";
 
     String RUNNING_ON = TicketRows.SELECT_ROWS
                       + " WHERE state = 'RUNNING' AND state_detail->>'host' = ? ORDER BY id FOR UPDATE";
