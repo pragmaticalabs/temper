@@ -136,7 +136,7 @@ class FixedPortsCoreTest {
 
     /// While a small one runs, the wide one is passed over without a reservation and the memory it waits for goes to others. So a small one that ends before the wide one
     /// could start delays it too, and a stream of them would hold it back for ever: none of them starts behind the wide one's reservation. One poll a minute; a small one
-    /// runs 3 minutes and says 1, a node job runs 9 and says 60, and there is always the next one of each.
+    /// runs 4 minutes and says 1, a node job runs 9 and says 60, and there is always the next one of each.
     @Test
     void aStreamOfSmallOnes_neverHoldsAWideOneBack() {
         var endsAt = new HashMap<String, Integer>();
@@ -167,7 +167,7 @@ class FixedPortsCoreTest {
 
                 waiting.remove(row);
                 running.add(Ticket.ticket(row.submission(), 1, Running.running(host("h1"), 1, false, Option.some(at(60L * minute)))));
-                endsAt.put(id, minute + (id.startsWith("node") ? 9 : 3));
+                endsAt.put(id, minute + (id.startsWith("node") ? 9 : 4));
             }
         }
 

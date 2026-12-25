@@ -1,11 +1,11 @@
 package org.pragmatica.temper.v2.controller;
 
-import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.spec.Arguments;
-import org.pragmatica.temper.v2.protocol.spec.Arguments.Applied;
 import org.pragmatica.temper.v2.protocol.spec.Arguments.MavenOption;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 
@@ -32,47 +32,78 @@ record FixedPorts(String repo, String module, String profile) {
                && selected(arguments);
     }
 
-    /// By `-pl` or `-f`, or through the profile that adds the module: with no `-pl` at all, or with `-amd`. `-am` adds only what a module needs, and nothing needs this one.
+    /// The build reaches the module: its pom is the module's own, `-pl` names it, or the profile adds it and `-pl` picks nothing else (empty, exclusions only, or `-amd`); an
+    /// exclusion that names it takes it out. `-am` adds only what a module needs, and nothing needs this one. A path that cannot be read here (a `${...}`, absolute, with `..`)
+    /// counts as reaching it: the job then waits without need, instead of failing another.
     private boolean selected(Arguments arguments) {
-        var projects = values(arguments, MavenOption.PROJECTS).toList();
         var files = values(arguments, MavenOption.FILE).toList();
 
-        return projects.stream()
-                       .anyMatch(this::names) || files.stream()
-                                                      .anyMatch(this::names) || (values(arguments,
-                                                                                        MavenOption.ACTIVATE_PROFILES).anyMatch(profile::equals)
-                                                                                 && files.stream()
-                                                                                         .allMatch(this::above)
-                                                                                 && (projects.isEmpty() || arguments.options()
-                                                                                                                    .stream()
-                                                                                                                    .anyMatch(option -> option.option() == MavenOption.ALSO_MAKE_DEPENDENTS)));
+        return files.isEmpty()
+               ? reachedFrom("", arguments)
+               : files.stream()
+                      .anyMatch(file -> directory("", file).filter(base -> !reachedFrom(base, arguments))
+                                                 .isEmpty());
     }
 
-    private boolean names(String value) {
-        return directory(value).equals(module) || value.endsWith(":" + module.substring(module.lastIndexOf('/') + 1));
+    private boolean reachedFrom(String base, Arguments arguments) {
+        var projects = values(arguments, MavenOption.PROJECTS).toList();
+        var picked = projects.stream().filter(value -> !excludes(value)).toList();
+        var takenOut = projects.stream()
+                               .filter(FixedPorts::excludes)
+                               .anyMatch(value -> names(base,
+                                                        value.substring(1)).or(false));
+        var named = picked.stream().anyMatch(value -> names(base, value).or(true));
+
+        return ! takenOut && (named || base.equals(module) || addedByProfile(base, picked, arguments));
     }
 
-    /// Whether the build of this pom reaches the module: the root, or a directory above it.
-    private boolean above(String file) {
-        var directory = directory(file);
-
-        return directory.isEmpty() || module.startsWith(directory + "/");
+    private boolean addedByProfile(String base, List<String> picked, Arguments arguments) {
+        return values(arguments, MavenOption.ACTIVATE_PROFILES).map(FixedPorts::selector)
+                     .anyMatch(value -> profile.equals(value) || unreadable(value))
+               && (base.isEmpty() || module.startsWith(base + "/"))
+               && (picked.isEmpty() || arguments.options()
+                                                .stream()
+                                                .anyMatch(option -> option.option() == MavenOption.ALSO_MAKE_DEPENDENTS));
     }
 
-    private static String directory(String path) {
-        return path.replaceFirst("^\\./", "")
-                   .replaceFirst("(^|/)pom\\.xml$",
-                                 "")
-                   .replaceFirst("/$", "");
+    /// Whether one value of `-pl` is the module, by path from the pom's directory or by artifact id; none when it cannot be read.
+    private Option<Boolean> names(String base, String value) {
+        var selector = selector(value);
+
+        return selector.contains(":") && !unreadable(selector)
+               ? Option.some(selector.endsWith(":" + module.substring(module.lastIndexOf('/') + 1)))
+               : directory(base, selector).map(module::equals);
+    }
+
+    private static boolean excludes(String value) {
+        return value.startsWith("!") || value.startsWith("-");
+    }
+
+    /// A profile or project without Maven's `+` (pick) and `?` (optional) marks.
+    private static String selector(String value) {
+        return value.replaceFirst("^\\+?\\??", "");
+    }
+
+    private static boolean unreadable(String value) {
+        return value.contains("$") || value.contains("..") || value.startsWith("/");
+    }
+
+    /// The directory of a pom or module path, seen from `base`, as a path from the repository's root; none when it cannot be read.
+    private static Option<String> directory(String base, String path) {
+        return Option.some(path)
+                     .filter(value -> !unreadable(value))
+                     .map(value -> Stream.of((base + "/" + value).replaceFirst("/[^/]+\\.xml$", "").split("/"))
+                                         .filter(part -> !part.isEmpty() && !part.equals("."))
+                                         .collect(Collectors.joining("/")));
     }
 
     private static Stream<String> values(Arguments arguments, MavenOption wanted) {
         return arguments.options()
                         .stream()
                         .filter(option -> option.option() == wanted)
-                        .map(Applied::value)
-                        .flatMap(value -> value.stream())
-                        .flatMap(value -> Arrays.stream(value.split(",")))
+                        .flatMap(option -> option.value()
+                                                 .stream())
+                        .flatMap(value -> Stream.of(value.split(",")))
                         .map(String::trim);
     }
 }

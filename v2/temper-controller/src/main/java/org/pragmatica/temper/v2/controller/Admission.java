@@ -40,6 +40,8 @@ import org.pragmatica.temper.v2.protocol.spec.JobKind;
 /// rule as for any offer) and the head still does not fit the host (true by construction: the head reserved it because it did not),
 /// and either `t`'s end <= shadow, or `t` may outlive the shadow because
 /// `free + (bookings ended by shadow) - t.b >= head.b` (not for an exclusive `t` or head: that needs an empty book).
+/// A `t` that takes the head's fixed ports (temper#604) is never a backfill, also when it ends by the shadow: while it runs the head is passed over without a
+/// reservation, others take the memory the head waits for, and a stream of such jobs would hold the head back without bound.
 /// Every end, of `t` and of the rows alike, is `endOf(accept, run_deadline)` = accept + `SealBound.PREPARE` + run deadline + MARGIN (the agent books from the
 /// accept and `RuntimeMaxSec` counts from the unit's start, up to PREPARE later; `Ticket#runBound` is shared with the controller's backstop). The accept of `t` is
 /// now + `OFFER_LIFETIME`; of a `RUNNING` row its `since` (empty counts as now); of an open offer its `at` + `OFFER_LIFETIME`. Every such bound is an overestimate,
@@ -443,6 +445,8 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         private boolean backfillSafe(Ticket ticket) {
             return reservation.map(Reservation::head)
                               .flatMap(field::row)
+                              .filter(head -> !FixedPorts.clash(ticket.submission().spec(),
+                                                                head.submission().spec()))
                               .flatMap(head -> field.polling()
                                                     .map(host -> backfillSafe(ticket, head, host)))
                               .or(false);
