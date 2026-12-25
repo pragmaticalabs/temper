@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -69,11 +70,12 @@ class CheckRowsStubTest {
                   exec) case "$*" in
                           *pg_isready*) [ -e "$S/slow" ] && { : > "$S/waiting"; exec sleep 60; } ;;
                           *pg_terminate_backend*) ;;
-                          *pg_database_size*) echo 1000000 ;;
+                          *pg_database_size*) echo '["temper", "temper", 1000000]' ;;
                           *"df -Pk"*) echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
                                       echo "/dev/x 99999999 1 $(cat "$S/free" 2>/dev/null || echo 90000000) 1%% /var/lib/postgresql/data" ;;
-                          *pg_dump*) if [ -e "$S/no-restore" ]; then exec head -c 50000000 /dev/zero; else printf PGDMP; fi ;;
-                          *pg_restore*) [ -e "$S/no-restore" ] && { echo 'No space left on device' >&2; exit 1; }; cat > /dev/null ;;
+                          *pg_basebackup*) if [ -e "$S/no-backup" ]; then printf PGDMP; echo 'could not read a file' >&2; exit 1; elif [ -e "$S/no-restore" ]; then exec head -c 50000000 /dev/zero; else printf PGDMP; fi ;;
+                          *pg_verifybackup*) [ -e "$S/not-whole" ] && { echo 'pg_verifybackup: error: checksum mismatch for file "base/5/16384"' >&2; exit 1; } ;;
+                          *"exec tar -x"*) [ -e "$S/keep-input" ] && { cat > "$S/unpacked"; exit 0; }; [ -e "$S/no-restore" ] && { echo 'No space left on device' >&2; exit 1; }; cat > /dev/null ;;
                         esac ;;
                   ps) cat "$S/leftovers" 2>/dev/null ;;
                   port) echo 127.0.0.1:1 ;;
@@ -94,6 +96,7 @@ class CheckRowsStubTest {
                                 List.of("--release", rel, "--agents", rel, "--from", "pg", "--dump", "f", "--image", "i"),
                                 List.of("--release", rel, "--agents", rel, "--dump", "f"),
                                 List.of("--release", rel, "--agents", rel, "--from", "pg", "--image", "i"),
+                                List.of("--release", rel, "--agents", rel, "--dump", "f", "--image", "i", "--backup", "b"),
                                 List.of("--release", rel, "--agents", rel, "--from", "-rf"),
                                 List.of("--release", rel, "--agents", rel, "--from", "a b"))) {
             var ran = check(args);
@@ -160,10 +163,13 @@ class CheckRowsStubTest {
         assertNoSecret(ran.out());
         var calls = Files.readAllLines(stub.resolve("argv"));
         assertThat(calls.stream().filter(line -> line.contains("live-pg")))
-                .as("<<the source is only inspected, measured and dumped>>")
+                .as("<<the source is only inspected, measured and copied>>")
                 .hasSize(3)
-                .allMatch(line -> line.startsWith("inspect --format {{.Image}} ") || line.matches("exec live-pg sh -c exec psql .*SELECT pg_database_size\\(current_database\\(\\)\\)\"")
-                                  || line.matches("exec -e PGAPPNAME=check-rows-[0-9a-f]{12} live-pg sh -c exec pg_dump .*"));
+                .allMatch(line -> line.startsWith("inspect --format {{.Image}} ") || line.matches("exec live-pg sh -c exec psql .*SELECT json_build_array\\(current_user, current_database\\(\\), .*\"")
+                                  || line.matches("exec -e PGAPPNAME=check-rows-[0-9a-f]{12} live-pg sh -c exec pg_basebackup .* -D - -Ft -X fetch -c fast"));
+        assertThat(calls.stream().filter(line -> line.matches("run -d --name \\S+-pg .*")))
+                .as("<<the copy listens on its own loopback, and archives nothing>>")
+                .singleElement().asString().contains(" -c listen_addresses=127.0.0.1 -c archive_mode=off");
         assertThat(calls.stream().filter(line -> line.startsWith("run "))).allMatch(line -> line.contains("--label org.pragmatica.temper.check-rows.owner="));
         assertThat(calls.stream().filter(line -> line.startsWith("run ") && line.contains(" -p "))).allMatch(line -> line.contains("-p 127.0.0.1::8443 "));
     }
@@ -181,30 +187,93 @@ class CheckRowsStubTest {
     }
 
     @Test
-    void tooLittleFreeSpace_isNotRun_beforeTheSourceIsDumped() throws Exception {
+    void tooLittleFreeSpace_isNotRun_beforeTheSourceIsCopied() throws Exception {
         Files.writeString(stub.resolve("free"), "1050000");
 
         var ran = check(from("live-pg"));
 
         assertThat(ran.out()).isEqualTo(HEADER + "CHECK-ROWS NOT RUN not enough free space for the copy: 1025 MiB free, 1025 MiB needed\n");
         assertThat(ran.rc()).isEqualTo(4);
-        assertThat(Files.readString(stub.resolve("argv"))).doesNotContain("pg_dump");
+        assertThat(Files.readString(stub.resolve("argv"))).doesNotContain("pg_basebackup");
         assertRemovedWhatItMade(1);
     }
 
     @Test
-    void aFailedRestore_isNamedFirst_withItsReason_andTheDumpInTheSourceIsEnded() throws Exception {
+    void aFailedCopy_isNamedFirst_withItsReason_andTheBackupInTheSourceIsEnded() throws Exception {
         Files.writeString(stub.resolve("no-restore"), "");
 
         var ran = check(from("live-pg"));
 
-        assertThat(ran.out()).startsWith(HEADER + "CHECK-ROWS NOT RUN restoring into the copy failed (rc 1): No space left on device; pg_dump in live-pg ended with rc ");
+        assertThat(ran.out()).startsWith(HEADER + "CHECK-ROWS NOT RUN unpacking into the copy failed (rc 1): No space left on device; pg_basebackup in live-pg ended with rc ");
         assertThat(ran.rc()).isEqualTo(4);
         var calls = Files.readString(stub.resolve("argv"));
         var tag = calls.lines().filter(line -> line.startsWith("run -d --name ")).map(line -> line.split(" ")[3].replaceFirst("-pg$", "")).findFirst().orElseThrow();
         assertThat(calls.lines().filter(line -> line.contains("pg_terminate_backend")))
                 .singleElement().asString().startsWith("exec live-pg sh -c exec psql ").endsWith("application_name = '" + tag + "'");
         assertRemovedWhatItMade(1);
+    }
+
+    @Test
+    void aBackupThatFails_isNotRun_andTheUnpackedPartIsNeverStarted() throws Exception {
+        Files.writeString(stub.resolve("no-backup"), "");
+
+        var ran = check(from("live-pg"));
+
+        assertThat(ran.out()).isEqualTo(HEADER + "CHECK-ROWS NOT RUN pg_basebackup in live-pg ended with rc 1: could not read a file\n");
+        assertThat(ran.rc()).isEqualTo(4);
+        assertThat(Files.readString(stub.resolve("argv"))).contains("exec tar -x").doesNotContain("pg_hba.conf");
+        assertRemovedWhatItMade(1);
+    }
+
+    @Test
+    void aBackupAlreadyTaken_isWhatTheCopyIsMadeFrom_andNoSecondOneIsTaken() throws Exception {
+        Files.writeString(stub.resolve("keep-input"), "");
+        var backup = Files.writeString(dir.resolve("base.tar"), "the backup");
+
+        var ran = check(withBackup(backup.toString()));
+
+        assertThat(stub.resolve("unpacked")).hasContent("the backup");
+        assertThat(Files.readString(stub.resolve("argv"))).doesNotContain("pg_basebackup").contains("pg_hba.conf");
+        assertThat(ran.out()).doesNotContain("cannot read the backup");
+    }
+
+    @Test
+    void aBackupThatCannotBeUsed_isNotRun_andNoneIsTakenInItsPlace() throws Exception {
+        var backup = Files.writeString(dir.resolve("base.tar"), "the backup");
+
+        for (var missing : List.of(dir.resolve("none.tar").toString(), "")) {
+            var ran = check(withBackup(missing));
+
+            assertThat(ran.out()).startsWith(HEADER + "CHECK-ROWS NOT RUN cannot read the backup: ");
+            assertThat(ran.rc()).isEqualTo(4);
+        }
+        Files.writeString(stub.resolve("no-restore"), "");
+        var ran = check(withBackup(backup.toString()));
+
+        assertThat(ran.out()).isEqualTo(HEADER + "CHECK-ROWS NOT RUN unpacking into the copy failed (rc 1): No space left on device\n");
+        assertThat(ran.rc()).isEqualTo(4);
+        assertThat(Files.readString(stub.resolve("argv"))).doesNotContain("pg_basebackup").doesNotContain("pg_hba.conf");
+    }
+
+    @Test
+    void aBackupThatIsNotWhole_isNotRun_andTheCopyIsNeverStarted() throws Exception {
+        Files.writeString(stub.resolve("not-whole"), "");
+        var backup = Files.writeString(dir.resolve("base.tar"), "the backup");
+
+        for (var args : List.of(from("live-pg"), withBackup(backup.toString()))) {
+            Files.deleteIfExists(stub.resolve("argv"));
+            var ran = check(args);
+
+            assertThat(ran.out()).isEqualTo(HEADER + "CHECK-ROWS NOT RUN the backup is not whole: pg_verifybackup failed (rc 1): "
+                                            + "pg_verifybackup: error: checksum mismatch for file \"base/5/16384\"\n");
+            assertThat(ran.rc()).isEqualTo(4);
+            assertThat(Files.readString(stub.resolve("argv"))).doesNotContain("pg_hba.conf");
+            assertRemovedWhatItMade(1);
+        }
+    }
+
+    private List<String> withBackup(String path) {
+        return Stream.concat(from("live-pg").stream(), Stream.of("--backup", path)).toList();
     }
 
     @Test
@@ -271,7 +340,7 @@ class CheckRowsStubTest {
                            .map(line -> line.substring(line.indexOf('=') + 1))
                            .toList();
 
-        assertThat(secrets).hasSize(4);
+        assertThat(secrets).as("<<three keys; a copy of the files needs no password>>").hasSize(3);
         for (var secret : secrets) {
             assertThat(output).doesNotContain(secret);
             assertThat(Files.readString(stub.resolve("argv"))).doesNotContain(secret);

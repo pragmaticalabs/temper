@@ -33,6 +33,33 @@ class UpdateDrainTest {
     }
 
     @Test
+    void aRunningTicketRefusesBeforeTheMirrorAndTheBuildAndTheAgentIsNotTouched() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.ticket("aaaaaaaaaaaa", "accept.json", "grant.json");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<early rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<the early look names it>>").containsSubsequence("update: early look at the book", "REFUSED: in-flight: aaaaaaaaaaaa RUNNING")
+            .as("<<no slow stage was reached>>").doesNotContain("update: mirror").doesNotContain("update: build").doesNotContain("update: drain gate");
+        assertThat(fx.log("agent.log")).as("<<the agent is neither stopped nor started>>").isEmpty();
+    }
+
+    @Test
+    void anUnreadableBookRefusesBeforeTheMirrorAndTheAgentIsNotTouched() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.createSymbolicLink(fx.root.resolve("home/temper/.temper/tickets"), tmp.resolve("elsewhere"));
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<early unreadable rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<book unreadable named, nothing slow ran>>").contains("the host's ticket book cannot be read").doesNotContain("update: mirror");
+        assertThat(fx.log("agent.log")).as("<<the agent is not touched>>").isEmpty();
+    }
+
+    @Test
     void anOfferedTicketThatIsAcceptedAndNotStartedRefuses() throws Exception {
         var fx = new UpdateFixture(tmp, false);
 
@@ -85,7 +112,7 @@ class UpdateDrainTest {
     void theAgentIsStoppedBeforeTheBookIsReadAndRestoredWhenTheGateRefuses() throws Exception {
         var fx = new UpdateFixture(tmp, false);
 
-        fx.ticket("aaaaaaaaaaaa", "accept.json", "grant.json");
+        fx.put("accept-on-stop", "aaaaaaaaaaaa");  // the early look finds an empty book, so the gate is reached
 
         var r = fx.run(fx.main());
         var agent = fx.log("agent.log");
@@ -122,9 +149,8 @@ class UpdateDrainTest {
     @Test
     void anUnreadableBookRefusesAndRestoresTheAgent() throws Exception {
         var fx = new UpdateFixture(tmp, false);
-        var tickets = fx.root.resolve("home/temper/.temper/tickets");
 
-        Files.createSymbolicLink(tickets, tmp.resolve("elsewhere"));
+        fx.on("book-unreadable-on-stop");  // the early look finds no book, so the gate is reached
 
         var r = fx.run(fx.main());
 
@@ -168,13 +194,13 @@ class UpdateDrainTest {
         var fx = new UpdateFixture(tmp, false);
 
         fx.put("activity", activity);
-        fx.ticket("aaaaaaaaaaaa", "accept.json", "grant.json");
+        fx.put("accept-on-stop", "aaaaaaaaaaaa");  // the early look finds an empty book, so the gate is reached
 
         var r = fx.run(fx.main());
         var agent = fx.log("agent.log").lines().filter(l -> !l.equals("agent is-active")).toList();
 
         assertThat(r.rc()).as("<<%s rc>> %s", activity, r.out()).isEqualTo(3);
-        assertThat(r.out()).as("<<%s: the refusal is the drain gate's>> %s", activity, r.out()).contains("in-flight: aaaaaaaaaaaa RUNNING");
+        assertThat(r.out()).as("<<%s: the refusal is the drain gate's>> %s", activity, r.out()).contains("in-flight: aaaaaaaaaaaa OFFERED");
         assertThat(agent).as("<<%s: stopped, then restored>> %s", activity, r.out()).containsExactly("agent stop", "agent start");
     }
 
@@ -184,7 +210,7 @@ class UpdateDrainTest {
         var fx = new UpdateFixture(tmp, false);
 
         fx.put("activity", activity);
-        fx.ticket("aaaaaaaaaaaa", "accept.json", "grant.json");
+        fx.put("accept-on-stop", "aaaaaaaaaaaa");  // the early look finds an empty book, so the gate is reached
 
         var r = fx.run(fx.main());
         var agent = fx.log("agent.log").lines().filter(l -> !l.equals("agent is-active")).toList();
@@ -235,7 +261,7 @@ class UpdateDrainTest {
         var agent = fx.log("agent.log").lines().filter(l -> !l.equals("agent is-active")).toList();
 
         assertThat(r.rc()).as("<<the run still refuses its running ticket>> %s", r.out()).isEqualTo(3);
-        assertThat(agent).as("<<started first by the recovery, then the gate's stop and restore>>").containsExactly("agent start", "agent stop", "agent start");
+        assertThat(agent).as("<<started by the recovery; the early look refuses without stopping it>>").containsExactly("agent start");
         assertThat(Files.exists(state.resolve("agent-stopped"))).as("<<the marker is cleared>>").isFalse();
     }
 
@@ -254,7 +280,7 @@ class UpdateDrainTest {
         var agent = fx.log("agent.log").lines().filter(l -> !l.equals("agent is-active")).toList();
 
         assertThat(r.rc()).as("<<refuses its running ticket>> %s", r.out()).isEqualTo(3);
-        assertThat(agent).as("<<no recovery start (the agent was not running); the gate sees it inactive: stopped, never restored>>").containsExactly("agent stop");
+        assertThat(agent).as("<<no recovery start (the agent was not running); the early look refuses without touching it>>").isEmpty();
         assertThat(Files.exists(state.resolve("agent-stopped"))).as("<<the marker is cleared>>").isFalse();
     }
 

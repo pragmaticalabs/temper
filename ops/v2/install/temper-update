@@ -12,6 +12,7 @@ Order (every step before `install` writes only under STATE; nothing is installed
   3 conf         /etc/temper/update.conf (root-trusted file): the host-specific arguments of temper-provision, never an argument of this script
   4 lock         one run at a time (flock on LOCK)
   5 sweep        STATE's chain is walked first (enforcer STATE: state_trusted); an earlier run's leftovers: every tupd-* account is reaped, every directory below WORK is removed (enforcer FRESH: sweep)
+                 Then an early look at the host's ticket book: a ticket in flight refuses here, within seconds and with the agent untouched (early_look, #614); step 10 reads the book again
   6 mirror       STATE/temper.git: every entry root-owned, not group/other-writable, no link (enforcer MIRROR: mirror_trusted); fetch main; `git fsck --full`
                  (a tampered object is refused); SHA must be an ancestor of main there (enforcer ANCESTOR: on_main)
   7 checkout     two fresh clones at SHA below a fresh root-created run directory: `root-src` (root's, never handed to anyone: temper-provision reads it) and
@@ -783,6 +784,26 @@ def recover_agent(ctx):
     start_agent(ctx, "starting the agent a killed temper-update left stopped")
 
 
+def first_install(ctx):
+    """no temper account: there is no agent and no book yet; the LIB move creates the account."""
+    return not any(l[0] == "temper" for l in accounts(ctx))
+
+
+def refuse_in_flight(ctx):
+    flight = in_flight(ctx)
+    if flight:
+        raise Refuse("in-flight: %s\n  drain: `temper queue` lists them; `temper cancel <id> --lane <lane>` cancels one; or wait for it to seal, then run temper-update again" %
+                     ", ".join("%s %s" % f for f in flight))
+
+
+def early_look(ctx):
+    """DRAIN, the early half (#614): a host that still has a job in flight is refused within seconds, before the mirror and the build. It only reads: the agent is not stopped, so this answer does not hold
+    until the install; drain_gate stops the agent and reads the book again, and only that reading admits the install."""
+    stage("early look at the book")
+    if not first_install(ctx):
+        refuse_in_flight(ctx)
+
+
 def drain_gate(ctx):
     """DRAIN: stop the agent FIRST (no accept and no start can follow: only the agent starts a job, and `stop` returns when it has exited; the job units live on, the unit says so), THEN read the book,
     so the answer holds until the agent is installed. The agent is always stopped (whatever state it was in; a unit that is not loaded has nothing to stop). It is restored on every exit that leaves
@@ -790,17 +811,14 @@ def drain_gate(ctx):
     Every state but those two counts as running: deactivating and refreshing are restored too. The gate records what verify needs from ONE fact: the InvocationID read before the stop, and that a start
     (the restore, or agent-install's `enable --now` of the stopped agent) follows, so the ID must change. While the agent is stopped the controller sees the host silent (HostSilence: derived, nothing is sealed on silence)."""
     stage("drain gate")
-    if not any(l[0] == "temper" for l in accounts(ctx)):
-        return  # a first install: there is no agent and no book yet; the LIB move creates the account
+    if first_install(ctx):
+        return
     was = agent_activity(ctx)
     ctx.drain = {"invocation": agent_invocation(ctx)}  # before the stop: systemd keeps the ID of a stopped unit and replaces it only on a start
     mark_stopped(ctx, was)
     ctx.cleanups.append(lambda: restore_agent(ctx, was))
     run(ctx, user_systemctl(ctx) + ["stop", AGENT_UNIT], ok=(0, 5), what="stopping the agent for the drain gate")
-    flight = in_flight(ctx)
-    if flight:
-        raise Refuse("in-flight: %s\n  drain: `temper queue` lists them; `temper cancel <id> --lane <lane>` cancels one; or wait for it to seal, then run temper-update again" %
-                     ", ".join("%s %s" % f for f in flight))
+    refuse_in_flight(ctx)
 
 
 def install(ctx, conf, sha, out):
@@ -1030,6 +1048,7 @@ def execute(ctx, argv, env, sha):
         ctx.lock = take_lock(ctx)
         state_trusted(ctx)
         sweep(ctx)
+        early_look(ctx)
         out = built(ctx, sha, prepare(ctx, sha, conf))
         drain_gate(ctx)
     except (Refuse, OSError) as e:

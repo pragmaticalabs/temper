@@ -9,6 +9,8 @@ import java.security.MessageDigest;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
@@ -77,7 +79,7 @@ class CheckRowsEndToEndTest {
     }
 
     @Test
-    void goodRowsOfEveryKind_areAllRead_fromTheContainerAndFromADump() throws Exception {
+    void goodRowsOfEveryKind_areAllRead_fromTheContainer_fromADump_andFromABackup() throws Exception {
         var expected = """
                 %srows open-for-agents read 0 of 0
                 rows hosts read 1 of 1
@@ -105,6 +107,36 @@ class CheckRowsEndToEndTest {
 
         assertThat(fromDump.out()).isEqualTo(expected);
         assertThat(fromDump.rc()).isZero();
+
+        var backup = backup();
+        var fromBackup = check(release(builtArchive()), "--from", source.getContainerId(), "--backup", backup.toString());
+
+        assertThat(fromBackup.out()).isEqualTo(expected);
+        assertThat(fromBackup.rc()).isZero();
+    }
+
+    /// The two damages PostgreSQL does not name itself: it reads a zeroed block as an empty one, and tar sees intact headers in both files.
+    @Test
+    void aBackupWithAZeroedBlock_isNotRun_neverOkWithFewerRows() throws Exception {
+        var table = one("SELECT pg_relation_filepath('accepts')");
+        var backup = backup();
+        zeroFirstBlock(backup, table);
+
+        var ran = stoppedAtTheCopy(backup);
+
+        assertThat(ran.out()).startsWith(HEADER + "CHECK-ROWS NOT RUN the backup is not whole").contains("checksum mismatch for file \"" + table + "\"");
+        assertThat(ran.rc()).isEqualTo(4);
+    }
+
+    @Test
+    void aBackupWithoutItsLastWalSegment_isNotRun_beforeTheCopyStarts() throws Exception {
+        var backup = backup();
+        withoutLastWalSegment(backup);
+
+        var ran = stoppedAtTheCopy(backup);
+
+        assertThat(ran.out()).startsWith(HEADER + "CHECK-ROWS NOT RUN the backup is not whole");
+        assertThat(ran.rc()).isEqualTo(4);
     }
 
     @Test
@@ -357,6 +389,15 @@ class CheckRowsEndToEndTest {
     }
 
     private Ran check(Path release, String... origin) throws Exception {
+        return check(3, List.of(origin).contains("--dump") ? 7 : 6, release, origin);
+    }
+
+    /// A run that ends at the copy of the database: no controller was started, so no key was made.
+    private Ran stoppedAtTheCopy(Path backup) throws Exception {
+        return check(1, 0, release(builtArchive()), "--from", source.getContainerId(), "--backup", backup.toString());
+    }
+
+    private Ran check(int containers, int keys, Path release, String... origin) throws Exception {
         var shim = Files.createDirectories(dir.resolve("shim"));
         var argv = shim.resolve("argv");
         var env = shim.resolve("env");
@@ -370,7 +411,7 @@ class CheckRowsEndToEndTest {
                 """.formatted(argv, env));
         Files.setPosixFilePermissions(docker, PosixFilePermissions.fromString("rwx------"));
         Files.deleteIfExists(argv);
-        Files.deleteIfExists(env);
+        Files.writeString(env, "");
         // under target/, not the JVM's temp dir: the docker daemon must see the work dir it bind-mounts
         var tmp = Files.createDirectories(Path.of("target", "check-rows-tmp").toAbsolutePath());
         var before = rows();
@@ -389,7 +430,7 @@ class CheckRowsEndToEndTest {
 
         var calls = Files.readString(argv);
         var made = calls.lines().filter(line -> line.startsWith("run -d --name ")).map(line -> line.split(" ")[3]).toList();
-        assertThat(made).as("<<the database, the controller of the agents' release and the new one>> %s", ran.out()).hasSize(3);
+        assertThat(made).as("<<the database, the controller of the agents' release and the new one>> %s", ran.out()).hasSize(containers);
         for (var name : made) {
             assertThat(new ProcessBuilder("docker", "inspect", name).redirectOutput(ProcessBuilder.Redirect.DISCARD)
                                                                     .redirectError(ProcessBuilder.Redirect.DISCARD).start().waitFor())
@@ -400,12 +441,54 @@ class CheckRowsEndToEndTest {
                            .filter(line -> line.matches("(TERRA_API_KEYS__.*__KEY|POSTGRES_PASSWORD)=.*"))
                            .map(line -> line.substring(line.indexOf('=') + 1))
                            .toList();
-        assertThat(secrets).hasSize(7);
+        assertThat(secrets).as("<<three keys for each controller; only the empty database of a dump is given a password, a copy of the files has the source's>>")
+                           .hasSize(keys);
         for (var secret : secrets) {
             assertThat(calls).doesNotContain(secret);
             assertThat(ran.out()).doesNotContain(secret);
         }
         return ran;
+    }
+
+    private Path backup() throws Exception {
+        assertThat(source.execInContainer("sh", "-c", "pg_basebackup -U " + source.getUsername() + " -D - -Ft -X fetch -c fast > /tmp/base.tar").getExitCode())
+                .isZero();
+        var backup = dir.resolve("base.tar");
+        source.copyFileFromContainer("/tmp/base.tar", backup.toString());
+        return backup;
+    }
+
+    private record Member(String name, int header, int size) {
+        int end() {
+            return header + 512 + (size + 511) / 512 * 512;
+        }
+    }
+
+    private static List<Member> members(byte[] tar) {
+        var found = new ArrayList<Member>();
+        for (var at = 0; at + 512 <= tar.length && tar[at] != 0; at = found.getLast().end()) {
+            var name = new String(tar, at, 100, StandardCharsets.UTF_8);
+            var size = new String(tar, at + 124, 11, StandardCharsets.UTF_8);
+            found.add(new Member(name.substring(0, name.indexOf(0)), at, Integer.parseInt(size, 8)));
+        }
+        return found;
+    }
+
+    private static void zeroFirstBlock(Path backup, String table) throws IOException {
+        var tar = Files.readAllBytes(backup);
+        var member = members(tar).stream().filter(found -> found.name().equals(table)).findFirst().orElseThrow();
+        assertThat(member.size()).as("<<the table has a block>>").isGreaterThanOrEqualTo(8192);
+        Arrays.fill(tar, member.header() + 512, member.header() + 512 + 8192, (byte) 0);
+        Files.write(backup, tar);
+    }
+
+    private static void withoutLastWalSegment(Path backup) throws IOException {
+        var tar = Files.readAllBytes(backup);
+        var member = members(tar).stream().filter(found -> found.name().matches("pg_wal/[0-9A-F]{24}")).max(Comparator.comparing(Member::name)).orElseThrow();
+        try (var out = Files.newOutputStream(backup)) {
+            out.write(tar, 0, member.header());
+            out.write(tar, member.end(), tar.length - member.end());
+        }
     }
 
     private List<String> rows() throws SQLException {
