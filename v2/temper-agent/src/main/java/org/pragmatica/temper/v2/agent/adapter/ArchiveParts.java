@@ -16,6 +16,7 @@ import java.util.stream.Stream;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Functions.Fn2;
 import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -42,7 +43,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// `log-tail.txt` is the build log in the order it was written: the bootstrap pre-step's, the effective-POM step's when it did not finish, each run's `mvn.log` by run number, then a mutate unit's `mutate.log` (#437) or a script unit's `script.log` (#550), and last the `no-output` of a job that hung (#596). The cut takes the front, so the pre-steps' logs go before the runs'. It is the WHOLE log, streamed, never cut here: the cut to the last
 /// `ArchiveTars.LOG_LIMIT` bytes is `ArchiveTars`', so the `cuts` the record names are exact. `reports.xml` is one `<reports>` document with a `<report path="...">` per report file
 /// of the run (the `TEST-*.xml` of surefire and failsafe in the workspace and in the runs `job.sh` kept), the XML declaration of each dropped so the whole is well formed MARKED GUESS: the member's format is the design's
-/// "the report XML" and names nothing more. A unit that never ran (no launch marker) leaves no reports part; a part that cannot be written is a failure, never an empty part.
+/// "the report XML" and names nothing more. #583: a failing report too large for its share of the room keeps its start and its end, and the run's dumps stand after the failing reports as `<dump path="...">` entries. A unit that never ran (no launch marker) leaves no reports part; a part that cannot be written is a failure, never an empty part.
 public sealed interface ArchiveParts {
     String BUILD_LOG = "mvn.log";
     /// #437: a MUTATE unit execs its driver before the runs loop, so `runs/` is empty; the control's and every mutant's maven output is appended to `<out>/mutate.log` (`job.sh`, `JobFile`). It is the mutate ticket's build log, read after the run logs.
@@ -62,6 +63,10 @@ public sealed interface ArchiveParts {
     String NO_OUTPUT_NO_TEST = "no-output-no-test";
     String ROOT = "reports";
     String ENTRY = "report";
+    String DUMP = "dump";
+    /// MARKED GUESS (#583): a dump keeps its first 128 KiB, and all dumps of a ticket 512 KiB; three were seen, of 30 to 78 KB.
+    int DUMP_LIMIT = 128<< 10;
+    int DUMPS_LIMIT = 512<< 10;
 
     /// A report with a failure or an error holds one of these (a scan of the bytes: the same test the document has always made of the entry's text).
     List<byte[]> FAILURE_MARKS = List.of("<failure".getBytes(StandardCharsets.ISO_8859_1),
@@ -69,13 +74,14 @@ public sealed interface ArchiveParts {
 
     /// A ticket the unit left no output for (it never started: no `<out>/<id>`) has nothing to write; the parts stay as they are, and a part proven absent reads as empty.
     /// "No output" is the three-way answer (`directory`): a run directory that cannot be seen fails the seal, it is never taken for an absent one.
-    static Result<Unit> written(Path ticket, Path workspace, Path run) {
+    /// The answer is the bytes of failing reports left out of the document (#583), so the cut the record names stays exact.
+    static Result<Long> written(Path ticket, Path workspace, Path run) {
         return directory(run).flatMap(there -> there
                                                ? produced(ticket, workspace, run)
-                                               : success(unit()));
+                                               : success(0L));
     }
 
-    private static Result<Unit> produced(Path ticket, Path workspace, Path run) {
+    private static Result<Long> produced(Path ticket, Path workspace, Path run) {
         return Result.lift(unusable(ticket),
                            (ThrowingFn0<Path>)() -> Files.createDirectories(ticket))
                      .flatMap(_ -> logWritten(ticket.resolve(UploadPaths.LOG_TAIL),
@@ -265,22 +271,83 @@ public sealed interface ArchiveParts {
         return kind(path, _ -> true);
     }
 
-    private static Result<Unit> reportsWritten(Path target, Path workspace, Path run) {
+    private static Result<Long> reportsWritten(Path target, Path workspace, Path run) {
         return present(run.resolve(ReportFindings.MARKER)).flatMap(there -> there
                                                                             ? ReportFindings.marker(run).flatMap(marker -> collected(target,
                                                                                                                                      workspace,
                                                                                                                                      run,
                                                                                                                                      marker))
-                                                                            : success(unit()));
+                                                                            : success(0L));
     }
 
-    private static Result<Unit> collected(Path target, Path workspace, Path run, LaunchMarker marker) {
+    private static Result<Long> collected(Path target, Path workspace, Path run, LaunchMarker marker) {
         var kept = run.resolve(ReportFindings.RUNS);
 
-        return Result.allOf(Stream.of(workspace, kept).map(root -> partsUnder(root, marker, root.equals(kept))).toList()).flatMap(parts -> document(target,
-                                                                                                                                                    parts.stream()
-                                                                                                                                                         .flatMap(List::stream)
-                                                                                                                                                         .toList()));
+        return Result.all(gathered(workspace,
+                                   kept,
+                                   (root, keptRuns) -> partsUnder(root, marker, keptRuns)),
+                          gathered(workspace,
+                                   kept,
+                                   (root, keptRuns) -> dumpsUnder(root, marker, keptRuns)).flatMap(ArchiveParts::dumpEntries))
+                     .flatMap((parts, dumps) -> document(target, parts, dumps));
+    }
+
+    private static <T> Result<List<T>> gathered(Path workspace, Path kept, Fn2<Result<List<T>>, Path, Boolean> under) {
+        return Result.all(under.apply(workspace, false),
+                          under.apply(kept, true))
+                     .map((ofWorkspace, ofRuns) -> Stream.concat(ofWorkspace.stream(),
+                                                                 ofRuns.stream())
+                                                         .toList());
+    }
+
+    private static Result<List<Dump>> dumpsUnder(Path root, LaunchMarker marker, boolean keptRuns) {
+        return directory(root).flatMap(there -> there
+                                                ? ReportCounter.dumps(root, marker).map(files -> files.stream()
+                                                                                                      .map(file -> new Dump(file,
+                                                                                                                            pathOf(root,
+                                                                                                                                   file,
+                                                                                                                                   keptRuns)))
+                                                                                                      .toList())
+                                                : success(List.<Dump> of()));
+    }
+
+    /// A dump file of the run and its path as the document names it.
+    record Dump(Path file, String path) {}
+
+    /// The dumps' entries, escaped so the document stays well formed. A heap dump is named with its size and never read; a dump past `DUMPS_LIMIT` is not named, the last entry says how many.
+    private static Result<byte[]> dumpEntries(List<Dump> dumps) {
+        var shown = dumps.stream().limit(DUMPS_LIMIT / DUMP_LIMIT).toList();
+        var more = dumps.size() - shown.size();
+
+        return Result.allOf(shown.stream().map(ArchiveParts::dumpEntry).toList())
+                     .map(entries -> String.join("", entries) + (more > 0
+                                                                 ? entry("more", more + " more dump files, not kept")
+                                                                 : ""))
+                     .map(text -> text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static Result<String> dumpEntry(Dump dump) {
+        var limit = ReportCounter.isHeapDump(dump.file())
+                    ? 0
+                    : DUMP_LIMIT;
+
+        return HostAdapters.headOf(dump.file(),
+                                   limit,
+                                   unusable(dump.file()))
+                           .map(head -> entry(dump.path(),
+                                              dumpText(head)));
+    }
+
+    private static String dumpText(HostAdapters.Head head) {
+        var text = new String(head.first(), StandardCharsets.UTF_8);
+
+        return head.length() > head.first().length
+               ? text + "\n[first " + head.first().length + " of " + head.length() + " bytes]"
+               : text;
+    }
+
+    private static String entry(String path, String text) {
+        return "<" + DUMP + " path=\"" + escaped(path) + "\">\n" + escaped(text) + "\n</" + DUMP + ">\n";
     }
 
     /// A root that is not there holds no reports.
@@ -309,22 +376,48 @@ public sealed interface ArchiveParts {
     }
 
     /// One report in the document: the entry's opening and closing text around the file's bytes as written, less an XML declaration at the start (a second declaration inside the root would not be well formed).
-    /// `length` is the entry's bytes in the document, the key the failing reports are ordered by.
-    record Part(Path file, String path, int from, long size, boolean failing) {
+    /// `length` is the entry's bytes in the document, the key the failing reports are ordered by. `cut` bytes are left out of its middle (#583): the opening text then says how many, and a line stands in their place.
+    record Part(Path file, String path, int from, long size, boolean failing, long cut) {
         static Part part(Path file, String path, HostAdapters.Scanned scanned) {
-            return new Part(file, path, scanned.from(), scanned.size(), scanned.found());
+            return new Part(file, path, scanned.from(), scanned.size(), scanned.found(), 0);
         }
 
         byte[] opening() {
-            return ("<" + ENTRY + " path=\"" + escaped(path) + "\">\n").getBytes(StandardCharsets.UTF_8);
+            return ("<" + ENTRY + " path=\"" + escaped(path) + (cut > 0
+                                                                ? "\" cut=\"" + cut
+                                                                : "") + "\">\n").getBytes(StandardCharsets.UTF_8);
         }
 
         byte[] closing() {
             return ("\n</" + ENTRY + ">\n").getBytes(StandardCharsets.UTF_8);
         }
 
+        byte[] gap() {
+            return ("\n[" + cut + " bytes left out]\n").getBytes(StandardCharsets.UTF_8);
+        }
+
         long length() {
             return opening().length + (size - from) + closing().length;
+        }
+
+        /// The entry in at most `share` bytes. The texts of the largest possible cut are reckoned, so the entry never comes out longer.
+        Part within(long share) {
+            var most = new Part(file, path, from, size, failing, Math.max(size - from, 1));
+            var kept = Math.max(share - most.opening().length - most.gap().length - most.closing().length,
+                                0);
+
+            return length() <= share
+                   ? this
+                   : new Part(file, path, from, size, failing, Math.max(size - from - kept, 0));
+        }
+
+        /// The kept bytes: the first half from the report's start, the rest from its end.
+        long head() {
+            return (size - from - cut) / 2;
+        }
+
+        long tail() {
+            return size - from - cut - head();
         }
     }
 
@@ -410,13 +503,44 @@ public sealed interface ArchiveParts {
 
     /// The reports with a failure or an error come first, the smaller ones before the larger (a stable sort: equal sizes keep their path order), then the passing reports in path order: the archive's bound cuts `reports.xml` from its back (C-V279-R2 item 2), so what it takes is passing reports, then the largest failing one, and a failure in a small report is never behind a huge one.
     private static List<Part> failingFirst(List<Part> parts) {
-        return Stream.concat(parts.stream().filter(Part::failing).sorted(Comparator.comparingLong(Part::length)),
-                             parts.stream().filter(part -> !part.failing()))
-                     .toList();
+        return parts.stream()
+                    .filter(Part::failing)
+                    .sorted(Comparator.comparingLong(Part::length))
+                    .toList();
+    }
+
+    /// Every failing report within its share of the room (#583), so a large one no longer pushes out the others: the smaller ones stay whole and leave what they do not need to the larger.
+    private static List<Part> shared(List<Part> failing, long room) {
+        var share = share(failing, room);
+
+        return failing.stream()
+                      .map(part -> part.within(share))
+                      .toList();
+    }
+
+    /// `failing` is in the order of its lengths: from the first report longer than an equal part of what is left, all are, and that part is the share of each.
+    private static long share(List<Part> failing, long room) {
+        var left = room;
+
+        for (var at = 0; at < failing.size(); at++) {
+            var equal = left / (failing.size() - at);
+
+            if (failing.get(at).length() > equal) {
+                return equal;
+            }
+
+            left -= failing.get(at).length();
+        }
+
+        return Long.MAX_VALUE;
     }
 
     /// The document streamed to the target, one report at a time: the memory it takes is a copy buffer, whatever the size of the reports (C-378, the 253 MiB ticket that exhausted the agent's heap).
-    private static Result<Unit> document(Path target, List<Part> parts) {
+    private static Result<Long> document(Path target, List<Part> parts, byte[] dumps) {
+        var failing = shared(failingFirst(parts),
+                             ArchiveTars.REPORTS_SURE - dumps.length - opened(ROOT).length - closed(ROOT).length);
+        var passing = parts.stream().filter(part -> !part.failing()).toList();
+
         return Result.lift(unusable(target),
                            (ThrowingFn0<OutputStream>)() -> Files.newOutputStream(target,
                                                                                   StandardOpenOption.CREATE,
@@ -424,35 +548,74 @@ public sealed interface ArchiveParts {
                                                                                   StandardOpenOption.WRITE))
                      .flatMap(output -> closing(output,
                                                 streamed(output,
-                                                         failingFirst(parts),
+                                                         failing,
+                                                         dumps,
+                                                         passing,
                                                          unusable(target)),
-                                                target));
+                                                target))
+                     .map(_ -> failing.stream()
+                                      .mapToLong(Part::cut)
+                                      .sum());
     }
 
-    private static Result<Unit> streamed(OutputStream output, List<Part> ordered, Fn1<Cause, Throwable> failure) {
+    private static byte[] opened(String element) {
+        return ("<" + element + ">\n").getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static byte[] closed(String element) {
+        return ("</" + element + ">\n").getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static Result<Unit> streamed(OutputStream output,
+                                         List<Part> failing,
+                                         byte[] dumps,
+                                         List<Part> passing,
+                                         Fn1<Cause, Throwable> failure) {
         return written(output,
-                       ("<" + ROOT + ">\n").getBytes(StandardCharsets.UTF_8),
-                       failure).flatMap(_ -> ordered.stream()
-                                                    .reduce(success(unit()),
-                                                            (done, part) -> done.flatMap(_ -> entryWritten(output,
-                                                                                                           part,
-                                                                                                           failure)),
-                                                            (left, right) -> left))
+                       opened(ROOT),
+                       failure).flatMap(_ -> entriesWritten(output, failing, failure))
+                      .flatMap(_ -> written(output, dumps, failure))
+                      .flatMap(_ -> entriesWritten(output, passing, failure))
                       .flatMap(_ -> written(output,
-                                            ("</" + ROOT + ">\n").getBytes(StandardCharsets.UTF_8),
+                                            closed(ROOT),
                                             failure));
+    }
+
+    private static Result<Unit> entriesWritten(OutputStream output, List<Part> parts, Fn1<Cause, Throwable> failure) {
+        return parts.stream()
+                    .reduce(success(unit()),
+                            (done, part) -> done.flatMap(_ -> entryWritten(output, part, failure)),
+                            (left, right) -> left);
     }
 
     private static Result<Unit> entryWritten(OutputStream output, Part part, Fn1<Cause, Throwable> failure) {
         return written(output,
                        part.opening(),
-                       failure).flatMap(_ -> HostAdapters.appendedFromNoFollow(part.file(),
-                                                                               part.from(),
-                                                                               output,
-                                                                               unusable(part.file())))
+                       failure).flatMap(_ -> part.cut() == 0
+                                             ? HostAdapters.appendedFromNoFollow(part.file(),
+                                                                                 part.from(),
+                                                                                 output,
+                                                                                 unusable(part.file()))
+                                             : endsWritten(output, part, failure))
                       .flatMap(_ -> written(output,
                                             part.closing(),
                                             failure));
+    }
+
+    private static Result<Unit> endsWritten(OutputStream output, Part part, Fn1<Cause, Throwable> failure) {
+        return HostAdapters.rangeAppendedNoFollow(part.file(),
+                                                  part.from(),
+                                                  part.head(),
+                                                  output,
+                                                  unusable(part.file()))
+                           .flatMap(_ -> written(output,
+                                                 part.gap(),
+                                                 failure))
+                           .flatMap(_ -> HostAdapters.rangeAppendedNoFollow(part.file(),
+                                                                            part.size() - part.tail(),
+                                                                            part.tail(),
+                                                                            output,
+                                                                            unusable(part.file())));
     }
 
     private static Result<Unit> written(OutputStream output, byte[] bytes, Fn1<Cause, Throwable> failure) {

@@ -68,6 +68,16 @@ class FailedReportsTest {
         }
     }
 
+    /// A report the agent kept only the ends of failed, whether or not the failure itself is in them; a dump is printed as it was written.
+    @Test
+    void failed_printsACutReportAndTheDumps() throws Exception {
+        var answer = failed(Reply.ok("<reports>\n<report path=\"a/TEST-a.ATest.xml\" cut=\"7\">\nstart\n[7 bytes left out]\nend\n</report>\n"
+                                     + "<dump path=\"a/x.dump\">\n&quot;main&quot; Foo.&lt;init> &amp;lt;\n</dump>\n" + entry("c/TEST-c.CTest.xml", PASSED) + "</reports>\n"));
+
+        assertThat(answer.out()).isEqualTo("=== a/TEST-a.ATest.xml\nstart\n[7 bytes left out]\nend\n=== a/x.dump\n\"main\" Foo.<init> &lt;\n");
+        assertThat(answer.err()).isEmpty();
+    }
+
     @Test
     void failed_onARefusedRead_saysTheControllersReason() throws Exception {
         var answer = failed(new Reply(409, "{\"status\":409,\"detail\":\"not-ingested(RUNNING)\"}"));

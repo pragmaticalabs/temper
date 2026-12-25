@@ -411,6 +411,42 @@ public sealed interface HostAdapters {
                                                                           failure));
     }
 
+    /// `count` bytes of a file from `skip` on appended to the target stream, by an open that does not follow a link in its last name; a file that ends before them is a failure.
+    static Result<Unit> rangeAppendedNoFollow(Path file,
+                                              long skip,
+                                              long count,
+                                              OutputStream target,
+                                              Fn1<Cause, Throwable> failure) {
+        return openedNoFollow(file, failure).flatMap(input -> closedAfter(input,
+                                                                          Result.lift(failure,
+                                                                                      () -> input.skipNBytes(skip))
+                                                                                .flatMap(_ -> Result.lift(failure,
+                                                                                                          (ThrowingFn0<Long>)() -> copying(count,
+                                                                                                                                           target).apply(input)))
+                                                                                .mapToUnit(),
+                                                                          failure));
+    }
+
+    /// The bounded copy as a throwing function of the stream, so the I/O it does stays inside the lift that calls it.
+    private static ThrowingFn1<Long, InputStream> copying(long count, OutputStream target) {
+        return input -> {
+            var left = count;
+
+            while (left > 0) {
+                var chunk = input.readNBytes((int) Math.min(left, CHUNK));
+                /// At the file's end the skip of what is missing fails (`EOFException`).
+                if (chunk.length == 0) {
+                    input.skipNBytes(left);
+                }
+
+                target.write(chunk);
+                left -= chunk.length;
+            }
+
+            return count;
+        };
+    }
+
     /// The first `limit` bytes of a file and the file's whole length: a file longer than the limit is never read whole.
     static Result<Head> headOf(Path file, int limit, Fn1<Cause, Throwable> failure) {
         return opened(file, failure).flatMap(input -> closedAfter(input,

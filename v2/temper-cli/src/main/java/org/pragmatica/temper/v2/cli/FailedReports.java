@@ -1,17 +1,22 @@
 package org.pragmatica.temper.v2.cli;
 
 import java.util.Arrays;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 
 /// The failed test reports of an archive's `reports.xml` (#583), printed whole with the output of their classes: `=== <path>`, then the report.
 /// The document is read as text, not as XML, because the archive's bound may have cut its end; the last report printed is then the cut one, and
-/// the note on stderr says so. A report counts as failed by the agent's own test: it holds `<failure` or `<error`. MARKED GUESS: a class
+/// the note on stderr says so. A report counts as failed by the agent's own test: it holds `<failure` or `<error`; one the agent kept only the
+/// start and end of (`cut="N"`) failed too. The dumps of crashed test JVMs follow the failed reports. MARKED GUESS: a class
 /// whose captured output holds a line starting with `<report path="` is printed as two; the first keeps the failure.
 sealed interface FailedReports {
-    String BOUNDARY = "(?m)^<report path=\"";
-    String OPENED = "\">\n";
+    String BOUNDARY = "(?m)^<(?=(?:report|dump) path=\")";
+    String OPENED = "(?:report|dump) path=\"([^\"]*)\"(?: cut=\"\\d+\")?>\n";
+    String CUT_REPORT = "report path=\"[^\"]*\" cut=\"";
+    String DUMP = "dump path=\"";
     String CLOSED = "\n</report>\n";
+    String DUMP_CLOSED = "\n</dump>\n";
     String WHOLE = "</reports>\n";
     String NONE = "no failed test report is kept for this ticket\n";
 
@@ -39,16 +44,26 @@ sealed interface FailedReports {
     }
 
     private static boolean failed(String report) {
-        return report.contains("<failure") || report.contains("<error");
+        return report.startsWith(DUMP) || report.contains("<failure") || report.contains("<error") || Pattern.compile(CUT_REPORT)
+                                                                                                             .matcher(report)
+                                                                                                             .lookingAt();
     }
 
     private static String printed(String report) {
-        var end = report.lastIndexOf(CLOSED);
+        var dump = report.startsWith(DUMP);
+        var end = report.lastIndexOf(dump
+                                     ? DUMP_CLOSED
+                                     : CLOSED);
         var kept = end < 0
                    ? report
                    : report.substring(0, end);
+        var text = "=== " + kept.replaceFirst(OPENED, "$1\n") + "\n";
 
-        return "=== " + kept.replaceFirst(OPENED, "\n") + "\n";
+        return dump
+               ? text.replace("&lt;", "<")
+                     .replace("&quot;", "\"")
+                     .replace("&amp;", "&")
+               : text;
     }
 
     record unused() implements FailedReports {}
