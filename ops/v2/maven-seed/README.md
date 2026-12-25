@@ -14,6 +14,8 @@ All of it belongs to `temper`, nothing needs root:
 
 Read-only here is protection against a mistake, not against a job: jobs run as the same user.
 
+This directory stands outside `ops/v2/provision` on purpose: what runs there runs as root and writes only through `root-io`; `make.py` is run as `temper`, never as root.
+
 ## What may be in it
 - Every release that a green build downloaded from Central, checked against Central's checksum.
 - Of `org/pragmatica*` only the versions in `own-published.txt`. Its rule is at the top of the file: published, by name and version, never a SNAPSHOT, never a version that a tree
