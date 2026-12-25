@@ -21,8 +21,8 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// latest poll was held by a reservation; the next poll that is not clears it and takes its own time as `reservedAt`.
 /// `kinds` (#550) are the job kinds the latest poll said its agent runs, only those this controller knows, each once, so a poll cannot grow the row; absent when the
 /// poll named none and in a report stored before it existed.
-/// `idleSince` is the controller's time of the first of the unbroken polls, up to the latest, in which the ACTIVE host held no job, neither accepted nor running
-/// (`Host.reported`, `host-idle`). `releasedAt` cannot say it: a job that ends while the host reports `H=0` raises no `free`. Absent while the latest poll holds
+/// `idleSince` is the controller's time of the first of the unbroken polls, up to the latest, in which the host held no job, neither accepted nor running,
+/// in the state it is in (`Host.reported`, `host-idle`, `host-closed`). `releasedAt` cannot say it: a job that ends while the host reports `H=0` raises no `free`. Absent while the latest poll holds
 /// a job and in a report stored before it existed (the next poll then starts it).
 /// `mirrors` (#565) are the repositories the latest poll said its agent holds a mirror of, as it spelled them; absent when the poll named no list and in a report
 /// stored before it existed, which is not the same as an empty list (`Host.holds`).

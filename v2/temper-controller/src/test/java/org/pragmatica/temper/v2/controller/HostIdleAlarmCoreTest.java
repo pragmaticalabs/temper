@@ -113,7 +113,7 @@ class HostIdleAlarmCoreTest {
     @Test
     void aDrainingHost_opensNothing_andItsIdleTimeStartsAtTheUndrain() {
         var draining = idling(inState(fresh(), HostState.DRAINING), 10, 0, 900);
-        var undrained = polled(inState(draining, HostState.ACTIVE), idle(10), 930);
+        var undrained = polled(draining.undrained().unwrap(), idle(10), 930);
 
         assertThat(alarms(small(), draining, 901)).isEmpty();
         assertThat(alarms(small(), undrained, 931)).isEmpty();
@@ -154,6 +154,15 @@ class HostIdleAlarmCoreTest {
         assertThat(closed(small(), left, 3601)).containsExactly("host-closed(h1)");
         assertThat(alarms(small(), left, 3601)).isEmpty();
         assertThat(closed(small(), idling(fresh(), 10, 0, 3600), 3601)).as("an ACTIVE host is host-idle").isEmpty();
+    }
+
+    /// Breaking input: a host that was idle for 50 minutes when it was drained; closed for 10, it is not one somebody forgot.
+    @Test
+    void aHostDrainedWhileIdle_countsFromTheDrain() {
+        var drained = idling(idling(fresh(), 10, 0, 3000).drained().unwrap(), 10, 3030, 6630);
+
+        assertThat(closed(small(), drained, 6630)).isEmpty();
+        assertThat(closed(small(), drained, 6631)).containsExactly("host-closed(h1)");
     }
 
     @Test

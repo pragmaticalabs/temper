@@ -50,10 +50,10 @@ class RebookedAnswerTest {
     /// The repeat's own rows matter more than the names of a run that counts for nothing.
     @Test
     void briefKeepsOnlyTheirNumber_whenTheLineIsFull() {
-        var rows = IntStream.rangeClosed(10, 60).mapToObj(n -> "\"r" + n + "\":\"RED\"").collect(Collectors.joining(","));
+        var rows = IntStream.rangeClosed(10, 69).mapToObj(n -> "\"r" + n + "\":\"RED\"").collect(Collectors.joining(","));
         var line = BriefLine.brief(failedBefore(3, ",\"verdict\":\"PASSED\",\"record\":{\"mutate\":{\"rows\":{" + rows + "}}}")).unwrap();
 
-        assertThat(line).contains("r10=RED").contains("r60=RED").endsWith(" | failed in the replaced run: 3 tests");
+        assertThat(line).contains("r10=RED").contains("r69=RED").endsWith(" | failed in the replaced run: 3 tests");
         assertThat(line.length()).isLessThanOrEqualTo(600);
     }
 }
