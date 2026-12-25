@@ -30,7 +30,7 @@ class BaseMissingIsFetchedOnceAtStartTest {
     }
 
     @Test
-    void aBaseThatIsStillMissingAfterTheFetch_isSealedLostStartFailed_withoutAThirdTry(@TempDir Path root, @TempDir Path state, @TempDir Path quiet) throws Exception {
+    void aBaseThatIsStillMissingAfterBothFetches_isSealedLostStartFailed_withoutAFurtherTry(@TempDir Path root, @TempDir Path state, @TempDir Path quiet) throws Exception {
         try (var path = new StartPathFixture(root).lackingBase(100)) {
             var wiring = path.wiring(state);
             var loop = path.loop(wiring, quiet, new ArrayList<>());
@@ -39,7 +39,8 @@ class BaseMissingIsFetchedOnceAtStartTest {
             assertThat(StartPathFixture.pollsUntil(loop, () -> wiring.has(StartPathFixture.ID, BookPaths.DURABLE), SECONDS)).as("the ticket is sealed").isTrue();
             assertThat(StartPathFixture.verdictOf(StartPathFixture.recordOf(wiring))).as("the verdict").isEqualTo("LOST(start-failed)");
             assertThat(path.mirrorFetches()).as("the mirror is fetched once").isEqualTo(1);
-            assertThat(path.calls("bundle verify")).as("verified twice, never a third time").isEqualTo(2);
+            assertThat(path.calls("fetch --quiet --no-tags origin " + "b".repeat(40))).as("the base is asked for once by its id").isEqualTo(1);
+            assertThat(path.calls("bundle verify")).as("verified after each fetch, never a fourth time").isEqualTo(3);
             assertThat(path.started).as("no unit").isEmpty();
         }
     }

@@ -32,6 +32,9 @@ import static org.pragmatica.lang.Result.success;
 /// (C-S2-PARSE-4, C-S2-PARSE-5); `number` reads one token of text that is not a file (a command's output). `HostReadGateTest` refuses any other
 /// parsing of host text in the agent's main code.
 public sealed interface HostText {
+    /// A commit named on a line of git's refusal: the full id, then a space or the line's end.
+    Pattern NAMED_COMMIT = Pattern.compile("(?m)^error: ([0-9a-f]{40})(?= |$)");
+
     /// The file of a table entry that has no cgroup in it, read against the entry's grammar.
     static Result<HostTable> read(HostFiles files, HostPath file) {
         return files.read(file.path())
@@ -281,14 +284,27 @@ public sealed interface HostText {
                                     .result();
     }
 
-    /// A text whose first line is the form's line: the table holds that line.
+    /// A text whose first line is the form's line: the table holds that line, and as its list the commits the lines after it name.
     private static Result<HostTable> opened(Grammar grammar, Form.Opening form, String text) {
         return Option.from(text.lines().findFirst())
                      .filter(form.line()::equals)
                      .toResult(HostError.Malformed.malformed(grammar.what(),
                                                              "does not open with " + form.line()))
                      .map(line -> HostTable.hostTable(grammar.what(),
-                                                      line));
+                                                      Map.of(),
+                                                      Map.of(),
+                                                      Map.of(grammar.what(),
+                                                             line),
+                                                      Map.of(grammar.what(),
+                                                             commitsNamed(text))));
+    }
+
+    /// The commits of the lines `error: <id> <subject>`, in their order; any other line names none.
+    private static List<String> commitsNamed(String text) {
+        return NAMED_COMMIT.matcher(text)
+                           .results()
+                           .map(found -> found.group(1))
+                           .toList();
     }
 
     /// One line of words at single spaces: the table holds them as the names under the grammar's `what`.

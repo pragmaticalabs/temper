@@ -113,6 +113,45 @@ class SourceWorkspaceTest {
         assertThat(gitCalls.stream().filter(call -> call.contains(" fetch ") && call.endsWith(" origin")).count()).as("the mirror is fetched once").isEqualTo(1);
     }
 
+    /// The base of a merge queue's run after GitHub deleted its branch: no branch of `origin` holds it, and `origin` still serves it by id (temper#610).
+    @Test
+    void aBaseOnNoBranchOfOrigin_isFetchedByItsId_andTheWorkspaceIsMade() throws Exception {
+        var behind = behindAnOriginWithoutBranches(true);
+        var workspace = directory.resolve("ws/t-3c");
+        var made = unguarded(fetching(bundle), counting(), behind).prepare(sha256(bundle), head, workspace);
+
+        assertThat(made.isSuccess()).as(describe(made)).isTrue();
+        assertThat(git(workspace, "rev-parse", "HEAD").strip()).isEqualTo(head);
+        assertThat(gitCalls.stream().filter(call -> call.endsWith(" origin " + base + ":refs/srcb/" + base)).count()).as("asked for once by id").isEqualTo(1);
+    }
+
+    @Test
+    void aBaseThatOriginDoesNotServe_isRefusedNamed_afterOneFetchByItsId() throws Exception {
+        var behind = behindAnOriginWithoutBranches(false);
+        var refused = unguarded(fetching(bundle), counting(), behind).prepare(sha256(bundle), head, directory.resolve("ws/t-3d"));
+
+        assertThat(cause(refused)).isInstanceOf(SourceError.BaseMissing.class);
+        assertThat(cause(refused).message()).contains(base);
+        assertThat(gitCalls.stream().filter(call -> call.contains("refs/srcb/")).count()).as("asked for once by id").isEqualTo(1);
+    }
+
+    /// A mirror without the base, whose `origin` has no branch; `served` says whether `origin` holds the base's commit all the same.
+    private Path behindAnOriginWithoutBranches(boolean served) throws Exception {
+        var origin = directory.resolve("origin.git");
+        var behind = directory.resolve("behind-queue");
+
+        git(directory, "init", "-q", "--bare", origin.toString());
+        git(origin, "config", "uploadpack.allowAnySHA1InWant", "true");
+        if (served) {
+            git(origin, "fetch", "-q", work.toString(), base);
+            Files.deleteIfExists(origin.resolve("FETCH_HEAD"));
+        }
+        git(directory, "init", "-q", "--bare", behind.toString());
+        git(behind, "remote", "add", "origin", origin.toString());
+        quiet(behind);
+        return behind;
+    }
+
     @Test
     void aBundleOf64MiBPlusOne_isRefusedBeforeGitOrTheHashRuns() {
         var oversized = new byte[(64 << 20) + 1];

@@ -20,6 +20,7 @@ import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.Grammar;
+import org.pragmatica.temper.v2.agent.seam.HostTable;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.source.SourceError;
 import org.pragmatica.temper.v2.agent.source.SourceFetch;
@@ -214,10 +215,17 @@ public record SourceWorkspace(SourceFetch fetch,
                                                                                                                                 SourceWorkspace::unverifiable));
     }
 
-    /// A base the mirror lacks may be a commit it has not fetched yet: the mirror is brought up to date ONCE and the bundle verified once more, and a second
-    /// miss is the refusal (C-SSTART-B2-SOURCE item 3; the whole preparation is bounded by its deadline, so the retry is never a loop). Any other refusal is final.
+    /// A base the mirror lacks may be a commit it has not fetched yet: the mirror is brought up to date ONCE and the bundle verified once more. A base still
+    /// missing may be on no branch of `origin` any more (the branch of a merge queue is deleted, temper#610): it is asked of `origin` ONCE by its id, and a third
+    /// miss is the refusal (the whole preparation is bounded by its deadline, so this is never a loop). Any other refusal is final.
     private Result<Unit> verified(Path file) {
-        return verification(file).fold(cause -> refetched(cause, file), done -> Result.success(done));
+        return retried(retried(verification(file), file, _ -> updated()), file, this::basesFetched);
+    }
+
+    private Result<Unit> retried(Result<Unit> tried,
+                                 Path file,
+                                 Fn1<Result<Boolean>, SourceError.BaseMissing> fetching) {
+        return tried.fold(cause -> refetched(cause, file, fetching), done -> Result.success(done));
     }
 
     private Result<Unit> verification(Path file) {
@@ -227,11 +235,12 @@ public record SourceWorkspace(SourceFetch fetch,
     /// FER (degrade forward): a fetch that fails (no `origin`, no network) leaves the base as missing as it was, so the refusal is the `BaseMissing` the first
     /// verification gave, named, and not the fetch's own failure: the guarantee is that a base the host cannot supply is one refusal whatever the reason, the
     /// mechanism is that the fetch's failure is dropped for the first verification's cause. `SourceWorkspaceTest` pins it with a mirror that has no remote.
-    private Result<Unit> refetched(Cause cause, Path file) {
-        return cause instanceof SourceError.BaseMissing
-               ? updated().flatMap(updated -> updated
-                                              ? verification(file)
-                                              : cause.<Unit> result())
+    private Result<Unit> refetched(Cause cause, Path file, Fn1<Result<Boolean>, SourceError.BaseMissing> fetching) {
+        return cause instanceof SourceError.BaseMissing missing
+               ? fetching.apply(missing)
+                         .flatMap(updated -> updated
+                                             ? verification(file)
+                                             : cause.<Unit> result())
                : cause.<Unit> result();
     }
 
@@ -240,6 +249,22 @@ public record SourceWorkspace(SourceFetch fetch,
     /// a missing base.
     private Result<Boolean> updated() {
         return accepted("fetch", "--quiet", "--no-tags", "origin");
+    }
+
+    /// The commits the refusal names, fetched by id and pinned like a bundle's head; false when `origin` does not serve one of them.
+    private Result<Boolean> basesFetched(SourceError.BaseMissing missing) {
+        return HostText.table(Grammar.PREREQUISITES_MISSING,
+                              missing.detail())
+                       .flatMap(HostTable::list)
+                       .flatMap(this::fetchedById);
+    }
+
+    private Result<Boolean> fetchedById(List<String> bases) {
+        return bases.isEmpty()
+               ? Result.success(false)
+               : accepted(Stream.concat(Stream.of("fetch", "--quiet", "--no-tags", "origin"),
+                                        bases.stream().map(base -> base + ":refs/srcb/" + base))
+                                .toArray(String[]::new));
     }
 
     /// Whether git answered zero; a call that ended without git's own answer is a failure.
