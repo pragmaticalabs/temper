@@ -177,7 +177,8 @@ public record HostBook(HostFiles files,
                                               tickets,
                                               agentCgroup,
                                               read.a())
-                                   .map(admission -> admission.withOverbook(overbooking.percent())))
+                                   .map(admission -> admission.withOverbook(overbooking.percent(),
+                                                                            overbooking.paced())))
                      .flatMap((guards, admission) -> admission.decide(offer,
                                                                       override(guards))
                                                               .flatMap(decision -> diskGated(offer, guards, decision))
@@ -206,11 +207,16 @@ public record HostBook(HostFiles files,
             case Decision.Accepted accepted -> isolated("accept",
                                                         offer.id(),
                                                         listedRefused(offer.id(),
-                                                                      writer.accept(accepted.record().withSpec(offer.spec()).withSource(offer.source()))).map(done -> refusals.forget(accepted.record()
-                                                                                                                                                                                              .id())),
+                                                                      writer.accept(accepted.record().withSpec(offer.spec()).withSource(offer.source()))).map(_ -> taken(accepted)),
                                                         unit());
             case Decision.Refused refused -> success(refusals.record(refused.listed(), why(guards, refused.why())));
         };
+    }
+
+    private Unit taken(Decision.Accepted accepted) {
+        overbooking.accepted();
+
+        return refusals.forget(accepted.record().id());
     }
 
     /// A refusal while the headroom is held at zero is the host's, whatever the size of the job: `over-headroom while closed [reserve-low]`; no name between the brackets is the image gate.

@@ -5,7 +5,8 @@ public enum Bound {
     H("H"),
     PERCENT("percent of H"),
     MEMORY("memory really free"),
-    LOAD("load");
+    LOAD("load"),
+    PACE("one job per 2 minutes above H");
     private final String text;
     Bound(String text) {
         this.text = text;

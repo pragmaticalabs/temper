@@ -280,13 +280,15 @@ public record Grammar(String what,
                                                   List.of(Shape.COUNT, Shape.KILOBYTES),
                                                   List.of("MemTotal", "MemFree", "KReclaimable"));
 
+    /// The 1-minute figure of `LOADAVG`.
+    public static final String LOAD_ONE = "one";
     /// The 15-minute figure of `LOADAVG`.
     public static final String LOAD_FIFTEEN = "fifteen";
 
-    /// `/proc/loadavg`: the one record `0.52 0.58 0.59 2/1234 56789`; only the third figure, the 15-minute load, is read.
+    /// `/proc/loadavg`: the one record `0.52 0.58 0.59 2/1234 56789`; the first and the third figure, the 1-minute and the 15-minute load, are read.
     public static final Grammar LOADAVG = grammar("loadavg",
                                                   Form.records(" ",
-                                                               List.of(Field.ANY_WORD,
+                                                               List.of(Field.field(LOAD_ONE, Field.Kind.WORD),
                                                                        Field.ANY_WORD,
                                                                        Field.field(LOAD_FIFTEEN, Field.Kind.WORD),
                                                                        Field.ANY_WORD,

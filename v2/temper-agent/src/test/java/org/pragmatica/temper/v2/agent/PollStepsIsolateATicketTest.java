@@ -24,6 +24,7 @@ import org.pragmatica.temper.v2.agent.adapter.Unknowns;
 import org.pragmatica.temper.v2.agent.book.AcceptRecord;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.adapter.BookWriter;
+import org.pragmatica.temper.v2.agent.adapter.HostClock;
 import org.pragmatica.temper.v2.agent.entry.FaultHook;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.entry.PollReply;
@@ -78,7 +79,7 @@ class PollStepsIsolateATicketTest {
         var writer = new FailingAcceptWriter(A);
         var refusals = Refusals.refusals(_ -> {});
         var book = HostBook.hostBook(WiredFixture.quiet(root).files(), BookStores.jsonStore(FakeTickets.empty()), BookFixture.AGENT_CG, WiredFixture.PLENTY,
-                                     WiredFixture.terms(), writer, refusals, Unknowns.unknowns(), Overbooking.overbooking(), alarm -> {}, ImageGate.unguarded());
+                                     WiredFixture.terms(), writer, refusals, Unknowns.unknowns(), Overbooking.overbooking(HostClock.system()), alarm -> {}, ImageGate.unguarded());
         var calls = new EntryFixtures.Calls();
         var reply = new PollReply.Answered(EntryFixtures.answer(Option.none(), List.of(BookFixture.offer(A.value(), BookFixture.GIB), BookFixture.offer(B.value(), BookFixture.GIB)), List.of(), List.of()));
         var loop = PollLoop.pollLoop(EntryFixtures.source(calls), EntryFixtures.answering(calls, reply), book, EntryFixtures.extras(calls),
