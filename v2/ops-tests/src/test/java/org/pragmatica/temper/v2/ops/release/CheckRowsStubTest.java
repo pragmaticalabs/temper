@@ -322,7 +322,7 @@ class CheckRowsStubTest {
                            .map(line -> line.substring(line.indexOf('=') + 1))
                            .toList();
 
-        assertThat(secrets).hasSize(4);
+        assertThat(secrets).as("<<three keys; a copy of the files needs no password>>").hasSize(3);
         for (var secret : secrets) {
             assertThat(output).doesNotContain(secret);
             assertThat(Files.readString(stub.resolve("argv"))).doesNotContain(secret);
