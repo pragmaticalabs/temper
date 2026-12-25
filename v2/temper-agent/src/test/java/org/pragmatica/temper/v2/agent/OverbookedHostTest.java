@@ -117,8 +117,10 @@ class OverbookedHostTest {
         return withAvailable(sliced(WiredFixture.quiet(root)), "MemAvailable:   " + available / 1024 + " kB\n");
     }
 
+    /// With its slices, and calm: without a load nothing goes above H.
     private static FakeHost sliced(FakeHost host) {
-        return host.cgroup(Cgroups.LOGIN, 3 * GIB, FakeHost.stat(0, 0, 0, 0, 0))
+        return host.file(HostPath.LOADAVG.path(), "0.10 0.20 0.10 2/1234 56789\n")
+                   .cgroup(Cgroups.LOGIN, 3 * GIB, FakeHost.stat(0, 0, 0, 0, 0))
                    .cgroup(Cgroups.STANDING, 4 * GIB, FakeHost.stat(0, 0, 0, 0, 0));
     }
 
@@ -269,14 +271,47 @@ class OverbookedHostTest {
         assertThat(agent.held()).as("above the limit, no percent").containsExactly(A, C);
     }
 
+    /// The first job is within H, the second passes it: the load judges the second alone.
     @Test
-    void aLoadThatCannotBeRead_refusesNothing(@TempDir Path root) {
+    void belowThreeQuartersPerThreadAJobGoesAboveH_byEitherFigure(@TempDir Path root) {
+        assertThat(opened(root.resolve("a"), perThread("0.74") + " 0.20 " + perThread("0.74")).held()).containsExactly(A, B);
+        assertHeldAtH(opened(root.resolve("b"), perThread("0.76") + " 0.20 0.10"));
+        assertHeldAtH(opened(root.resolve("c"), "0.10 0.20 " + perThread("0.76")));
+        assertHeldAtH(opened(root.resolve("d"), perThread("0.75") + " 0.20 0.10"));
+        assertHeldAtH(opened(root.resolve("e"), "0.10 0.20 " + perThread("0.75")));
+    }
+
+    @Test
+    void withoutTheOneMinuteLoad_nothingGoesAboveH(@TempDir Path root) {
+        assertHeldAtH(opened(root.resolve("a"), "x 0.20 0.10"));
+        assertThat(opened(root.resolve("b"), "0.10 0.20 x").held()).as("the 1-minute figure alone").containsExactly(A, B);
+
+        var unread = agent(root.resolve("c"), PLENTY);
+
+        unread.host.unreadable(HostPath.LOADAVG.path());
+        assertHeldAtH(offered(unread));
+    }
+
+    /// 7 of 8 GiB are taken, then 5 GiB are offered, which 150 percent would allow, and 1 GiB, which H holds.
+    private static Agent opened(Path root, String loads) {
         var agent = agent(root, PLENTY);
 
-        agent.host.unreadable(HostPath.LOADAVG.path());
-        agent.polls(overbooked(offer(A, 7 * GIB))).polls(overbooked(offer(B, 5 * GIB)));
+        agent.host.file(HostPath.LOADAVG.path(), loads + " 2/1234 56789\n");
+        return offered(agent);
+    }
 
-        assertThat(agent.held()).containsExactly(A, B);
+    private static Agent offered(Agent agent) {
+        return agent.polls(overbooked(offer(A, 7 * GIB))).polls(overbooked(offer(B, 5 * GIB))).polls(overbooked(offer(C, GIB)));
+    }
+
+    private static void assertHeldAtH(Agent agent) {
+        assertThat(agent.held()).as("up to H").containsExactly(A, C);
+        assertThat(agent.journal).singleElement().asString().contains(B + ": over-headroom: load above H;");
+        assertThat(agent.polls.getLast().free()).as("what H leaves").isEqualTo(GIB);
+    }
+
+    private static String perThread(String load) {
+        return new BigDecimal(load).multiply(BigDecimal.valueOf(Runtime.getRuntime().availableProcessors())).toPlainString();
     }
 
     @Test

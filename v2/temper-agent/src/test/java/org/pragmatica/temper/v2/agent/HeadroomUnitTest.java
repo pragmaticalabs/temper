@@ -107,7 +107,7 @@ class HeadroomUnitTest {
         "H is 0 with a book,                          0,  2147483648, 42949672960,          0, false, 0",
         "loaded,                             8589934592,           0, 42949672960,          0, true,  0"})
     void freeOnAnOverbookedHost(String name, long h, long book, Long available, long unstarted, boolean loaded, long free) {
-        var overbook = Overbook.overbook(150, Option.option(available), unstarted, loaded, false);
+        var overbook = Overbook.overbook(150, Option.option(available), unstarted, loaded, false, false);
 
         assertThat(Headroom.free(h, book, Option.some(overbook))).isEqualTo(free);
     }
@@ -115,7 +115,7 @@ class HeadroomUnitTest {
     @ParameterizedTest(name = "book {0}")
     @CsvSource({"4294967296, 4294967296", "8589934591, 1", "8589934592, 0", "10737418240, 0"})
     void aPacedHostHasFreeWhatHLeaves_andNothingAboveIt(long book, long free) {
-        var overbook = Overbook.overbook(150, Option.some(42949672960L), 0, false, true);
+        var overbook = Overbook.overbook(150, Option.some(42949672960L), 0, false, false, true);
 
         assertThat(Headroom.free(8589934592L, book, Option.some(overbook))).isEqualTo(free);
     }
