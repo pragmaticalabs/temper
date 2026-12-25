@@ -8,7 +8,9 @@ so the release's migrations run on the real rows too, and every row is read back
 Before that, the release in --agents (the one the agents run now) reads every OPEN ticket of the same copy: an open ticket's spec travels to an
 agent, and one spec an agent cannot decode loses it the whole poll answer. That release's own controller is the test, because it holds the same
 decoder. A ticket submitted after the copy was taken is not covered here; the submit rules are.
-CONTAINER is only ever read (`pg_dump` inside it; a dump this run no longer needs has its session ended). Run it as a user who may use docker.
+CONTAINER is only ever read (`pg_basebackup` inside it, which asks it for one checkpoint; a copy this run no longer needs has its session ended). It
+copies files, not rows: pg_dump unpacks every stored log and packs it again, 22 minutes where the files take seconds. The copy is therefore the whole
+cluster, with the users and passwords of CONTAINER, and runs CONTAINER's own image. Run it as a user who may use docker.
 A run that was killed (SIGKILL) leaves its containers, with live rows, and its work dir, with its keys, until the next run removes them.
 
 Exit: 0 `CHECK-ROWS OK <sha>`; 3 `CHECK-ROWS REFUSED <n>` (a row the release, or the agents, cannot read); 4 `CHECK-ROWS NOT RUN <why>` (the check itself
@@ -33,7 +35,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 ZIP = "temperd-terra.zip"
-DB = "temper"  # database and user of the copy
+DB = "temper"  # database and user of the copy with --dump; with --from it has those of the source
 PG_MEMORY = "2g"
 CONTROLLER_MEMORY = "2560m"
 XMX = "1536m"
@@ -46,6 +48,9 @@ NEW = "ctl"
 PG_READY_S = 120
 READY_S = 180
 COPY_S = 1800
+COPIED = "/tmp/copied"  # in the copy: its files are complete, postgres may start
+# only the controller in the copy's own network, and docker exec, reach it: the source's access rules do not apply to it
+ACCESS = "local all all trust\nhost all all 127.0.0.1/32 trust\n"
 REQUEST_S = 60
 LABEL = "org.pragmatica.temper.check-rows"
 GIB = 1024 ** 3
@@ -125,7 +130,9 @@ class Run:
         self.tag = "check-rows-%s" % secrets.token_hex(6)
         self.containers = []  # only the names THIS run made: nothing else is ever removed
         self.work = None
-        self.dumping = None  # the source container while a dump of it may still run
+        self.dumping = None  # the source container while a base backup of it may still run
+        self.user = DB  # user and database of the copy
+        self.database = DB
         self.secrets = []
 
     def secret(self):
@@ -192,7 +199,7 @@ class Run:
         return self.tail(done.stdout + done.stderr, 15)
 
     def end_dump(self):
-        """pg_dump runs inside the source and outlives its docker client: its session, and so its locks, end here"""
+        """pg_basebackup runs inside the source and outlives its docker client: its session ends here"""
         if self.dumping is None:
             return
         source, self.dumping = self.dumping, None
@@ -204,7 +211,7 @@ class Run:
         except (OSError, subprocess.TimeoutExpired) as e:
             why = printable(e)
         if why is not None:
-            print("check-rows: could not end the pg_dump session %s in %s: %s" % (self.tag, source, why), file=sys.stderr)
+            print("check-rows: could not end the pg_basebackup session %s in %s: %s" % (self.tag, source, why), file=sys.stderr)
 
     def cleanup(self):
         self.end_dump()
@@ -254,18 +261,28 @@ def java_home_of(given):
     return os.path.realpath(home)
 
 
+def database_args():
+    # The controller joins this container's network, so ITS port is published here, on the loopback only; postgres is reached with docker exec.
+    return ["--memory", PG_MEMORY, "-p", "127.0.0.1::%d" % PORT]
+
+
 def start_database(run, image, password):
+    """an empty database, for a restore"""
     name = run.tag + "-pg"
     env = run.env_file("pg.env", [("POSTGRES_USER", DB), ("POSTGRES_DB", DB), ("POSTGRES_PASSWORD", password)])
-    # The controller joins this container's network, so ITS port is published here, on the loopback only; postgres is reached with docker exec.
-    run.start(name, "--memory", PG_MEMORY, "--env-file", env, "-p", "127.0.0.1::%d" % PORT, image)
+    run.start(name, *database_args(), "--env-file", env, image)
+    await_database(run, name)
+    return name
+
+
+def await_database(run, name):
     deadline = time.monotonic() + PG_READY_S
     while True:
         # -h 127.0.0.1: the server the image runs during initdb listens on the unix socket only
-        done = subprocess.run(["docker", "exec", name, "pg_isready", "-q", "-h", "127.0.0.1", "-U", DB, "-d", DB],
+        done = subprocess.run(["docker", "exec", name, "pg_isready", "-q", "-h", "127.0.0.1", "-U", run.user, "-d", run.database],
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
         if done.returncode == 0:
-            return name
+            return
         if not run.running(name):
             raise NotRun("the copy database stopped: %s" % run.logs(name))
         if time.monotonic() > deadline:
@@ -289,27 +306,36 @@ def require_space(run, pg, size):
         raise NotRun("not enough free space for the copy: %d MiB free, %d MiB needed" % (free // 1024 ** 2, need // 1024 ** 2))
 
 
-def source_size(run, source):
-    out = run.docker("exec", source, "sh", "-c", 'exec psql -X -At %s -c "SELECT pg_database_size(current_database())"' % SOURCE_DB,
-                     what="the size of the database in " + source).strip()
-    if not out.isdecimal():
-        raise NotRun("the size of the database in %s is not a number: %s" % (source, printable(out)))
-    return int(out)
+def source_facts(run, source):
+    """(user, database, bytes of all its databases): a base backup is the whole cluster"""
+    sql = "SELECT json_build_array(current_user, current_database(), (SELECT sum(pg_database_size(oid)) FROM pg_database))"
+    out = run.docker("exec", source, "sh", "-c", 'exec psql -X -At %s -c "%s"' % (SOURCE_DB, sql), what="the size of the databases in " + source).strip()
+    try:
+        user, database, size = json.loads(out)
+        return str(user), str(database), int(size)
+    except (ValueError, TypeError):
+        raise NotRun("the size of the databases in %s is not a number: %s" % (source, printable(out)))
 
 
-def copy_from(run, source, pg):
-    """pg_dump inside the source piped into pg_restore of the copy: no dump file on disk, and both exit codes count"""
-    require_space(run, pg, source_size(run, source))
+def copy_from(run, source, image):
+    """pg_basebackup inside the source piped into tar in the copy: no file in between, and both exit codes count"""
+    run.user, run.database, size = source_facts(run, source)
+    pg = run.tag + "-pg"
+    # archive_mode: a setting of the source must not make the copy write into the source's WAL archive
+    run.start(pg, *database_args(), "--entrypoint", "sh", image, "-c",
+              "until [ -e %s ]; do sleep 0.2; done; exec docker-entrypoint.sh postgres -c listen_addresses=127.0.0.1 -c archive_mode=off" % COPIED)
+    require_space(run, pg, size)
     dump_err = os.path.join(run.work, "dump.err")
     dump = None
     try:
         with open(dump_err, "wb") as err:
             run.dumping = source
             dump = subprocess.Popen(
-                ["docker", "exec", "-e", "PGAPPNAME=" + run.tag, source, "sh", "-c", "exec pg_dump -Fc " + SOURCE_DB],
+                ["docker", "exec", "-e", "PGAPPNAME=" + run.tag, source, "sh", "-c",
+                 'exec pg_basebackup -U "${POSTGRES_USER:-postgres}" -D - -Ft -X fetch -c fast'],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err)
             try:
-                run.docker(*restore_command(pg), stdin=dump.stdout, timeout=COPY_S, what="restoring into the copy")
+                run.docker("exec", "-i", pg, "sh", "-c", 'exec tar -x -f - -C "$PGDATA"', stdin=dump.stdout, timeout=COPY_S, what="unpacking into the copy")
                 failure = None
             except NotRun as e:
                 failure = e
@@ -327,9 +353,12 @@ def copy_from(run, source, pg):
         run.dumping = None
     if rc != 0 or failure:
         with open(dump_err, "rb") as err:
-            dumped = "pg_dump in %s ended with rc %d: %s" % (source, rc, run.tail(err.read()))
+            dumped = "pg_basebackup in %s ended with rc %d: %s" % (source, rc, run.tail(err.read()))
         # either can be the cause of the other, so both are named
         raise NotRun("%s; %s" % (failure, dumped) if failure else dumped)
+    run.docker("exec", pg, "sh", "-c", 'printf %%s "$1" > "$PGDATA/pg_hba.conf" && : > %s' % COPIED, "sh", ACCESS, what="starting the copy")
+    await_database(run, pg)
+    return pg
 
 
 def copy_dump(run, path, pg):
@@ -347,7 +376,7 @@ def copy_dump(run, path, pg):
 
 def query(run, pg, sql):
     """one SQL value of the copy, as JSON"""
-    out = run.docker("exec", pg, "psql", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-U", DB, "-d", DB, "-c", sql, what="psql on the copy")
+    out = run.docker("exec", pg, "psql", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-U", run.user, "-d", run.database, "-c", sql, what="psql on the copy")
     return json.loads(out)
 
 
@@ -402,7 +431,8 @@ def start_controller(run, image, pg, password, java_home, sha, zip_path, role):
         ("TERRA_API_KEYS__TUNNEL__KEY", run.secret()),
         ("TERRA_API_KEYS__SUBMIT__KEY", key),
         ("TERRA_API_KEYS__ADMIN__KEY", run.secret()),
-        ("TERRA_DATABASE__JDBC_URL", "jdbc:postgresql://127.0.0.1:5432/%s?user=%s&password=%s" % (DB, DB, password)),
+        ("TERRA_DATABASE__JDBC_URL", "jdbc:postgresql://127.0.0.1:5432/%s?user=%s&password=%s"
+                                     % (urllib.parse.quote(run.database, safe=""), urllib.parse.quote(run.user, safe=""), password)),
         ("JAVA_HOME", "/opt/java"),
         ("JAVA_OPTS", "-XX:+UseCompactObjectHeaders -Xmx" + XMX),
         ("HOME", "/tmp"),
@@ -554,10 +584,10 @@ def check(run, args):
     run.work = tempfile.mkdtemp(prefix=run.tag + "-")
     image = args.image or run.docker("inspect", "--format", "{{.Image}}", args.source).strip()
     password = run.secret()
-    pg = start_database(run, image, password)
     if args.source:
-        copy_from(run, args.source, pg)
+        pg = copy_from(run, args.source, image)
     else:
+        pg = start_database(run, image, password)
         copy_dump(run, args.dump, pg)
     pool = ThreadPoolExecutor(max_workers=READERS)
     try:

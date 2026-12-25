@@ -7,6 +7,7 @@ import java.security.MessageDigest;
 import java.sql.DriverManager;
 import java.util.HexFormat;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -19,8 +20,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
-/// `check-rows` stopped, or its restore failed, in the middle of the copy: the pg_dump inside the source has to end with it, since a
-/// migration of the live database waits for the locks of a dump that runs on.
+/// `check-rows` stopped, or its copy failed, in the middle of the copying: the pg_basebackup inside the source has to end with it, and a
+/// migration of the live database must not wait. The source gets a tenth of a processor, so that the copying is still going on when the
+/// test acts on it.
 class CheckRowsCopyTest {
     private static final String SHA = "0123456789abcdef0123456789abcdef01234567";
     private final PostgreSQLContainer<?> source = new PostgreSQLContainer<>("postgres:16");
@@ -39,6 +41,7 @@ class CheckRowsCopyTest {
             s.execute("CREATE TABLE big AS SELECT g, (SELECT string_agg(md5(random()::text || g || i), '') FROM generate_series(1, 300) i) AS t"
                       + " FROM generate_series(1, 60000) g");
         }
+        docker("update", "--cpus", "0.1", source.getContainerId());
     }
 
     @AfterEach
@@ -47,41 +50,47 @@ class CheckRowsCopyTest {
     }
 
     @Test
-    void sigterm_inTheMiddleOfTheCopy_leavesNoDumpInTheSource() throws Exception {
+    void sigterm_inTheMiddleOfTheCopy_leavesNoBackupInTheSource() throws Exception {
         var process = started();
-        awaitDump();
+        awaitBackup();
         process.destroy();
         after("sigterm", process);
     }
 
     @Test
-    void aFailedRestore_inTheMiddleOfTheCopy_leavesNoDumpInTheSource() throws Exception {
+    void aFailedCopy_leavesNoBackupInTheSource() throws Exception {
         var process = started();
-        awaitDump();
+        awaitBackup();
         // only this run's own copy: other runs may share the docker daemon
         String tag;
         try (var work = Files.list(tmp)) {
             tag = work.map(path -> path.getFileName().toString()).filter(name -> name.matches("check-rows-[0-9a-f]{12}-.*")).findFirst().orElseThrow()
                       .substring(0, "check-rows-0123456789ab".length());
         }
-        assertThat(new ProcessBuilder("docker", "kill", tag + "-pg").inheritIO().start().waitFor()).isZero();
-        after("restore-failed", process);
+        docker("kill", tag + "-pg");
+        after("copy-failed", process);
+    }
+
+    private static void docker(String... args) throws Exception {
+        var command = Stream.concat(Stream.of("docker"), Stream.of(args)).toList();
+        assertThat(new ProcessBuilder(command).inheritIO().start().waitFor()).as("%s", command).isZero();
     }
 
     private void after(String arm, Process process) throws Exception {
         assertThat(process.waitFor(5, TimeUnit.MINUTES)).isTrue();
         assertThat(process.exitValue()).as("<<%s>> %s", arm, Files.readString(dir.resolve("output"))).isEqualTo(4);
+        docker("update", "--cpus", "2", source.getContainerId());
         try (var c = DriverManager.getConnection(jdbc); var s = c.createStatement()) {
             s.execute("SET lock_timeout = '5s'");
             assertThatCode(() -> s.execute("ALTER TABLE big ADD COLUMN x int")).as("<<%s: a migration of the source does not wait>>", arm).doesNotThrowAnyException();
         }
-        assertThat(one("SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'COPY%' AND pid <> pg_backend_pid()")).as("<<%s: dumps left>>", arm).isEqualTo("0");
+        assertThat(one("SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'walsender'")).as("<<%s: backups left>>", arm).isEqualTo("0");
     }
 
-    private void awaitDump() throws Exception {
+    private void awaitBackup() throws Exception {
         var until = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
-        while (!one("SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'COPY%' AND pid <> pg_backend_pid()").equals("1")) {
-            assertThat(System.nanoTime()).as("<<the dump is seen>>").isLessThan(until);
+        while (!one("SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'walsender'").equals("1")) {
+            assertThat(System.nanoTime()).as("<<the backup is seen>>").isLessThan(until);
             Thread.sleep(20);
         }
     }
