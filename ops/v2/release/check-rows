@@ -12,8 +12,11 @@ CONTAINER is only ever read (`pg_basebackup` inside it, which asks it for one ch
 copies files, not rows: pg_dump unpacks every stored log and packs it again, 22 minutes where the files take seconds. The copy is therefore the whole
 cluster, with the users and passwords of CONTAINER, and runs CONTAINER's own image. Run it as a user who may use docker.
 FILE is a base backup of CONTAINER in one tar, already taken (`pg_basebackup -D - -Ft -X fetch`): the copy is made from it and no second one is taken,
-so an OK also says that a database starts from this backup and that all its rows are read. /dev/stdin works, for a file its reader may not open.
-A run that was killed (SIGKILL) leaves its containers, with live rows, and its work dir, with its keys, until the next run removes them.
+so an OK also says that this backup is whole (pg_verifybackup), that a database starts from it and that all its rows are read. /dev/stdin works, for a
+file its reader may not open. FILE holds every row and the password hashes: take it with umask 077 and remove it after use.
+A run that was killed (SIGKILL) leaves its containers, with live rows, and its work dir, with its keys, until the next run removes them. The
+session of its pg_basebackup in CONTAINER may stay too, and no later run ends it: SELECT pid, application_name FROM pg_stat_activity
+WHERE application_name LIKE 'check-rows-%' shows it, pg_terminate_backend(pid) ends it.
 
 Exit: 0 `CHECK-ROWS OK <sha>`; 3 `CHECK-ROWS REFUSED <n>` (a row the release, or the agents, cannot read); 4 `CHECK-ROWS NOT RUN <why>` (the check itself
 could not be done, never 0).
@@ -323,6 +326,14 @@ def unpack(run, pg, stream):
     run.docker("exec", "-i", pg, "sh", "-c", 'exec tar -x -f - -C "$PGDATA"', stdin=stream, timeout=COPY_S, what="unpacking into the copy")
 
 
+def require_whole(run, pg):
+    """the unpacked files against the manifest the backup carries, its WAL included. PostgreSQL reads a zeroed block as an empty one and would start"""
+    try:
+        run.docker("exec", pg, "sh", "-c", 'exec pg_verifybackup "$PGDATA"', timeout=COPY_S, what="pg_verifybackup")
+    except NotRun as e:
+        raise NotRun("the backup is not whole: %s" % e)
+
+
 def unpack_backup(run, path, pg):
     try:
         with open(path, "rb", buffering=0) as backup:
@@ -378,6 +389,7 @@ def copy_from(run, source, image, backup):
         unpack_backup(run, backup, pg)
     else:
         stream_backup(run, source, pg)
+    require_whole(run, pg)  # before pg_hba.conf is rewritten and the server changes the files
     run.docker("exec", pg, "sh", "-c", 'printf %%s "$1" > "$PGDATA/pg_hba.conf" && : > %s' % COPIED, "sh", ACCESS, what="starting the copy")
     await_database(run, pg)
     return pg
