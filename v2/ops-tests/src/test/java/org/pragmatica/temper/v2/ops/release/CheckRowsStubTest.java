@@ -72,7 +72,7 @@ class CheckRowsStubTest {
                           *pg_database_size*) echo '["temper", "temper", 1000000]' ;;
                           *"df -Pk"*) echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
                                       echo "/dev/x 99999999 1 $(cat "$S/free" 2>/dev/null || echo 90000000) 1%% /var/lib/postgresql/data" ;;
-                          *pg_basebackup*) if [ -e "$S/no-restore" ]; then exec head -c 50000000 /dev/zero; else printf PGDMP; fi ;;
+                          *pg_basebackup*) if [ -e "$S/no-backup" ]; then printf PGDMP; echo 'could not read a file' >&2; exit 1; elif [ -e "$S/no-restore" ]; then exec head -c 50000000 /dev/zero; else printf PGDMP; fi ;;
                           *"exec tar -x"*) [ -e "$S/no-restore" ] && { echo 'No space left on device' >&2; exit 1; }; cat > /dev/null ;;
                         esac ;;
                   ps) cat "$S/leftovers" 2>/dev/null ;;
@@ -207,6 +207,18 @@ class CheckRowsStubTest {
         var tag = calls.lines().filter(line -> line.startsWith("run -d --name ")).map(line -> line.split(" ")[3].replaceFirst("-pg$", "")).findFirst().orElseThrow();
         assertThat(calls.lines().filter(line -> line.contains("pg_terminate_backend")))
                 .singleElement().asString().startsWith("exec live-pg sh -c exec psql ").endsWith("application_name = '" + tag + "'");
+        assertRemovedWhatItMade(1);
+    }
+
+    @Test
+    void aBackupThatFails_isNotRun_andTheUnpackedPartIsNeverStarted() throws Exception {
+        Files.writeString(stub.resolve("no-backup"), "");
+
+        var ran = check(from("live-pg"));
+
+        assertThat(ran.out()).isEqualTo(HEADER + "CHECK-ROWS NOT RUN pg_basebackup in live-pg ended with rc 1: could not read a file\n");
+        assertThat(ran.rc()).isEqualTo(4);
+        assertThat(Files.readString(stub.resolve("argv"))).contains("exec tar -x").doesNotContain("pg_hba.conf");
         assertRemovedWhatItMade(1);
     }
 
