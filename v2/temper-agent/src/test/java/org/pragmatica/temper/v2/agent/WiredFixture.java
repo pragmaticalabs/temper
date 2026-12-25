@@ -23,6 +23,7 @@ import org.pragmatica.temper.v2.agent.adapter.Restarts;
 import org.pragmatica.temper.v2.agent.adapter.MirrorCare;
 import org.pragmatica.temper.v2.agent.adapter.Refusals;
 import org.pragmatica.temper.v2.agent.adapter.Failures;
+import org.pragmatica.temper.v2.agent.adapter.HostClock;
 import org.pragmatica.temper.v2.agent.adapter.Overbooking;
 import org.pragmatica.temper.v2.agent.adapter.Unknowns;
 import org.pragmatica.temper.v2.agent.adapter.TermsSource;
@@ -84,7 +85,7 @@ final class WiredFixture {
     }
 
     static HostBook book(FakeHost host, FakeTickets tickets, DiskProbe disk, RecordingWriter writer, Refusals refusals) {
-        return HostBook.hostBook(host.files(), BookStores.jsonStore(tickets), BookFixture.AGENT_CG, disk, terms(), writer, refusals, Unknowns.unknowns(), Overbooking.overbooking(), alarm -> {}, ImageGate.unguarded());
+        return HostBook.hostBook(host.files(), BookStores.jsonStore(tickets), BookFixture.AGENT_CG, disk, terms(), writer, refusals, Unknowns.unknowns(), Overbooking.overbooking(HostClock.system()), alarm -> {}, ImageGate.unguarded());
     }
 
     /// The production book of an agent whose poll source is `source(host, tickets, refusals, overbooking)`: both read the one `Overbooking`.
@@ -98,7 +99,7 @@ final class WiredFixture {
 
     /// The production poll source over a store the caller built (a real ticket directory), quiet guards and drift.
     static HostPollSource source(FakeHost host, TicketStore store, TicketBytes bytes, Refusals refusals, Unknowns unknowns, Failures failures) {
-        return HostPollSource.hostPollSource(host.files(), store, bytes, BookFixture.AGENT_CG, PLENTY, terms(), refusals, unknowns, Overbooking.overbooking(), failures, quietRestarts(), quietDrift(), alarm -> {}, ImageGate.unguarded(), noMirrors());
+        return HostPollSource.hostPollSource(host.files(), store, bytes, BookFixture.AGENT_CG, PLENTY, terms(), refusals, unknowns, Overbooking.overbooking(HostClock.system()), failures, quietRestarts(), quietDrift(), alarm -> {}, ImageGate.unguarded(), noMirrors());
     }
 
     static HostPollSource source(FakeHost host, FakeTickets tickets, DiskProbe disk, Refusals refusals, List<Alarm> raised) {
@@ -106,21 +107,21 @@ final class WiredFixture {
     }
 
     static HostPollSource source(FakeHost host, FakeTickets tickets, DiskProbe disk, Refusals refusals, DriftSource drift, List<Alarm> raised) {
-        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, disk, terms(), refusals, Unknowns.unknowns(), Overbooking.overbooking(), Failures.failures(), quietRestarts(), drift, raised::add, ImageGate.unguarded(), noMirrors());
+        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, disk, terms(), refusals, Unknowns.unknowns(), Overbooking.overbooking(HostClock.system()), Failures.failures(), quietRestarts(), drift, raised::add, ImageGate.unguarded(), noMirrors());
     }
 
     /// The production poll source over a quiet host, with the start log the caller gives.
     static HostPollSource source(FakeHost host, Restarts restarts) {
         var tickets = FakeTickets.empty();
 
-        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, PLENTY, terms(), Refusals.refusals(_ -> {}), Unknowns.unknowns(), Overbooking.overbooking(), Failures.failures(), restarts, quietDrift(), alarm -> {}, ImageGate.unguarded(), noMirrors());
+        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, PLENTY, terms(), Refusals.refusals(_ -> {}), Unknowns.unknowns(), Overbooking.overbooking(HostClock.system()), Failures.failures(), restarts, quietDrift(), alarm -> {}, ImageGate.unguarded(), noMirrors());
     }
 
     /// The production poll source over a quiet host that holds the mirrors the caller gives.
     static HostPollSource source(FakeHost host, HostMirrors mirrors, List<Alarm> raised) {
         var tickets = FakeTickets.empty();
 
-        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, PLENTY, terms(), Refusals.refusals(_ -> {}), Unknowns.unknowns(), Overbooking.overbooking(), Failures.failures(), quietRestarts(), quietDrift(), raised::add, ImageGate.unguarded(), mirrors);
+        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT_CG, PLENTY, terms(), Refusals.refusals(_ -> {}), Unknowns.unknowns(), Overbooking.overbooking(HostClock.system()), Failures.failures(), quietRestarts(), quietDrift(), raised::add, ImageGate.unguarded(), mirrors);
     }
 
     /// A host with no mirror directory: the poll names none.

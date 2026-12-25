@@ -2,6 +2,8 @@ package org.pragmatica.temper.v2.agent;
 
 import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -33,17 +35,21 @@ import static org.pragmatica.temper.v2.agent.BookFixture.offer;
 /// O-1224, through the production loop, book and poll source: the poll answer states a percent, the offers of that answer and the next poll
 /// are judged by `max(H - book, min(H * percent / 100 - book, MemAvailable - 6 GiB - unstarted))`.
 /// Fixture: H = 8 GiB, so 150 percent is 12 GiB. An accepted offer is in the book the next offer is judged by, as on a host.
+/// Above H a job is taken only 2 minutes after any other: a host that opens empty would else start them all at once.
 class OverbookedHostTest {
     private static final String A = "a00000000000";
     private static final String B = "b00000000000";
     private static final String C = "c00000000000";
+    private static final String D = "d00000000000";
     private static final long PLENTY = 40 * GIB;
     private static final long OWN_EPOCH = 1;
+    private static final Duration PACE = Duration.ofMinutes(2);
 
     /// One agent process over a host and its ticket directories; a second one over the same directories is the restarted agent.
     private static final class Agent {
         final FakeHost host;
         final FakeTickets tickets;
+        final SteppedClock clock = new SteppedClock(Instant.parse("2026-12-25T17:00:00Z"));
         final List<String> journal = new ArrayList<>();
         private final List<PollBody> polls = new ArrayList<>();
         private final List<PollReply> replies = new ArrayList<>();
@@ -53,7 +59,7 @@ class OverbookedHostTest {
             this.host = host;
             this.tickets = tickets;
             var refusals = Refusals.refusals(journal::add);
-            var overbooking = Overbooking.overbooking();
+            var overbooking = Overbooking.overbooking(clock);
             var calls = new EntryFixtures.Calls();
 
             loop = PollLoop.pollLoop(WiredFixture.source(host, tickets, refusals, overbooking), this::exchange,
@@ -66,7 +72,13 @@ class OverbookedHostTest {
             return success(replies.removeFirst());
         }
 
+        /// Two minutes after the poll before it, so the pace above H holds nothing back.
         Agent polls(PollReply reply) {
+            return after(PACE, reply);
+        }
+
+        Agent after(Duration step, PollReply reply) {
+            clock.advance(step);
             replies.add(reply);
             loop.pollOnce().unwrap();
             return this;
@@ -105,8 +117,10 @@ class OverbookedHostTest {
         return withAvailable(sliced(WiredFixture.quiet(root)), "MemAvailable:   " + available / 1024 + " kB\n");
     }
 
+    /// With its slices, and calm: without a load nothing goes above H.
     private static FakeHost sliced(FakeHost host) {
-        return host.cgroup(Cgroups.LOGIN, 3 * GIB, FakeHost.stat(0, 0, 0, 0, 0))
+        return host.file(HostPath.LOADAVG.path(), "0.10 0.20 0.10 2/1234 56789\n")
+                   .cgroup(Cgroups.LOGIN, 3 * GIB, FakeHost.stat(0, 0, 0, 0, 0))
                    .cgroup(Cgroups.STANDING, 4 * GIB, FakeHost.stat(0, 0, 0, 0, 0));
     }
 
@@ -125,7 +139,7 @@ class OverbookedHostTest {
 
     @Test
     void thePercentJudgesTheOffersOfItsOwnAnswer_upToTheLastByte(@TempDir Path root) {
-        var agent = agent(root, PLENTY).polls(overbooked(offer(A, 7 * GIB), offer(B, 5 * GIB), offer(C, 1)));
+        var agent = agent(root, PLENTY).polls(overbooked(offer(A, 7 * GIB))).polls(overbooked(offer(B, 5 * GIB), offer(C, 1)));
 
         assertThat(agent.held()).containsExactly(A, B);
         assertThat(agent.journal).singleElement().asString().contains(C + ": over-headroom: percent of H;");
@@ -134,7 +148,8 @@ class OverbookedHostTest {
 
     @Test
     void anAnswerWithoutThePercent_endsItForItsOwnOffers_andRevokesNothing(@TempDir Path root) {
-        var agent = agent(root, PLENTY).polls(overbooked(offer(A, 7 * GIB), offer(B, 4 * GIB)))
+        var agent = agent(root, PLENTY).polls(overbooked(offer(A, 7 * GIB)))
+                                       .polls(overbooked(offer(B, 4 * GIB)))
                                        .polls(answered(Option.none(), offer(C, GIB)));
 
         assertThat(agent.held()).containsExactly(A, B);
@@ -194,11 +209,11 @@ class OverbookedHostTest {
         assertThat(agent.journal).singleElement().asString().contains(A + ": over-headroom: H;");
     }
 
-    /// The ruling of 2026-12-24: the first offer uses nothing yet, so `MemAvailable` still shows its memory as free. The poll reports the sum
+    /// The ruling of 2026-12-24: a job not started yet uses nothing, so `MemAvailable` still shows its memory as free. The poll reports the sum
     /// the next offer is judged by: 11 - 6 - 4 = 1 GiB, to the byte.
     @Test
-    void twoOffersOfOneAnswer_areNotBookedIntoTheSameFreeMemory(@TempDir Path root) {
-        var agent = new Agent(host(root, 11 * GIB), started(FakeTickets.empty(), "r00000000000", 4 * GIB)).polls(overbooked(offer(A, 4 * GIB), offer(B, 4 * GIB)));
+    void twoJobsAreNotBookedIntoTheSameFreeMemory(@TempDir Path root) {
+        var agent = new Agent(host(root, 11 * GIB), started(FakeTickets.empty(), "r00000000000", 4 * GIB)).polls(overbooked(offer(A, 4 * GIB))).polls(overbooked(offer(B, 4 * GIB)));
 
         assertThat(agent.held()).containsExactly("r00000000000", A);
         assertThat(agent.journal).singleElement().asString().contains(B + ": over-headroom: memory really free;");
@@ -256,12 +271,99 @@ class OverbookedHostTest {
         assertThat(agent.held()).as("above the limit, no percent").containsExactly(A, C);
     }
 
+    /// The first job is within H, the second passes it: the load judges the second alone.
     @Test
-    void aLoadThatCannotBeRead_refusesNothing(@TempDir Path root) {
+    void belowThreeQuartersPerThreadAJobGoesAboveH_byEitherFigure(@TempDir Path root) {
+        assertThat(opened(root.resolve("a"), perThread("0.74") + " 0.20 " + perThread("0.74")).held()).containsExactly(A, B);
+        assertHeldAtH(opened(root.resolve("b"), perThread("0.76") + " 0.20 0.10"));
+        assertHeldAtH(opened(root.resolve("c"), "0.10 0.20 " + perThread("0.76")));
+        assertHeldAtH(opened(root.resolve("d"), perThread("0.75") + " 0.20 0.10"));
+        assertHeldAtH(opened(root.resolve("e"), "0.10 0.20 " + perThread("0.75")));
+    }
+
+    @Test
+    void withoutTheOneMinuteLoad_nothingGoesAboveH(@TempDir Path root) {
+        assertHeldAtH(opened(root.resolve("a"), "x 0.20 0.10"));
+        assertThat(opened(root.resolve("b"), "0.10 0.20 x").held()).as("the 1-minute figure alone").containsExactly(A, B);
+
+        var unread = agent(root.resolve("c"), PLENTY);
+
+        unread.host.unreadable(HostPath.LOADAVG.path());
+        assertHeldAtH(offered(unread));
+    }
+
+    /// 7 of 8 GiB are taken, then 5 GiB are offered, which 150 percent would allow, and 1 GiB, which H holds.
+    private static Agent opened(Path root, String loads) {
         var agent = agent(root, PLENTY);
 
-        agent.host.unreadable(HostPath.LOADAVG.path());
-        agent.polls(overbooked(offer(A, 7 * GIB), offer(B, 5 * GIB)));
+        agent.host.file(HostPath.LOADAVG.path(), loads + " 2/1234 56789\n");
+        return offered(agent);
+    }
+
+    private static Agent offered(Agent agent) {
+        return agent.polls(overbooked(offer(A, 7 * GIB))).polls(overbooked(offer(B, 5 * GIB))).polls(overbooked(offer(C, GIB)));
+    }
+
+    private static void assertHeldAtH(Agent agent) {
+        assertThat(agent.held()).as("up to H").containsExactly(A, C);
+        assertThat(agent.journal).singleElement().asString().contains(B + ": over-headroom: load above H;");
+        assertThat(agent.polls.getLast().free()).as("what H leaves").isEqualTo(GIB);
+    }
+
+    private static String perThread(String load) {
+        return new BigDecimal(load).multiply(BigDecimal.valueOf(Runtime.getRuntime().availableProcessors())).toPlainString();
+    }
+
+    @Test
+    void aBurstOnOneMinuteAloneIsLoad(@TempDir Path root) {
+        var agent = agent(root, PLENTY);
+
+        agent.host.file(HostPath.LOADAVG.path(), "9999.00 0.20 0.10 2/1234 56789\n");
+        agent.polls(overbooked(offer(A, GIB)));
+
+        assertThat(agent.held()).isEmpty();
+        assertThat(agent.journal).singleElement().asString().contains(A + ": over-headroom: load;");
+    }
+
+    @Test
+    void theOtherLoadFigureStillCounts_whenOneIsNoNumber(@TempDir Path root) {
+        var agent = agent(root, PLENTY);
+
+        agent.host.file(HostPath.LOADAVG.path(), "x 0.20 9999.00 2/1234 56789\n");
+        agent.polls(overbooked(offer(A, GIB)));
+        agent.host.file(HostPath.LOADAVG.path(), "9999.00 0.20 x 2/1234 56789\n");
+        agent.polls(overbooked(offer(B, GIB)));
+
+        assertThat(agent.held()).isEmpty();
+    }
+
+    /// Up to H the offers of one answer are all taken; the next one waits, and what the poll reports says so.
+    @Test
+    void aboveHOneJobIsTakenPerTwoMinutes(@TempDir Path root) {
+        var agent = agent(root, PLENTY).polls(overbooked(offer(A, 4 * GIB), offer(B, 4 * GIB), offer(C, GIB)));
+
+        assertThat(agent.held()).as("the opening answer").containsExactly(A, B);
+        assertThat(agent.journal).singleElement().asString().contains(C + ": over-headroom: one job per 2 minutes above H;");
+
+        agent.after(PACE.minusMillis(1), overbooked(offer(C, GIB)));
+        assertThat(agent.held()).as("one millisecond early").containsExactly(A, B);
+        assertThat(agent.polls.getLast().free()).isZero();
+
+        agent.after(Duration.ofMillis(1), overbooked(offer(C, GIB), offer(D, GIB)));
+        assertThat(agent.polls.getLast().free()).as("two minutes after the last one").isEqualTo(4 * GIB);
+        assertThat(agent.held()).containsExactly(A, B, C);
+    }
+
+    @Test
+    void aJobTakenWithoutAPercent_startsThePaceToo(@TempDir Path root) {
+        var agent = agent(root, PLENTY).polls(answered(Option.none(), offer(A, 8 * GIB))).after(Duration.ofMinutes(1), overbooked(offer(B, GIB)));
+
+        assertThat(agent.held()).containsExactly(A);
+    }
+
+    @Test
+    void aClockSetBack_doesNotHoldTheHostClosed(@TempDir Path root) {
+        var agent = agent(root, PLENTY).polls(overbooked(offer(A, 8 * GIB))).after(Duration.ofHours(-1), overbooked(offer(B, GIB)));
 
         assertThat(agent.held()).containsExactly(A, B);
     }

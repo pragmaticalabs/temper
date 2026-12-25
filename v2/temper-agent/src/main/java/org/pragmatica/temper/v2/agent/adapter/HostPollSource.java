@@ -171,7 +171,8 @@ public record HostPollSource(HostFiles files,
                                    tickets,
                                    agentCgroup,
                                    read.a())
-                        .map(admission -> admission.withOverbook(overbooking.percent()))
+                        .map(admission -> admission.withOverbook(overbooking.percent(),
+                                                                 overbooking.paced()))
                         .flatMap(admission -> Result.all(JobBook.jobBook(tickets),
                                                          SealedHashes.sealedHashes(bytes),
                                                          retired())

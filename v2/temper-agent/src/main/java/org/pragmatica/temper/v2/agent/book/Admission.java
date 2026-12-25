@@ -26,7 +26,8 @@ public record Admission(HostFiles files,
                         TicketStore tickets,
                         AgentCgroup agentCgroup,
                         long agentTerm,
-                        Option<Integer> overbookPercent) {
+                        Option<Integer> overbookPercent,
+                        boolean paced) {
     /// D_max: the longest run deadline the agent accepts, so a unit is stopped (`RuntimeMaxSec`) before the collection could reach its ticket: `GcPlan.TICKET_LIFE` (L_gc, 7 days) exceeds `Ticket.OFFER_LIFETIME` (15 s, controller) + D_max + `GcPlan.RUN_MARGIN` (2 days), pinned by `TicketLifeCoversTheOfferAndTheRunTest` (e2e-tests; `GcLimitsTest` pins D_max + RUN_MARGIN alone).
     /// [guess: 24 hours, the longest legitimate v1 run; no v1 duration figure is recorded in cutover-metrics.md; settle: CTO from the v1 queue]
     public static final int DEADLINE_MAX_SECONDS = Spec.RUN_DEADLINE_MAX_SECONDS;
@@ -39,13 +40,15 @@ public record Admission(HostFiles files,
                      TicketStore tickets,
                      AgentCgroup agentCgroup,
                      long agentTerm,
-                     Option<Integer> overbookPercent) {
+                     Option<Integer> overbookPercent,
+                     boolean paced) {
         this.files = files;
         this.cgroups = cgroups;
         this.tickets = tickets;
         this.agentCgroup = agentCgroup;
         this.agentTerm = agentTerm;
         this.overbookPercent = overbookPercent;
+        this.paced = paced;
         Components.nonNull(this);
     }
 
@@ -58,12 +61,14 @@ public record Admission(HostFiles files,
                                                                                                          tickets,
                                                                                                          agentCgroup,
                                                                                                          term,
-                                                                                                         Option.none()));
+                                                                                                         Option.none(),
+                                                                                                         false));
     }
 
     /// This admission on a host whose last answer stated how far its bookings may pass `H` (`Overbook`); none: they end at `H`.
-    public Admission withOverbook(Option<Integer> percent) {
-        return new Admission(files, cgroups, tickets, agentCgroup, agentTerm, percent);
+    /// `justAccepted`: it took a job a moment ago.
+    public Admission withOverbook(Option<Integer> percent, boolean justAccepted) {
+        return new Admission(files, cgroups, tickets, agentCgroup, agentTerm, percent, justAccepted);
     }
 
     /// D761-762: `H = Q - A - pinned_residue` and the book, read now. `Standing.free` is what a poll reports.
@@ -136,7 +141,8 @@ public record Admission(HostFiles files,
                    .map(unstarted -> Overbook.read(files,
                                                    percent,
                                                    unstarted,
-                                                   Runtime.getRuntime().availableProcessors()));
+                                                   Runtime.getRuntime().availableProcessors(),
+                                                   paced));
     }
 
     private Result<Long> memTotal() {
