@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.controller;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -207,6 +208,16 @@ class FixedPortsCoreTest {
 
         assertThat(offeredIds(walkOfTwo(100, 90, job("h2", NODE), again))).isEmpty();
         assertThat(offeredIds(walkOfTwo(100, 90, job("h2", FORGE), again))).containsExactly("again0000001");
+    }
+
+    /// Only the ports of the other host's jobs count, not their places (temper#538): the repeat waits for a place there and does not go back to the host it avoids.
+    @Test
+    void aReBook_waitsForTheOtherHost_whoseJobsTakeAllItsPlaces() {
+        var rows = new ArrayList<Ticket>();
+        IntStream.range(0, 5).forEach(i -> rows.add(row("job00000000" + i, NODE, 1, 0, Running.running(host("h2"), 1, false, Option.some(at(0))))));
+        rows.add(reBookedFrom("h1", queued("again0000001", NODE)));
+
+        assertThat(offeredIds(walkOfTwo(100, 90, rows.toArray(Ticket[]::new)))).isEmpty();
     }
 
     @Test
