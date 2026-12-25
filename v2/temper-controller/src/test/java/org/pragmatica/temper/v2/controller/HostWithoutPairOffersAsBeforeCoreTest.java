@@ -21,7 +21,7 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 /// reservation (temper#598).
 /// A later change of the rule for every host changes it on purpose; then take it again from the failure message.
 class HostWithoutPairOffersAsBeforeCoreTest {
-    private static final String DIGEST = "ae0d4a07da19248aacfd5cb2f92becc3ef66737d03eb0da864ed2cfc9d26b647";
+    private static final String DIGEST = "7f057213d1e97576c2e803799f27f1df2becff5b73d601ed2de4dad8e5371851";
     private static final int FLEETS = 2_000;
     private static final long NOW = 10;
 

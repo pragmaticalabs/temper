@@ -78,20 +78,25 @@ class SlotUnfilledEligibilityCoreTest {
         return List.of(head(offeredToH3), Ticket.waiting(submission("t00000000002", 0, 1, 0, 3600)));
     }
 
-    private static List<Host> liftFleet(long h3Free, long reservedAfterT0) {
-        return List.of(reservedUpTo(reservedAfterT0), active("h3", 30, h3Free, 60, 60));
+    private static List<Host> reservedFleet() {
+        return List.of(reservedUpTo(59), active("h3", 30, 0, 60, 60));
+    }
+
+    /// h1's poll at 60 no longer finds R waiting and ends the reservation.
+    private static List<Host> liftedFleet() {
+        return List.of(reservedUpTo(59).unreserved(at(60)), active("h3", 30, 20, 60, 60));
     }
 
     @Test
     void aReservationLiftedOneSecondAgo_opensNoSlotUnfilled() {
-        assertThat(alarms(behindHead(false), liftFleet(0, 59), 59)).as("control: reserved, closed").isEmpty();
-        assertThat(alarms(behindHead(true), liftFleet(20, 60), 61)).as("T eligible for h1 for 1 s only").isEmpty();
+        assertThat(alarms(behindHead(false), reservedFleet(), 59)).as("control: reserved, closed").isEmpty();
+        assertThat(alarms(behindHead(true), liftedFleet(), 61)).as("T eligible for h1 for 1 s only").isEmpty();
     }
 
     @Test
     void aReservationLiftedForTheBoundPlusOneSecond_opensSlotUnfilled() {
-        assertThat(alarms(behindHead(true), liftFleet(20, 60), 91)).as("h3 too: free since 60, T eligible since 0").containsExactlyInAnyOrder("slot-unfilled(h1)", "slot-unfilled(h3)");
-        assertThat(alarms(behindHead(true), liftFleet(20, 60), 90)).as("exactly the bound").isEmpty();
+        assertThat(alarms(behindHead(true), liftedFleet(), 91)).as("h3 too: free since 60, T eligible since 0").containsExactlyInAnyOrder("slot-unfilled(h1)", "slot-unfilled(h3)");
+        assertThat(alarms(behindHead(true), liftedFleet(), 90)).as("exactly the bound").isEmpty();
     }
 
     /// C-V277-R2: the alarm may be late by up to one poll period, never early. h1's last reserved poll was at 40, the poll that observes the lift is at 50:
