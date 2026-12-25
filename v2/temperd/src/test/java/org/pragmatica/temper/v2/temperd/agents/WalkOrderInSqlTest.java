@@ -112,8 +112,7 @@ class WalkOrderInSqlTest extends AgentsTestBase {
     }
 
     /// Through the poll itself, past the scan cap: 100 older builds that fit, then one quick job, and a free slot for one.
-    @Test
-    void aPollWithOneFreePlace_offersTheQuickJobBehindAHundredOlderBuilds() throws Exception {
+    private void insertAHundredBuildsThenAQuickJob() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         sql("UPDATE hosts SET h_nominal = " + 40 * GIB);
         var queued = new ArrayList<Ticket>();
@@ -122,10 +121,26 @@ class WalkOrderInSqlTest extends AgentsTestBase {
         }
         queued.add(ticket(200, 900, spec("build", List.of("FooTest"), List.of(), false, Option.some(2700)), 0, 4 * GIB));
         insert(queued);
+    }
+
+    @Test
+    void aPollWithOneFreePlace_offersTheQuickJobBehindAHundredOlderBuilds() throws Exception {
+        insertAHundredBuildsThenAQuickJob();
+        sql("UPDATE tickets SET submitted_at = submitted_at + (now() - timestamptz '2026-12-24T10:10:00Z')");
 
         var answer = answer(post(HOST_A, pollFree(1, 4 * GIB, List.of())));
 
         assertThat(answer.offers()).extracting(offer -> offer.id().value()).containsExactly(String.format("w%011d", 900));
+    }
+
+    /// #598: the same queue, every ticket past `Admission.AGED`: the oldest goes first, and the quick job's head start is gone.
+    @Test
+    void aPollWithOneFreePlace_offersTheOldestBuild_whenAllHaveWaitedOverAnHour() throws Exception {
+        insertAHundredBuildsThenAQuickJob();
+
+        var answer = answer(post(HOST_A, pollFree(1, 4 * GIB, List.of())));
+
+        assertThat(answer.offers()).extracting(offer -> offer.id().value()).containsExactly(String.format("w%011d", 101));
     }
 
     /// #602: one older build, then more quick jobs than a poll reads (`SCAN_CAP` + 1), all submitted over an hour after it.
