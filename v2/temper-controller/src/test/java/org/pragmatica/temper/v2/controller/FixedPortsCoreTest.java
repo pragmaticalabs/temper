@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.controller.PollRound.Answered;
 import org.pragmatica.temper.v2.controller.TicketState.Offered;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
@@ -120,6 +121,134 @@ class FixedPortsCoreTest {
         assertThat(Admission.offers(List.of(job("h1", FORGE), pinned, free), fleet, host("h1"), clock(0, 10)).offers()).isEmpty();
         assertThat(Admission.offers(List.of(pinned, free), fleet, host("h2"), clock(0, 10)).offers()).extracting(offer -> offer.id().text())
                                                                                                      .containsExactly("forge0000002");
+    }
+
+    private static Fleet twoHosts(long free1, long free2) {
+        return Fleet.fleet(List.of(active("h1", 100, 1, 0, 100, free1), active("h2", 100, 1, 0, 100, free2)));
+    }
+
+    /// The poll of h1.
+    private static Admission walkOfTwo(long free1, long free2, Ticket... rows) {
+        return Admission.offers(List.of(rows), twoHosts(free1, free2), host("h1"), clock(0, 10));
+    }
+
+    private static List<String> offeredIds(Admission walk) {
+        return walk.offers().stream().map(offer -> offer.id().text()).toList();
+    }
+
+    private static Option<String> reserved(Admission walk) {
+        return walk.reservation().map(reservation -> reservation.head().text() + "@" + reservation.host().text());
+    }
+
+    private static Ticket wide() {
+        return row("wide00000000", FORGE, 60, 5, Waiting.waiting());
+    }
+
+    private static Ticket reBookedFrom(String host, Ticket row) {
+        var asked = row.submission();
+        var link = RebookLink.rebookLink(id("original0001"), Option.some(host(host)), false, false);
+
+        return Ticket.waiting(Submission.submission(asked.id(), asked.spec(), asked.priority(), asked.submittedAt(), asked.deadline(), asked.budget(), asked.pin(),
+                                                    asked.source(), asked.dedupKey(), Option.some(link)));
+    }
+
+    /// Two hosts, polled by h1. The host with the most free memory gets the reservation; one whose job holds the ports does not: its own poll passes the wide one over and
+    /// drains nothing for it, so the small one would start on h1 and hold the wide one back.
+    @Test
+    void theReservation_isNotOnAHostWhoseJobHoldsThePorts() {
+        var withoutPorts = walkOfTwo(40, 50, job("h2", NODE), wide(), queued("small0000001", FORGE));
+        var withPorts = walkOfTwo(40, 50, job("h2", FORGE), wide(), queued("small0000001", FORGE));
+
+        assertThat(reserved(withoutPorts)).isEqualTo(Option.some("wide00000000@h2"));
+        assertThat(offeredIds(withoutPorts)).containsExactly("small0000001");
+        assertThat(reserved(withPorts)).isEqualTo(Option.some("wide00000000@h1"));
+        assertThat(offeredIds(withPorts)).isEmpty();
+    }
+
+    /// h2 has the memory for the wide one now, but not the ports: it is not the host that will take it.
+    @Test
+    void aHostWithTheMemory_whoseJobHoldsThePorts_isNotWhereTheWideOneGoes() {
+        var withoutPorts = walkOfTwo(40, 90, job("h2", NODE), wide(), queued("small0000001", FORGE));
+        var withPorts = walkOfTwo(40, 90, job("h2", FORGE), wide(), queued("small0000001", FORGE));
+
+        assertThat(reserved(withoutPorts)).isEqualTo(Option.none());
+        assertThat(offeredIds(withoutPorts)).containsExactly("small0000001");
+        assertThat(reserved(withPorts)).isEqualTo(Option.some("wide00000000@h1"));
+        assertThat(offeredIds(withPorts)).isEmpty();
+    }
+
+    @Test
+    void anOpenOfferOnTheOtherHost_holdsThePortsThereToo() {
+        var open = row("open00000000", FORGE, 10, 0, Offered.offered(host("h2"), 1, 1, at(5)));
+
+        assertThat(reserved(walkOfTwo(40, 100, open, wide()))).isEqualTo(Option.some("wide00000000@h1"));
+    }
+
+    @Test
+    void whenThePortsAreTakenHere_theWideOneReservesTheOtherHost() {
+        var walk = walkOfTwo(90, 40, job("h1", FORGE), wide());
+
+        assertThat(offeredIds(walk)).isEmpty();
+        assertThat(reserved(walk)).isEqualTo(Option.some("wide00000000@h2"));
+    }
+
+    @Test
+    void whenThePortsAreOfferedHereInThisPoll_theWideOneReservesTheOtherHost() {
+        var walk = walkOfTwo(100, 40, row("first0000001", FORGE, 10, 9, Waiting.waiting()), wide());
+
+        assertThat(offeredIds(walk)).containsExactly("first0000001");
+        assertThat(reserved(walk)).isEqualTo(Option.some("wide00000000@h2"));
+    }
+
+    /// A re-book prefers any host but the one it ran on, while another could take it: one whose job holds the ports cannot.
+    @Test
+    void aReBook_goesBackToItsHost_whenThePortsAreTakenOnTheOther() {
+        var again = reBookedFrom("h1", queued("again0000001", FORGE));
+
+        assertThat(offeredIds(walkOfTwo(100, 90, job("h2", NODE), again))).isEmpty();
+        assertThat(offeredIds(walkOfTwo(100, 90, job("h2", FORGE), again))).containsExactly("again0000001");
+    }
+
+    @Test
+    void aReBook_reservesItsHost_whenThePortsAreOfferedOnTheOtherInThisPoll() {
+        var walk = walkOfTwo(100, 40, row("first0000001", FORGE, 10, 9, Waiting.waiting()), reBookedFrom("h2", wide()));
+
+        assertThat(reserved(walk)).isEqualTo(Option.some("wide00000000@h2"));
+    }
+
+    private static List<String> slotUnfilled(Ticket... rows) {
+        return Alarms.list(List.of(rows), Fleet.fleet(List.of(active("h1", 100, 1, 39, 100, 40), active("h2", 100, 1, 39, 100, 50))), Option.none(), List.of(), clock(0, 40))
+                     .stream()
+                     .map(Alarm::text)
+                     .filter(text -> text.startsWith(Alarms.SLOT_UNFILLED))
+                     .toList();
+    }
+
+    @Test
+    void aSlotKeptForTheWideOne_isNoUnfilledSlot() {
+        assertThat(slotUnfilled(job("h2", NODE), wide(), queued("small0000001", FORGE))).contains("slot-unfilled(h1)");
+        assertThat(slotUnfilled(job("h2", FORGE), wide(), queued("small0000001", FORGE))).isEmpty();
+    }
+
+    private static Answered pollWith(Ticket elsewhere, long now) {
+        return (Answered) PollRound.round(active("h1", 100, 1, 0, 100, 40), emptyPoll(1, 100, 40), List.of(wide(), queued("small0000001", FORGE)), twoHosts(40, 50),
+                                          clock(0, now), 0, List.of(elsewhere));
+    }
+
+    @Test
+    void aPoll_readsThePortsOfTheOtherHostsJobs() {
+        assertThat(offeredIds(pollWith(job("h2", NODE), 10).admission())).containsExactly("small0000001");
+        assertThat(offeredIds(pollWith(job("h2", FORGE), 10).admission())).isEmpty();
+    }
+
+    /// The poll holds no lock on that row: a job of a silent host past its bound is sealed by a transaction that has it, not here.
+    @Test
+    void aPoll_neverChangesTheRowOfAnotherHostsJob() {
+        var overdue = job("h2", FORGE);
+
+        assertThat(overdue.overdue(clock(0, 80_000))).isTrue();
+        assertThat(pollWith(overdue, 80_000).changed()).extracting(row -> row.id().text()).doesNotContain("job000000001");
+        assertThat(pollWith(overdue, 80_000).admission().changed()).extracting(row -> row.id().text()).doesNotContain("job000000001");
     }
 
     /// The wide ticket holds the reservation; a small one that takes its ports would start in the memory left over, end after the wide one could start, and hold it back.

@@ -48,10 +48,10 @@ class SlotUnfilledCountsJobsCoreTest {
         assertThat(alarmsWith(5, overbooked)).containsExactly("slot-unfilled(h1)");
     }
 
-    /// The alarm asks the rule what the host's own poll asks it, and a poll does not see the jobs of another host: h2 looks like the place for the head, so the
-    /// ticket behind it is offered on h1, which has left it waiting.
+    /// The alarm asks the rule what the host's own poll asks it, and a poll does not count the places the jobs of another host take (only their fixed ports): h2 looks
+    /// like the place for the head, so the ticket behind it is offered on h1, which has left it waiting.
     @Test
-    void theJobsOfAnotherHost_areNotSeen_asInThePollOfTheHost() {
+    void theJobsOfAnotherHost_takeNoPlaceHere_asInThePollOfTheHost() {
         var tickets = running("h2", 5);
 
         tickets.add(waiting("head00000000", 9, 80));

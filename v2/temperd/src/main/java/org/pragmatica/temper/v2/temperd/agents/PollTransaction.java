@@ -86,6 +86,8 @@ sealed interface PollTransaction {
 
     String OTHER_OFFERS = " WHERE t.state = 'OFFERED' AND t.state_detail->>'host' <> ? ORDER BY t.id FOR UPDATE SKIP LOCKED";
 
+    /// The jobs of the other hosts, as committed: the walk reads their fixed ports, and nothing here writes them.
+    String OTHER_JOBS = " WHERE t.state = 'RUNNING' AND t.state_detail->>'host' <> ? ORDER BY t.id";
     String NOT_LOST = " AND t.id <> ALL (string_to_array(?, ','))";
     String HEAD = " WHERE t.state = 'WAITING'" + NOT_LOST + ORDER;
     String FITTING = " WHERE t.state = 'WAITING' AND (t.pin IS NULL OR t.pin = ?) AND t.budget <= ?" + NOT_LOST + ORDER;
@@ -103,11 +105,12 @@ sealed interface PollTransaction {
     }
 
     /// The rows the transaction holds locked before it reads its candidates: the hosts as the poll read them and the tickets of (2).
-    /// `rows` are the decodable ones: an unreadable row (#556) is held apart and never written. `withheld` is the budget of the polling host's
+    /// `elsewhere` are the other hosts' `RUNNING` rows, not locked and never written. `rows` are the decodable ones: an unreadable row (#556) is held apart
+    /// and never written. `withheld` is the budget of the polling host's
     /// unreadable fresh offers that the poll does not list as accepted, so the agent's `free` does not count it yet.
-    record Held(Parsed parsed, List<Stored> hosts, List<Ticket> rows, long withheld) {
-        static Held held(Parsed parsed, List<Stored> hosts, List<Ticket> rows, long withheld) {
-            return new Held(parsed, hosts, rows, withheld);
+    record Held(Parsed parsed, List<Stored> hosts, List<Ticket> rows, List<Ticket> elsewhere, long withheld) {
+        static Held held(Parsed parsed, List<Stored> hosts, List<Ticket> rows, List<Ticket> elsewhere, long withheld) {
+            return new Held(parsed, hosts, rows, elsewhere, withheld);
         }
 
         long offerableFree() {
@@ -252,19 +255,32 @@ sealed interface PollTransaction {
         return tx.queryList(TicketRows.SELECT_ROWS + OTHER_OFFERS,
                             RowRead.reading(TicketRows::ticket),
                             parsed.host().text())
-                 .flatMap(others -> heldAt(parsed, hosts, own, others));
+                 .flatMap(others -> otherJobs(tx, parsed, hosts, own, others));
+    }
+
+    private static Promise<Held> otherJobs(SqlConnector tx,
+                                           Parsed parsed,
+                                           List<Stored> hosts,
+                                           List<RowRead<Ticket>> own,
+                                           List<RowRead<Ticket>> others) {
+        return tx.queryList(TicketRows.SELECT_ROWS + OTHER_JOBS,
+                            RowRead.reading(TicketRows::ticket),
+                            parsed.host().text())
+                 .flatMap(jobs -> heldAt(parsed, hosts, own, others, jobs));
     }
 
     private static Promise<Held> heldAt(Parsed parsed,
                                         List<Stored> hosts,
                                         List<RowRead<Ticket>> own,
-                                        List<RowRead<Ticket>> others) {
+                                        List<RowRead<Ticket>> others,
+                                        List<RowRead<Ticket>> jobs) {
         return ControllerClock.read()
                               .async()
                               .map(clock -> Held.held(parsed,
                                                       hosts,
                                                       distinct(decoded(own),
                                                                decoded(others)),
+                                                      decoded(jobs),
                                                       withheld(parsed,
                                                                own,
                                                                clock.now())));
@@ -398,7 +414,8 @@ sealed interface PollTransaction {
                                        locked.rows(),
                                        locked.fleet(),
                                        locked.clock(),
-                                       held.withheld())) {
+                                       held.withheld(),
+                                       held.elsewhere())) {
             case Gone _ -> Promise.success(PollReply.gone());
             case Answered answered -> claimed(tx, considered.claims(answered)).flatMap(losses -> losses.isEmpty()
                                                                                                  ? stored(tx,

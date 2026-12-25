@@ -6,8 +6,6 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
-import org.pragmatica.temper.v2.controller.TicketState.Offered;
-import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
@@ -205,7 +203,8 @@ public sealed interface Alarms {
                     .toList();
     }
 
-    /// The granting rule is asked, not copied: the alarm cannot drift from `Admission.offers` (the reservation, the pin and the budget are its own).
+    /// The granting rule is asked, not copied: the alarm cannot drift from `Admission.offers` (the reservation, the pin and the budget are its own, and so is what the jobs of
+    /// another host count for).
     private static List<Alarm> slotUnfilled(List<Ticket> tickets, Fleet fleet, ReadClock clock) {
         return fleet.hosts()
                     .stream()
@@ -213,22 +212,12 @@ public sealed interface Alarms {
                     .filter(host -> host.report()
                                         .filter(report -> report.free() > 0)
                                         .isPresent())
-                    .filter(host -> freeSince(queueOf(tickets, host),
-                                              fleet,
-                                              host,
-                                              clock).filter(since -> clock.pastBy(since, SLOT_UNFILLED_BOUND))
+                    .filter(host -> freeSince(tickets, fleet, host, clock).filter(since -> clock.pastBy(since,
+                                                                                                        SLOT_UNFILLED_BOUND))
                                              .isPresent())
                     .map(host -> Alarm.about(SLOT_UNFILLED,
                                              host.name().text()))
                     .toList();
-    }
-
-    /// The rows the rule reads at a poll of `host`: the queue and the host's own `RUNNING` rows (they take its places, O-1224), not those of another host.
-    private static List<Ticket> queueOf(List<Ticket> tickets, Host host) {
-        return tickets.stream()
-                      .filter(ticket -> ticket.isWaiting() || ticket.state() instanceof Offered || ticket.state() instanceof Running running && running.host()
-                                                                                                                                                       .equals(host.name()))
-                      .toList();
     }
 
     /// `max(the host's latest slot release, the host's latest reserved poll, the earliest eligible_since of the tickets the rule would offer it now)`; none when
