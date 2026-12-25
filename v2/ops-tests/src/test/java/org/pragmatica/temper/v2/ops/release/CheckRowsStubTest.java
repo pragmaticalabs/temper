@@ -74,6 +74,7 @@ class CheckRowsStubTest {
                           *"df -Pk"*) echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
                                       echo "/dev/x 99999999 1 $(cat "$S/free" 2>/dev/null || echo 90000000) 1%% /var/lib/postgresql/data" ;;
                           *pg_basebackup*) if [ -e "$S/no-backup" ]; then printf PGDMP; echo 'could not read a file' >&2; exit 1; elif [ -e "$S/no-restore" ]; then exec head -c 50000000 /dev/zero; else printf PGDMP; fi ;;
+                          *pg_verifybackup*) [ -e "$S/not-whole" ] && { echo 'pg_verifybackup: error: checksum mismatch for file "base/5/16384"' >&2; exit 1; } ;;
                           *"exec tar -x"*) [ -e "$S/keep-input" ] && { cat > "$S/unpacked"; exit 0; }; [ -e "$S/no-restore" ] && { echo 'No space left on device' >&2; exit 1; }; cat > /dev/null ;;
                         esac ;;
                   ps) cat "$S/leftovers" 2>/dev/null ;;
@@ -252,6 +253,23 @@ class CheckRowsStubTest {
         assertThat(ran.out()).isEqualTo(HEADER + "CHECK-ROWS NOT RUN unpacking into the copy failed (rc 1): No space left on device\n");
         assertThat(ran.rc()).isEqualTo(4);
         assertThat(Files.readString(stub.resolve("argv"))).doesNotContain("pg_basebackup").doesNotContain("pg_hba.conf");
+    }
+
+    @Test
+    void aBackupThatIsNotWhole_isNotRun_andTheCopyIsNeverStarted() throws Exception {
+        Files.writeString(stub.resolve("not-whole"), "");
+        var backup = Files.writeString(dir.resolve("base.tar"), "the backup");
+
+        for (var args : List.of(from("live-pg"), withBackup(backup.toString()))) {
+            Files.deleteIfExists(stub.resolve("argv"));
+            var ran = check(args);
+
+            assertThat(ran.out()).isEqualTo(HEADER + "CHECK-ROWS NOT RUN the backup is not whole: pg_verifybackup failed (rc 1): "
+                                            + "pg_verifybackup: error: checksum mismatch for file \"base/5/16384\"\n");
+            assertThat(ran.rc()).isEqualTo(4);
+            assertThat(Files.readString(stub.resolve("argv"))).doesNotContain("pg_hba.conf");
+            assertRemovedWhatItMade(1);
+        }
     }
 
     private List<String> withBackup(String path) {
