@@ -125,11 +125,16 @@ public interface FleetReads {
         /// RP-B: the tickets a later `sealed[]` contradicted (`sealed-hash-conflict(<id>)`).
         private static final String CONFLICTED = "SELECT id FROM sealed_hash_conflicts ORDER BY id";
 
-        /// #538: the re-books that sealed with a re-bookable cause again (`rebook-exhausted(<original>,<id>)`).
-        private static final String EXHAUSTED = "SELECT rebook_of, id FROM tickets WHERE rebook_final AND rebook_of IS NOT NULL ORDER BY id";
+        /// Nothing changes a final seal, so its alarm would stay open for ever and hide the next one. No row tells when a lane is closed, so the alarm ends by time.
+        private static final String SEALED_WITHIN_A_DAY = " AND (state_detail->>'at')::timestamptz > now() - interval '24 hours'";
 
-        /// #538: the originals that sealed on a full disk with no other host (`rebook-no-host(<id>)`).
-        private static final String NO_HOST = "SELECT id FROM tickets WHERE rebook_final AND rebook_of IS NULL ORDER BY id";
+        /// #538: the re-books that sealed with a re-bookable cause again (`rebook-exhausted(<original>,<id>)`), for 24 hours after the seal.
+        private static final String EXHAUSTED = "SELECT rebook_of, id FROM tickets WHERE rebook_final AND rebook_of IS NOT NULL" + SEALED_WITHIN_A_DAY
+                                              + " ORDER BY id";
+
+        /// #538: the originals that sealed on a full disk with no other host (`rebook-no-host(<id>)`), for 24 hours after the seal.
+        private static final String NO_HOST = "SELECT id FROM tickets WHERE rebook_final AND rebook_of IS NULL" + SEALED_WITHIN_A_DAY
+                                            + " ORDER BY id";
 
         /// The queue, and the `RUNNING` rows: `slot-unfilled` counts a host's jobs against its limit (O-1224).
         private static final String OPEN_TICKETS = TicketRows.SELECT_ROWS

@@ -185,4 +185,17 @@ class OverbookedHostOffersCoreTest {
 
         assertThat(offered(List.of(paired("h1", 90)), rows.toArray(Ticket[]::new))).containsExactly("late00000001");
     }
+
+    /// The agent books at most three quarters of the machine's memory for an exclusive job, so a large host that is not overbooked reports free beside it.
+    @Test
+    void nothingStartsBesideAnExclusiveJob_onAHostThatIsNotOverbooked() {
+        var large = active("h1", 100, 1, 0, 100, 25);
+        var alone = row("alone0000000", 10, 600, true, 0, Running.running(host("h1"), 1, false, Option.some(at(0))));
+        var openOffer = row("alone0000000", 10, 600, true, 0, TicketState.Offered.offered(host("h1"), 1, 1, at(NOW)));
+        var late = queued("late00000000", 5, 60, 0);
+
+        assertThat(offered(List.of(large), alone, late)).as("running").isEmpty();
+        assertThat(offered(List.of(large), openOffer, late)).as("offered").isEmpty();
+        assertThat(offered(List.of(large), job("job000000001", 75, 600), late)).as("control: beside a job that is not exclusive").containsExactly("late00000000");
+    }
 }

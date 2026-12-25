@@ -334,4 +334,71 @@ class FixedPortsCoreTest {
     private static String two(int number) {
         return String.format("%02d", number);
     }
+
+    private static final long TWO_HOURS = 7200;
+
+    private static List<String> portAlarms(Fleet fleet, long now, Ticket... rows) {
+        return Alarms.list(List.of(rows), fleet, Option.none(), List.of(), clock(0, now))
+                     .stream()
+                     .map(Alarm::text)
+                     .filter(text -> text.startsWith("fixed-ports-taken"))
+                     .toList();
+    }
+
+    /// `h1` and `h2`, both ACTIVE, whose last poll was at `poll`.
+    private static Fleet polledAt(long poll) {
+        return Fleet.fleet(List.of(active("h1", 100, 1, poll, 100, 90), active("h2", 100, 1, poll, 100, 90)));
+    }
+
+    private static Ticket on(String id, String host) {
+        return row(id, FORGE, 10, 0, Running.running(host(host), 1, false, Option.some(at(0))));
+    }
+
+    private static Ticket pinnedTo(String host) {
+        return Ticket.ticket(submission("forge0000002", build("pragmaticalabs/pragmatica", FORGE), 0, 10, 0, 86_400, Option.some(host(host))), 1, Waiting.waiting());
+    }
+
+    @Test
+    void withThePortsTakenOnEveryHost_theWaitIsNamed_pastTwoHours() {
+        var waiting = queued("forge0000002", FORGE);
+        var offeredThere = row("job000000002", FORGE, 10, 0, Offered.offered(host("h2"), 1, 1, at(TWO_HOURS)));
+
+        assertThat(portAlarms(polledAt(TWO_HOURS), TWO_HOURS, waiting, on("job000000001", "h1"), on("job000000002", "h2"))).isEmpty();
+        assertThat(portAlarms(polledAt(TWO_HOURS), TWO_HOURS + 1, waiting, on("job000000001", "h1"), on("job000000002", "h2"))).containsExactly("fixed-ports-taken(forge0000002)");
+        assertThat(portAlarms(polledAt(TWO_HOURS), TWO_HOURS + 1, waiting, on("job000000001", "h1"), offeredThere)).containsExactly("fixed-ports-taken(forge0000002)");
+    }
+
+    @Test
+    void withAHostWhosePortsAreFree_theWaitIsNotNamed() {
+        var waiting = queued("forge0000002", FORGE);
+        var fleet = polledAt(TWO_HOURS);
+        var later = TWO_HOURS + 1;
+
+        assertThat(portAlarms(fleet, later, waiting, on("job000000001", "h1"))).as("free on h2").isEmpty();
+        assertThat(portAlarms(fleet, later, waiting)).as("no job at all").isEmpty();
+        assertThat(portAlarms(fleet, later, queued("node00000001", NODE), on("job000000001", "h1"), on("job000000002", "h2"))).as("it needs no fixed port").isEmpty();
+        assertThat(portAlarms(Fleet.fleet(List.of()), later, waiting, on("job000000001", "h1"))).as("no host at all").isEmpty();
+    }
+
+    @Test
+    void onlyTheHostsThatCouldTakeTheTicket_count() {
+        var later = TWO_HOURS + 1;
+        var narrow = Fleet.fleet(List.of(active("h1", 100, 1, TWO_HOURS, 100, 90), active("h2", 5, 1, TWO_HOURS, 5, 5)));
+        var drained = Fleet.fleet(List.of(active("h1", 100, 1, TWO_HOURS, 100, 90), inState(active("h2", 100, 1, TWO_HOURS, 100, 100), HostState.DRAINING)));
+        var silent = Fleet.fleet(List.of(active("h1", 100, 1, TWO_HOURS, 100, 90), active("h2", 100, 1, 0, 100, 100)));
+
+        assertThat(portAlarms(polledAt(TWO_HOURS), later, pinnedTo("h1"), on("job000000001", "h1"))).as("pinned").containsExactly("fixed-ports-taken(forge0000002)");
+        assertThat(portAlarms(narrow, later, queued("forge0000002", FORGE), on("job000000001", "h1"))).as("too big for h2").containsExactly("fixed-ports-taken(forge0000002)");
+        assertThat(portAlarms(drained, later, queued("forge0000002", FORGE), on("job000000001", "h1"))).as("h2 is closed").containsExactly("fixed-ports-taken(forge0000002)");
+        assertThat(portAlarms(silent, later, queued("forge0000002", FORGE), on("job000000001", "h1"))).as("h2 is silent").containsExactly("fixed-ports-taken(forge0000002)");
+    }
+
+    /// The host a re-book avoids is where it starts when the ports are taken on every other one, so that host's free ports end the wait.
+    @Test
+    void theHostARebookAvoids_counts() {
+        var waiting = reBookedFrom("h2", queued("forge0000002", FORGE));
+
+        assertThat(portAlarms(polledAt(TWO_HOURS), TWO_HOURS + 1, waiting, on("job000000001", "h1"))).isEmpty();
+        assertThat(portAlarms(polledAt(TWO_HOURS), TWO_HOURS + 1, waiting, on("job000000001", "h1"), on("job000000002", "h2"))).containsExactly("fixed-ports-taken(forge0000002)");
+    }
 }

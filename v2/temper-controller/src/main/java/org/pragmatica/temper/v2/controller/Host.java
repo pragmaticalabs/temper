@@ -98,12 +98,12 @@ public record Host(HostName name,
                        .or(next);
     }
 
-    /// `Report.idleSince` as this poll leaves it. A host that is not ACTIVE is not asked to work, so its idle time starts at the first poll after its undrain; polls
+    /// `Report.idleSince` as this poll leaves it. A drain or an undrain clears it (`withState`), so it never spans two states: an opened host is not idle for the time it was closed. Polls
     /// further apart than the silence bound start it again, because nobody saw what the host did between them (a controller update would else open the alarm at once).
     private Option<UtcInstant> idleAfter(PollBody poll, UtcInstant at) {
-        return state == HostState.ACTIVE && poll.accepted()
-                                                .isEmpty() && poll.held()
-                                                                  .isEmpty()
+        return state.live() && poll.accepted()
+                                   .isEmpty() && poll.held()
+                                                     .isEmpty()
                ? Option.some(lastPoll.filter(last -> !last.value()
                                                           .plus(HostSilence.T)
                                                           .isBefore(at.value()))
@@ -262,7 +262,15 @@ public record Host(HostName name,
                : HostTransitionRefused.hostTransitionRefused(name, verb).result();
     }
 
+    /// The idle time belongs to the state it was counted in, so it starts again here; `HostAct.UPDATE_STATE` clears the stored one.
     private Host withState(HostState next) {
-        return new Host(name, next, hNominal, epoch, lastPoll, tunnel, report, overbook);
+        return new Host(name,
+                        next,
+                        hNominal,
+                        epoch,
+                        lastPoll,
+                        tunnel,
+                        report.map(last -> last.withIdleSince(Option.none())),
+                        overbook);
     }
 }
