@@ -9,7 +9,8 @@ import java.util.stream.Collectors;
 /// The document is read as text, not as XML, because the archive's bound may have cut its end; the last report printed is then the cut one, and
 /// the note on stderr says so. A report counts as failed by the agent's own test: it holds `<failure` or `<error`; one the agent kept only the
 /// start and end of (`cut="N"`) failed too. The dumps of crashed test JVMs follow the failed reports. MARKED GUESS: a class
-/// whose captured output holds a line starting with `<report path="` is printed as two; the first keeps the failure.
+/// whose captured output holds a line starting with `<report path="` is printed as two; the first keeps the failure. Control characters of
+/// the output other than a line's end and a tab are printed as their code (`\\u001b`), so a test's output cannot steer the reader's terminal.
 sealed interface FailedReports {
     String BOUNDARY = "(?m)^<(?=(?:report|dump) path=\")";
     String OPENED = "(?:report|dump) path=\"([^\"]*)\"(?: cut=\"\\d+\")?>\n";
@@ -17,6 +18,7 @@ sealed interface FailedReports {
     String DUMP = "dump path=\"";
     String CLOSED = "\n</report>\n";
     String DUMP_CLOSED = "\n</dump>\n";
+    Pattern CONTROL = Pattern.compile("[\\x00-\\x08\\x0B-\\x1F\\x7F-\\x9F]");
     String WHOLE = "</reports>\n";
     String NONE = "no failed test report is kept for this ticket\n";
 
@@ -27,6 +29,7 @@ sealed interface FailedReports {
                             .skip(1)
                             .filter(FailedReports::failed)
                             .map(FailedReports::printed)
+                            .map(FailedReports::visible)
                             .collect(Collectors.joining());
 
         return Cli.Answer.answer(0,
@@ -47,6 +50,10 @@ sealed interface FailedReports {
         return report.startsWith(DUMP) || report.contains("<failure") || report.contains("<error") || Pattern.compile(CUT_REPORT)
                                                                                                              .matcher(report)
                                                                                                              .lookingAt();
+    }
+
+    private static String visible(String text) {
+        return CONTROL.matcher(text).replaceAll(found -> "\\\\u%04x".formatted((int) found.group().charAt(0)));
     }
 
     private static String printed(String report) {

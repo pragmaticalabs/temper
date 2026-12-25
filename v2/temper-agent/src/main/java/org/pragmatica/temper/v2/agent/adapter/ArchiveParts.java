@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
+import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -7,6 +8,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
@@ -43,7 +45,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// `log-tail.txt` is the build log in the order it was written: the bootstrap pre-step's, the effective-POM step's when it did not finish, each run's `mvn.log` by run number, then a mutate unit's `mutate.log` (#437) or a script unit's `script.log` (#550), and last the `no-output` of a job that hung (#596). The cut takes the front, so the pre-steps' logs go before the runs'. It is the WHOLE log, streamed, never cut here: the cut to the last
 /// `ArchiveTars.LOG_LIMIT` bytes is `ArchiveTars`', so the `cuts` the record names are exact. `reports.xml` is one `<reports>` document with a `<report path="...">` per report file
 /// of the run (the `TEST-*.xml` of surefire and failsafe in the workspace and in the runs `job.sh` kept), the XML declaration of each dropped so the whole is well formed MARKED GUESS: the member's format is the design's
-/// "the report XML" and names nothing more. #583: a failing report too large for its share of the room keeps its start and its end, and the run's dumps stand after the failing reports as `<dump path="...">` entries. A unit that never ran (no launch marker) leaves no reports part; a part that cannot be written is a failure, never an empty part.
+/// "the report XML" and names nothing more. #583: a failing report too large for its share of the room keeps its start and its end, and the run's dumps stand after the failing reports as `<dump path="...">` entries. The dumps are extra material and never change a job's outcome: one that cannot be read is an entry that says so, never a failure. A unit that never ran (no launch marker) leaves no reports part; a part that cannot be written is a failure, never an empty part.
 public sealed interface ArchiveParts {
     String BUILD_LOG = "mvn.log";
     /// #437: a MUTATE unit execs its driver before the runs loop, so `runs/` is empty; the control's and every mutant's maven output is appended to `<out>/mutate.log` (`job.sh`, `JobFile`). It is the mutate ticket's build log, read after the run logs.
@@ -64,9 +66,11 @@ public sealed interface ArchiveParts {
     String ROOT = "reports";
     String ENTRY = "report";
     String DUMP = "dump";
-    /// MARKED GUESS (#583): a dump keeps its first 128 KiB, and all dumps of a ticket 512 KiB; three were seen, of 30 to 78 KB.
+    /// MARKED GUESS (#583): a dump keeps its first 128 KiB, and the entries of all dumps of a ticket together about 512 KiB (the last one in may pass it by what escaping adds); three were seen, of 30 to 78 KB.
     int DUMP_LIMIT = 128<< 10;
     int DUMPS_LIMIT = 512<< 10;
+    /// MARKED GUESS: so many of the dumps left out are named, the rest counted.
+    int LEFT_OUT_NAMED = 20;
 
     /// A report with a failure or an error holds one of these (a scan of the bytes: the same test the document has always made of the entry's text).
     List<byte[]> FAILURE_MARKS = List.of("<failure".getBytes(StandardCharsets.ISO_8859_1),
@@ -86,9 +90,13 @@ public sealed interface ArchiveParts {
                            (ThrowingFn0<Path>)() -> Files.createDirectories(ticket))
                      .flatMap(_ -> logWritten(ticket.resolve(UploadPaths.LOG_TAIL),
                                               run))
-                     .flatMap(_ -> reportsWritten(ticket.resolve(UploadPaths.REPORTS),
-                                                  workspace,
-                                                  run));
+                     .flatMap(_ -> HostAdapters.headOf(ticket.resolve(UploadPaths.LOG_TAIL),
+                                                       0,
+                                                       unusable(ticket.resolve(UploadPaths.LOG_TAIL))))
+                     .flatMap(log -> reportsWritten(ticket.resolve(UploadPaths.REPORTS),
+                                                    workspace,
+                                                    run,
+                                                    ArchiveTars.reportsRoomAfter(log.length())));
     }
 
     private static Result<Unit> logWritten(Path target, Path run) {
@@ -271,25 +279,32 @@ public sealed interface ArchiveParts {
         return kind(path, _ -> true);
     }
 
-    private static Result<Long> reportsWritten(Path target, Path workspace, Path run) {
+    private static Result<Long> reportsWritten(Path target, Path workspace, Path run, int room) {
         return present(run.resolve(ReportFindings.MARKER)).flatMap(there -> there
                                                                             ? ReportFindings.marker(run).flatMap(marker -> collected(target,
                                                                                                                                      workspace,
                                                                                                                                      run,
-                                                                                                                                     marker))
+                                                                                                                                     marker,
+                                                                                                                                     room))
                                                                             : success(0L));
     }
 
-    private static Result<Long> collected(Path target, Path workspace, Path run, LaunchMarker marker) {
+    private static Result<Long> collected(Path target, Path workspace, Path run, LaunchMarker marker, int room) {
         var kept = run.resolve(ReportFindings.RUNS);
 
-        return Result.all(gathered(workspace,
-                                   kept,
-                                   (root, keptRuns) -> partsUnder(root, marker, keptRuns)),
-                          gathered(workspace,
-                                   kept,
-                                   (root, keptRuns) -> dumpsUnder(root, marker, keptRuns)).flatMap(ArchiveParts::dumpEntries))
-                     .flatMap((parts, dumps) -> document(target, parts, dumps));
+        return gathered(workspace, kept, (root, keptRuns) -> partsUnder(root, marker, keptRuns)).flatMap(parts -> document(target,
+                                                                                                                           parts,
+                                                                                                                           dumpsOf(workspace,
+                                                                                                                                   kept,
+                                                                                                                                   marker),
+                                                                                                                           room));
+    }
+
+    /// Never a failure: a tree that cannot be walked for its dumps is said in their place.
+    private static byte[] dumpsOf(Path workspace, Path kept, LaunchMarker marker) {
+        return gathered(workspace, kept, (root, keptRuns) -> dumpsUnder(root, marker, keptRuns)).fold(_ -> entry("more",
+                                                                                                                 "the dumps could not be looked for"),
+                                                                                                      ArchiveParts::dumpEntries);
     }
 
     private static <T> Result<List<T>> gathered(Path workspace, Path kept, Fn2<Result<List<T>>, Path, Boolean> under) {
@@ -314,28 +329,61 @@ public sealed interface ArchiveParts {
     /// A dump file of the run and its path as the document names it.
     record Dump(Path file, String path) {}
 
-    /// The dumps' entries, escaped so the document stays well formed. A heap dump is named with its size and never read; a dump past `DUMPS_LIMIT` is not named, the last entry says how many.
-    private static Result<byte[]> dumpEntries(List<Dump> dumps) {
-        var shown = dumps.stream().limit(DUMPS_LIMIT / DUMP_LIMIT).toList();
-        var more = dumps.size() - shown.size();
+    /// The dumps' entries, escaped so the document stays well formed. `DUMPS_LIMIT` is spent by the entries' bytes, the surefire `.dumpstream` files last; what no longer fits is named in the last entry.
+    static byte[] dumpEntries(List<Dump> dumps) {
+        var entries = new ByteArrayOutputStream();
+        var leftOut = new ArrayList<String>();
 
-        return Result.allOf(shown.stream().map(ArchiveParts::dumpEntry).toList())
-                     .map(entries -> String.join("", entries) + (more > 0
-                                                                 ? entry("more", more + " more dump files, not kept")
-                                                                 : ""))
-                     .map(text -> text.getBytes(StandardCharsets.UTF_8));
+        for (var dump : streamsLast(dumps)) {
+            var left = DUMPS_LIMIT - entries.size();
+
+            if (left > 0) {
+                entries.writeBytes(dumpEntry(dump, Math.min(left, DUMP_LIMIT)));
+            } else {
+                leftOut.add(dump.path());
+            }
+        }
+
+        if (!leftOut.isEmpty()) {
+            entries.writeBytes(entry("more", leftOutText(leftOut)));
+        }
+
+        return entries.toByteArray();
     }
 
-    private static Result<String> dumpEntry(Dump dump) {
-        var limit = ReportCounter.isHeapDump(dump.file())
-                    ? 0
-                    : DUMP_LIMIT;
+    /// A stable sort: within each kind the dumps keep their path order.
+    private static List<Dump> streamsLast(List<Dump> dumps) {
+        return dumps.stream()
+                    .sorted(Comparator.comparing(dump -> ReportCounter.isDumpStream(dump.file())))
+                    .toList();
+    }
 
-        return HostAdapters.headOf(dump.file(),
-                                   limit,
-                                   unusable(dump.file()))
-                           .map(head -> entry(dump.path(),
-                                              dumpText(head)));
+    private static String leftOutText(List<String> paths) {
+        var named = paths.stream().limit(LEFT_OUT_NAMED).toList();
+
+        return paths.size()
+             + " more dump files, not kept:\n" + String.join("\n", named) + (paths.size() > named.size()
+                                                                             ? "\nand " + (paths.size() - named.size())
+                                                                              + " more"
+                                                                             : "");
+    }
+
+    private static byte[] dumpEntry(Dump dump, int limit) {
+        return entry(dump.path(),
+                     headOf(dump.file(), limit).fold(cause -> "not read: " + cause.message(), ArchiveParts::dumpText));
+    }
+
+    /// A heap dump is never opened: its attributes say its size.
+    private static Result<HostAdapters.Head> headOf(Path file, int limit) {
+        return ReportCounter.isHeapDump(file)
+               ? HostAdapters.attributes(file, ArchiveParts::named, LinkOption.NOFOLLOW_LINKS).map(attributes -> HostAdapters.Head.head(new byte[0],
+                                                                                                                                        attributes.size()))
+               : HostAdapters.headOf(file, limit, ArchiveParts::named);
+    }
+
+    /// The exception's name says why in a word; its own text would be a stack trace.
+    private static Cause named(Throwable thrown) {
+        return Causes.cause(thrown.getClass().getSimpleName());
     }
 
     private static String dumpText(HostAdapters.Head head) {
@@ -346,8 +394,8 @@ public sealed interface ArchiveParts {
                : text;
     }
 
-    private static String entry(String path, String text) {
-        return "<" + DUMP + " path=\"" + escaped(path) + "\">\n" + escaped(text) + "\n</" + DUMP + ">\n";
+    private static byte[] entry(String path, String text) {
+        return ("<" + DUMP + " path=\"" + escaped(path) + "\">\n" + escaped(text) + "\n</" + DUMP + ">\n").getBytes(StandardCharsets.UTF_8);
     }
 
     /// A root that is not there holds no reports.
@@ -536,9 +584,8 @@ public sealed interface ArchiveParts {
     }
 
     /// The document streamed to the target, one report at a time: the memory it takes is a copy buffer, whatever the size of the reports (C-378, the 253 MiB ticket that exhausted the agent's heap).
-    private static Result<Long> document(Path target, List<Part> parts, byte[] dumps) {
-        var failing = shared(failingFirst(parts),
-                             ArchiveTars.REPORTS_SURE - dumps.length - opened(ROOT).length - closed(ROOT).length);
+    private static Result<Long> document(Path target, List<Part> parts, byte[] dumps, int room) {
+        var failing = shared(failingFirst(parts), room - dumps.length - opened(ROOT).length - closed(ROOT).length);
         var passing = parts.stream().filter(part -> !part.failing()).toList();
 
         return Result.lift(unusable(target),

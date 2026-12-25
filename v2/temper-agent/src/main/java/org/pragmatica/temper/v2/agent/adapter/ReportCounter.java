@@ -62,12 +62,12 @@ public sealed interface ReportCounter {
                                                     writtenAfter(marker, ReportCounter::isReportName))));
     }
 
-    /// The dumps of the run under the root, sorted by path (#583): what surefire writes beside the reports when a test JVM crashes or is stopped, a JVM's own `hs_err` file, and heap dumps.
+    /// The dumps of the run under the root, sorted by path (#583): what surefire writes beside the reports when a test JVM crashes or is stopped, a JVM's own `hs_err` file, and heap dumps. Regular files only: a directory named like one is not a dump.
     static Result<List<Path>> dumps(Path root, LaunchMarker marker) {
         return Result.lift(thrown -> unreadable(root, thrown),
                            () -> drained(Files.find(root,
                                                     Integer.MAX_VALUE,
-                                                    writtenAfter(marker, ReportCounter::isDumpName))));
+                                                    writtenAfter(marker, ReportCounter::isDumpName).and((_, attributes) -> attributes.isRegularFile()))));
     }
 
     private static boolean isDumpName(Path path) {
@@ -78,6 +78,11 @@ public sealed interface ReportCounter {
 
     static boolean isHeapDump(Path path) {
         return name(path).endsWith(".hprof");
+    }
+
+    /// What surefire's own channel to the test JVM logged: many small files, and rarely the cause.
+    static boolean isDumpStream(Path path) {
+        return name(path).endsWith(".dumpstream");
     }
 
     /// A file the run wrote: named like a report, and neither a link nor a special file (their attributes are those of the entry itself: a walk does not follow a link), modified after the marker.

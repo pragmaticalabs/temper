@@ -34,8 +34,6 @@ public sealed interface ArchiveTars {
     int BLOCK = 512;
     /// Two member headers and the two closing zero blocks: what a tar of two members costs besides their padded data.
     long FRAME = 4L * BLOCK;
-    /// The reports bytes every archive has room for, whatever the length of its log.
-    long REPORTS_SURE = (ARCHIVE_LIMIT - FRAME - LOG_LIMIT) / BLOCK * BLOCK;
 
     /// The log tail is the last bytes of a log of `logLength` bytes in all (the part on the disk is read from its end, never whole), so the cut the record names is exact.
     static Result<Archive> archive(byte[] logTail, long logLength, byte[] reports) {
@@ -54,6 +52,11 @@ public sealed interface ArchiveTars {
     /// The most reports bytes `archive` will keep after this log tail: the read of the reports part needs no more.
     static int reportsRoomAfter(byte[] logTail) {
         return reportsRoom(lastOf(logTail, LOG_LIMIT).length);
+    }
+
+    /// The same, from the length of the whole log.
+    static int reportsRoomAfter(long logLength) {
+        return reportsRoom((int) Math.min(logLength, LOG_LIMIT));
     }
 
     private static Result<Archive> archive(byte[] tar, List<Cut> cuts) {

@@ -77,6 +77,25 @@ class FailedReportsTest {
         assertThat(answer.err()).isEmpty();
     }
 
+    /// An older controller answers the unknown route with the ticket list: that is not a run without failures.
+    @Test
+    void failed_onAnAnswerThatIsNoReports_saysTheControllerHasNoRoute() throws Exception {
+        for (var body : List.of("[{\"id\":\"" + ID + "\"}]", "<html></html>")) {
+            var answer = failed(Reply.ok(body));
+
+            assertThat(answer.code()).as(body).isEqualTo(32);
+            assertThat(answer.out()).as(body).isEmpty();
+            assertThat(answer.err()).as(body).contains("the controller has no reports route").doesNotContain("no failed test report");
+        }
+    }
+
+    @Test
+    void failed_printsControlCharactersAsTheirCode() throws Exception {
+        var answer = failed(Reply.ok("<reports>\n" + entry("a/TEST-a.ATest.xml", "<failure/>\ta\u001b[2Jb\rc\u009bd") + "</reports>\n"));
+
+        assertThat(answer.out()).isEqualTo("=== a/TEST-a.ATest.xml\n<failure/>\ta\\u001b[2Jb\\u000dc\\u009bd\n");
+    }
+
     @Test
     void failed_onARefusedRead_saysTheControllersReason() throws Exception {
         var answer = failed(new Reply(409, "{\"status\":409,\"detail\":\"not-ingested(RUNNING)\"}"));
