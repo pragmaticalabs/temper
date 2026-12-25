@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -73,7 +74,7 @@ class CheckRowsStubTest {
                           *"df -Pk"*) echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
                                       echo "/dev/x 99999999 1 $(cat "$S/free" 2>/dev/null || echo 90000000) 1%% /var/lib/postgresql/data" ;;
                           *pg_basebackup*) if [ -e "$S/no-backup" ]; then printf PGDMP; echo 'could not read a file' >&2; exit 1; elif [ -e "$S/no-restore" ]; then exec head -c 50000000 /dev/zero; else printf PGDMP; fi ;;
-                          *"exec tar -x"*) [ -e "$S/no-restore" ] && { echo 'No space left on device' >&2; exit 1; }; cat > /dev/null ;;
+                          *"exec tar -x"*) [ -e "$S/keep-input" ] && { cat > "$S/unpacked"; exit 0; }; [ -e "$S/no-restore" ] && { echo 'No space left on device' >&2; exit 1; }; cat > /dev/null ;;
                         esac ;;
                   ps) cat "$S/leftovers" 2>/dev/null ;;
                   port) echo 127.0.0.1:1 ;;
@@ -94,6 +95,7 @@ class CheckRowsStubTest {
                                 List.of("--release", rel, "--agents", rel, "--from", "pg", "--dump", "f", "--image", "i"),
                                 List.of("--release", rel, "--agents", rel, "--dump", "f"),
                                 List.of("--release", rel, "--agents", rel, "--from", "pg", "--image", "i"),
+                                List.of("--release", rel, "--agents", rel, "--dump", "f", "--image", "i", "--backup", "b"),
                                 List.of("--release", rel, "--agents", rel, "--from", "-rf"),
                                 List.of("--release", rel, "--agents", rel, "--from", "a b"))) {
             var ran = check(args);
@@ -220,6 +222,40 @@ class CheckRowsStubTest {
         assertThat(ran.rc()).isEqualTo(4);
         assertThat(Files.readString(stub.resolve("argv"))).contains("exec tar -x").doesNotContain("pg_hba.conf");
         assertRemovedWhatItMade(1);
+    }
+
+    @Test
+    void aBackupAlreadyTaken_isWhatTheCopyIsMadeFrom_andNoSecondOneIsTaken() throws Exception {
+        Files.writeString(stub.resolve("keep-input"), "");
+        var backup = Files.writeString(dir.resolve("base.tar"), "the backup");
+
+        var ran = check(withBackup(backup.toString()));
+
+        assertThat(stub.resolve("unpacked")).hasContent("the backup");
+        assertThat(Files.readString(stub.resolve("argv"))).doesNotContain("pg_basebackup").contains("pg_hba.conf");
+        assertThat(ran.out()).doesNotContain("cannot read the backup");
+    }
+
+    @Test
+    void aBackupThatCannotBeUsed_isNotRun_andNoneIsTakenInItsPlace() throws Exception {
+        var backup = Files.writeString(dir.resolve("base.tar"), "the backup");
+
+        for (var missing : List.of(dir.resolve("none.tar").toString(), "")) {
+            var ran = check(withBackup(missing));
+
+            assertThat(ran.out()).startsWith(HEADER + "CHECK-ROWS NOT RUN cannot read the backup: ");
+            assertThat(ran.rc()).isEqualTo(4);
+        }
+        Files.writeString(stub.resolve("no-restore"), "");
+        var ran = check(withBackup(backup.toString()));
+
+        assertThat(ran.out()).isEqualTo(HEADER + "CHECK-ROWS NOT RUN unpacking into the copy failed (rc 1): No space left on device\n");
+        assertThat(ran.rc()).isEqualTo(4);
+        assertThat(Files.readString(stub.resolve("argv"))).doesNotContain("pg_basebackup").doesNotContain("pg_hba.conf");
+    }
+
+    private List<String> withBackup(String path) {
+        return Stream.concat(from("live-pg").stream(), Stream.of("--backup", path)).toList();
     }
 
     @Test

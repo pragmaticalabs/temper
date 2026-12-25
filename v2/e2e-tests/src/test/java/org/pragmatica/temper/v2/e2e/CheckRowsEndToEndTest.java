@@ -77,7 +77,7 @@ class CheckRowsEndToEndTest {
     }
 
     @Test
-    void goodRowsOfEveryKind_areAllRead_fromTheContainerAndFromADump() throws Exception {
+    void goodRowsOfEveryKind_areAllRead_fromTheContainer_fromADump_andFromABackup() throws Exception {
         var expected = """
                 %srows open-for-agents read 0 of 0
                 rows hosts read 1 of 1
@@ -105,6 +105,15 @@ class CheckRowsEndToEndTest {
 
         assertThat(fromDump.out()).isEqualTo(expected);
         assertThat(fromDump.rc()).isZero();
+
+        assertThat(source.execInContainer("sh", "-c", "pg_basebackup -U " + source.getUsername() + " -D - -Ft -X fetch -c fast > /tmp/base.tar").getExitCode())
+                .isZero();
+        var backup = dir.resolve("base.tar");
+        source.copyFileFromContainer("/tmp/base.tar", backup.toString());
+        var fromBackup = check(release(builtArchive()), "--from", source.getContainerId(), "--backup", backup.toString());
+
+        assertThat(fromBackup.out()).isEqualTo(expected);
+        assertThat(fromBackup.rc()).isZero();
     }
 
     @Test
