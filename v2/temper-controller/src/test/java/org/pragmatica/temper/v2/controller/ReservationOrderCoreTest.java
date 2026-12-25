@@ -83,7 +83,12 @@ class ReservationOrderCoreTest {
             started.put(row.id().text(), now);
         }
 
-        private boolean fits(Ticket row, Host host, long free, boolean empty) {
+        /// The jobs that count against the bound of the host; an exclusive one takes every place.
+        private long jobsOn(Host host) {
+            return runningOn(host).stream().mapToLong(row -> row.submission().exclusive() ? Admission.JOBS_PER_HOST : 1).sum();
+        }
+
+        private boolean fits(Ticket row, long free, boolean empty) {
             return row.submission().exclusive()
                    ? empty
                    : row.submission().budget() <= free;
@@ -99,7 +104,7 @@ class ReservationOrderCoreTest {
         private void assertInOrder(List<Ticket> before, Host host, Admission admission) {
             var offered = admission.offers().stream().map(Offer::id).toList();
             long free = free(host);
-            boolean empty = runningOn(host).isEmpty();
+            long jobs = jobsOn(host);
             var old = before.stream()
                             .filter(Ticket::isWaiting)
                             .filter(row -> at(now).value().getEpochSecond() - row.submission().submittedAt().value().getEpochSecond() > HOUR)
@@ -108,10 +113,10 @@ class ReservationOrderCoreTest {
                             .toList();
 
             for (var row : old) {
-                if (fits(row, host, free, empty)) {
+                if (jobs < Admission.JOBS_PER_HOST && fits(row, free, jobs == 0)) {
                     assertThat(offered).as("at %d on %s: %s is the oldest and fits", now, host.name().text(), row.id().text()).contains(row.id());
                     free = row.submission().exclusive() ? 0 : free - row.submission().budget();
-                    empty = false;
+                    jobs = row.submission().exclusive() ? Admission.JOBS_PER_HOST : jobs + 1;
                     continue;
                 }
 
@@ -130,7 +135,7 @@ class ReservationOrderCoreTest {
         private boolean fitsElsewhere(Ticket row, Host host) {
             return hosts.stream()
                         .filter(other -> !other.name().equals(host.name()))
-                        .anyMatch(other -> couldRun(row, other) && fits(row, other, free(other), runningOn(other).isEmpty()));
+                        .anyMatch(other -> couldRun(row, other) && fits(row, free(other), runningOn(other).isEmpty()));
         }
     }
 
@@ -203,7 +208,6 @@ class ReservationOrderCoreTest {
     /// Every poll is held to the rule by `assertInOrder`, and every ticket starts.
     @Test
     void overRandomFleets_theOldTicketsStartInTheOrderOfTheirSubmission_andNoneIsLeft() {
-        int startedOld = 0;
         int heldOld = 0;
 
         for (long seed = 0; seed < 300; seed++) {
@@ -232,10 +236,8 @@ class ReservationOrderCoreTest {
             }
 
             assertThat(sim.started).as("seed %d: every ticket started", seed).hasSize(tickets);
-            startedOld += (int) sim.rows.size();
         }
 
         assertThat(heldOld).as("polls with a reservation when every ticket is old").isGreaterThan(300);
-        assertThat(startedOld).isPositive();
     }
 }
