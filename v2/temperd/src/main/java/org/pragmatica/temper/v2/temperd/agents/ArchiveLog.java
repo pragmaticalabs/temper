@@ -1,7 +1,11 @@
 package org.pragmatica.temper.v2.temperd.agents;
 
 import org.pragmatica.aether.resource.db.RowMapper.RowAccessor;
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.protocol.record.ArchiveRef;
 import org.pragmatica.temper.v2.temperd.rows.VerifiedRecord;
 
 
@@ -12,6 +16,7 @@ import org.pragmatica.temper.v2.temperd.rows.VerifiedRecord;
 public sealed interface ArchiveLog {
     /// The query of the stored record with both hashes that cover it, the one [RecordRead] reads with.
     String CHAIN_SQL = RecordRead.SELECT;
+    Cause REPORTS_MISSING = Causes.cause("The archive has no " + ArchiveRef.REPORTS + " member");
 
     /// A row of [#CHAIN_SQL] as a [VerifiedRecord]: the hash recompute of Invariant R, the same one the record GET goes through.
     static Result<VerifiedRecord> chain(RowAccessor row) {
@@ -28,6 +33,13 @@ public sealed interface ArchiveLog {
         return Tar.parsed(archive)
                   .mapError(_ -> IngestChecks.ARCHIVE_NOT_TAR)
                   .flatMap(ArchiveLog::bounded);
+    }
+
+    /// The `reports.xml` member of `archive` (#583). Every seal writes one, an empty one when the run left no report, so an archive without it was not made by a seal.
+    static Result<byte[]> reports(byte[] archive) {
+        return Tar.parsed(archive)
+                  .mapError(_ -> IngestChecks.ARCHIVE_NOT_TAR)
+                  .flatMap(tar -> Option.option(tar.members().get(ArchiveRef.REPORTS)).toResult(REPORTS_MISSING));
     }
 
     private static Result<byte[]> bounded(Tar tar) {

@@ -73,10 +73,17 @@ public interface Tickets {
         }
     }
 
-    /// The question of [#log]: the log of which ticket.
+    /// The question of [#log] and of [#reports]: which ticket.
     record LogQuery(TicketId id) {
         public static LogQuery logQuery(TicketId id) {
             return new LogQuery(id);
+        }
+    }
+
+    /// The answer of [#reports]: the `reports.xml` member of the ticket's archive, as text; it is cut at its end when the archive's bound cut it.
+    record ReportsServed(String reports) {
+        public static ReportsServed reportsServed(String reports) {
+            return new ReportsServed(reports);
         }
     }
 
@@ -520,6 +527,7 @@ public interface Tickets {
     Promise<List<TicketServed>> list(ListQuery query);
     Promise<TicketServed> cancel(CancelCommand command);
     Promise<LogServed> log(LogQuery query);
+    Promise<ReportsServed> reports(LogQuery query);
     Promise<SubmitAnswer> submit(SubmitCommand command);
 
     static Tickets tickets(@Sql SqlConnector connector) {
@@ -617,6 +625,11 @@ public interface Tickets {
         @Override
         public Promise<LogServed> log(LogQuery query) {
             return TicketLog.read(connector, query.id());
+        }
+
+        @Override
+        public Promise<ReportsServed> reports(LogQuery query) {
+            return TicketLog.reports(connector, query.id());
         }
 
         @Override

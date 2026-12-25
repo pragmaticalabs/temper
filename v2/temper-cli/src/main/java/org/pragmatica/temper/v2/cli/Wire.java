@@ -13,6 +13,8 @@ public interface Wire {
     Result<String> hosts();
     Result<String> alarmsServed();
     Result<String> log(String ticketId);
+    /// `GET /api/v1/tickets/{id}/reports` (#583): the `reports.xml` of the ticket's archive, the failing reports first.
+    Result<String> reports(String ticketId);
     Result<String> cancel(String ticketId, String lane);
     /// `POST /api/v1/admin/booking/{mode}` (#576): the key must hold the admin role.
     Result<String> booking(String mode, String cause);

@@ -817,6 +817,11 @@ class ProveSendTest {
         }
 
         @Override
+        public Result<String> reports(String ticketId) {
+            throw new AssertionError("no reports are read here");
+        }
+
+        @Override
         public Result<String> log(String id) {
             throw new AssertionError("prove reads the group");
         }

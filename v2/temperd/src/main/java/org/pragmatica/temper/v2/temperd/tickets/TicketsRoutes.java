@@ -39,6 +39,7 @@ import org.pragmatica.temper.v2.temperd.tickets.Tickets.CancelCommand;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.ListQuery;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.LogQuery;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.LogServed;
+import org.pragmatica.temper.v2.temperd.tickets.Tickets.ReportsServed;
 import org.pragmatica.temper.v2.temperd.tickets.Refusals.SubmitRefused;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.SubmitAnswer;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.SubmitCommand;
@@ -88,6 +89,7 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
                                                        listRoute(slice),
                                                        cancelRoute(slice),
                                                        logRoute(slice),
+                                                       reportsRoute(slice),
                                                        refusedRoute()),
                                errors(),
                                ProtocolJson.mapper(),
@@ -153,6 +155,16 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
                     .as(TEXT);
     }
 
+    /// #583: the test reports of the ticket's archive, the failing ones first, with the output of each class: what a cut log no longer shows.
+    private static Route<String> reportsRoute(Tickets slice) {
+        return Route.<String> get("/api/v1/tickets/")
+                    .withPath(PathParameter.aString(),
+                              PathParameter.spacer("reports"))
+                    .to((raw, _) -> reporting(slice, raw))
+                    .withSecurity(SecurityPolicy.roleRequired(SUBMIT_ROLE))
+                    .as(TEXT);
+    }
+
     /// The router reads `POST /api/v1/tickets/<id>` as the submit route (it matches the base `/api/v1/tickets/` whatever follows);
     /// this route of the same base and the arity of one answers it `405`, so a request to rewrite a ticket is refused, not served.
     private static Route<TicketServed> refusedRoute() {
@@ -190,6 +202,13 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
                        .async()
                        .flatMap(id -> slice.log(LogQuery.logQuery(id)))
                        .map(LogServed::log);
+    }
+
+    private static Promise<String> reporting(Tickets slice, String raw) {
+        return TicketId.ticketId(raw)
+                       .async()
+                       .flatMap(id -> slice.reports(LogQuery.logQuery(id)))
+                       .map(ReportsServed::reports);
     }
 
     private static Promise<List<TicketServed>> listing(Tickets slice,

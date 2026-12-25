@@ -14,14 +14,41 @@ import org.pragmatica.lang.parse.Number;
 /// here, never asked of the controller: the last `N` lines of the body, `0` printing nothing, a negative or non-numeric `N` a usage error (30).
 /// A body with no final newline is printed without an invented one. A failure of the route ends on the code its own status table gives it
 /// (`ControllerClient#log`) and prints no body.
+///
+/// `temper log <id> --failed` (#583) prints the reports of the test classes that failed, with the output of each class: a long build's log is cut to its
+/// last 2 MiB, and what a failed class printed is mostly before that.
 public sealed interface LogVerb {
+    String FAILED = "--failed";
+
+    /// The command that prints what the failed classes of ticket `id` left.
+    static String failedCommand(String id) {
+        return "temper log " + id + " " + FAILED;
+    }
+
     static Cli.Answer run(List<String> args, Env env) {
         return Flags.parse(args,
                            Set.of("--tail"),
-                           Set.of())
-                    .flatMap(flags -> Result.all(ticketId(flags),
-                                                 tail(flags)).flatMap((id, tail) -> read(env, id, tail)))
-                    .fold(Cli::failed, LogVerb::answer);
+                           Set.of(FAILED))
+                    .flatMap(flags -> flags.has(FAILED)
+                                      ? failed(flags, env)
+                                      : logged(flags, env))
+                    .fold(Cli::failed, answer -> answer);
+    }
+
+    /// `--failed` reads the reports and not the log, so lines of the log's tail have no meaning beside it.
+    private static Result<Cli.Answer> failed(Flags flags, Env env) {
+        return flags.value("--tail")
+                    .isPresent()
+               ? Refusal.usage("log: --failed and --tail cannot be combined").result()
+               : ticketId(flags).flatMap(env.wire()::reports)
+                         .map(FailedReports::answer);
+    }
+
+    private static Result<Cli.Answer> logged(Flags flags, Env env) {
+        return Result.all(ticketId(flags),
+                          tail(flags))
+                     .flatMap((id, tail) -> read(env, id, tail))
+                     .map(LogVerb::answer);
     }
 
     private static Result<String> read(Env env, String id, Option<Integer> tail) {

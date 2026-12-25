@@ -196,6 +196,11 @@ class RefusingVerbsTest {
         }
 
         @Override
+        public Result<String> reports(String ticketId) {
+            throw new AssertionError("no reports are read here");
+        }
+
+        @Override
         public Result<String> log(String ticketId) {
             return said("log");
         }

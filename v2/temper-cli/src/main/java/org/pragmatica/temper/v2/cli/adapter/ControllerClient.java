@@ -95,6 +95,12 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
         return exchange(request("/api/v1/tickets/" + segment(ticketId) + "/log", "GET")).flatMap(ControllerClient::logAnswer);
     }
 
+    /// The reports lie in the log's archive, so the route answers by the same status table.
+    @Override
+    public Result<String> reports(String ticketId) {
+        return exchange(request("/api/v1/tickets/" + segment(ticketId) + "/reports", "GET")).flatMap(ControllerClient::logAnswer);
+    }
+
     @Override
     public Result<String> cancel(String ticketId, String lane) {
         return send(request("/api/v1/tickets/" + segment(ticketId) + "/cancel?lane=" + segment(lane), "POST"));
