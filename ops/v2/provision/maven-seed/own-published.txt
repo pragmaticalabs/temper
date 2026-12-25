@@ -1,0 +1,27 @@
+# Published versions of our own artifacts that the seed of a build host may hold: group path, artifact, version.
+# Rule: nothing else of org/pragmatica* goes into the seed. Never a SNAPSHOT; never a version that a tree we build carries itself (make.py compares each line with the versions given
+# to it from the root poms); every file must be recorded by Maven as downloaded from Central and match Central's checksum. Central answers a job with the same files, so a listed
+# version cannot hide a missing module of the tree more than Central does.
+org/pragmatica-lite config 1.0.0-rc4
+org/pragmatica-lite core 1.0.0-rc4
+org/pragmatica-lite http-client 1.0.0-rc4
+org/pragmatica-lite integrations 1.0.0-rc4
+org/pragmatica-lite jackson 1.0.0-rc4
+org/pragmatica-lite jbct-core 1.0.0-rc4
+org/pragmatica-lite jbct-format 1.0.0-rc4
+org/pragmatica-lite jbct-lint 1.0.0-rc4
+org/pragmatica-lite jbct-maven-plugin 1.0.0-rc4
+org/pragmatica-lite jbct-parent 1.0.0-rc4
+org/pragmatica-lite jbct-parser 1.0.0-rc4
+org/pragmatica-lite json 1.0.0-rc4
+org/pragmatica-lite net 1.0.0-rc4
+org/pragmatica-lite pragmatica 1.0.0-rc4
+org/pragmatica-lite toml 1.0.0-rc4
+org/pragmatica-lite core 1.0.0-rc2
+org/pragmatica-lite pragmatica 1.0.0-rc2
+org/pragmatica-lite peglib 0.7.5
+org/pragmatica-lite peglib-maven-plugin 0.7.5
+org/pragmatica-lite peglib-parent 0.7.5
+org/pragmatica-lite peglib-runtime 0.7.5
+org/pragmatica-lite peglib-parent 0.7.3
+org/pragmatica-lite peglib-runtime 0.7.3
