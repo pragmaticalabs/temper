@@ -12,6 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// swapped grammar reads every figure just the same: the pairing itself is what this test pins, for every entry.
 class HostPathGrammarTest {
     private static final Map<HostPath, Grammar> EXPECTED = Map.ofEntries(Map.entry(HostPath.MEMINFO, Grammar.MEMINFO),
+                                                                         Map.entry(HostPath.LOADAVG, Grammar.LOADAVG),
                                                                          Map.entry(HostPath.ROOT_MEMORY_STAT, Grammar.ROOT_MEMORY_STAT),
                                                                          Map.entry(HostPath.ARC_MAX, Grammar.ARC_MAX),
                                                                          Map.entry(HostPath.ARCSTATS, Grammar.ARCSTATS),

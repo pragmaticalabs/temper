@@ -42,6 +42,7 @@ public record HostBook(HostFiles files,
                        BookWriter writer,
                        Refusals refusals,
                        Unknowns unknowns,
+                       Overbooking overbooking,
                        Consumer<TicketAlarm> alarms,
                        ImageGate images) implements JobBook {
     public HostBook(HostFiles files,
@@ -52,6 +53,7 @@ public record HostBook(HostFiles files,
                     BookWriter writer,
                     Refusals refusals,
                     Unknowns unknowns,
+                    Overbooking overbooking,
                     Consumer<TicketAlarm> alarms,
                     ImageGate images) {
         this.files = files;
@@ -62,6 +64,7 @@ public record HostBook(HostFiles files,
         this.writer = writer;
         this.refusals = refusals;
         this.unknowns = unknowns;
+        this.overbooking = overbooking;
         this.alarms = alarms;
         this.images = images;
         Components.nonNull(this);
@@ -76,9 +79,25 @@ public record HostBook(HostFiles files,
                                     BookWriter writer,
                                     Refusals refusals,
                                     Unknowns unknowns,
+                                    Overbooking overbooking,
                                     Consumer<TicketAlarm> alarms,
                                     ImageGate images) {
-        return new HostBook(files, tickets, agentCgroup, disk, terms, writer, refusals, unknowns, alarms, images);
+        return new HostBook(files,
+                            tickets,
+                            agentCgroup,
+                            disk,
+                            terms,
+                            writer,
+                            refusals,
+                            unknowns,
+                            overbooking,
+                            alarms,
+                            images);
+    }
+
+    @Override
+    public Unit overbook(Option<Integer> percent) {
+        return overbooking.replace(percent);
     }
 
     @Override
@@ -157,7 +176,8 @@ public record HostBook(HostFiles files,
                           Admission.admission(files,
                                               tickets,
                                               agentCgroup,
-                                              read.a()))
+                                              read.a())
+                                   .map(admission -> admission.withOverbook(overbooking.percent())))
                      .flatMap((guards, admission) -> admission.decide(offer,
                                                                       override(guards))
                                                               .flatMap(decision -> diskGated(offer, guards, decision))
@@ -189,9 +209,7 @@ public record HostBook(HostFiles files,
                                                                       writer.accept(accepted.record().withSpec(offer.spec()).withSource(offer.source()))).map(done -> refusals.forget(accepted.record()
                                                                                                                                                                                               .id())),
                                                         unit());
-            case Decision.Refused refused -> success(refusals.record(refused.listed(),
-                                                                     why(guards,
-                                                                         refused.listed().reason())));
+            case Decision.Refused refused -> success(refusals.record(refused.listed(), why(guards, refused.why())));
         };
     }
 

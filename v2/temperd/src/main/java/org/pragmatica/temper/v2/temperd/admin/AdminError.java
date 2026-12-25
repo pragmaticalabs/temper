@@ -26,6 +26,12 @@ public sealed interface AdminError extends HttpError {
         public HttpStatus status() {
             return HttpStatus.BAD_REQUEST;
         }
+
+        /// The router renders only an error's origin as the problem detail, so the text the CLI prints travels as the origin.
+        @Override
+        public Option<Cause> source() {
+            return Option.some(Causes.cause(message));
+        }
     }
 
     /// The 404 of a host name no `hosts` row has.
@@ -39,6 +45,12 @@ public sealed interface AdminError extends HttpError {
         @Override
         public HttpStatus status() {
             return HttpStatus.NOT_FOUND;
+        }
+
+        /// The router renders only an error's origin as the problem detail, so the text the CLI prints travels as the origin.
+        @Override
+        public Option<Cause> source() {
+            return Option.some(Causes.cause(message));
         }
     }
 

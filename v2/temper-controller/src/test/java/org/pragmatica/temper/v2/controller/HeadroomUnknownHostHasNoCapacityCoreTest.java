@@ -31,6 +31,11 @@ class HeadroomUnknownHostHasNoCapacityCoreTest {
         return (Answered) PollRound.round(host, poll, rows, Fleet.fleet(List.of(host)), clock(0, 10));
     }
 
+    /// The host after that first poll, opened by an operator: a closed host is offered nothing anyway, and would hide the rule under test.
+    private static Host opened(Answered first) {
+        return first.host().undrained().unwrap();
+    }
+
     private static Ticket exclusive() {
         return Ticket.waiting(Fixtures.submission("x00000000000", spec(1, true), 0, 1, 0, 3600, Option.none()));
     }
@@ -39,7 +44,7 @@ class HeadroomUnknownHostHasNoCapacityCoreTest {
     void anUnknownFirstPoll_listsTheHostWithAReport_andNoCapacity() {
         var answered = round(FRESH, unknown(), List.of());
 
-        assertThat(answered.host().state()).isEqualTo(HostState.ACTIVE);
+        assertThat(answered.host().state()).isEqualTo(HostState.DRAINING);
         assertThat(answered.host().report().isPresent()).isTrue();
         assertThat(answered.host().headroomUnknown()).isTrue();
         assertThat(answered.host().hNominal()).as("nothing to freeze: unset").isZero();
@@ -47,7 +52,7 @@ class HeadroomUnknownHostHasNoCapacityCoreTest {
 
     @Test
     void anUnknownHost_isOfferedNothing_notEvenAnExclusiveTicket() {
-        var answered = round(FRESH, unknown(), List.of(waiting("w00000000001", 0, 1), exclusive()));
+        var answered = round(opened(round(FRESH, unknown(), List.of())), unknown(), List.of(waiting("w00000000001", 0, 1), exclusive()));
 
         assertThat(answered.admission().offers()).isEmpty();
         assertThat(answered.admission().reservation()).isEqualTo(Option.none());
@@ -55,7 +60,7 @@ class HeadroomUnknownHostHasNoCapacityCoreTest {
 
     @Test
     void anUnknownHost_isNotOfferable() {
-        var answered = round(FRESH, unknown(), List.of());
+        var answered = round(opened(round(FRESH, unknown(), List.of())), unknown(), List.of());
 
         assertThat(HostSilence.offerable(answered.host(), clock(0, 10))).isFalse();
     }
@@ -63,7 +68,7 @@ class HeadroomUnknownHostHasNoCapacityCoreTest {
     @Test
     void aLaterPollThatKnowsTheHeadroom_setsHNominal_andTheHostIsOfferedAgain() {
         var first = round(FRESH, unknown(), List.of());
-        var second = round(first.host(), emptyPoll(1, 8, 8), List.of(waiting("w00000000001", 0, 5)));
+        var second = round(opened(first), emptyPoll(1, 8, 8), List.of(waiting("w00000000001", 0, 5)));
 
         assertThat(second.host().hNominal()).as("not frozen at the unknown poll's 0").isEqualTo(8);
         assertThat(second.host().headroomUnknown()).isFalse();
@@ -82,7 +87,7 @@ class HeadroomUnknownHostHasNoCapacityCoreTest {
     @Test
     void anUnknownPollAfterTheNominalIsSet_keepsIt_butOffersNothing() {
         var first = round(Host.newHost(host("h1"), 8), emptyPoll(1, 8, 8), List.of());
-        var later = round(first.host(), unknown(), List.of(waiting("w00000000001", 0, 1)));
+        var later = round(opened(first), unknown(), List.of(waiting("w00000000001", 0, 1)));
 
         assertThat(later.host().hNominal()).isEqualTo(8);
         assertThat(later.admission().offers()).isEmpty();

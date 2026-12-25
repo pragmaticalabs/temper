@@ -141,25 +141,49 @@ public sealed interface PlainVerbs {
                     .fold(Cli::failed, PlainVerbs::served);
     }
 
-    /// `admin booking <off|shadow|on> [--cause ours|product|service]` (#576): the controller judges the mode, the cause and the key.
-    /// MARKED GUESS: the cause every admin act needs is `ours` unless it is given.
+    /// `admin booking <off|shadow|on>` (#576) and `admin overbook <host> <percent> <jobs>` or `... <host> off` (O-1224), each with
+    /// `[--cause ours|product|service]`: the controller judges the values, the cause and the key. MARKED GUESS: the cause every admin act needs is
+    /// `ours` unless it is given.
     static Cli.Answer admin(List<String> args, Env env) {
         return Flags.parse(args,
                            Set.of("--cause"),
                            Set.of())
-                    .flatMap(flags -> bookingMode(flags).flatMap(mode -> env.wire()
-                                                                            .booking(mode,
-                                                                                     flags.value("--cause").or("ours"))))
+                    .flatMap(flags -> adminAct(flags.positional(),
+                                               flags.value("--cause").or("ours"),
+                                               env.wire()))
                     .fold(Cli::failed, PlainVerbs::served);
     }
 
-    private static Result<String> bookingMode(Flags flags) {
-        return flags.positional()
-                    .size() == 2 && flags.positional()
-                                         .getFirst()
-                                         .equals("booking")
-               ? Result.success(flags.positional().getLast())
-               : Refusal.usage("admin needs: booking <off|shadow|on> [--cause <ours|product|service>]").result();
+    /// The words of one act, as many as it takes: a forgotten or a surplus value is a usage refusal, and nothing is sent.
+    private static Result<String> adminAct(List<String> words, String cause, Wire wire) {
+        return switch (words.isEmpty()
+                       ? ""
+                       : words.getFirst() + "/" + words.size()) {
+            case "booking/2" -> wire.booking(words.get(1), cause);
+            case "overbook/3" -> overbookOff(words.get(1), words.get(2), cause, wire);
+            case "overbook/4" -> overbookPair(words, cause, wire);
+            default -> adminUsage();
+        };
+    }
+
+    private static Result<String> overbookOff(String host, String word, String cause, Wire wire) {
+        return "off".equals(word)
+               ? wire.overbook(host, word, Option.none(), cause)
+               : adminUsage();
+    }
+
+    /// `off` takes no job limit: with one it is not known which of the two was meant.
+    private static Result<String> overbookPair(List<String> words, String cause, Wire wire) {
+        return "off".equals(words.get(2))
+               ? adminUsage()
+               : wire.overbook(words.get(1),
+                               words.get(2),
+                               Option.some(words.get(3)),
+                               cause);
+    }
+
+    private static Result<String> adminUsage() {
+        return Refusal.usage("admin needs: booking <off|shadow|on> | overbook <host> <percent> <jobs> | overbook <host> off, each with [--cause <ours|product|service>]").result();
     }
 
     private static Result<String> one(Flags flags, String missing) {

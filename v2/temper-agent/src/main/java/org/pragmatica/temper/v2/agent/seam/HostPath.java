@@ -17,6 +17,7 @@ import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 /// that have neither. A `listed` entry is a directory the agent lists (`HostTree`) rather than a file it reads.
 public enum HostPath {
     MEMINFO("/proc/meminfo", false, Grammar.MEMINFO),
+    LOADAVG("/proc/loadavg", false, Grammar.LOADAVG),
     ROOT_MEMORY_STAT("/sys/fs/cgroup/memory.stat", false, Grammar.ROOT_MEMORY_STAT),
     ARC_MAX("/sys/module/zfs/parameters/zfs_arc_max", true, Grammar.ARC_MAX),
     ARCSTATS("/proc/spl/kstat/zfs/arcstats", true, Grammar.ARCSTATS),

@@ -30,7 +30,7 @@ class GrantedJobWithoutCgroupIsCountedTest {
         assertThat(standing.residue()).isEqualTo(BookFixture.HOLDER);
         assertThat(standing.h()).isEqualTo(8 * GIB);
         assertThat(standing.book()).isEqualTo(3 * GIB);
-        assertThat(Headroom.free(standing.h(), standing.book())).isEqualTo(5 * GIB);
+        assertThat(Headroom.free(standing.h(), standing.book(), Option.none())).isEqualTo(5 * GIB);
     }
 
     @Test

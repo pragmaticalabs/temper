@@ -122,6 +122,15 @@ class WindowTableTest {
         assertThat(of(DeltaFixture.quiet().queueLocal(1).root("temper.slice", 1, 1).vmstat(1), FAILED)).isEqualTo(WindowKills.QUEUE_OOM);
     }
 
+    /// `temper.slice` reaches its limit and the kernel kills inside this run: `oom` rises at the slice (the limit that was hit), `oom_kill` in the victim's cgroup, whose own `oom` stays 0.
+    @Test
+    void row5TheVictimOfANeighboursMemoryReadsQueueOomNeverOwn() {
+        var victim = DeltaFixture.quiet().own(0, 1).queueLocal(1).vmstat(1);
+
+        assertThat(of(victim, FAILED)).isEqualTo(WindowKills.QUEUE_OOM);
+        assertThat(of(victim, OOM)).isEqualTo(WindowKills.QUEUE_OOM);
+    }
+
     @Test
     void row6TheRunsOwnLimitReadsOwnAndAnOomExitIsItsOwnOutcome() {
         var counters = DeltaFixture.quiet().own(1, 1).root("temper.slice", 1, 1).vmstat(1);

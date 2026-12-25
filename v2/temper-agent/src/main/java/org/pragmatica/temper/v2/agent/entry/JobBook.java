@@ -17,6 +17,8 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// failure is the book's own outcome for that ticket (its `refused[]` entry or its local alarm) and the step answers success, so the loop goes
 /// on to the next ticket and the next step.
 public interface JobBook {
+    /// O-1224, before IB1 step 1: how far the offers of this answer, and the polls after it, may book past `H`; none: not at all.
+    Unit overbook(Option<Integer> percent);
     /// IB1 step 1: checks the offer (AD3) and writes `accept.json`, which counts in the job book at once.
     Result<Unit> accept(Offer offer);
     /// IB1 step 4, first half: on `running[]`, writes `grant.json` (the epoch, the answer's `answer_seq`, the window baseline of

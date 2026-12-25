@@ -12,6 +12,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.parse.Number;
 import org.pragmatica.temper.v2.cli.wait.ReadFailure;
+import org.pragmatica.temper.v2.protocol.spec.Arguments;
 import org.pragmatica.temper.v2.protocol.spec.BootstrapModules;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.ScriptFile;
@@ -102,13 +103,15 @@ public sealed interface SubmitVerbs {
         return Flags.parse(before(arguments),
                            valued("build"),
                            Set.of("--exclusive", "--fresh"))
-                    .flatMap(flags -> options("build", flags).flatMap(options -> buildChecked("build", command, options).map(argv -> spec("build",
-                                                                                                                                          repo,
-                                                                                                                                          sha,
-                                                                                                                                          argv,
-                                                                                                                                          List.of(),
-                                                                                                                                          flags,
-                                                                                                                                          options))));
+                    .flatMap(flags -> options("build", flags, command).flatMap(options -> buildChecked("build",
+                                                                                                       command,
+                                                                                                       options).map(argv -> spec("build",
+                                                                                                                                 repo,
+                                                                                                                                 sha,
+                                                                                                                                 argv,
+                                                                                                                                 List.of(),
+                                                                                                                                 flags,
+                                                                                                                                 options))));
     }
 
     private static List<String> before(List<String> args) {
@@ -170,34 +173,34 @@ public sealed interface SubmitVerbs {
                             required(kind, flags, "--repo"),
                             required(kind, flags, "--lane"),
                             commandOf(kind, command),
-                            options(kind, flags)).flatMap((src, repo, lane, argv, options) -> buildChecked(kind,
-                                                                                                           argv,
-                                                                                                           options).flatMap(_ -> fullReason(kind,
-                                                                                                                                            flags,
-                                                                                                                                            argv,
-                                                                                                                                            options))
-                                                                                                          .flatMap(reason -> definitions(kind,
-                                                                                                                                         flags).map(file -> Ask.ask(src,
-                                                                                                                                                                    flags.value("--base")
-                                                                                                                                                                         .or(DEFAULT_BASE),
-                                                                                                                                                                    repo,
-                                                                                                                                                                    lane,
-                                                                                                                                                                    flags.value("--host"),
-                                                                                                                                                                    file,
-                                                                                                                                                                    scriptOf(kind,
-                                                                                                                                                                             argv),
-                                                                                                                                                                    reason,
-                                                                                                                                                                    selection(kind,
-                                                                                                                                                                              src,
-                                                                                                                                                                              argv,
-                                                                                                                                                                              options),
-                                                                                                                                                                    (sha, ids) -> spec(kind,
-                                                                                                                                                                                       repo,
-                                                                                                                                                                                       sha,
+                            options(kind, flags, command)).flatMap((src, repo, lane, argv, options) -> buildChecked(kind,
+                                                                                                                    argv,
+                                                                                                                    options).flatMap(_ -> fullReason(kind,
+                                                                                                                                                     flags,
+                                                                                                                                                     argv,
+                                                                                                                                                     options))
+                                                                                                                   .flatMap(reason -> definitions(kind,
+                                                                                                                                                  flags).map(file -> Ask.ask(src,
+                                                                                                                                                                             flags.value("--base")
+                                                                                                                                                                                  .or(DEFAULT_BASE),
+                                                                                                                                                                             repo,
+                                                                                                                                                                             lane,
+                                                                                                                                                                             flags.value("--host"),
+                                                                                                                                                                             file,
+                                                                                                                                                                             scriptOf(kind,
+                                                                                                                                                                                      argv),
+                                                                                                                                                                             reason,
+                                                                                                                                                                             selection(kind,
+                                                                                                                                                                                       src,
                                                                                                                                                                                        argv,
-                                                                                                                                                                                       ids,
-                                                                                                                                                                                       flags,
-                                                                                                                                                                                       options)))));
+                                                                                                                                                                                       options),
+                                                                                                                                                                             (sha, ids) -> spec(kind,
+                                                                                                                                                                                                repo,
+                                                                                                                                                                                                sha,
+                                                                                                                                                                                                argv,
+                                                                                                                                                                                                ids,
+                                                                                                                                                                                                flags,
+                                                                                                                                                                                                options)))));
     }
 
     /// The reactor check of the arguments, asked once the sha of the submitted commit is known.
@@ -300,10 +303,10 @@ public sealed interface SubmitVerbs {
         return ScriptFile.arguments(List.copyOf(command)).mapError(cause -> Refusal.usage("script: " + cause.message()));
     }
 
-    private static Result<Options> options(String kind, Flags flags) {
+    private static Result<Options> options(String kind, Flags flags, List<String> command) {
         return Result.all(list(flags, "--tests"),
                           list(flags, "--its"),
-                          mem(kind, flags),
+                          mem(kind, flags, command),
                           repeat(kind, flags),
                           Result.success(flags.value("--net").or("host")),
                           deadline(kind, flags),
@@ -321,14 +324,47 @@ public sealed interface SubmitVerbs {
                                count -> !kind.equals("script") || count == 1);
     }
 
-    /// `--mem` in GiB: required for `build`, `mutate` and `script` (C-BUILDS-1221 T1: an unset `--mem` wasted 60% of 68 tickets); `exec` keeps the server's 1 GiB default. The server refusal is a later ticket (#502).
-    private static Result<Option<Integer>> mem(String kind, Flags flags) {
-        return kind.equals("exec")
+    /// What a mutate or a build of named test classes asks when `--mem` is not given (chosen 2026-12-24). A run killed for memory at 4 is
+    /// repeated once at 6 by its caller; more than 2% of such kills reopens the number.
+    int PART_MEM = 4;
+    /// The phases of a run that is only its named tests (#602): any other phase or goal may run more than they do.
+    Set<String> PART_PHASES = Set.of("clean", "test");
+
+    /// `--mem` in GiB. `exec` keeps the server's 1 GiB default, a mutate or a build that is a part ([#isPart]) asks [#PART_MEM]; every other `build` or `mutate`, a
+    /// bootstrap and a `script` must say it (C-BUILDS-1221 T1: an unset `--mem` wasted 60% of 68 tickets). The server refusal is a later ticket (#502).
+    private static Result<Option<Integer>> mem(String kind, Flags flags, List<String> command) {
+        return kind.equals("exec") || flags.value("--mem")
+                                           .isPresent()
                ? positive(flags, "--mem")
-               : flags.value("--mem")
-                      .toResult(Refusal.usage(kind
-                                             + " needs --mem <GiB>: an unset --mem wasted 60% of 68 tickets (C-BUILDS-1221)"))
-                      .flatMap(_ -> positive(flags, "--mem"));
+               : list(flags, "--tests").flatMap(tests -> list(flags, "--its").flatMap(its -> unsaidMem(kind,
+                                                                                                       its.isEmpty()
+                                                                                                       && flags.value("--bootstrap")
+                                                                                                               .isEmpty()
+                                                                                                       && isPart(tests,
+                                                                                                                 command))));
+    }
+
+    /// Named tests and nothing beyond them: the goal is `test`, and every name starts as a name does, not with a wildcard, which selects a whole suite
+    /// (`*`, `*Test`) [guess: `*FooTest` must say its memory too; settle: a caller who minds].
+    private static boolean isPart(List<String> tests, List<String> command) {
+        var arguments = Arguments.arguments(command);
+
+        return ! tests.isEmpty()
+               && tests.stream()
+                       .allMatch(name -> Character.isJavaIdentifierStart(name.charAt(0)))
+               && arguments.goals()
+                           .isEmpty()
+               && arguments.phases()
+                           .contains("test")
+               && PART_PHASES.containsAll(arguments.phases());
+    }
+
+    private static Result<Option<Integer>> unsaidMem(String kind, boolean part) {
+        return part && (kind.equals("mutate") || kind.equals("build"))
+               ? Result.success(Option.some(PART_MEM))
+               : Refusal.usage(kind
+                              + " needs --mem <GiB>: an unset --mem wasted 60% of 68 tickets (C-BUILDS-1221); only a mutate or a build with goal test, class names in --tests and no --its asks " + PART_MEM
+                              + " by itself").result();
     }
 
     /// `--deadline` in minutes, as seconds: required, because the agent refuses a spec with no run deadline (C-S11-DEADLINE, `NO_RUN_DEADLINE`) on every offer and the ticket would

@@ -87,6 +87,25 @@ public final class JobBook {
                       .sum();
     }
 
+    /// What the tickets whose unit has not started are booked for: they use no memory yet. A grant is not a start: the source of a granted
+    /// ticket is prepared for minutes before its unit exists.
+    public Result<Long> unstarted(TicketStore store) {
+        return Result.allOf(entries().stream().map(entry -> unstarted(store, entry)).toList()).map(JobBook::total);
+    }
+
+    private static Result<Long> unstarted(TicketStore store, BookEntry entry) {
+        return store.started(entry.id())
+                    .map(started -> started
+                                    ? 0L
+                                    : entry.budget());
+    }
+
+    private static long total(List<Long> budgets) {
+        return budgets.stream()
+                      .mapToLong(Long::longValue)
+                      .sum();
+    }
+
     public List<String> jobCgroups(AgentCgroup agent) {
         return entries().stream()
                       .filter(BookEntry::running)

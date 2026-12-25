@@ -42,16 +42,17 @@ class AnswerLeavesTheAgentExtrasEmptyHttpTest extends AgentsTestBase {
         PENDING
     }
 
-    private static final Map<String, Handling> HANDLING = Map.of("answerSeq", Handling.CARRIED_OUT,
-                                                                 "epoch", Handling.CARRIED_OUT,
-                                                                 "offers", Handling.CARRIED_OUT,
-                                                                 "running", Handling.CARRIED_OUT,
-                                                                 "revoked", Handling.CARRIED_OUT,
-                                                                 "cancels", Handling.CARRIED_OUT,
-                                                                 "acks", Handling.CARRIED_OUT,
-                                                                 "hCtlOverride", Handling.PENDING,
-                                                                 "desiredAgent", Handling.PENDING,
-                                                                 "alarms", Handling.PENDING);
+    private static final Map<String, Handling> HANDLING = Map.ofEntries(Map.entry("answerSeq", Handling.CARRIED_OUT),
+                                                                        Map.entry("epoch", Handling.CARRIED_OUT),
+                                                                        Map.entry("offers", Handling.CARRIED_OUT),
+                                                                        Map.entry("running", Handling.CARRIED_OUT),
+                                                                        Map.entry("revoked", Handling.CARRIED_OUT),
+                                                                        Map.entry("cancels", Handling.CARRIED_OUT),
+                                                                        Map.entry("acks", Handling.CARRIED_OUT),
+                                                                        Map.entry("overbookPercent", Handling.CARRIED_OUT),
+                                                                        Map.entry("hCtlOverride", Handling.PENDING),
+                                                                        Map.entry("desiredAgent", Handling.PENDING),
+                                                                        Map.entry("alarms", Handling.PENDING));
     private static final String REGISTER = "/org/pragmatica/temper/v2/agent/pending-seams.tsv";
 
     /// A record with a component the table does not know: what the answer looks like the day a statement is added to it.

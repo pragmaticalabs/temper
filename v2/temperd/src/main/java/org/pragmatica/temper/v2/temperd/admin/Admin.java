@@ -45,6 +45,17 @@ public interface Admin {
         }
     }
 
+    /// The command of a host's overbooking (O-1224): the host, the percent (or `off`) and the jobs as text, the key, the cause.
+    record OverbookCommand(String host, String percent, String jobs, String key, String cause) {
+        public static OverbookCommand overbookCommand(String host,
+                                                      String percent,
+                                                      String jobs,
+                                                      String key,
+                                                      String cause) {
+            return new OverbookCommand(host, percent, jobs, key, cause);
+        }
+    }
+
     /// The answer of an accepted call: the row written to `admin_acts` and the outcome of the effect (the host's new state, the
     /// ticket's new state, the lane's new priority).
     record Acted(String at, String verb, String target, String key, String cause, String outcome) {
@@ -73,6 +84,8 @@ public interface Admin {
     Promise<Acted> prio(PrioCommand command);
     /// Sets what a submit books: `off`, `shadow` or `on` (#576).
     Promise<Acted> booking(BookingCommand command);
+    /// Sets how far a host's bookings may pass its memory and how many jobs it then takes, or ends it (O-1224).
+    Promise<Acted> overbook(OverbookCommand command);
 
     /// The slice over Postgres: every operation is one transaction.
     record admin(SqlConnector connector) implements Admin {
@@ -109,6 +122,11 @@ public interface Admin {
         @Override
         public Promise<Acted> booking(BookingCommand command) {
             return BookingAct.booking(connector, command);
+        }
+
+        @Override
+        public Promise<Acted> overbook(OverbookCommand command) {
+            return OverbookAct.overbook(connector, command);
         }
     }
 

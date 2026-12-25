@@ -27,6 +27,7 @@ class HostPathTableTest {
     @Test
     void theFixedPathsAreTheKernelsOwn() {
         assertThat(HostPath.MEMINFO.path()).isEqualTo("/proc/meminfo");
+        assertThat(HostPath.LOADAVG.path()).isEqualTo("/proc/loadavg");
         assertThat(HostPath.ROOT_MEMORY_STAT.path()).isEqualTo("/sys/fs/cgroup/memory.stat");
     }
 

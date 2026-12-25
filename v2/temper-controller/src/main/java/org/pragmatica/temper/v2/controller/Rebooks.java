@@ -21,6 +21,7 @@ import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 /// #553: a run whose record counts a failed testcase is a result, whatever its cause: it is neither re-booked nor `exhausted`, so no later green hides it.
 /// #550: a script counts no testcases, so a script that started and exited non-zero is a result in the same way. One that never started, or was lost, is not.
 /// temper#576: one more cause re-books, an own-limit kill (kernel or JVM) of a build or mutate run booked below what it asked; under the same rules. Every re-book is booked at asked.
+/// O-1224: a kill that is not the run's own limit (`LOST(queue-oom)`, `LOST(host-oom)`; overbooked hosts make it likelier) re-books, also over a testcase that failed when the kill was inside the run (`killedByOthers`).
 /// #563: a run somebody cancelled is never booked again, whatever its cause: the lane asked for the end, so it is neither re-booked nor `exhausted`.
 public sealed interface Rebooks {
     /// What a ticket sealed with, as far as a re-book reads it: the cause, unchanged for every reader, and whether the run is a result that stands: its record counts a failed testcase, it is a script's own non-zero exit, or a cancel was asked for.
@@ -56,9 +57,22 @@ public sealed interface Rebooks {
         var underBooked = underBooked(ticket.submission(), cause);
 
         return SealCause.sealCause(cause,
-                                   record.cancelRequested() || testFailed(record, underBooked, cause) || scriptFailed(ticket,
-                                                                                                                      record),
+                                   record.cancelRequested() || (!killedByOthers(record, cause) && failedByItself(ticket,
+                                                                                                                 record,
+                                                                                                                 underBooked,
+                                                                                                                 cause)),
                                    underBooked);
+    }
+
+    /// O-1224: the kernel killed a process of this run for a limit that is not the run's own (`temper.slice`, the host): a test or a script that failed around that kill says nothing about the commit, so it does not stand and the run is booked again.
+    /// A run in the same window that lost no process keeps the rule of #553 and #550. MARKED GUESS: a script is repeated too, as one whose unit vanished is.
+    private static boolean killedByOthers(TicketRecord record, TicketCause cause) {
+        return cause == TicketCause.OOM && record.deltas()
+                                                 .ownOomKill() > 0;
+    }
+
+    private static boolean failedByItself(Ticket ticket, TicketRecord record, boolean underBooked, TicketCause cause) {
+        return testFailed(record, underBooked, cause) || scriptFailed(ticket, record);
     }
 
     /// #553's rule with its one exception (C-T-MEMBOOK am2, temper#577): a JVM takes its default heap from the booked limit, so a testcase that failed in a run where a JVM ran out of heap below asked is no result of the product. The kernel's own kill has no such exception.

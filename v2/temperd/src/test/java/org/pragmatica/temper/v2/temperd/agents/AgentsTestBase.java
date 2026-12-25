@@ -202,7 +202,7 @@ abstract class AgentsTestBase {
 
     /// A poll of the host on `epoch` with `free` of `h` 100, reporting `accepted`: `free` is what the host can still take.
     static PollBody pollFree(long epoch, long free, List<Accepted> accepted) {
-        return new PollBody(epoch, "v1", "terms", 100, free, 0, 0, 0, Partitions.partitions(0, 0, 0), accepted,
+        return new PollBody(epoch, "v1", "terms", Math.max(100, free), free, 0, 0, 0, Partitions.partitions(0, 0, 0), accepted,
                             List.of(), List.of(), List.of(), List.of(), List.of());
     }
 

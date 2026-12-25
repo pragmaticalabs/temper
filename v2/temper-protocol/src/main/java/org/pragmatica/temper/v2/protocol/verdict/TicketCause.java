@@ -41,14 +41,14 @@ public enum TicketCause implements WireName {
     public String text() {
         return text;
     }
-    /// C-T538 and its addendum: `deps-transfer`, `docker-restart`, `orphaned` and `no-output` (#596, as `LOST(start-failed)` does) re-book once; `disk` once and only onto another host; `oom` never (the lane raises `--mem`); an own-limit kill of a run booked below what it asked is re-booked by the controller (`Rebooks`, temper#576).
+    /// C-T538 and its addendum: `deps-transfer`, `docker-restart`, `orphaned` and `no-output` (#596, as `LOST(start-failed)` does) re-book once; `disk` once and only onto another host; `oom` once (O-1224): the run's own limit does not explain that kill, a neighbour or the host does, and `--mem` cannot help. MARKED GUESS: `oomd` and `standing-oom` too, not only `queue-oom` and `host-oom`. `oom-own` and `oom-jvm` never (the lane raises `--mem`); an own-limit kill of a run booked below what it asked is re-booked by the controller (`Rebooks`, temper#576).
     /// `killed` never re-books: its record cannot tell a platform kill (drain, reaper) from an operator's stop, so the split is #541.
     /// Every other cause is a result of the ticket itself or not a seal.
     public Rebook rebook() {
         return switch (this) {
-            case DEPS_TRANSFER, DOCKER_RESTART, ORPHANED, NO_OUTPUT -> Rebook.ONCE;
+            case DEPS_TRANSFER, DOCKER_RESTART, ORPHANED, NO_OUTPUT, OOM -> Rebook.ONCE;
             case DISK -> Rebook.OTHER_HOST;
-            case HOST_SILENT, REFUSED, CANCELLED, EXPIRED, OOM, ARCHIVE_FAILED, KILLED, TIMEOUT, OOM_OWN, OOM_JVM, BOOTSTRAP, DOCKER_UNAVAILABLE, DOCKER_PROBE_INFRA, DEPS_UNRESOLVED, UNDECIDED, PRODUCT, NONE -> Rebook.NO;
+            case HOST_SILENT, REFUSED, CANCELLED, EXPIRED, ARCHIVE_FAILED, KILLED, TIMEOUT, OOM_OWN, OOM_JVM, BOOTSTRAP, DOCKER_UNAVAILABLE, DOCKER_PROBE_INFRA, DEPS_UNRESOLVED, UNDECIDED, PRODUCT, NONE -> Rebook.NO;
         };
     }
     public static Result<TicketCause> ticketCause(String text) {

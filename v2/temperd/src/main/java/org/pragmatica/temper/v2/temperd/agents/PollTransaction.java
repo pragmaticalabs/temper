@@ -18,6 +18,7 @@ import org.pragmatica.temper.v2.controller.Fleet;
 import org.pragmatica.temper.v2.controller.Host;
 import org.pragmatica.temper.v2.controller.HostName;
 import org.pragmatica.temper.v2.controller.LocalAlarms;
+import org.pragmatica.temper.v2.controller.Overbook;
 import org.pragmatica.temper.v2.controller.PollRound;
 import org.pragmatica.temper.v2.controller.PollRound.Answered;
 import org.pragmatica.temper.v2.controller.PollRound.Gone;
@@ -67,13 +68,26 @@ sealed interface PollTransaction {
     /// Re-reads after a lost claim before a poll answers with no new offer: each re-read follows another transaction's commit of a candidate, so
     /// the number of rounds is bounded by the hosts that poll at once, not by the queue.
     int MAX_REREADS = 8;
-    String ORDER = " ORDER BY t.priority DESC, t.submitted_at, t.id LIMIT " + SCAN_CAP;
+
+    /// `WalkOrder`'s head start of a quick job in SQL, no time for any other. It is in the key of the index `tickets_waiting_order` (V015) word for word, so its
+    /// numbers are literals; `WalkOrderInSqlTest` holds it equal to the Java rule and to the index.
+    String HEAD_START = "(CASE WHEN t.priority < 5 AND t.budget <= 6442450944 AND t.spec->'exclusive' = 'false'::jsonb"
+                      + " AND jsonb_typeof(t.spec->'run_deadline_seconds') = 'number' AND t.spec->'run_deadline_seconds' <= '2700'::jsonb"
+                      + " AND (t.spec->'kind' = '\"mutate\"'::jsonb"
+                      + " OR (t.spec->'kind' = '\"build\"'::jsonb AND t.spec->'tests' <> '[]'::jsonb AND t.spec->'its' = '[]'::jsonb))"
+                      + " THEN interval '60 minutes' ELSE interval '0 minutes' END)";
+
+    /// The walk's order, `WalkOrder.ORDER` in SQL. The time is taken in UTC because an index takes only an expression that no session setting changes.
+    String WALK = " ORDER BY t.priority DESC, ((t.submitted_at AT TIME ZONE 'UTC') - " + HEAD_START + "), t.id";
+    String ORDER = WALK + " LIMIT " + SCAN_CAP;
 
     String OWN_ROWS = " WHERE t.id = ANY (string_to_array(?, ',')) OR (t.state IN ('RUNNING', 'OFFERED') AND t.state_detail->>'host' = ?)"
                     + " ORDER BY t.id FOR UPDATE";
 
     String OTHER_OFFERS = " WHERE t.state = 'OFFERED' AND t.state_detail->>'host' <> ? ORDER BY t.id FOR UPDATE SKIP LOCKED";
 
+    /// The jobs of the other hosts, as committed: the walk reads their fixed ports, and nothing here writes them.
+    String OTHER_JOBS = " WHERE t.state = 'RUNNING' AND t.state_detail->>'host' <> ? ORDER BY t.id";
     String NOT_LOST = " AND t.id <> ALL (string_to_array(?, ','))";
     String HEAD = " WHERE t.state = 'WAITING'" + NOT_LOST + ORDER;
     String FITTING = " WHERE t.state = 'WAITING' AND (t.pin IS NULL OR t.pin = ?) AND t.budget <= ?" + NOT_LOST + ORDER;
@@ -91,11 +105,12 @@ sealed interface PollTransaction {
     }
 
     /// The rows the transaction holds locked before it reads its candidates: the hosts as the poll read them and the tickets of (2).
-    /// `rows` are the decodable ones: an unreadable row (#556) is held apart and never written. `withheld` is the budget of the polling host's
+    /// `elsewhere` are the other hosts' `RUNNING` rows, not locked and never written. `rows` are the decodable ones: an unreadable row (#556) is held apart
+    /// and never written. `withheld` is the budget of the polling host's
     /// unreadable fresh offers that the poll does not list as accepted, so the agent's `free` does not count it yet.
-    record Held(Parsed parsed, List<Stored> hosts, List<Ticket> rows, long withheld) {
-        static Held held(Parsed parsed, List<Stored> hosts, List<Ticket> rows, long withheld) {
-            return new Held(parsed, hosts, rows, withheld);
+    record Held(Parsed parsed, List<Stored> hosts, List<Ticket> rows, List<Ticket> elsewhere, long withheld) {
+        static Held held(Parsed parsed, List<Stored> hosts, List<Ticket> rows, List<Ticket> elsewhere, long withheld) {
+            return new Held(parsed, hosts, rows, elsewhere, withheld);
         }
 
         long offerableFree() {
@@ -240,19 +255,32 @@ sealed interface PollTransaction {
         return tx.queryList(TicketRows.SELECT_ROWS + OTHER_OFFERS,
                             RowRead.reading(TicketRows::ticket),
                             parsed.host().text())
-                 .flatMap(others -> heldAt(parsed, hosts, own, others));
+                 .flatMap(others -> otherJobs(tx, parsed, hosts, own, others));
+    }
+
+    private static Promise<Held> otherJobs(SqlConnector tx,
+                                           Parsed parsed,
+                                           List<Stored> hosts,
+                                           List<RowRead<Ticket>> own,
+                                           List<RowRead<Ticket>> others) {
+        return tx.queryList(TicketRows.SELECT_ROWS + OTHER_JOBS,
+                            RowRead.reading(TicketRows::ticket),
+                            parsed.host().text())
+                 .flatMap(jobs -> heldAt(parsed, hosts, own, others, jobs));
     }
 
     private static Promise<Held> heldAt(Parsed parsed,
                                         List<Stored> hosts,
                                         List<RowRead<Ticket>> own,
-                                        List<RowRead<Ticket>> others) {
+                                        List<RowRead<Ticket>> others,
+                                        List<RowRead<Ticket>> jobs) {
         return ControllerClock.read()
                               .async()
                               .map(clock -> Held.held(parsed,
                                                       hosts,
                                                       distinct(decoded(own),
                                                                decoded(others)),
+                                                      decoded(jobs),
                                                       withheld(parsed,
                                                                own,
                                                                clock.now())));
@@ -386,7 +414,8 @@ sealed interface PollTransaction {
                                        locked.rows(),
                                        locked.fleet(),
                                        locked.clock(),
-                                       held.withheld())) {
+                                       held.withheld(),
+                                       held.elsewhere())) {
             case Gone _ -> Promise.success(PollReply.gone());
             case Answered answered -> claimed(tx, considered.claims(answered)).flatMap(losses -> losses.isEmpty()
                                                                                                  ? stored(tx,
@@ -485,6 +514,7 @@ sealed interface PollTransaction {
 
     /// `acks` are the ids of the records this poll states as sealed that the controller has stored ([Sealing]); `H_ctl_override`,
     /// `desired_agent` and `alarms` are not this lane's (the admin and the alarm slices): empty.
+    /// The overbook percent is the one of the row this poll holds locked, so a change made between two polls is in the next answer (O-1224).
     private static AnswerBody answer(Locked locked, Answered answered, List<TicketId> acks) {
         return new AnswerBody(locked.answerSeq() + 1,
                               answered.issued(),
@@ -495,7 +525,7 @@ sealed interface PollTransaction {
                               acks,
                               Option.none(),
                               Option.none(),
-                              List.of());
+                              List.of()).withOverbook(answered.host().overbook().map(Overbook::percent));
     }
 
     record unused() implements PollTransaction {}

@@ -297,17 +297,53 @@ class SubmitVerbsTest {
         return Cli.run(args, Result.success(env()));
     }
 
+    /// Breaking input: a build whose size nobody knows from its flags. It must still say its memory: a whole module, an IT run, a blank test list.
     @Test
-    void buildAndMutateWithoutMem_areUsageNamingTheFlag_andAskNothing() {
-        for (var kind : List.of("build", "mutate")) {
-            var refused = submit(kind, kind.equals("mutate") ? List.of("--spec", "m.json") : List.<String> of(), List.of("-pl", "x", "-am", "test"));
+    void aBuildWithoutMem_thatIsNotNamedTestsOnly_isUsageNamingTheFlag_andAsksNothing() {
+        for (var flags : List.of(List.<String> of(), List.of("--its", "FooIT"), List.of("--tests", "FooTest", "--its", "FooIT"), List.of("--tests", ","))) {
+            var refused = submit("build", flags, List.of("-pl", "x", "-am", "test"));
 
-            assertThat(refused.code()).as(kind).isEqualTo(30);
-            assertThat(refused.err()).as(kind).contains(kind + " needs --mem <GiB>").contains("C-BUILDS-1221");
+            assertThat(refused.code()).as("%s", flags).isEqualTo(30);
+            assertThat(refused.err()).as("%s", flags).contains("build needs --mem <GiB>").contains("C-BUILDS-1221");
         }
 
-        assertThat(submit("build", List.of(), List.of("-pl", "x", "-am", "test")).code()).isEqualTo(30);
         assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void namedTestsWithoutMem_askFourGiB_andAGivenMemStays() {
+        assertThat(submit("build", List.of("--tests", "FooTest"), List.of("-pl", "x", "-am", "test")).code()).isZero();
+        assertThat(submittedBody().spec().memGiB()).isEqualTo(Option.some(4));
+
+        submitted.clear();
+        assertThat(submit("build", List.of("--tests", "FooTest", "--mem", "6"), List.of("-pl", "x", "-am", "test")).code()).isZero();
+        assertThat(submittedBody().spec().memGiB()).isEqualTo(Option.some(6));
+    }
+
+    /// #602: what runs more than the named tests must say its memory: a goal past `test`, or a name that starts with a wildcard.
+    @Test
+    void namedTestsThatAreMoreThanAPart_mustSayTheirMemory() {
+        for (var command : List.of(List.of("-pl", "x", "-am", "verify"), List.of("-pl", "x", "-am", "verify", "-DskipITs"), List.of("-pl", "x", "-am", "test", "package"),
+                                   List.of("-pl", "x", "-am", "surefire:test"), List.of("-pl", "x", "-am", "test-compile"), List.of("-pl", "x", "-am", "clean"))) {
+            var refused = submit("build", List.of("--tests", "FooTest"), command);
+
+            assertThat(refused.code()).as("%s", command).isEqualTo(30);
+            assertThat(refused.err()).as("%s", command).contains("build needs --mem <GiB>");
+        }
+        for (var names : List.of("*", "**", "*#*", "*Test", ".*", "FooTest,*")) {
+            var refused = submit("build", List.of("--tests", names), List.of("-pl", "x", "-am", "test"));
+
+            assertThat(refused.code()).as(names).isEqualTo(30);
+            assertThat(refused.err()).as(names).contains("build needs --mem <GiB>");
+        }
+
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void namesWithAWildcardInside_andACleanFirst_stillAskFourGiB() {
+        assertThat(submit("build", List.of("--tests", "Foo*Test,org.foo.BarTest#runs"), List.of("-pl", "x", "-am", "clean", "test")).code()).isZero();
+        assertThat(submittedBody().spec().memGiB()).isEqualTo(Option.some(4));
     }
 
     @Test
@@ -371,9 +407,11 @@ class SubmitVerbsTest {
     @Test
     void aBootstrapBuildWithoutMem_isUsage() {
         var refused = submit("build", List.of("--bootstrap", "jbct/jbct-maven-plugin"), List.of("verify"));
+        var withTests = submit("build", List.of("--bootstrap", "jbct/jbct-maven-plugin", "--tests", "FooTest"), List.of("test"));
 
         assertThat(refused.code()).isEqualTo(30);
         assertThat(refused.err()).contains("build needs --mem <GiB>");
+        assertThat(withTests.code()).isEqualTo(30);
         assertThat(calls).isEmpty();
     }
 
@@ -444,6 +482,11 @@ class SubmitVerbsTest {
                            @Override
                            public Result<String> booking(String mode, String cause) {
                                throw new AssertionError("a submit sets no booking mode");
+                           }
+
+                           @Override
+                           public Result<String> overbook(String host, String percent, Option<String> jobs, String cause) {
+                               throw new AssertionError("a submit sets no overbook host");
                            }
 
                            @Override

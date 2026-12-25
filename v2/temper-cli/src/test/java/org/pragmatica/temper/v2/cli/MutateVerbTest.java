@@ -106,6 +106,26 @@ class MutateVerbTest {
     }
 
     @Test
+    void aMutateOfNamedTestsWithoutMem_asksFourGiB() {
+        var answer = run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--tests", "FooTest", "--", "test");
+
+        assertThat(answer.code()).as(answer.err()).isZero();
+        assertThat(submittedBody().spec().memGiB()).isEqualTo(Option.some(4));
+    }
+
+    /// #602: a mutate that names no test runs a whole module's suite for every mutant, and one past `test` more than that.
+    @Test
+    void aMutateOfNoNamedTest_orPastTheTestGoal_mustSayItsMemory() {
+        var unnamed = run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--", "test");
+        var verify = run("mutate", "--src", src, "--spec", spec, "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--tests", "FooTest", "--", "verify");
+
+        assertThat(unnamed.code()).isEqualTo(30);
+        assertThat(unnamed.err()).contains("mutate needs --mem <GiB>");
+        assertThat(verify.code()).isEqualTo(30);
+        assertThat(verify.err()).contains("mutate needs --mem <GiB>");
+    }
+
+    @Test
     void aSpecPathThatIsTheSameFileSpelledDifferently_isTheFixedPath() {
         var answer = run("mutate", "--src", src + "/", "--spec", src + "/./.temper/../.temper/mutants.json", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4", "--", "verify");
 
@@ -245,6 +265,11 @@ class MutateVerbTest {
                            @Override
                            public Result<String> booking(String mode, String cause) {
                                throw new AssertionError("a submit sets no booking mode");
+                           }
+
+                           @Override
+                           public Result<String> overbook(String host, String percent, Option<String> jobs, String cause) {
+                               throw new AssertionError("a submit sets no overbook host");
                            }
 
                            @Override

@@ -28,9 +28,12 @@ class RebookPredicateTest {
         assertThat(TicketCause.DISK.rebook()).isEqualTo(Rebook.OTHER_HOST);
     }
 
+    /// A kill the run's own limit does not explain is the host's or a neighbour's; the run's own limit (`oom-own`, `oom-jvm`) is the lane's to raise.
     @Test
-    void oom_neverRebooks() {
-        assertThat(TicketCause.OOM.rebook()).isEqualTo(Rebook.NO);
+    void aKillThatIsNotTheRunsOwn_rebooksOnce_andAnOwnOneNever() {
+        assertThat(TicketCause.OOM.rebook()).isEqualTo(Rebook.ONCE);
+        assertThat(TicketCause.OOM_OWN.rebook()).isEqualTo(Rebook.NO);
+        assertThat(TicketCause.OOM_JVM.rebook()).isEqualTo(Rebook.NO);
     }
 
     @Test

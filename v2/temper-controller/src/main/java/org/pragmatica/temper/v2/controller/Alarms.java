@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
-import org.pragmatica.temper.v2.controller.TicketState.Offered;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
@@ -75,7 +74,7 @@ public sealed interface Alarms {
     /// Q12's bound (M3).
     Duration SIDE_BY_SIDE_BOUND = Duration.ofHours(24);
 
-    /// `tickets` are the queue's rows (the lazy rows are applied here first); `termsHosts` the hosts of the terms list.
+    /// `tickets` are the queue's rows and the `RUNNING` ones (the lazy rows are applied here first); `termsHosts` the hosts of the terms list.
     static List<Alarm> list(List<Ticket> tickets,
                             Fleet fleet,
                             Option<UtcInstant> cutoverStartedAt,
@@ -204,18 +203,17 @@ public sealed interface Alarms {
                     .toList();
     }
 
-    /// The granting rule is asked, not copied: the alarm cannot drift from `Admission.offers` (the reservation, the pin and the budget are its own).
+    /// The granting rule is asked, not copied: the alarm cannot drift from `Admission.offers` (the reservation, the pin and the budget are its own, and so is what the jobs of
+    /// another host count for).
     private static List<Alarm> slotUnfilled(List<Ticket> tickets, Fleet fleet, ReadClock clock) {
-        var queue = tickets.stream().filter(ticket -> ticket.isWaiting() || ticket.state() instanceof Offered).toList();
-
         return fleet.hosts()
                     .stream()
                     .filter(host -> host.state() == HostState.ACTIVE)
                     .filter(host -> host.report()
                                         .filter(report -> report.free() > 0)
                                         .isPresent())
-                    .filter(host -> freeSince(queue, fleet, host, clock).filter(since -> clock.pastBy(since,
-                                                                                                      SLOT_UNFILLED_BOUND))
+                    .filter(host -> freeSince(tickets, fleet, host, clock).filter(since -> clock.pastBy(since,
+                                                                                                        SLOT_UNFILLED_BOUND))
                                              .isPresent())
                     .map(host -> Alarm.about(SLOT_UNFILLED,
                                              host.name().text()))

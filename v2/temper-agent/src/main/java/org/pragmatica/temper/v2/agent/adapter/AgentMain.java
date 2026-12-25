@@ -196,6 +196,7 @@ public sealed interface AgentMain {
         var probes = ProbeFile.probeFile(onDisk);
         var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop, agent, tickets::grantedAt);
         var unknowns = Unknowns.unknowns();
+        var overbooking = Overbooking.overbooking();
         var failures = Failures.failures();
         var restarts = Restarts.restarts(dir, HostClock.system());
         Consumer<TicketAlarm> alarms = ((Consumer<TicketAlarm>) failures::record).andThen(seams.alarms());
@@ -313,6 +314,7 @@ public sealed interface AgentMain {
                                                                terms,
                                                                refusals,
                                                                unknowns,
+                                                               overbooking,
                                                                failures,
                                                                restarts,
                                                                LoggedDrift.loggedDrift(HostDrift.hostDrift(files,
@@ -334,6 +336,7 @@ public sealed interface AgentMain {
                                                    writer,
                                                    refusals,
                                                    unknowns,
+                                                   overbooking,
                                                    alarms,
                                                    imageGate),
                                  HostExtras.hostExtras(Cancellation.cancellation(tickets,

@@ -27,7 +27,7 @@ class DuplicateOfferIsNoOpTest {
 
         assertThat(decision).isEqualTo(Decision.accepted(offer, 5 * GIB));
         assertThat(admission.standing().unwrap().book()).isEqualTo(5 * GIB);
-        assertThat(Headroom.free(admission.standing().unwrap().h(), admission.standing().unwrap().book())).isEqualTo(3 * GIB);
+        assertThat(Headroom.free(admission.standing().unwrap().h(), admission.standing().unwrap().book(), Option.none())).isEqualTo(3 * GIB);
     }
 
     @Test

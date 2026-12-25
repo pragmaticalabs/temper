@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.controller;
 
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.controller.TicketState.Offered;
@@ -44,16 +45,23 @@ public sealed interface PollRound {
     }
 
     static Outcome round(Host host, PollBody poll, List<Ticket> rows, Fleet fleet, ReadClock clock) {
-        return round(host, poll, rows, fleet, clock, 0);
+        return round(host, poll, rows, fleet, clock, 0, List.of());
     }
 
     /// `withheld` is memory of the polling host that the poll's `free` does not yet count and that no row in `rows` shows (an offer the
     /// controller cannot read, #556): this round offers out of `free - withheld`, and no `--exclusive` ticket when it is above 0. The host's
-    /// stored report keeps the poll's own `free`.
-    static Outcome round(Host host, PollBody poll, List<Ticket> rows, Fleet fleet, ReadClock clock, long withheld) {
+    /// stored report keeps the poll's own `free`. `elsewhere` are the `RUNNING` rows of the other hosts, for the walk alone: this poll does not lock them, so no rule
+    /// that could change a row sees them.
+    static Outcome round(Host host,
+                         PollBody poll,
+                         List<Ticket> rows,
+                         Fleet fleet,
+                         ReadClock clock,
+                         long withheld,
+                         List<Ticket> elsewhere) {
         return switch (host.polled()) {
             case HostPoll.Gone gone -> Gone.gone(gone.host());
-            case HostPoll.Admitted admitted -> answered(admitted, poll, rows, fleet, clock, withheld);
+            case HostPoll.Admitted admitted -> answered(admitted, poll, rows, fleet, clock, withheld, elsewhere);
         };
     }
 
@@ -62,7 +70,8 @@ public sealed interface PollRound {
                                     List<Ticket> rows,
                                     Fleet fleet,
                                     ReadClock clock,
-                                    long withheld) {
+                                    long withheld,
+                                    List<Ticket> elsewhere) {
         var name = admitted.host().name();
         var epoch = admitted.issued().or(poll.epoch());
         var seen = fleet.with(admitted.host().asPolled(poll));
@@ -70,7 +79,7 @@ public sealed interface PollRound {
         var statement = Statement.stated(name, epoch, acceptedIds(poll), poll.held(), reported, reported);
         var host = admitted.host().reported(poll, statement, clock.now());
 
-        return admitted(host, admitted.issued(), rows, reported, statement, fleet, clock, withheld);
+        return admitted(host, admitted.issued(), rows, reported, statement, fleet, clock, withheld, elsewhere);
     }
 
     private static Outcome admitted(Host host,
@@ -80,11 +89,11 @@ public sealed interface PollRound {
                                     Statement statement,
                                     Fleet fleet,
                                     ReadClock clock,
-                                    long withheld) {
-        var admission = Admission.offers(reported.stream()
-                                                 .filter(row -> row.isWaiting() || row.state() instanceof Offered || runningOn(row,
-                                                                                                                               host))
-                                                 .toList(),
+                                    long withheld,
+                                    List<Ticket> elsewhere) {
+        var queue = reported.stream()
+                            .filter(row -> row.isWaiting() || row.state() instanceof Offered || runningOn(row, host));
+        var admission = Admission.offers(Stream.concat(queue, elsewhere.stream()).toList(),
                                          fleet.with(host),
                                          host.name(),
                                          clock,

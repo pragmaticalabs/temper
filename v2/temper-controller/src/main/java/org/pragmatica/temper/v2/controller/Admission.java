@@ -26,7 +26,7 @@ import org.pragmatica.temper.v2.protocol.spec.JobKind;
 /// AD3-AD4 and AD8: `offers(queue, hosts, poll) -> offers`, called by the Agents slice in the poll's transaction, and the
 /// submit's guard (F14). Pure: the caller reads the rows and writes `changed`.
 ///
-/// The order (AD4): priority descending, then submit time. Each poll first applies the lazy rows to the whole queue (an offer
+/// The order (AD4) is [WalkOrder]'s: priority descending, then submit time, where a quick job below priority 5 counts as submitted an hour earlier. Each poll first applies the lazy rows to the whole queue (an offer
 /// older than `K` returns to `WAITING`, a `WAITING` ticket past its deadline seals `EXPIRED`; IB3, AD8), then walks the
 /// `WAITING` tickets in order:
 /// - a ticket that fits the polling host's `free` (less what this poll and the host's open offers already hold) is offered
@@ -40,6 +40,8 @@ import org.pragmatica.temper.v2.protocol.spec.JobKind;
 /// rule as for any offer) and the head still does not fit the host (true by construction: the head reserved it because it did not),
 /// and either `t`'s end <= shadow, or `t` may outlive the shadow because
 /// `free + (bookings ended by shadow) - t.b >= head.b` (not for an exclusive `t` or head: that needs an empty book).
+/// A `t` that takes the head's fixed ports (temper#604) is never a backfill, also when it ends by the shadow: while it runs the head is passed over without a
+/// reservation, others take the memory the head waits for, and a stream of such jobs would hold the head back without bound.
 /// Every end, of `t` and of the rows alike, is `endOf(accept, run_deadline)` = accept + `SealBound.PREPARE` + run deadline + MARGIN (the agent books from the
 /// accept and `RuntimeMaxSec` counts from the unit's start, up to PREPARE later; `Ticket#runBound` is shared with the controller's backstop). The accept of `t` is
 /// now + `OFFER_LIFETIME`; of a `RUNNING` row its `since` (empty counts as now); of an open offer its `at` + `OFFER_LIFETIME`. Every such bound is an overestimate,
@@ -64,12 +66,24 @@ import org.pragmatica.temper.v2.protocol.spec.JobKind;
 /// The bookings include this poll's own earlier offers, which leaves the shadow where it was. Corrects the C-AD4-1 text (lead accepted): the shadow is
 /// the earliest end by which the head fits, not the latest end of all rows (with a long-running small job the latest end is after the head
 /// could start), and the room check uses the reported `free` instead of `H_nominal` less the bookings (the same when the agent's book is
-/// the host's only use, stricter when it is not).
+/// the host's only use, stricter when it is not). On an overbooked host the shadow and the room check count from the smaller of the two (`Walk.room`, O-1224).
 public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reservation> reservation) {
     /// C-AD4-1: clock skew between controller and agent.
     static final Duration MARGIN = Duration.ofSeconds(60);
-    /// At most this many jobs per host (temper#576): RUNNING rows, open offers and this poll's offers together. A host at the cap is offered nothing.
-    static final int MAX_JOBS_PER_HOST = 5;
+    /// At most this many jobs on a host (temper#576): RUNNING rows, open offers and this poll's offers together. A host at the cap is offered nothing.
+    /// A host with more memory for jobs than five times [#MEMORY_PER_JOB] takes one job for each full share: 8 on a 64 GB server. GUESS: 7 GiB a job;
+    /// what settles it is a run of 8 small jobs on such a server (8 if its 12 threads carry them, else 6).
+    /// An overbooked host takes the number its operator set (O-1224).
+    static final int JOBS_PER_HOST = 5;
+    static final long MEMORY_PER_JOB = 7L<< 30;
+
+    static long maxJobs(Host host) {
+        return host.overbook()
+                   .map(Overbook::jobs)
+                   .map(Integer::longValue)
+                   .or(Math.max(JOBS_PER_HOST,
+                                host.hNominal() / MEMORY_PER_JOB));
+    }
 
     /// The one end-time function (C-AD4-1 amendment 3), for running rows and candidates alike: the controller's backstop bound from the accept
     /// (`Ticket#runBound`: `SealBound.PREPARE` + run deadline) plus the skew `MARGIN`. Every bound it gives is an overestimate (the unit starts at most
@@ -78,15 +92,6 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         return accept.plus(Ticket.runBound(runDeadlineSeconds))
                      .plus(MARGIN);
     }
-
-    private static final Comparator<Ticket> ORDER = Comparator.comparing((Ticket ticket) -> ticket.submission()
-                                                                                                  .priority(),
-                                                                         Comparator.reverseOrder())
-                                                              .thenComparing(ticket -> ticket.submission()
-                                                                                             .submittedAt()
-                                                                                             .value())
-                                                              .thenComparing(ticket -> ticket.id()
-                                                                                             .text());
 
     public static Admission admission(List<Ticket> changed, List<Offer> offers, Option<Reservation> reservation) {
         return new Admission(List.copyOf(changed), List.copyOf(offers), reservation);
@@ -99,8 +104,9 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         }
     }
 
-    /// `queue` is every `WAITING` and `OFFERED` row and the `RUNNING` rows of `polling` (the backfill's shadow); `polling` the host whose poll this is, already `reported` in `fleet`.
-    /// `changed` are the rows this poll writes: the lapsed ones and the new offers.
+    /// `queue` is every `WAITING` and `OFFERED` row and every `RUNNING` row (those of `polling` are the backfill's shadow, the others hold fixed ports);
+    /// `polling` the host whose poll this is, already `reported` in `fleet`.
+    /// `changed` are the rows this poll writes: the lapsed ones and the new offers. A job of another host is never one: this poll holds no lock on its row.
     public static Admission offers(List<Ticket> queue, Fleet fleet, HostName polling, ReadClock clock) {
         return offers(queue, fleet, polling, clock, 0);
     }
@@ -108,7 +114,11 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     /// [#offers] with `withheld` memory of `polling` that no row of `queue` shows (#556): the walk starts from that much less and, when it is
     /// above 0, offers no `--exclusive` ticket there.
     static Admission offers(List<Ticket> queue, Fleet fleet, HostName polling, ReadClock clock, long withheld) {
-        var lapsed = queue.stream().map(ticket -> ticket.lapsed(clock)).toList();
+        var lapsed = queue.stream()
+                          .map(ticket -> Field.runsElsewhere(ticket, polling)
+                                         ? ticket
+                                         : ticket.lapsed(clock))
+                          .toList();
         var walk = walked(lapsed, Field.field(fleet, polling, lapsed, clock), withheld);
         var after = lapsed.stream().map(ticket -> walk.offeredRow(ticket)).toList();
 
@@ -214,7 +224,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     private static Walk walked(List<Ticket> lapsed, Field field, long withheld) {
         return lapsed.stream()
                      .filter(Ticket::isWaiting)
-                     .sorted(ORDER)
+                     .sorted(WalkOrder.ORDER)
                      .reduce(Walk.start(field, withheld),
                              Walk::step,
                              (left, right) -> right);
@@ -229,11 +239,12 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     }
 
     /// What one poll's walk reads and does not change: the polling host when it is offerable, the offerable hosts, and the
-    /// open offers (the agent's `free` does not count an offer until it is accepted).
+    /// open offers (the agent's `free` does not count an offer until it is accepted). `elsewhere` are the `RUNNING` rows of the other hosts: they count for their fixed ports only.
     record Field(Option<Host> polling,
                  List<Host> offerable,
                  List<Ticket> openOffers,
                  List<Ticket> rows,
+                 List<Ticket> elsewhere,
                  ReadClock clock) {
         static Field field(Fleet fleet, HostName polling, List<Ticket> lapsed, ReadClock clock) {
             var offerable = fleet.hosts()
@@ -247,8 +258,14 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                                                                                .equals(polling)).findFirst()),
                              offerable,
                              lapsed.stream().filter(ticket -> ticket.state() instanceof Offered).toList(),
-                             lapsed,
+                             lapsed.stream().filter(ticket -> !runsElsewhere(ticket, polling)).toList(),
+                             lapsed.stream().filter(ticket -> runsElsewhere(ticket, polling)).toList(),
                              clock);
+        }
+
+        private static boolean runsElsewhere(Ticket ticket, HostName polling) {
+            return ticket.state() instanceof Running running && !running.host()
+                                                                        .equals(polling);
         }
 
         long free(Host host) {
@@ -260,46 +277,100 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         }
 
         boolean bookEmpty(Host host) {
-            return host.report()
-                       .filter(Report::bookEmpty)
-                       .isPresent() && openOffersOn(host).findAny()
+            return host.bookEmpty() && openOffersOn(host).findAny()
                                                    .isEmpty();
         }
 
         /// #538: a re-book prefers any host but the one it ran on: that host is skipped while another offerable host could take the ticket, never when it is the only one.
-        boolean softAvoided(Ticket ticket, Host host) {
+        private boolean softAvoided(Ticket ticket, Host host, List<Ticket> offered) {
             return ticket.submission()
                          .avoids(host.name())
                    && offerable.stream()
                                .anyMatch(other -> !other.name()
                                                         .equals(host.name())
-                                                  && !ticket.submission()
-                                                            .pinnedElsewhere(other.name())
-                                                  && ticket.runnableOn(other)
+                                                  && open(ticket, other, offered)
                                                   && hasPlace(other, 0)
-                                                  && other.hNominal() >= ticket.submission()
-                                                                               .budget());
+                                                  && holds(other, ticket));
         }
 
-        boolean fitsOther(Ticket ticket, Host host) {
+        /// What bars `host` from the ticket however much memory it has: a pin elsewhere, a kind, a mirror or a refusal, and a job there with the ticket's fixed ports (temper#604).
+        /// Every rule that asks about a host asks here, through [#takesNow] or [#takesOnceEmpty]: a host with the ports taken neither takes the ticket, nor counts as the other host
+        /// that will, nor holds a reservation for it. `offered` are the offers of this poll.
+        private boolean open(Ticket ticket, Host host, List<Ticket> offered) {
             return ! ticket.submission()
-                           .pinnedElsewhere(host.name()) && !softAvoided(ticket, host) && ticket.runnableOn(host) && hasPlace(host,
-                                                                                                                              0) && (ticket.submission()
-                                                                                                                                           .exclusive()
-                                                                                                                                     ? bookEmpty(host)
-                                                                                                                                     : ticket.submission()
-                                                                                                                                             .budget() <= free(host));
+                           .pinnedElsewhere(host.name())
+                   && ticket.runnableOn(host)
+                   && portsFree(ticket, host, offered);
         }
 
-        Option<Host> reservable(Ticket ticket) {
-            return Option.from(offerable.stream()
-                                        .filter(host -> !ticket.submission()
-                                                               .pinnedElsewhere(host.name()))
-                                        .filter(host -> ticket.runnableOn(host))
-                                        .filter(host -> !softAvoided(ticket, host))
-                                        .filter(host -> host.hNominal() >= ticket.submission()
-                                                                                 .budget())
-                                        .max(Comparator.comparingLong(this::free)));
+        private boolean portsFree(Ticket ticket, Host host, List<Ticket> offered) {
+            return Stream.of(rows, elsewhere, offered)
+                         .flatMap(List::stream)
+                         .filter(row -> isOn(row, host))
+                         .noneMatch(row -> FixedPorts.clash(ticket.submission().spec(),
+                                                            row.submission().spec()));
+        }
+
+        private static boolean isOn(Ticket row, Host host) {
+            return switch (row.state()) {
+                case Running running -> running.host().equals(host.name());
+                case Offered offer -> offer.host().equals(host.name());
+                default -> false;
+            };
+        }
+
+        /// Whether `host` takes the ticket now, with `left` of its memory.
+        boolean takesNow(Ticket ticket, Host host, long left, List<Ticket> offered) {
+            return open(ticket, host, offered) && !softAvoided(ticket, host, offered) && hasPlace(host,
+                                                                                                  offered.stream()
+                                                                                                         .filter(row -> isOn(row,
+                                                                                                                             host))
+                                                                                                         .count()) && (ticket.submission()
+                                                                                                                             .exclusive()
+                                                                                                                       ? bookEmpty(host)
+                                                                                                                       : fitsMemory(ticket,
+                                                                                                                                    host,
+                                                                                                                                    left));
+        }
+
+        /// Whether `host` takes the ticket once its jobs are gone. Ports that are taken bar it here too: its own poll passes the ticket over and drains nothing for it.
+        private boolean takesOnceEmpty(Ticket ticket, Host host, List<Ticket> offered) {
+            return open(ticket, host, offered)
+                   && !softAvoided(ticket, host, offered)
+                   && holds(host, ticket);
+        }
+
+        /// Whether a job that is not exclusive fits `left` of the host's memory. The agent of an overbooked host reports free above `H`, and one job never gets more than `H` (O-1224).
+        boolean fitsMemory(Ticket ticket, Host host, long left) {
+            return ticket.submission()
+                         .budget() <= Math.min(left, reportedH(host));
+        }
+
+        /// Whether `host`, once empty, holds the ticket. On an overbooked host the `H` of its latest poll counts too: free above it would else keep a head waiting there for ever.
+        private static boolean holds(Host host, Ticket ticket) {
+            var budget = ticket.submission().budget();
+
+            return host.hNominal() >= budget && (host.overbook()
+                                                     .isEmpty() || reportedH(host) >= budget);
+        }
+
+        static long reportedH(Host host) {
+            return host.report()
+                       .map(Report::h)
+                       .or(0L);
+        }
+
+        /// The host that takes the reservation: an overbooked one that is reserving already, else the one with the most free. The free of an overbooked host follows its really
+        /// free memory and moves at every poll; were it to decide each time, the reservation would change hosts and the host it left would be filled again (O-1224).
+        /// Of two that are reserving the first by name keeps it. MARKED GUESS (the lead's ruling): an earlier start on another host is still taken, by the offer.
+        Option<Host> reservable(Ticket ticket, List<Ticket> offered) {
+            var holding = offerable.stream().filter(host -> takesOnceEmpty(ticket, host, offered)).toList();
+
+            return Option.from(holding.stream()
+                                      .filter(Host::reservingOverbooked)
+                                      .min(Comparator.comparing(host -> host.name()
+                                                                            .text()))).orElse(() -> Option.from(holding.stream()
+                                                                                                                       .max(Comparator.comparingLong(this::free))));
         }
 
         Option<Ticket> row(TicketId id) {
@@ -307,9 +378,18 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                                                                     .equals(id)).findFirst());
         }
 
-        /// Whether `host` takes one more job beside its bookings and `offeredNow` offers of this poll. Another host's RUNNING rows are not in the queue, so only its open offers count there.
-        boolean hasPlace(Host host, int offeredNow) {
-            return bookingsOn(host).size() + offeredNow < MAX_JOBS_PER_HOST;
+        /// Whether `host` takes one more job beside its bookings and `offeredNow` offers of this poll. Of another host only the open offers count, not its RUNNING rows (`elsewhere`).
+        boolean hasPlace(Host host, long offeredNow) {
+            return bookingsOn(host).size() + offeredNow < maxJobs(host) && !heldAlone(host);
+        }
+
+        /// An exclusive job books all of `H`, which on a host that is not overbooked leaves no free; on an overbooked one the agent still reports some (O-1224).
+        private boolean heldAlone(Host host) {
+            return host.overbook()
+                       .isPresent() && bookingsOn(host).stream()
+                                                 .anyMatch(row -> row.submission()
+                                                                     .spec()
+                                                                     .exclusive());
         }
 
         /// The rows holding `host`'s budget: its `RUNNING` rows and open offers.
@@ -348,10 +428,16 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
 
     /// The walk's accumulator: the polling host's `free` left after this poll's offers, whether this poll made an offer there
     /// (an `--exclusive` ticket needs an empty book), the reservation, and the offered rows.
-    record Walk(Field field, long free, boolean offeredHere, Option<Reservation> reservation, List<Ticket> offered) {
+    record Walk(Field field,
+                long free,
+                long withheld,
+                boolean offeredHere,
+                Option<Reservation> reservation,
+                List<Ticket> offered) {
         static Walk start(Field field, long withheld) {
             return new Walk(field,
                             field.polling().map(field::free).or(0L) - withheld,
+                            withheld,
                             withheld > 0,
                             Option.none(),
                             List.of());
@@ -385,6 +471,8 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         private boolean backfillSafe(Ticket ticket) {
             return reservation.map(Reservation::head)
                               .flatMap(field::row)
+                              .filter(head -> !FixedPorts.clash(ticket.submission().spec(),
+                                                                head.submission().spec()))
                               .flatMap(head -> field.polling()
                                                     .map(host -> backfillSafe(ticket, head, host)))
                               .or(false);
@@ -426,8 +514,29 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                              .allMatch(row -> field.end(row)
                                                    .filter(end -> !end.isAfter(at))
                                                    .isPresent())
-                   : free + releasedBy(bookings, at) >= head.submission()
-                                                            .budget();
+                   : roomAt(bookings, at) >= head.submission()
+                                                 .budget();
+        }
+
+        /// What the host surely has at `at` for a job that starts then.
+        private long roomAt(List<Ticket> bookings, Instant at) {
+            return field.polling()
+                        .map(host -> room(host, bookings))
+                        .or(free) + releasedBy(bookings, at);
+        }
+
+        /// The free the shadow counts from: the reported one, and with bookings that may pass `H` at most `H` less those bookings (below 0 too). The agent never reports less
+        /// than that; what it reports above it is memory that is free now and need not be when the head starts (O-1224). `withheld` is in no booking, so it is taken off here.
+        /// KNOWN LIMIT: a job in the agent's book that no row shows (a held id this controller revoked, an unreadable RUNNING row, #556) is not counted, so the shadow can be too early.
+        private long room(Host host, List<Ticket> bookings) {
+            var h = Field.reportedH(host);
+            var booked = bookings.stream().mapToLong(row -> row.submission()
+                                                               .budget()).sum();
+
+            return host.overbook()
+                       .isPresent() || booked > h
+                   ? Math.min(free, h - booked - withheld)
+                   : free;
         }
 
         private long releasedBy(List<Ticket> bookings, Instant at) {
@@ -446,9 +555,9 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                            .exclusive()
                    && !head.submission()
                            .exclusive()
-                   && free + releasedBy(bookings, shadow) - ticket.submission()
-                                                                  .budget() >= head.submission()
-                                                                                   .budget();
+                   && roomAt(bookings, shadow) - ticket.submission()
+                                                       .budget() >= head.submission()
+                                                                        .budget();
         }
 
         private Walk placed(Ticket ticket) {
@@ -466,13 +575,9 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         }
 
         private boolean fitsHere(Ticket ticket, Host host) {
-            return ! ticket.submission()
-                           .pinnedElsewhere(host.name()) && !field.softAvoided(ticket, host) && ticket.runnableOn(host) && field.hasPlace(host,
-                                                                                                                                          offered.size()) && (ticket.submission()
-                                                                                                                                                                    .exclusive()
-                                                                                                                                                              ? !offeredHere && field.bookEmpty(host)
-                                                                                                                                                              : ticket.submission()
-                                                                                                                                                                      .budget() <= free);
+            return ! (ticket.submission()
+                            .exclusive() && offeredHere)
+                   && field.takesNow(ticket, host, free, offered);
         }
 
         private Option<Walk> offeredOn(Ticket ticket, Host host) {
@@ -487,6 +592,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                             row.submission().exclusive()
                             ? 0
                             : free - row.submission().budget(),
+                            withheld,
                             true,
                             reservation,
                             Stream.concat(offered.stream(), Stream.of(row)).toList());
@@ -496,8 +602,11 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
             return reservation.isEmpty() && fitsNoOtherHost(ticket)
                    ? new Walk(field,
                               free,
+                              withheld,
                               offeredHere,
-                              field.reservable(ticket).map(host -> Reservation.reservation(ticket.id(), host.name())),
+                              field.reservable(ticket, offered)
+                                   .map(host -> Reservation.reservation(ticket.id(),
+                                                                        host.name())),
                               offered)
                    : this;
         }
@@ -509,7 +618,10 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                                              .filter(polling -> polling.name()
                                                                        .equals(host.name()))
                                              .isEmpty())
-                        .noneMatch(host -> field.fitsOther(ticket, host));
+                        .noneMatch(host -> field.takesNow(ticket,
+                                                          host,
+                                                          field.free(host),
+                                                          offered));
         }
 
         private static Offer offer(Ticket row) {

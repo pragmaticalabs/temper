@@ -91,6 +91,19 @@ class CliVerbsTest {
         assertThat(run("admin", "booking", "off", "--cause", "product").out()).startsWith("booking off product");
     }
 
+    /// O-1224: a forgotten value is a usage refusal here, never a call that could be read as `off`.
+    @Test
+    void adminOverbook_sendsThePair_orOff_andNothingHalf() {
+        assertThat(run("admin", "overbook", "host-a", "150", "6").out()).isEqualTo("overbook host-a 150 6 ours\n");
+        assertThat(run("admin", "overbook", "host-a", "off", "--cause", "product").out()).isEqualTo("overbook host-a off product\n");
+        assertThat(run("admin", "overbook").code()).isEqualTo(30);
+        assertThat(run("admin", "overbook", "host-a").code()).isEqualTo(30);
+        assertThat(run("admin", "overbook", "host-a", "150").code()).isEqualTo(30);
+        assertThat(run("admin", "overbook", "host-a", "off", "6").code()).isEqualTo(30);
+        assertThat(run("admin", "overbook", "host-a", "150", "6", "7").code()).isEqualTo(30);
+        assertThat(run("admin", "overbook", "host-a").err()).contains("overbook <host> <percent> <jobs>", "overbook <host> off", "booking <off|shadow|on>");
+    }
+
     @Test
     void cancel_needsTheLane_andSendsIt() {
         assertThat(run("cancel", "t10000000000").code()).isEqualTo(30);
@@ -163,6 +176,11 @@ class CliVerbsTest {
         @Override
         public Result<String> booking(String mode, String cause) {
             return said("booking " + mode + " " + cause);
+        }
+
+        @Override
+        public Result<String> overbook(String host, String percent, Option<String> jobs, String cause) {
+            return said("overbook " + host + " " + percent + jobs.map(count -> " " + count).or("") + " " + cause);
         }
 
         @Override

@@ -14,6 +14,7 @@ import org.pragmatica.temper.v2.controller.Alarms;
 import org.pragmatica.temper.v2.controller.Fleet;
 import org.pragmatica.temper.v2.controller.Host;
 import org.pragmatica.temper.v2.controller.HostSilence;
+import org.pragmatica.temper.v2.controller.Overbook;
 import org.pragmatica.temper.v2.controller.ReadClock;
 import org.pragmatica.temper.v2.controller.Report;
 import org.pragmatica.temper.v2.controller.SilenceCause;
@@ -49,7 +50,9 @@ public interface FleetReads {
                       Option<String> cause,
                       Option<String> tunnelEvent,
                       Option<UtcInstant> tunnelEventAt,
-                      List<String> localAlarms) {
+                      List<String> localAlarms,
+                      Option<Integer> overbookPercent,
+                      Option<Integer> overbookJobs) {
         public static HostServed hostServed(String name,
                                             String state,
                                             Option<Long> epoch,
@@ -58,7 +61,9 @@ public interface FleetReads {
                                             Option<String> cause,
                                             Option<String> tunnelEvent,
                                             Option<UtcInstant> tunnelEventAt,
-                                            List<String> localAlarms) {
+                                            List<String> localAlarms,
+                                            Option<Integer> overbookPercent,
+                                            Option<Integer> overbookJobs) {
             return new HostServed(name,
                                   state,
                                   epoch,
@@ -67,7 +72,9 @@ public interface FleetReads {
                                   cause,
                                   tunnelEvent,
                                   tunnelEventAt,
-                                  List.copyOf(localAlarms));
+                                  List.copyOf(localAlarms),
+                                  overbookPercent,
+                                  overbookJobs);
         }
 
         static HostServed served(Host host, ReadClock clock) {
@@ -79,7 +86,9 @@ public interface FleetReads {
                               staleCause(host, clock),
                               host.tunnel().map(TunnelEvent::text),
                               host.tunnel().map(TunnelEvent::at),
-                              host.report().map(Report::localAlarms).or(List.of()));
+                              host.report().map(Report::localAlarms).or(List.of()),
+                              host.overbook().map(Overbook::percent),
+                              host.overbook().map(Overbook::jobs));
         }
 
         private static Option<String> staleCause(Host host, ReadClock clock) {
@@ -122,8 +131,9 @@ public interface FleetReads {
         /// #538: the originals that sealed on a full disk with no other host (`rebook-no-host(<id>)`).
         private static final String NO_HOST = "SELECT id FROM tickets WHERE rebook_final AND rebook_of IS NULL ORDER BY id";
 
+        /// The queue, and the `RUNNING` rows: `slot-unfilled` counts a host's jobs against its limit (O-1224).
         private static final String OPEN_TICKETS = TicketRows.SELECT_ROWS
-                                                 + " WHERE t.state IN ('WAITING', 'OFFERED') ORDER BY t.id";
+                                                 + " WHERE t.state IN ('WAITING', 'OFFERED', 'RUNNING') ORDER BY t.id";
 
         @Override
         public Promise<List<HostServed>> hosts() {
