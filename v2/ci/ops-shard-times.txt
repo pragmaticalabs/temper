@@ -54,7 +54,6 @@
 0 PortAcquisitionTest
 136 ProvisionConversionTest
 103 ProvisionDockerPinTest
-42 ProvisionGateTest
 231 ProvisionItemsTest
 622 ProvisionLibMoveTest
 490 ProvisionMutantTest

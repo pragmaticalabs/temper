@@ -22,7 +22,7 @@ Order (every step before `install` writes only under STATE; nothing is installed
                  empty environment, a fresh EMPTY maven repository and a root-written settings file, `mvn clean verify -DskipTests` (the recipe of
                  ops/v2/release/release-remote), inside a systemd-run transient unit (User=, PrivateTmp, PrivateDevices, PrivateIPC, RemoveIPC, ProtectSystem=strict with
                  ReadWritePaths = the build's own directories, ProtectHome=yes, NoNewPrivileges, RestrictSUIDSGID, KillMode=control-group; enforcer CONFINE:
-                 confined). Before the account exists /etc/cron.allow and /etc/at.allow must exist and not name it (enforcer SCHEDULERS: schedulers_deny).
+                 confined). Before the account exists, an /etc/cron.allow or /etc/at.allow that is there must not name it (enforcer SCHEDULERS: schedulers_deny).
                  The unit's cgroup is killed, then root copies the four artifacts through open file descriptors (O_NOFOLLOW, fstat: a regular file, ONE link,
                  owned by the build user: enforcer COPY) into the fresh root-created `out` directory, and the user is removed (enforcer BUILDUSER: build_user_*, cleanup)
  10 drain gate   the agent is stopped (its polling and with it every accept and start end; its job units live on), then the host's ticket book is read: a ticket RUNNING (grant.json, not sealed) or
@@ -81,8 +81,8 @@ READY_SECONDS = 120
 REAL = {"git": "/usr/bin/git", "useradd": "/usr/sbin/useradd", "userdel": "/usr/sbin/userdel", "getent": "/usr/bin/getent", "id": "/usr/bin/id", 
         "chown": "/usr/bin/chown", "pgrep": "/usr/bin/pgrep", "systemd-run": "/usr/bin/systemd-run", "systemctl": "/usr/bin/systemctl", "curl": "/usr/bin/curl", "runuser": "/usr/sbin/runuser",
         "journalctl": "/usr/bin/journalctl", "env": "/usr/bin/env", "python3": "/usr/bin/python3", "kill": "/usr/bin/kill"}
-CONF_KEYS = ("host", "digest", "login-key", "tunnel-key", "admin", "exception", "move", "through")
-RETIRED_KEYS = ("q0",)  # RETIRED_KEY (#381): Q comes from the terms alone; a host's update.conf written before may still hold it. [guess: ignored with a notice, not refused, so no host needs an edit before its next update]
+CONF_KEYS = ("host", "login-key", "tunnel-key", "move", "through")
+RETIRED_KEYS = ("q0", "digest", "admin", "exception")  # a host's update.conf may still hold these: ignored with a notice, so no host needs an edit before its next update
 
 
 class Refuse(Exception):
@@ -233,12 +233,12 @@ def read_conf(ctx):
         if not f:
             continue
         if len(f) == 2 and f[0] in RETIRED_KEYS:
-            print("NOTICE: %s: the key `%s` is retired and ignored (Q is derived from the terms); delete the line when convenient" % (CONF, f[0]))
+            print("NOTICE: %s: the key `%s` is retired and ignored; delete the line when convenient" % (CONF, f[0]))
             continue
         if len(f) != 2 or f[0] not in CONF_KEYS:
             raise Refuse("%s: cannot read the line %r" % (CONF, line[:80]))
         got.setdefault(f[0], []).append(f[1])
-    for key in ("host", "digest", "login-key"):
+    for key in ("host", "login-key"):
         if len(got.get(key, [])) != 1:
             raise Refuse("%s must hold exactly one `%s` line" % (CONF, key))
     return got
@@ -406,9 +406,11 @@ def remove_user(ctx, name, uid):
 
 
 def schedulers_deny(ctx, name):
-    """SCHEDULERS: a job of the build user would outlive the unit (cron, at). Both allow-lists must exist (root-owned, no link) and not name the user, or any tupd-*
-    account: with an allow-list present, an account that is not listed is denied. Nothing is written to either file."""
+    """SCHEDULERS: a job of the build user would outlive the unit (cron, at). An allow-list that is there (root-owned, no link) must not name the user, or any tupd-*
+    account. An absent list is not a refusal. Nothing is written to either file."""
     for path in ("/etc/cron.allow", "/etc/at.allow"):
+        if not os.path.lexists(ctx.p(path)):
+            continue
         listed = [l.strip() for l in read_trusted(ctx, path).decode("utf-8", "replace").splitlines() if l.strip() and not l.startswith("#")]
         if any(l == name or l.startswith(PREFIX) for l in listed):
             raise Refuse("%s names %s: a scheduled job would outlive the build" % (path, name))
@@ -621,16 +623,12 @@ def collect(ctx, sha):
 # ---- 10 install, 11 verify ------------------------------------------------------------------------------------------------------------------
 
 def provision_args(ctx, conf, sha):
-    argv = ["--src", ctx.p(ctx.run_dir + "/root-src"), "--tip", sha, "--host", conf["host"][0], "--digest", conf["digest"][0],
-            "--login-key", conf["login-key"][0], "--live"]
+    argv = ["--src", ctx.p(ctx.run_dir + "/root-src"), "--tip", sha, "--host", conf["host"][0], "--login-key", conf["login-key"][0], "--live"]
     for key in ("tunnel-key", "through"):
         if key in conf:
             argv += ["--" + key, conf[key][0]]
     if conf.get("move") == ["1"]:
         argv.append("--move")
-    for key in ("admin", "exception"):
-        for value in conf.get(key, []):
-            argv += ["--" + key, value]
     return argv
 
 

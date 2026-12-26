@@ -50,12 +50,11 @@ Expected: the host answers `ssh`; `cat /etc/os-release` says Ubuntu 24.04; `syst
 
 ## 3. Provisioner and seed-host (OWNER-ROOT)
 
-3.1 R-P items 1-8, 10-14, 18 are answered on this host BEFORE the live run (each is a place a fake stood in for a tool); record each answer in `EV/03-provision-checks.txt`.
-3.2 Dry run: `/usr/local/lib/temper-v2/provision/temper-provision --src <git checkout of temper> --tip <H, 40 hex> --host cloudbb-r1 --digest <64 hex> --login-key <pubkey file>` (no `--live`).
+3.1 R-P items 1-8, 10-13, 18 are answered on this host BEFORE the live run (each is a place a fake stood in for a tool); record each answer in `EV/03-provision-checks.txt`.
+3.2 Dry run: `/usr/local/lib/temper-v2/provision/temper-provision --src <git checkout of temper> --tip <H, 40 hex> --host cloudbb-r1 --login-key <pubkey file>` (no `--live`).
 Expected: every step prints SKIP, DO or REFUSE and its inverse; exit 0; nothing written. Red: exit 3 (REFUSE) or 2 (usage). `SUDO_USER` must name the owner's login user (not root, not temper).
-`--digest`: [guess: the pinned fixture image digest; settle: the rows' `<D>` pin].
-3.3 Live: the same argv plus `--live`. Order inside the run: provisioner steps, seed-host, the provisioner's ledger line LAST (R-P 16, 17). Expected: exit 0; `/etc/temper/provisioned` holds `temper <uid>` and `tpc <uid>` (R-P 11); `/etc/temper/admins` is root-only 0600 and empty (R-P 14); ledger last line is `<UTC> provision <md5 rows> <md5 terms> <md5 rows-at-tip> <H>`. Red: exit 3 or 4; a second `--live` run changes anything (rerun it once and diff).
-3.4 R-P 9, 15-17 are read after the live run (seed-host's ledger line is line 1 and the provisioner's line 2 on a fresh host [guess; settle: the host]).
+3.3 Live: the same argv plus `--live`. Order inside the run: provisioner steps, seed-host, the provisioner's ledger line LAST (R-P 16, 17). Expected: exit 0; `/etc/temper/provisioned` holds `temper <uid>` (R-P 11); ledger last line is `<UTC> provision <hash of inputs> <md5 terms> none <H>`. Red: exit 3 or 4; a second `--live` run changes anything (rerun it once and diff).
+3.4 R-P 9, 15-17, 20 are read after the live run (the ledger holds the LIB move's line, seed-host's and the provisioner's, in that order, on a fresh host).
 3.5 Seed-host's own invocation and argv: GAP-1 (no script in the tree; `ops/seed-host.sh` was v1's (removed from main; on branch v1-archive) [unverified: not read in full]).
 Evidence: `EV/03-provision-dry.txt`, `EV/03-provision-live.txt`, `EV/03-ledger.txt` (`cat /etc/temper/ledger` [guess: path; settle: C-BB2-LEDGER-PATH]).
 
@@ -187,17 +186,12 @@ Quote in `EV/10-build.txt`: the full command, the exit code, the result file con
 11.2 Once the verb is on `H`: TEMPER runs one mutate through it, `~/.temper/cli/<path>/temper mutate --mem <GiB> --deadline <min> <args>` (without `--mem` it asks 4 GiB when its goal is `test` and `--tests` names classes, else it is exit 30) [guess: argv; settle: the verb's usage line], then `temper wait ticket:<id>`; expected: exit 0, or one of the documented 16 (control-red) / 12 (preflight-undecided) with the verdict printed. Red: a mutate that never reaches the agent, or an exit outside the table. Evidence `EV/11-mutate.txt`.
 11.3 If the verb is not on `H` the row is `NOT RUN (GAP-6)` and the day continues; the plan's "one mutate" is then carried to cutover step 6 by the CTO.
 
-## 12. One gate run (C-RUNBOOK-GAPS GAP-7, RULED)
+## 12. (removed)
 
-No `temper gate` verb is needed. Two parts.
-12.1 (a) One real act through the broker, run by TEMPER: `/usr/local/lib/temper-v2/gate/temper-gate read-drift -- <argv of the row's act>` (row `read-drift`, `host-gates.rows:369`; its act is `gate /usr/local/lib/temper-v2/gate/lib/drift-read`, so the argv after `--` is that one command [guess: the exact token form; settle: `temper-gate --check read-drift`]). Expected: exit 0 with the row's output.
-Then the refusals, 8 codes 80-87 (read from the `Refusal(...)` sites of `ops/v2/gate/temper-gate`): 80 no such row (`temper-gate nosuchrow -- x`); 81 argv matches no act of the row (`temper-gate read-drift -- /bin/true`); 82 a target uncapped (`memory.max max`); 83 an input unreadable, outside the layout, or not root-owned (the catch-all; for example the gate run from a copy outside `PREFIX/gate/`); 84 the caller is not uid 0 (the gate runs as the sudo target; run it without sudo); 85 the argv names not exactly one system unit; 86 a file or lib is a symlink / not root:root / writable; 87 the row has no gate act. Exit 64 is usage. The act that is expected to refuse with 81 is the one required refusal ("one argv outside the row is refused 8x"); the other seven are exercised where the host can produce them cheaply and recorded `NOT RUN` otherwise, each naming its code. Red: any act outside a row succeeds.
-12.2 DROPPED (C-RUNBOOK-R2 (a)): v2 has no merge gate, so there is no merge-gate read. The gate run is 12.1 only: the broker act plus the one required 81 refusal ("one argv outside the row is refused 8x").
-Evidence `EV/12-gate.txt` (the act, one block per refusal with its exit code).
+The provisioner installs no rows and no broker entry: there is no gate run.
 
-## 13. Drift-read, the journal 5xx row, the root-only tests
+## 13. The journal 5xx row, the root-only tests
 
-13.1 drift-read green: `/usr/local/lib/temper-v2/gate/lib/drift-read` through the gate row `read-drift` (host-gates.rows:378) with the host's `/etc/temper/terms` `drift` keys. Expected: the read prints the drift report and the controller's `temper hosts` shows no drift alarm. Red: a drift alarm on a freshly provisioned host, or the Drift.read seam still PENDING (0.2). [guess: argv; settle: the row text]. Evidence `EV/13-drift.txt`.
 13.2 Journal 5xx row (C-V210-ACCEPT): force one 5xx, for example the empty-read-after-insert path [guess: how to force it; settle: the temperd test that pins that path], then `journalctl -u temperd --since '-5 min'` must show the cause. Red: a 500 with no cause line. Evidence `EV/13-journal.txt`.
 13.3 Root-only tests as real root: `RootIoTest#seam_asUidZero_isRefused` (cloudbb-9 has no user namespaces; fixlist-oplib-r1 item 8) and every other test skipped on the cloud builders for want of root. Run as root on THIS host, on a checkout of `H`, in the `v2/ops-tests` module, filtered: `mvn -pl v2/ops-tests -Dtest=RootIoTest test` [guess: the module path and goals; settle: `v2/ops-tests/pom.xml`; needs a JDK and Maven on the host: GAP-4]. Expected: the test runs (not skipped) and passes. Red: skipped, or red by assertion. Evidence `EV/13-root-tests.txt` with surefire's counts.
 
@@ -237,7 +231,7 @@ Rulings: C-RUNBOOK-GAPS (CTO, 2026-12-07, `round2-inputs.md:2399`).
 4. GAP-4 OPEN (work item): no install step for the v2 artifacts (temperd, agent jar and `job.sh`, the CLI under `~/.temper/cli/`, `temper-terms`, `temper-gate`, the `/usr/local/lib/temper-v2/` layout, a JDK and Maven for step 13.3). Not in C-RUNBOOK-GAPS; the lead reads packaging separately (INSTALL item).
 5. GAP-5 OPEN (work item): no unit, script or compose file for temperd and its `temper2-pg` container and volume (image, port, credentials, agent keys, env). Not in C-RUNBOOK-GAPS.
 6. GAP-6: RULED as a NEW prod-path item (level B): the CLI `mutate` verb; precondition PR in 0.3, work item OPEN until it lands (lane not yet named). Step 11.
-7. GAP-7: RULED (C-RUNBOOK-GAPS, amended by C-RUNBOOK-R2 (a)): one broker act plus the 81 refusal; the merge-gate part (b) is DROPPED, as v2 has no merge gate. Step 12.
+7. GAP-7: closed, step 12 is removed.
 8. GAP-8: RULED: S0.md C rows C1-3, 5-8, 10, 15, C4 adapted to the controller port on the same host. Step 7.
 9. GAP-9: RULED: the five kill cases against the IK row. Step 9.
 10. GAP-10: RULED: provision v2 first, then the stand-ins, then rollback and its inverse. Step 14.

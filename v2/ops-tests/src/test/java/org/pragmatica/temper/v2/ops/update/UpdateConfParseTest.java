@@ -38,13 +38,13 @@ class UpdateConfParseTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"through stage-1\n", "tunnel-key /etc/temper/tunnel.pub\nmove 1\n", ""})
+    @ValueSource(strings = {"through stage-1\n", "tunnel-key /etc/temper/tunnel.pub\nmove 1\n", "exception not-a-row\n", "admin temper\n", ""})
     void valuesTheRealParserAcceptsAreAccepted(String extra) throws Exception {
         assertThat(verdict(extra)).as("<<accepted: %s>>", extra).isEqualTo("ACCEPTED");
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"through -bad\n", "exception not-a-row\n", "admin root\n", "admin temper\n"})
+    @ValueSource(strings = {"through -bad\n"})
     void valuesTheRealParserRefusesAreRefusedHere(String extra) throws Exception {
         assertThat(verdict(extra)).as("<<refused: %s>>", extra).startsWith("REFUSED").contains("argument parser");
     }

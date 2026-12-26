@@ -28,16 +28,16 @@ import org.pragmatica.temper.v2.ops.TarFixture.E;
 final class ProvisionFixture {
     static final Path SCRIPT = Path.of("..", "..", "ops", "v2", "provision", "temper-provision").toAbsolutePath().normalize();
     static final Path ROOT_IO = Path.of("..", "..", "ops", "v2", "lib", "root-io").toAbsolutePath().normalize();
-    static final Path INSTALL_WRITES = Path.of("..", "..", "ops", "v2", "lib", "install-writes").toAbsolutePath().normalize();
     static final String TERMS_PROGRAM = "v2/temper-terms/src/main/python/temper-terms";
-    static final String DIGEST = "ab".repeat(32);
     /// the login key file as the script names it: a path inside the root, read through root-io
     static final String KEY_ARG = "/login.pub";
     static final String HOST = "cloudbb-11";
     static final String TERMS = "# fixture terms (test only)\nschema = 1\nhost = \"cloudbb-11\"\n";
     /// #501 F1: the provisioner runs the commit's temper-terms check_candidate on the terms blob before any write. The stand-in's accepts, so the fixture's
     /// three-line TERMS pass; the real check runs in ProvisionTargetTermsCheckTest (commitRealTermsCheck).
-    static final String CHECK_STUB = "class Refusal(Exception):\n    pass\n\n\ndef check_candidate(raw, where, host_root):\n    pass\n";
+    static final String CHECK_STUB = "class Refusal(Exception):\n    pass\n\n\ndef check_candidate(raw, where, host_root):\n    pass\n"
+            + "\n\ndef parse_document(text, where):\n    return text\n\n\ndef terms_of(doc):\n    return doc\n"
+            + "\n\ndef derive_value(terms, words):\n    return len(terms)\n";
     static final String TERMS_STAND_IN = "#!/usr/bin/python3 -I\n# temper-terms, stand-in\n" + CHECK_STUB;
     static final String INSTALLED_CHECKER = "usr/local/lib/temper-v2/terms/temper-terms";
     static final Path REAL_TERMS_PROGRAM = Path.of("..", "temper-terms", "src", "main", "python", "temper-terms").toAbsolutePath().normalize();
@@ -103,8 +103,8 @@ final class ProvisionFixture {
         Files.createDirectories(tools);
         Files.writeString(root.resolve("etc/passwd"), "root:x:0:0:root:/root:/bin/bash\n");
         Files.writeString(root.resolve("etc/shadow"), "root:*:19000:0:99999:7:::\n");
-        Files.writeString(root.resolve("etc/group"), "root:x:0:\n");  // the real drift-read reads the group file
-        Files.writeString(root.resolve(".fake-root"), "");  // and refuses a DRIFT_ROOT without the marker
+        Files.writeString(root.resolve("etc/group"), "root:x:0:\n");
+        Files.writeString(root.resolve(".fake-root"), "");
         Files.writeString(root.resolve("etc/ssh/sshd_config"), "# stock\nInclude /etc/ssh/sshd_config.d/*.conf\nPermitRootLogin no\n");
         Files.writeString(key, KEY + "\n");
         Files.writeString(trace, "");
@@ -119,36 +119,31 @@ final class ProvisionFixture {
     }
 
     private void writeSource() throws IOException, InterruptedException {
-        var gate = src.resolve("ops/v2/gate");
-
-        Files.createDirectories(gate.resolve("lib"));
-        Files.createDirectories(gate.resolve("rows"));
-        Files.writeString(gate.resolve("temper-gate"), "#!/usr/bin/python3 -IS\n# the broker, stand-in\n");
-        Files.writeString(gate.resolve("lib/drift-read"), "#!/usr/bin/python3 -IS\n# drift-read, stand-in\n");
-        Files.writeString(gate.resolve("lib/controller-hosts"), "#!/usr/bin/python3 -IS\n# controller-hosts, stand-in\n");
-        // the real ledger grammar: the provisioner folds the exceptions file into ledger field 3 with its rows_digest, read from this commit (C-SWITCH-R10c1)
-        Files.copy(Path.of("..", "..", "ops", "v2", "gate", "lib", "ledger_form.py").toAbsolutePath().normalize(), gate.resolve("lib/ledger_form.py"));
-        Files.writeString(gate.resolve("rows/host-gates.rows"),
-                          "# rows <T> <A> <D>\nid: c1\nkind: read\nact: gate /usr/local/lib/temper-v2/gate/drift-read | target: uid <T> sha256:<D>\n");
-        Files.createDirectories(src.resolve("ops/v2/lib"));
+        Files.createDirectories(src.resolve("ops/v2/lib/busctl-shim"));
         Files.createDirectories(src.resolve("ops/v2/provision"));
         Files.copy(ROOT_IO, src.resolve("ops/v2/lib/root-io"));
-        if (Files.exists(INSTALL_WRITES)) {  // the real table: S3 reads it from the commit (C-V276-R3 1); without it the provisioner refuses
-            Files.copy(INSTALL_WRITES, src.resolve("ops/v2/lib/install-writes"));
+
+        for (var real : List.of("lib/stage-key", "lib/dockerd-narrow", "lib/busctl-shim/busctl", "provision/docker-root")) {
+            Files.copy(Path.of("..", "..", "ops", "v2", real).toAbsolutePath().normalize(), src.resolve("ops/v2/" + real));
         }
+
         Files.writeString(src.resolve("ops/v2/provision/temper-provision"), "#!/usr/bin/python3 -IS\n# the provisioner, stand-in\n");
         Files.createDirectories(src.resolve("ops/v2/provision/terms"));
         Files.writeString(src.resolve("ops/v2/provision/terms/" + HOST + ".toml"), TERMS);
         Files.writeString(src.resolve("ops/v2/provision/mirrors.txt"), "pragmaticalabs/pragmatica\npragmaticalabs/temper\n");
         Files.createDirectories(src.resolve("ops/v2/install"));
         Files.writeString(src.resolve("ops/v2/install/temper-update"), "#!/usr/bin/python3 -I\n# temper-update, stand-in\n");
+        var tool = Files.createDirectories(src.resolve("ops/v2/tool/lib")).getParent();  // committed files a LIB move carries and a test may change
+        Files.writeString(tool.resolve("broker"), "#!/usr/bin/python3 -IS\n# the broker, stand-in\n");
+        Files.writeString(tool.resolve("lib/reader"), "#!/usr/bin/python3 -IS\n# reader, stand-in\n");
+        Files.writeString(tool.resolve("lib/controller-hosts"), "#!/usr/bin/python3 -IS\n# controller-hosts, stand-in\n");
         writeToolchain();
         writeSeedHost();
         Files.createDirectories(src.resolve("v2/temper-terms/src/main/python"));  // the tree `temper-install terms` installs under LIB/terms; the provisioner installs it before seed-host
         Files.writeString(src.resolve(TERMS_PROGRAM), TERMS_STAND_IN);
 
-        for (var exe : List.of(gate.resolve("temper-gate"), gate.resolve("lib/drift-read"), gate.resolve("lib/controller-hosts"), src.resolve("ops/v2/lib/root-io"),
-                               src.resolve("ops/v2/provision/temper-provision"), src.resolve(TERMS_PROGRAM), src.resolve("ops/v2/install/temper-update"))) {
+        for (var exe : List.of(tool.resolve("broker"), tool.resolve("lib/reader"), tool.resolve("lib/controller-hosts"), src.resolve("ops/v2/lib/root-io"), src.resolve("ops/v2/provision/temper-provision"), src.resolve(TERMS_PROGRAM),
+                               src.resolve("ops/v2/install/temper-update"))) {
             Files.setPosixFilePermissions(exe, PosixFilePermissions.fromString("rwxr-xr-x"));
         }
 
@@ -212,17 +207,17 @@ final class ProvisionFixture {
     private void writeSeedHost() throws IOException {
         var seed = src.resolve("ops/v2/provision/seed-host");
 
-        // `seed.faithful` makes it do what rows:16 and rows:263 say seed-host does: rewrite the rows (<A>), take over temper.slice.
+        // `seed.faithful` makes it take over temper.slice, as the real seed-host does.
         // It records what temper.slice held when it started, so a test can tell WHO wrote the slice first. `seed.noop` exits 0 without
         // the ledger line; `seed.fail` fails after the partial write.
         Files.writeString(seed, """
                 #!/bin/bash
-                # argv (C-SH-PLAN 3, 5, 13, 15): apply --tip T --rev R [--through S] [--move] --root R --tools T --seam-anchor A --seam-uid U.
+                # argv: apply --tip T --src D --terra-tar N --release-record F [--through S] [--move] --root R --tools T --seam-anchor A --seam-uid U.
                 # The environment carries no PROVISION_ROOT: the root is read from --root only.
                 ARGV="$*"; ENV_ROOT="${PROVISION_ROOT-unset}"; VERB=$1; shift
-                R=""; TIP=""; REV=""
+                R=""; TIP=""; THROUGH=""; MOVE=0; TAR=""
                 while [ $# -gt 0 ]; do
-                  case $1 in --root) R=$2; shift;; --tip) TIP=$2; shift;; --rev) REV=$2; shift;; esac
+                  case $1 in --root) R=$2; shift;; --tip) TIP=$2; shift;; --through) THROUGH=$2; shift;; --terra-tar) TAR=$2; shift;; --move) MOVE=1;; esac
                   shift
                 done
                 [ -n "$R" ] || { echo "seed-host: no --root" >&2; exit 2; }
@@ -236,40 +231,36 @@ final class ProvisionFixture {
                 if [ -x "$T" ]; then echo "seed-host sees temper-terms $(md5sum < "$T" | cut -d' ' -f1)" >> "$W/trace.log"; else echo "seed-host sees temper-terms absent" >> "$W/trace.log"; fi
                 [ -e "$W/seed.noop" ] && exit 0
                 if [ -e "$W/seed.faithful" ]; then
-                  sed -i 's/<A>/7777/g' "$R/etc/temper/host-gates.rows"
                   mkdir -p "$R/etc/systemd/system"
                   printf '[Unit]\\nDescription=temper party\\n\\n[Slice]\\nMemoryMax=seed\\nDelegate=yes\\n' > "$S"
                 fi
                 [ -e "$W/seed.fail" ] && { echo "seed-host: partial write" >&2; exit 1; }
-                # the line describes the installed bytes (lane-sh-c's I7): `<utc> seed-host <md5 rows> <md5 terms> <rev> <tip>`
-                RM=$(md5sum < "$R/etc/temper/host-gates.rows" | cut -d' ' -f1); TM=$(md5sum < "$R/etc/temper/terms" | cut -d' ' -f1)
-                # I8, as the real seed-host (SeedHostPlanTest pins it): a rerun with the same argv whose last seed-host line still describes the installed rows
-                # and terms changes nothing and appends no line ("DONE restarted only"); a stop after its append and before the provisioner's stage record is such a rerun
+                # the line's third field is the hash of seed-host's inputs, computed by the installed lib/stage-key as the real one does; the fourth is the installed terms' md5
+                KEY=$(/usr/bin/python3 -I - "$R" "$THROUGH" "$MOVE" "$TAR" <<'KEYEOF'
+                import os, sys
+                root, through, move, tar = sys.argv[1:]
+                lib = os.path.join(root, "usr/local/lib/temper-v2")
+                def load(name):
+                    ns = {"__name__": "loaded", "__file__": os.path.join(lib, name)}
+                    exec(compile(open(os.path.join(lib, name), "rb").read(), name, "exec"), ns)
+                    return ns
+                k = load("lib/stage-key")
+                terms = open(os.path.join(root, "etc/temper/terms"), "rb").read()
+                c = load("terms/temper-terms")
+                q = c["derive_value"](c["terms_of"](c["parse_document"](terms.decode("utf-8"), "terms")), ["q"])
+                files = {n: open(os.path.join(lib, n), "rb").read() for n in k["FILES"]["seed-host"]}
+                print(k["stage_key"]("seed-host", terms, q, k["stage_set"](through or None, move == "1", os.path.basename(tar) or None), files))
+                KEYEOF
+                ) || exit 1
+                TM=$(md5sum < "$R/etc/temper/terms" | cut -d' ' -f1)
+                # a rerun with the same argv whose last seed-host line still carries these inputs and terms changes nothing and appends no line ("DONE restarted
+                # only"); a stop after its append and before the provisioner's stage record is such a rerun
                 LASTSEED=$(grep ' seed-host ' "$R/etc/temper/ledger" 2>/dev/null | tail -1 | cut -d' ' -f3,4)
-                if [ -f "$W/seed.applied" ] && [ "$(cat "$W/seed.applied")" = "$ARGV" ] && [ "$LASTSEED" = "$RM $TM" ]; then echo "DONE restarted only: no ledger line"; exit 0; fi
-                echo "2026-01-01T00:00:00Z seed-host $RM $TM $REV $TIP" >> "$R/etc/temper/ledger"
+                if [ -f "$W/seed.applied" ] && [ "$(cat "$W/seed.applied")" = "$ARGV" ] && [ "$LASTSEED" = "$KEY $TM" ]; then echo "DONE restarted only: no ledger line"; exit 0; fi
+                echo "2026-01-01T00:00:00Z seed-host $KEY $TM none $TIP" >> "$R/etc/temper/ledger"
                 printf '%s' "$ARGV" > "$W/seed.applied"
                 """);
         Files.setPosixFilePermissions(seed, PosixFilePermissions.fromString("rwxr-xr-x"));
-    }
-
-    /// A new commit whose drift-read is `source` (tip() moves). S3's reader is loaded from the commit, never the working tree.
-    void commitDriftRead(String source) throws IOException, InterruptedException {
-        Files.writeString(src.resolve("ops/v2/gate/lib/drift-read"), source);
-        git("add", ".");
-        git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "drift-read");
-    }
-
-    /// The commit carries the REAL gate/lib/drift-read (C-V276-R1 4): S3 then runs the production reader through the provisioner, python3 -IS - s3 on stdin.
-    void commitRealDriftRead() throws IOException, InterruptedException {
-        commitDriftRead(Files.readString(Path.of("..", "..", "ops", "v2", "gate", "lib", "drift-read").toAbsolutePath().normalize()));
-    }
-
-    /// `name` holds a sudo rule `(ALL : ALL) ALL` as the real `sudo -l -U name` prints it; the account is added to the passwd file (uid `uid`).
-    void sudoer(String name, int uid) throws IOException {
-        appendPasswd(name + ":x:" + uid + ":" + uid + "::/home/" + name + ":/bin/bash");
-        Files.writeString(work.resolve("sudo." + name), "Matching Defaults entries for " + name + " on fixture:\n    env_reset\n\nUser " + name
-                                                      + " may run the following commands on fixture:\n    (ALL : ALL) ALL\n");
     }
 
     /// The commit no longer holds provision/seed-host (a new commit; tip() moves).
@@ -346,34 +337,13 @@ final class ProvisionFixture {
                 shift 3
                 exec "$@"
                 """);
-        // S3's reader runs under it: the real interpreter, so the committed drift-read source is what executes
-        tool("python3", "env | grep '^DRIFT_' | sed 's/=.*//' | sort > \"$WORK/s3-env.log\"\nexec %s \"$@\"\n".formatted(Stream.of("/usr/bin/python3", "/bin/python3", "/usr/local/bin/python3").filter(p -> Files.isExecutable(Path.of(p))).findFirst().orElse("/usr/bin/python3")));
-        // the real drift-read's sudo read (`sudo -l -U NAME`): a rule file `sudo.NAME` in the work directory is the answer, none is "not allowed" (rc 1)
-        tool("sudo", """
-                [ "$1" = -l ] && [ "$2" = -U ] || { echo "sudo: bad call $*" >&2; exit 2; }
-                echo "sudo $* PATH=$PATH" >> "$WORK/sudo-calls.log"
-                if [ -e "$WORK/sudo.$3" ]; then command -p cat "$WORK/sudo.$3"; exit 0; fi  # the reader runs tools with PATH = the tool dir alone
-                echo "User $3 is not allowed to run sudo on fixture." ; exit 1
-                """);
         // the toolchain step's download: the tarball named like the URL's last segment, from <work>/tarballs; `curl.fail` makes it fail like a dead network
         tool("curl", """
                 echo "curl ${!#}" >> "$TRACE"
                 [ -e "$WORK/curl.fail" ] && { echo "curl: (6) Could not resolve host" >&2; exit 6; }
                 exec /bin/cat "$WORK/tarballs/$(basename "${!#}")"
                 """);
-        tool("test", "exec /usr/bin/test \"$@\"\n");
-        // `find /var/spool/cron -mindepth 2 -maxdepth 2 -path /var/spool/cron/crontabs/* -type f -printf '%u\t%f\0'`: the owner is the file's name unless
-        // `find.owner.<name>` says another (a file whose owner is not the user it names). The directory itself is listed through the fake root.
-        tool("find", """
-                set -o pipefail
-                [ "$1" = /var/spool/cron ] || { echo "find: unexpected path $1" >&2; exit 2; }
-                [ "$*" = "/var/spool/cron -mindepth 2 -maxdepth 2 -path /var/spool/cron/crontabs/* -type f -printf %u\\t%f\\0" ] || { echo "find: unexpected arguments $*" >&2; exit 2; }
-                d="$PROVISION_ROOT/var/spool/cron"
-                /usr/bin/find "$d" -mindepth 2 -maxdepth 2 -path "$d/crontabs/*" -type f -printf '%f\\0' | while IFS= read -r -d '' n; do
-                  owner=$n; [ -e "$WORK/find.owner.$n" ] && owner=$(cat "$WORK/find.owner.$n")
-                  printf '%s\\t%s\\0' "$owner" "$n"
-                done
-                """);
+        tool("test", "exec /bin/test \"$@\"\n");
         tool("mv", "exec /bin/mv \"$@\"\n");
         tool("mkdir", "exec /bin/mkdir \"$@\"\n");
         // -T answers per user: temper's AuthorizedKeysFile; any other user's `permitrootlogin` (the drop-in leaks into it when `sshd.leak` names that user)
@@ -505,7 +475,7 @@ final class ProvisionFixture {
                 """);
         tool("visudo", helpCase("visudo") + """
                 f=$3
-                if [ -e "$PROVISION_ROOT/etc/sudoers.d/temper-gate" ]; then fin=final-present; else fin=final-absent; fi
+                if [ -e "$PROVISION_ROOT/etc/sudoers.d/temper-update" ]; then fin=final-present; else fin=final-absent; fi
                 if [ $# -ge 3 ]; then echo "visudo copy $fin $f" >> "$TRACE"; else echo "visudo whole $fin" >> "$TRACE"; [ -e "$WORK/visudo.rejectwhole" ] && exit 1; { [ -e "$WORK/visudo.rejectwholeupdate" ] && [ -e "$PROVISION_ROOT/etc/sudoers.d/temper-update" ]; } && exit 1; exit 0; fi
                 case "$f" in */temper-update) [ -e "$WORK/visudo.rejectupdate" ] && exit 1;; esac
                 [ -e "$WORK/visudo.reject" ] && exit 1
@@ -759,7 +729,7 @@ final class ProvisionFixture {
     Path install(Path script) throws IOException {
         var installed = installPlain(script);
 
-        if (tamperTerms || tamperRows || hooked) {
+        if (tamperTerms || hooked) {
             wrapRootIo();
         }
 
@@ -767,7 +737,6 @@ final class ProvisionFixture {
     }
 
     boolean tamperTerms;
-    boolean tamperRows;
     boolean hooked;
 
     /// Test hook (LIB move): while on, root-io is told to send itself SIGTERM after its 3rd host change whenever it installs into LIB.prev, so the build beside LIB stops
@@ -784,11 +753,6 @@ final class ProvisionFixture {
         }
     }
     String sudoUser = "owner";
-
-    /// Test hook: like [#tamperTermsAfterWrite], for the rows (a host-side change between the etc write and the ledger step).
-    void tamperRowsAfterWrite() {
-        tamperRows = true;
-    }
 
     /// Test hook: root-io is wrapped so that, while the flag file `ledger.fail` exists in the work directory, `ledger-append` fails (rc 13) and writes nothing:
     /// the disk-full or killed-before-the-append case. Taken per run, so a test can fail one run and let the next pass. The file may hold a number k: the first k
@@ -869,9 +833,8 @@ final class ProvisionFixture {
                   prev="$a"
                 done
                 if [ "%s" = true ] && [ "$write" = 1 ] && [ "$rc" = 0 ] && [ "${prev##*/}" = "terms" ]; then printf 'X' >> "$root/etc/temper/terms"; fi
-                if [ "%s" = true ] && [ "$write" = 1 ] && [ "$rc" = 0 ] && [ "${prev##*/}" = "host-gates.rows" ]; then printf 'X' >> "$root/etc/temper/host-gates.rows"; fi
                 exit $rc
-                """.formatted(tamperTerms, tamperRows));
+                """.formatted(tamperTerms));
         Files.setPosixFilePermissions(rootIo, PosixFilePermissions.fromString("rwxr-xr-x"));
         Files.setPosixFilePermissions(real, PosixFilePermissions.fromString("rwxr-xr-x"));
     }
@@ -940,8 +903,7 @@ final class ProvisionFixture {
     }
 
     Out provisionAs(Path script, String host, String tip, String... extra) throws IOException, InterruptedException {
-        var command = new ArrayList<String>(List.of(install(script).toString(), "--src", src.toString(), "--digest", DIGEST, "--login-key",
-                                                    KEY_ARG, "--host", host, "--tip", tip, "--root", root.toString(), "--tools", tools.toString()));
+        var command = new ArrayList<String>(List.of(install(script).toString(), "--src", src.toString(), "--login-key", KEY_ARG, "--host", host, "--tip", tip, "--root", root.toString(), "--tools", tools.toString()));
 
         command.addAll(seam());
         command.addAll(List.of("--ci-api", ciOkBase()));

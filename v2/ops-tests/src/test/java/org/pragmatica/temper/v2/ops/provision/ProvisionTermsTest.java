@@ -93,11 +93,6 @@ class ProvisionTermsTest {
     }
 
     @Test
-    void aTermsRestoreLeavesTheRowsSeedHostRewrittenAlone() throws Exception {
-        ProvisionTermsScenarios.aTermsRestoreLeavesTheRowsSeedHostRewrittenAlone(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
     void aDropInThatChangesRootsSettingsIsAFailureAndIsRestored() throws Exception {
         ProvisionTermsScenarios.aDropInThatChangesRootsSettingsIsAFailureAndIsRestored(ProvisionFixture.SCRIPT, work);
     }
@@ -113,8 +108,8 @@ class ProvisionTermsTest {
     }
 
     @Test
-    void aTermsRestoreAfterSeedHostRewroteTheRowsRecordsTheRewrittenRowsMd5() throws Exception {
-        ProvisionTermsScenarios.aTermsRestoreAfterSeedHostRewroteTheRowsRecordsTheRewrittenRowsMd5(ProvisionFixture.SCRIPT, work);
+    void aLastProvisionLineOfOtherInputsIsFollowedByANewLine() throws Exception {
+        ProvisionTermsScenarios.aLastProvisionLineOfOtherInputsIsFollowedByANewLine(ProvisionFixture.SCRIPT, work);
     }
 
     @Test
@@ -133,18 +128,8 @@ class ProvisionTermsTest {
     }
 
     @Test
-    void rowsThatReadBackAsOtherBytesThanTheTipInstallsAreAFailureAndNoLedgerLineIsAppended() throws Exception {
-        ProvisionTermsScenarios.rowsThatReadBackAsOtherBytesThanTheTipInstallsAreAFailureAndNoLedgerLineIsAppended(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
     void theRequiredHostRegisterHoldsTheSeedHostRowOwnedByS2() throws Exception {
         ProvisionTermsScenarios.theRequiredHostRegisterHoldsTheSeedHostRowOwnedByS2(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void aSeedHostThatRewritesTheRowsInTheSameRunIsFollowedByALineCarryingTheRewrittenMd5() throws Exception {
-        ProvisionTermsScenarios.aSeedHostThatRewritesTheRowsInTheSameRunIsFollowedByALineCarryingTheRewrittenMd5(ProvisionFixture.SCRIPT, work);
     }
 
     @Test
@@ -163,18 +148,8 @@ class ProvisionTermsTest {
     }
 
     @Test
-    void aRowsRewriteAfterTheLastLineIsRecordedByTheRerun() throws Exception {
-        ProvisionTermsScenarios.aRowsRewriteAfterTheLastLineIsRecordedByTheRerun(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
     void aSeedHostLineAfterTheLastProvisionLineGetsAProvisionLineAfterIt() throws Exception {
         ProvisionTermsScenarios.aSeedHostLineAfterTheLastProvisionLineGetsAProvisionLineAfterIt(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void aRunWhoseSeedHostRewroteTheRowsStillSucceeds() throws Exception {
-        ProvisionTermsScenarios.aRunWhoseSeedHostRewroteTheRowsStillSucceeds(ProvisionFixture.SCRIPT, work);
     }
 
     @Test

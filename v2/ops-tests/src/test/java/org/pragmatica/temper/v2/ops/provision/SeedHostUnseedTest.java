@@ -78,7 +78,7 @@ class SeedHostUnseedTest {
 
         assertThat(ledger).hasSize(ledgerBefore.size() + 1);
         assertThat(last[1]).isEqualTo("unseed");
-        assertThat(last[2]).isEqualTo(fx.installedMd5("etc/temper/host-gates.rows"));
+        assertThat(last[2]).matches("[0-9a-f]{32}").isNotEqualTo(seeded[2]);
         assertThat(last[3]).isEqualTo(fx.installedMd5("etc/temper/terms"));
         assertThat(last[4]).isEqualTo(seeded[4]);
         assertThat(last[5]).isEqualTo(seeded[5]);
