@@ -98,10 +98,11 @@ sealed interface PollTransaction {
     /// temper#624: what the small slot of this host can take; read only for a host whose switch is on and whose slot has room.
     String SLOT_FITTING = " WHERE t.state = 'WAITING' AND (t.pin IS NULL OR t.pin = ?) AND t.slot_small AND t.budget <= ?" + NOT_LOST + ORDER;
 
-    /// temper#624: the first time the slot held a ticket up, for reading only; no rule reads it. A row another transaction holds is
-    /// skipped, so this can neither wait for another poll nor deadlock with it; the next poll writes it.
+    /// temper#624: when a job of the slot started, written once at its accept and only read for counting.
     String SLOT_STARTED = "UPDATE tickets SET slot_started_at = ?::timestamptz WHERE id = ANY (string_to_array(?, ',')) AND slot_started_at IS NULL";
 
+    /// temper#624: the first time the slot held a ticket up, for reading only; no rule reads it. A row another transaction holds is
+    /// skipped, so this can neither wait for another poll nor deadlock with it; the next poll writes it.
     String HELD_BY_SLOT = "UPDATE tickets SET slot_held_at = ?::timestamptz WHERE id IN (SELECT id FROM tickets"
                         + " WHERE id = ANY (string_to_array(?, ',')) AND slot_held_at IS NULL ORDER BY id FOR UPDATE SKIP LOCKED)";
 

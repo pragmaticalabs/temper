@@ -141,7 +141,7 @@ public sealed interface PlainVerbs {
                     .fold(Cli::failed, PlainVerbs::served);
     }
 
-    /// `admin booking <off|shadow|on>` (#576) and `admin overbook <host> <percent> <jobs>` or `... <host> off` (O-1224) and `admin small-slot <host> <on|off>` (C-SMALLSLOT), each with
+    /// `admin booking <off|shadow|on>` (#576) and `admin overbook <host> <percent> <jobs>` or `... <host> off` (O-1224) and `admin small-slot <host> <on|off>` (temper#624), each with
     /// `[--cause ours|product|service]`: the controller judges the values, the cause and the key. MARKED GUESS: the cause every admin act needs is
     /// `ours` unless it is given.
     static Cli.Answer admin(List<String> args, Env env) {
