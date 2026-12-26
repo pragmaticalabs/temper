@@ -19,7 +19,7 @@ ops/v2/provision/* RootIoGateTest
 - AcceptWireTest "s55/r.md" is a report name inside a wire record, not a file
 - ProtocolWireRoundTripTest "s55/r.md" is a report name inside a wire record, not a file
 - ProvisionFixture writes its own terms file into a temp --src tree; its walks fix modes under temp roots
-- ProvisionSeedScenarios writes terms into the fixture's temp --src tree and lists the stages of the temp host root
+- ProvisionSeedScenarios writes terms into the fixture's temp --src tree
 - ProvisionTermsScenarios writes terms into the fixture's temp --src tree
 - SeedHostPlanModeTest writes terms into a temp repo
 - TouchesCodeTest builds a temp git repo of not-code paths
