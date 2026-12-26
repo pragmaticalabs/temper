@@ -36,12 +36,14 @@ public record Report(long h,
                      Option<String> agentVersion,
                      Option<List<String>> kinds,
                      Option<UtcInstant> idleSince,
-                     Option<List<String>> mirrors) {
+                     Option<List<String>> mirrors,
+                     Option<Long> slotFree) {
     public static Report report(long h, long free, List<String> localAlarms, List<TicketId> revokedHeld) {
         return new Report(h,
                           free,
                           List.copyOf(localAlarms),
                           List.copyOf(revokedHeld),
+                          Option.none(),
                           Option.none(),
                           Option.none(),
                           Option.none(),
@@ -69,6 +71,7 @@ public record Report(long h,
                           Option.some(agentVersion),
                           Option.none(),
                           Option.none(),
+                          Option.none(),
                           Option.none());
     }
 
@@ -91,7 +94,8 @@ public record Report(long h,
                           agentVersion,
                           kinds,
                           idleSince,
-                          mirrors);
+                          mirrors,
+                          slotFree);
     }
 
     public Report reservedAt(UtcInstant at) {
@@ -105,7 +109,8 @@ public record Report(long h,
                           agentVersion,
                           kinds,
                           idleSince,
-                          mirrors);
+                          mirrors,
+                          slotFree);
     }
 
     /// The poll at `at` found no reservation holding the host: if the poll before was held, this poll observes the lift.
@@ -121,7 +126,8 @@ public record Report(long h,
                             agentVersion,
                             kinds,
                             idleSince,
-                            mirrors)
+                            mirrors,
+                            slotFree)
                : this;
     }
 
@@ -142,7 +148,8 @@ public record Report(long h,
                           Option.some(version),
                           kinds,
                           idleSince,
-                          mirrors);
+                          mirrors,
+                          slotFree);
     }
 
     /// This report with the kinds a poll named.
@@ -157,7 +164,8 @@ public record Report(long h,
                           agentVersion,
                           named.map(Report::known),
                           idleSince,
-                          mirrors);
+                          mirrors,
+                          slotFree);
     }
 
     /// This report with the time since which the host's polls have held no job; none while one is held.
@@ -172,7 +180,8 @@ public record Report(long h,
                           agentVersion,
                           kinds,
                           since,
-                          mirrors);
+                          mirrors,
+                          slotFree);
     }
 
     /// This report with the mirrors a poll named (#565).
@@ -187,7 +196,24 @@ public record Report(long h,
                           agentVersion,
                           kinds,
                           idleSince,
-                          named);
+                          named,
+                          slotFree);
+    }
+
+    /// temper#624: the room of the small slot as the latest poll stated it.
+    public Report withSlotFree(Option<Long> room) {
+        return new Report(h,
+                          free,
+                          localAlarms,
+                          revokedHeld,
+                          releasedAt,
+                          reservedAt,
+                          reservingStored,
+                          agentVersion,
+                          kinds,
+                          idleSince,
+                          mirrors,
+                          room);
     }
 
     private static List<String> known(List<String> named) {

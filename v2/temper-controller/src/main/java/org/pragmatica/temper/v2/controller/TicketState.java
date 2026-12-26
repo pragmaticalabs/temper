@@ -39,9 +39,14 @@ public sealed interface TicketState {
     }
 
     /// `OFFERED(h, epoch, seq)`, made at `at`; `K` after it the offer returns to `WAITING` at any poll or read (IB3).
-    record Offered(HostName host, long epoch, long seq, UtcInstant at) implements TicketState {
+    /// `slot` (temper#624): the offer is for the host's small slot.
+    record Offered(HostName host, long epoch, long seq, UtcInstant at, boolean slot) implements TicketState {
         public static Offered offered(HostName host, long epoch, long seq, UtcInstant at) {
-            return new Offered(host, epoch, seq, at);
+            return new Offered(host, epoch, seq, at, false);
+        }
+
+        public static Offered offered(HostName host, long epoch, long seq, UtcInstant at, boolean slot) {
+            return new Offered(host, epoch, seq, at, slot);
         }
 
         @Override
@@ -53,9 +58,18 @@ public sealed interface TicketState {
     /// `RUNNING(h, epoch)`: the lease. `cancelRequested` is the flag a `cancel` sets; the next answer lists the id in `cancels[]`.
     /// `since` is the controller's time of the accept that made the row RUNNING (#329: the backstop counts the run deadline from it); none for a row stored before
     /// the field existed, which the first poll of its host that reads it gives its first-seen time (`Ticket.firstSeenOn`).
-    record Running(HostName host, long epoch, boolean cancelRequested, Option<UtcInstant> since) implements TicketState {
+    /// `slot` (temper#624): the job holds the host's small slot.
+    record Running(HostName host, long epoch, boolean cancelRequested, Option<UtcInstant> since, boolean slot) implements TicketState {
         public static Running running(HostName host, long epoch, boolean cancelRequested, Option<UtcInstant> since) {
-            return new Running(host, epoch, cancelRequested, since);
+            return new Running(host, epoch, cancelRequested, since, false);
+        }
+
+        public static Running running(HostName host,
+                                      long epoch,
+                                      boolean cancelRequested,
+                                      Option<UtcInstant> since,
+                                      boolean slot) {
+            return new Running(host, epoch, cancelRequested, since, slot);
         }
 
         @Override

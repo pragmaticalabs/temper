@@ -101,6 +101,11 @@ public record HostBook(HostFiles files,
     }
 
     @Override
+    public Unit smallSlot(Option<Boolean> stated) {
+        return overbooking.smallSlot(stated);
+    }
+
+    @Override
     public Result<Unit> accept(Offer offer) {
         return terms.read()
                     .flatMap(read -> decided(offer, read));
@@ -178,7 +183,8 @@ public record HostBook(HostFiles files,
                                               agentCgroup,
                                               read.a())
                                    .map(admission -> admission.withOverbook(overbooking.percent(),
-                                                                            overbooking.paced())))
+                                                                            overbooking.paced())
+                                                              .withSmallSlot(overbooking.slotOn())))
                      .flatMap((guards, admission) -> admission.decide(offer,
                                                                       override(guards))
                                                               .flatMap(decision -> diskGated(offer, guards, decision))

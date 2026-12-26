@@ -65,13 +65,13 @@ public record PollLoop(PollSource source,
     private Result<Unit> apply(PollReply reply) {
         return switch (reply) {
             case PollReply.Answered answered -> epochs.read().flatMap(owned -> admit(owned, answered.body()));
-            case PollReply.Retired retired -> overbook(Option.none()).flatMap(done -> book.retire()).flatMap(done -> epochs.write(0));
+            case PollReply.Retired retired -> switches(Option.none(), Option.none()).flatMap(done -> book.retire()).flatMap(done -> epochs.write(0));
         };
     }
 
     private Result<Unit> admit(long owned, AnswerBody answer) {
         return switch (EpochRule.decide(owned, answer.epoch())) {
-            case Ignored ignored -> overbook(Option.none());
+            case Ignored ignored -> switches(Option.none(), Option.none());
             case Current current -> applyAnswer(current.epoch(), answer);
             case Adopted adopted -> adopt(adopted.epoch()).flatMap(done -> applyAnswer(adopted.epoch(), answer));
         };
@@ -86,8 +86,9 @@ public record PollLoop(PollSource source,
     }
 
     private Result<Unit> applyAnswer(long epoch, AnswerBody answer) {
-        return overbook(answer.overbookPercent()).flatMap(done -> sequence(answer.offers(),
-                                                                           this::accept))
+        return switches(answer.overbookPercent(),
+                        answer.smallSlot()).flatMap(done -> sequence(answer.offers(),
+                                                                     this::accept))
                        .flatMap(done -> sequence(answer.running(),
                                                  id -> start(epoch,
                                                              answer.answerSeq(),
@@ -99,10 +100,10 @@ public record PollLoop(PollSource source,
                        .flatMap(done -> extras.apply(answer));
     }
 
-    /// Stated before the offers of the same answer are judged. An answer that is not applied (of another epoch, or a `410`) ends overbooking,
-    /// whatever it states: the host then books up to `H`, which is always allowed (MARKED GUESS).
-    private Result<Unit> overbook(Option<Integer> percent) {
-        return success(book.overbook(percent));
+    /// Stated before the offers of the same answer are judged. An answer that is not applied (of another epoch, or a `410`) ends overbooking
+    /// and the small slot, whatever it states: the host then books up to `H`, which is always allowed (MARKED GUESS).
+    private Result<Unit> switches(Option<Integer> percent, Option<Boolean> slot) {
+        return success(book.overbook(percent)).map(_ -> book.smallSlot(slot));
     }
 
     private Result<Unit> accept(Offer offer) {
