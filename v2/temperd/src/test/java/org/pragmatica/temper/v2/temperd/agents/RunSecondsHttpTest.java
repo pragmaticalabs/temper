@@ -53,6 +53,14 @@ class RunSecondsHttpTest extends AgentsTestBase {
         assertThat(seconds()).isEqualTo("none");
     }
 
+    /// The run-time hint of a later submit (temper#625) finds a timed-out run by this.
+    @Test
+    void aTimedOutRun_saysSoInItsRow() throws Exception {
+        ingest(Exit.Timeout.timeout(), Counts.none(), START, END);
+
+        assertThat(query("SELECT state_detail->>'verdict' FROM tickets WHERE id = '" + TICKET + "'")).isEqualTo("FAILED(timeout)");
+    }
+
     @Test
     void aLostRun_leavesNone() throws Exception {
         ingest(Exit.Lost.lost(LostReason.UNIT_VANISHED), Counts.none(), START, END);

@@ -33,6 +33,7 @@ import org.pragmatica.temper.v2.protocol.record.Summary;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.record.UsualRun;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
@@ -176,24 +177,27 @@ public interface Tickets {
         }
     }
 
-    /// What a submit reads from the runs behind it, before its transaction: the learned booking (#576) and the run times (temper#624).
-    record Past(Booking learned, RunTimes.History times) {
-        static Past past(Booking learned, RunTimes.History times) {
-            return new Past(learned, times);
+    /// What a submit reads from the runs behind it, before its transaction: the learned booking (#576), the run times
+    /// (temper#624) and the run-time hint (temper#625).
+    record Past(Booking learned, RunTimes.History times, Option<UsualRun> usual) {
+        static Past past(Booking learned, RunTimes.History times, Option<UsualRun> usual) {
+            return new Past(learned, times, usual);
         }
     }
 
     /// The answer of [#submit]: the id of the ticket, and whether it is the id of an existing one (`dedup`: VR8's `dedup-of <id>`,
     /// never a new id). `text` is the line a CLI prints: `dedup-of <id>` loud, or `ticket <id>` for a new ticket.
-    record SubmitAnswer(String id, boolean dedup, String text) {
-        public static SubmitAnswer created(TicketId id) {
-            return new SubmitAnswer(id.text(), false, "ticket " + id.text());
+    /// `usualRun` (temper#625) is set only for a new ticket whose deadline is close to the usual run time of its shape.
+    record SubmitAnswer(String id, boolean dedup, String text, Option<UsualRun> usualRun) {
+        public static SubmitAnswer created(TicketId id, Option<UsualRun> usualRun) {
+            return new SubmitAnswer(id.text(), false, "ticket " + id.text(), usualRun);
         }
 
         public static SubmitAnswer dedupOf(DedupOf hit) {
             return new SubmitAnswer(hit.of().text(),
                                     true,
-                                    hit.text());
+                                    hit.text(),
+                                    Option.none());
         }
     }
 
@@ -708,7 +712,8 @@ public interface Tickets {
 
         private Promise<Past> past(Option<Spec> spec) {
             return Promise.all(PastRuns.learned(connector, spec),
-                               RunTimes.history(connector, spec))
+                               RunTimes.history(connector, spec),
+                               RunTimes.usual(connector, spec))
                           .map(Past::past);
         }
 
@@ -837,7 +842,8 @@ public interface Tickets {
                                                                   submission.budget()))
                              .async()
                              .flatMap(parameters -> transaction.update(TicketRows.INSERT, parameters))
-                             .map(_ -> SubmitAnswer.created(submission.id()));
+                             .map(_ -> SubmitAnswer.created(submission.id(),
+                                                            past.usual()));
         }
 
         private Promise<List<RowRead<Stored>>> rows(ListQuery query) {
