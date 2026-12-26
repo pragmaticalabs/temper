@@ -13,6 +13,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -20,10 +22,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `seed-host plan --tip SHA --host NAME --src DIR` (C-SWITCH-R3 3): every host read and the whole plan, zero writes, on a host that is not provisioned yet
 /// (no /etc/temper, no uid temper, no LIB). The rows and the terms come from the commit. Every refusal is collected and printed; exit 0 with none, 3 with some.
 /// root-io's `--plan` is what refuses a write (RootIoPlanTest): seed-host passes it on every call.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class SeedHostPlanModeTest {
     static final String GIT = "/usr/bin/git";
     static final String HOST = "cloudbb-15";
-    static final String ROWS = "# commit rows\nrow one\n";
 
     @TempDir
     Path work;
@@ -40,11 +43,13 @@ class SeedHostPlanModeTest {
         git("config", "gc.auto", "0");
         git("config", "maintenance.auto", "false");
         git("config", "gc.autoDetach", "false");
-        Files.createDirectories(repo.resolve("ops/v2/gate/rows"));
         Files.createDirectories(repo.resolve("ops/v2/provision/terms"));
-        Files.writeString(repo.resolve("ops/v2/gate/rows/host-gates.rows"), ROWS);
         Files.writeString(repo.resolve("ops/v2/provision/terms/" + HOST + ".toml"), SeedHostFixture.termsText(java.util.Map.of()));
-        Files.writeString(repo.resolve("ops/v2/provision/docker-root"), Files.readString(SeedHostFixture.DOCKER_ROOT_SOURCE));
+        for (var file : List.of("ops/v2/provision/docker-root", "ops/v2/provision/seed-host", "ops/v2/lib/root-io", "ops/v2/lib/stage-key",
+                                "ops/v2/lib/dockerd-narrow", "ops/v2/lib/busctl-shim/busctl", "v2/temper-terms/src/main/python/temper-terms")) {
+            Files.createDirectories(repo.resolve(file).getParent());
+            Files.writeString(repo.resolve(file), Files.readString(Path.of("..", "..").resolve(file).toAbsolutePath().normalize()));
+        }
         Files.createDirectories(repo.resolve("v2/ci"));
         Files.writeString(repo.resolve("v2/ci/terra-pin"), TerraFixture.PIN + "\n");
         git("add", "-A");
@@ -69,7 +74,7 @@ class SeedHostPlanModeTest {
         builder.redirectErrorStream(true);
         builder.redirectOutput(outFile.toFile());
 
-        var process = builder.start();
+        var process = HermeticProcess.start(builder);
 
         assertThat(process.waitFor(60, TimeUnit.SECONDS)).isTrue();
 
@@ -140,7 +145,7 @@ class SeedHostPlanModeTest {
         }
 
         assertThat(out.out()).as("<<absent because the provisioner has not run: a plan line, not a refusal>>").contains("uid temper").contains("not provisioned");
-        assertThat(out.out()).as("<<the rows revision is the commit's, there is no /etc/temper to read>>").contains(SeedHostFixture.md5(ROWS));
+        assertThat(out.out()).as("<<the terms are the commit's, there is no /etc/temper to read>>").contains("terms " + SeedHostFixture.md5(SeedHostFixture.termsText(java.util.Map.of())));
         assertNothingWritten(before);
     }
 

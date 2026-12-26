@@ -211,6 +211,11 @@ class RefusingVerbsTest {
         }
 
         @Override
+        public Result<String> smallSlot(String host, String set, String cause) {
+            return said("small-slot");
+        }
+
+        @Override
         public Result<String> overbook(String host, String percent, Option<String> jobs, String cause) {
             return said("overbook");
         }

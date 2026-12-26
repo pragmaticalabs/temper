@@ -26,17 +26,17 @@ class UpdateInstallTest {
 
     @Test
     void aStaleQ0LineOfAnEarlierConfIsIgnoredWithANoticeAndNeverPassedOn() throws Exception {
-        // [guess: ignored with a notice, not refused: bigboy's /etc/temper/update.conf still holds the line and the owner's one step is deleting it, whenever convenient]
+        // ignored with a notice, not refused: a host's update.conf may still hold these lines
         var fx = new UpdateFixture(tmp, false);
         var conf = fx.root.resolve("etc/temper/update.conf");
 
-        Files.writeString(conf, Files.readString(conf) + "q0 8G\n");
+        Files.writeString(conf, Files.readString(conf) + "q0 8G\ndigest " + "d".repeat(64) + "\nadmin siy\nexception acct:group:grp:1234\n");
 
         var r = fx.run(fx.main());
 
         assertThat(r.rc()).as("<<stale q0 conf rc>> %s", r.out()).isZero();
-        assertThat(r.out()).as("<<the stale key is named, not silent>>").contains("NOTICE").contains("`q0` is retired");
-        assertThat(fx.log("install.log")).as("<<no q argument reaches temper-provision>>").contains("temper-provision ").doesNotContain("--q0");
+        assertThat(r.out()).as("<<each stale key is named, not silent>>").contains("`q0` is retired", "`digest` is retired", "`admin` is retired", "`exception` is retired");
+        assertThat(fx.log("install.log")).as("<<no retired argument reaches temper-provision>>").contains("temper-provision ").doesNotContain("--q0", "--digest", "--admin", "--exception");
     }
 
     // ---- the sequence --------------------------------------------------------------------------------------------------------------------
@@ -63,7 +63,7 @@ class UpdateInstallTest {
         assertThat(restart).as("<<the restart follows the temperd step: the link moved, the unit did not change>>").isGreaterThan(temperd);
         assertThat(agent).as("<<the agent follows the restart>>").isGreaterThan(restart);
         assertThat(log).as("<<the LIB move reads root's checkout and carries the conf's arguments, none from the caller>>")
-            .containsPattern("temper-provision --src <R>/var/lib/temper-update/work/run-[0-9a-f]{12}/root-src --tip " + sha + " --host testhost --digest d{64} --login-key /etc/temper/login.pub --live --admin siy SUDO_USER=siy");
+            .containsPattern("temper-provision --src <R>/var/lib/temper-update/work/run-[0-9a-f]{12}/root-src --tip " + sha + " --host testhost --login-key /etc/temper/login.pub --live SUDO_USER=siy");
         assertThat(log).as("<<the controller is installed from out, with the digest of the built bytes>>")
             .contains("/out/temperd-terra.zip --sha256 " + sha256("zip " + sha + "\n") + " --tip " + sha + " --live");
         assertThat(log).as("<<temperd gets the toolchain's java home>>").contains("temper-install temperd --tip " + sha + " --java-home /usr/local/lib/temper-tools/zulu-t --live");
@@ -173,12 +173,12 @@ class UpdateInstallTest {
         var fx = new UpdateFixture(tmp, false);
 
         Files.writeString(fx.root.resolve("etc/temper/update.conf"), Files.readString(fx.root.resolve("etc/temper/update.conf"))
-                                                                          + "tunnel-key /etc/temper/tunnel.pub\nmove 1\nthrough S3\nexception acct:group:grp:1234\n");
+                                                                          + "tunnel-key /etc/temper/tunnel.pub\nmove 1\nthrough S3\n");
 
         var r = fx.run(fx.main());
 
         assertThat(r.rc()).as("<<optional keys rc>> %s", r.out()).isZero();
-        assertThat(fx.log("install.log")).as("<<optional keys forwarded>>").contains("--live --tunnel-key /etc/temper/tunnel.pub --through S3 --move --admin siy --exception acct:group:grp:1234 SUDO_USER=siy");
+        assertThat(fx.log("install.log")).as("<<optional keys forwarded>>").contains("--live --tunnel-key /etc/temper/tunnel.pub --through S3 --move SUDO_USER=siy");
     }
 
     @ParameterizedTest

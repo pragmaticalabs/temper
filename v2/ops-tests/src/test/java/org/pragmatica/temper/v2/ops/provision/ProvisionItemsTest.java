@@ -5,12 +5,16 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 
 /// Items 1-5, 8 and 10 of fixlist-bb5-r1 (6, 7 and 9 live in `ProvisionMutantTest` and `ProvisionTest`). Each test names the failure input of its item.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionItemsTest {
     @TempDir
     Path work;
@@ -46,18 +50,6 @@ class ProvisionItemsTest {
         ProvisionScenarios.noopSeedHostIsNotDone(ProvisionFixture.SCRIPT, work);
     }
 
-    // ---- item 3: the open conflicts fail closed ----------------------------------------------------------------------------------
-
-    static Stream<String> openConflicts() {
-        return Stream.of("rows: pre row carries <A>", "rows: own row carries <A>", "rows: indented act carries <A>");
-    }
-
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("openConflicts")
-    void anOpenConflictInTheSourceIsRefusedBeforeAnyAct(String input) throws Exception {
-        ProvisionScenarios.openConflictRefused(input, ProvisionFixture.SCRIPT, work);
-    }
-
     // ---- item 4: "ours" is a provisioner record that names the uid, not a GECOS string -------------------------------------
 
     @Test
@@ -66,17 +58,12 @@ class ProvisionItemsTest {
     }
 
     @ParameterizedTest(name = "uid {0} replaced by another uid with the same GECOS")
-    @ValueSource(strings = {"temper", "tpc"})
+    @ValueSource(strings = "temper")
     void aUidThatIsNotTheOneRecordedIsRefusedOnARerun(String name) throws Exception {
         ProvisionScenarios.replacedUidRefused(name, ProvisionFixture.SCRIPT, work);
     }
 
     // ---- item 5: the sudo target is the plan's path ------------------------------------------------------------------------------
-
-    @Test
-    void theSudoTargetIsThePlanPathAndHoldsTheBroker() throws Exception {
-        ProvisionScenarios.sudoTargetIsThePlanPath(ProvisionFixture.SCRIPT, work);
-    }
 
     // ---- item 8: a foreign state is refused, per input ---------------------------------------------------------------------------
 

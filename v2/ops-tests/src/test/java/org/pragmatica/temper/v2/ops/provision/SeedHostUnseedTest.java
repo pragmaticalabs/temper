@@ -9,12 +9,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// `unseed`: takes back the files and links of the table (never a directory), appends one `unseed` line, refuses what is not seed-host's or what is in use, and writes
 /// nothing when it refuses.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class SeedHostUnseedTest {
     private static final List<String> FILES = List.of("etc/systemd/system/temper.slice", "etc/systemd/system/user@1001.service.d/90-temper.conf",
                                                       "etc/systemd/user/temper-docker.service", "etc/systemd/system/user.slice.d/90-temper.conf",
@@ -74,7 +78,7 @@ class SeedHostUnseedTest {
 
         assertThat(ledger).hasSize(ledgerBefore.size() + 1);
         assertThat(last[1]).isEqualTo("unseed");
-        assertThat(last[2]).isEqualTo(fx.installedMd5("etc/temper/host-gates.rows"));
+        assertThat(last[2]).matches("[0-9a-f]{32}").isNotEqualTo(seeded[2]);
         assertThat(last[3]).isEqualTo(fx.installedMd5("etc/temper/terms"));
         assertThat(last[4]).isEqualTo(seeded[4]);
         assertThat(last[5]).isEqualTo(seeded[5]);

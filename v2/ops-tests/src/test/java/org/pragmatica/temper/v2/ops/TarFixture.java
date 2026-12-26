@@ -48,7 +48,7 @@ public final class TarFixture {
         for (var e : entries) {
             spec.append(e.kind()).append('\t').append(e.name()).append('\t').append(e.arg().replace("\\", "\\\\").replace("\n", "\\n")).append('\n');  // one entry per line: a multi-line file body travels escaped
         }
-        var process = new ProcessBuilder("python3", "-I", "-c", script).start();
+        var process = HermeticProcess.start(new ProcessBuilder("python3", "-I", "-c", script));
 
         process.getOutputStream().write(spec.toString().getBytes());
         process.getOutputStream().close();

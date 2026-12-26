@@ -14,7 +14,7 @@ UPD=$R/usr/local/lib/temper-v2
 mkdir -p "$UPD/install" "$UPD/provision" "$R/etc/temper" "$R/var/lib" "$R/run" "$R/home/temper/.temper" "$R/srv/temper"
 cp "$S" "$UPD/install/temper-update"; chmod 755 "$UPD/install/temper-update"
 printf 'root:x:0:0:root:/root:/bin/sh\naether:x:1000:1000::/home/aether:/bin/bash\ntemper:x:1001:1001::%s:/bin/bash\ntemperd:x:1002:1002::/nonexistent:/usr/sbin/nologin\ntpc:x:1003:1003::/nonexistent:/bin/sh\n' "/home/temper" > "$R/etc/passwd"
-printf 'host testhost\ndigest %s\nlogin-key /etc/temper/login.pub\nadmin siy\n' "$(printf 'd%.0s' $(seq 64))" > "$R/etc/temper/update.conf"
+printf 'host testhost\nlogin-key /etc/temper/login.pub\n' > "$R/etc/temper/update.conf"
 : > "$R/etc/temper/ledger"
 printf 'root\n' > "$R/etc/cron.allow"; printf 'root\n' > "$R/etc/at.allow"
 printf 'root /usr/local/lib/temper-tools\nprovisioned mvn java git\nmaven apache-maven-t https://x sha512:0\njava zulu-t https://x sha256:0\n' > "$UPD/provision/toolchain"

@@ -6,6 +6,8 @@ import java.nio.file.attribute.PosixFilePermissions;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -13,6 +15,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// The provisioner's half of the password-free update (owner ruling 2026-12-13): the sudoers drop-in that lets the owner run exactly one root entrypoint with one
 /// argument, and the install-time check of that entrypoint's chain (enforcer ENTRY, install side; the entrypoint repeats it at every start).
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionUpdateSudoersTest {
     static final String ENTRY = "/usr/local/lib/temper-v2/install/temper-update";
     static final String DROP_IN = "etc/sudoers.d/temper-update";
@@ -30,7 +34,7 @@ class ProvisionUpdateSudoersTest {
             .isEqualTo("Defaults!" + ENTRY + " env_reset, !setenv, secure_path=\"/usr/sbin:/usr/bin:/sbin:/bin\"\n" + "owner ALL=(root) NOPASSWD: " + ENTRY + " ^[0-9a-f]{40}$\n");
         assertThat(Files.getPosixFilePermissions(f.root.resolve(DROP_IN))).as("<<the drop-in mode>>").isEqualTo(PosixFilePermissions.fromString("r--r-----"));
         assertThat(f.traceText()).as("<<the drop-in's check copy is validated before the final file exists, the whole configuration after>>")
-            .contains("visudo copy final-present " + f.root.resolve("run/temper-provision/temper-update"));
+            .contains("visudo copy final-absent " + f.root.resolve("run/temper-provision/temper-update"));
     }
 
     @Test

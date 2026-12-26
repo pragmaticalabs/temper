@@ -13,6 +13,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
@@ -154,7 +155,7 @@ class UpdateEntryTest {
                             bad.append('%s passes shell=' % fn.name)
                 print('\\n'.join(bad))
                 """;
-        var p = new ProcessBuilder("/usr/bin/python3", "-I", "-c", scan, UpdateFixture.SCRIPT.toString()).redirectErrorStream(true).start();
+        var p = HermeticProcess.start(new ProcessBuilder("/usr/bin/python3", "-I", "-c", scan, UpdateFixture.SCRIPT.toString()).redirectErrorStream(true));
         var out = new String(p.getInputStream().readAllBytes());
 
         assertThat(p.waitFor(60, TimeUnit.SECONDS)).isTrue();

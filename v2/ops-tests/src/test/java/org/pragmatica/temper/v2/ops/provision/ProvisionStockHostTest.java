@@ -6,14 +6,19 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// C-R1-STOCK (CTO 2026-12-07): "do not merge a provisioner that fails on the target OS". Each test feeds a fake what the real stock Ubuntu 24.04 host
 /// r1 (apt 2.8.4, systemd 255, OpenSSH 9.6) printed or held, quoted from ~/temper-wt/rehearsal/2026-12-07-staged/ (EV), and asks for the run a stock host needs.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionStockHostTest {
     @TempDir
     Path work;
@@ -69,52 +74,6 @@ Security details are available in apt-secure(8).
         var r = f.dry(ProvisionFixture.SCRIPT);
 
         assertThat(r.rc()).as("<<F1 apt-get --help without -y: dry rc>> %s", r.out()).isZero();
-    }
-
-    /// F2 (EV 03-provision-dry-run2-refused-F2.txt): host-gates.rows prose naming `aether` made a rebuilt host refuse. The v1-login refusal reads passwd and
-    /// group FACTS (`getent passwd aether`, tested by `aHostWithTheV1LoginIsRefusedBeforeAnyWrite`), never prose.
-    @Test
-    void rowsProseNamingTheV1LoginDoesNotRefuseAHostThatHasNoSuchUid() throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        ProvisionScenarios.appendAndCommit(f, "ops/v2/gate/rows/host-gates.rows",
-                                           "red: TemperGateTest N(a) arms (`setsid -f sleep 600` as the fixture uid `tfixture` in another (r13g: no uid-`aether` process runs on a closed host) session\n"
-                                           + "breaks: a label forged by a `docker` member (`aether`, `siy`: RP-14)\n");
-
-        var r = f.dry(ProvisionFixture.SCRIPT);
-
-        assertThat(r.rc()).as("<<F2 rows prose naming aether, no such uid: dry rc>> %s", r.out()).isZero();
-    }
-
-    /// F3 (EV 03-provision-dry-run3-refused-F3.txt): `REFUSE: /var/spool/cron/crontabs: group/other-writable (mode 1730)`, root-io rc 12. Stock is
-    /// root:crontab 1730, written by the setgid `crontab` binary. root-io's trust rule is unchanged (RootIoGateTest); the provisioner reads the owners
-    /// another way, and a name counts only when the file is OWNED by the user it names, which a group writer cannot forge.
-    @Test
-    void theStockCrontabsDirectoryIsReadAndItsOwnersAreAllowed() throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.plant("var/spool/cron/crontabs/backup", "# crontab of backup\n");
-        Files.setAttribute(f.root.resolve("var/spool/cron/crontabs"), "unix:mode", 01730);
-
-        var r = f.dry(ProvisionFixture.SCRIPT);
-
-        assertThat(r.rc()).as("<<F3 stock crontabs mode 1730: dry rc>> %s", r.out()).isZero();
-        assertThat(r.out()).as("<<F3 stock crontabs: allow-list names the owner>>").contains("write /etc/cron.allow, /etc/at.allow: backup root");
-    }
-
-    @Test
-    void aCrontabFileNotOwnedByTheUserItNamesIsNotAllowed() throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.plant("var/spool/cron/crontabs/backup", "# crontab of backup\n");
-        f.plant("var/spool/cron/crontabs/mallory", "# planted by a member of group crontab\n");
-        f.flagWith("find.owner.mallory", "backup");
-        Files.setAttribute(f.root.resolve("var/spool/cron/crontabs"), "unix:mode", 01730);
-
-        var r = f.dry(ProvisionFixture.SCRIPT);
-
-        assertThat(r.rc()).as("<<F3 forged crontab name: dry rc>> %s", r.out()).isZero();
-        assertThat(r.out()).as("<<F3 forged crontab name is not allowed>>").contains("write /etc/cron.allow, /etc/at.allow: backup root").doesNotContain("mallory");
     }
 
     /// F4 (EV 03-provision-F4-sshd.txt): OpenSSH 9.6 `sshd -T -C user=temper` prints `authorizedkeysfile /etc/ssh/authorized_keys/%u`, the token unexpanded.
@@ -173,21 +132,6 @@ Security details are available in apt-secure(8).
         assertThat(r.out()).as("<<P1 %s: the sshd check says why>>", printed).contains("sshd -T does not select");
     }
 
-    /// m08 (C-V267-R1 3): a crontab counts only when its owner IS the name (`rootx` owned by `root` merely extends its owner's name).
-    @Test
-    void aCrontabWhoseNameOnlyExtendsItsOwnersNameIsNotAllowed() throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.plant("var/spool/cron/crontabs/backup", "# crontab of backup\n");
-        f.plant("var/spool/cron/crontabs/rootx", "# a crontab named after root, owned by root\n");
-        f.flagWith("find.owner.rootx", "root");
-
-        var r = f.dry(ProvisionFixture.SCRIPT);
-
-        assertThat(r.rc()).as("<<F3 rootx owned by root: dry rc>> %s", r.out()).isZero();
-        assertThat(r.out()).as("<<F3 rootx owned by root is not allowed>>").contains("write /etc/cron.allow, /etc/at.allow: backup root").doesNotContain("rootx");
-    }
-
     /// m22 (C-V267-R1 3): `/home` exists and holds other homes, temper's own is absent: useradd creates it, the run is not refused.
     @Test
     void aHomeParentThatExistsWithoutTempersHomeIsNoReasonToRefuse() throws Exception {
@@ -202,23 +146,6 @@ Security details are available in apt-secure(8).
         assertThat(f.root.resolve("home/temper")).as("<<F5 temper home created by useradd>>").isDirectory();
     }
 
-    /// The tool-map check below skips the fake `sudo`: it is a tool of the S3 reader (its own DRIFT_BIN, PATH = the tool dir alone), never one the provisioner runs.
-    /// That skip is true only while no sudo call carries the provisioner's own fixed PATH: a provisioner that ran sudo would call it with FIXED_PATH.
-    @Test
-    void theFakeSudoIsCalledByTheReaderAloneNeverByTheProvisioner() throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitRealDriftRead();
-        f.sudoer("owner", 1001);
-        f.sudoer("bob", 1002);
-        f.live(ProvisionFixture.SCRIPT);
-
-        var calls = Files.readAllLines(work.resolve("sudo-calls.log"));
-
-        assertThat(calls).as("<<sudo the reader asked sudo>>").isNotEmpty();
-        assertThat(calls).as("<<sudo only the reader called it: PATH is the tool dir alone>>").allMatch(l -> l.endsWith(" PATH=" + f.tools));
-    }
-
     /// m02 (C-V267-R1 3): every other test hands the script its own tools dir, so REAL_TOOLS (the map a real host runs) was never read. Each tool the fixture fakes (the
     /// set the script runs) must resolve through the production map to an absolute path under the fixed PATH.
     @Test
@@ -227,8 +154,7 @@ Security details are available in apt-secure(8).
         var names = new java.util.ArrayList<String>();
 
         try (var list = Files.list(f.tools)) {
-            // `sudo` is a tool of the S3 reader (drift-read looks it up in its own DRIFT_BIN), never one the provisioner runs: it has no REAL_TOOLS entry
-            list.map(p -> p.getFileName().toString()).filter(n -> !n.equals("sudo")).sorted().forEach(names::add);
+            list.map(p -> p.getFileName().toString()).sorted().forEach(names::add);
         }
 
         var py = """
@@ -248,7 +174,7 @@ Security details are available in apt-secure(8).
 
         cmd.addAll(names);
 
-        var pr = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        var pr = HermeticProcess.start(new ProcessBuilder(cmd).redirectErrorStream(true));
         var out = new String(pr.getInputStream().readAllBytes());
 
         assertThat(pr.waitFor()).as("<<m02 python rc>> %s", out).isZero();

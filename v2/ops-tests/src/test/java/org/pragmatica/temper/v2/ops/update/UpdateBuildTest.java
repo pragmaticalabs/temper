@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -162,7 +163,7 @@ class UpdateBuildTest {
         var p = fx.start(fx.entry(), Map.of(), fx.main());
 
         waitFor(fx.state.resolve("mvn-started"), p);
-        new ProcessBuilder("kill", "-" + signal, String.valueOf(p.pid())).start().waitFor(10, TimeUnit.SECONDS);
+        HermeticProcess.start(new ProcessBuilder("kill", "-" + signal, String.valueOf(p.pid()))).waitFor(10, TimeUnit.SECONDS);
 
         assertThat(p.waitFor(60, TimeUnit.SECONDS)).as("<<the %s run ended>>", signal).isTrue();
         assertThat(fx.buildUsers()).as("<<no build user after SIG%s>>", signal).isEmpty();
@@ -249,21 +250,19 @@ class UpdateBuildTest {
         assertThat(request).as("<<the unit starts in the checkout>>").containsPattern("-p WorkingDirectory=\\S+/build-src ");
     }
 
-    // ---- cron and at: an allow-list that denies the throwaway user is required, nothing is written to it
+    // ---- cron and at: an allow-list that is there must not name the throwaway user, nothing is written to it
 
     @ParameterizedTest
     @ValueSource(strings = {"cron.allow", "at.allow"})
-    void anAbsentSchedulerAllowListRefusesBeforeTheUserExists(String file) throws Exception {
+    void anAbsentSchedulerAllowListIsNoRefusalAndIsNotCreated(String file) throws Exception {
         var fx = new UpdateFixture(tmp, false);
 
         Files.delete(fx.root.resolve("etc").resolve(file));
 
         var r = fx.run(fx.main());
 
-        assertThat(r.rc()).as("<<absent %s rc>> %s", file, r.out()).isEqualTo(3);
-        assertThat(r.out()).as("<<absent %s named>>", file).contains("/etc/" + file);
-        assertThat(fx.log("tools.log")).as("<<absent %s: no useradd>>", file).doesNotContain("useradd");
-        assertThat(fx.log("mvn.log")).as("<<absent %s: no build>>", file).isEmpty();
+        assertThat(r.rc()).as("<<absent %s rc>> %s", file, r.out()).isZero();
+        assertThat(fx.root.resolve("etc").resolve(file)).as("<<%s is left absent>>", file).doesNotExist();
     }
 
     @ParameterizedTest

@@ -14,12 +14,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The frozen Terra on a host (#361 b, C-361b): rows w21 (the dir /srv/temper/m2-seed-terra-<pin12>, root-io `install-terra`) and w22 (the link /srv/temper/m2-seed-terra). The pin comes from the
 /// commit at --tip, the expected sha256 from the RELEASE record; a tar that does not match either, or whose jars do not match its SHA256SUMS, is refused BEFORE the first write, so the link never
 /// moves to unchecked bytes. The fixture runs the real seed-host and the real root-io.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class SeedHostTerraTest {
     static final String PIN = TerraFixture.PIN;
     static final String P12 = PIN.substring(0, 12);

@@ -7,6 +7,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -17,12 +19,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// S4 (fixlist-bb5-r1): every host read has three answers, present, absent and unreadable, and only "absent" may lead to an act. A read that
 /// fails, or returns something malformed, is REFUSE (rc 3, nothing written), never "absent" and never an exit 4 after the plan began.
 /// [guess: rc 3 for an unreadable read; the list says REFUSE, and 3 is the documented "nothing written".]
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionReadTest {
     @TempDir
     Path work;
 
     @ParameterizedTest(name = "getent passwd {0} returns a line with no fields")
-    @ValueSource(strings = {"temper", "tpc"})
+    @ValueSource(strings = "temper")
     void aMalformedPasswdReadIsNotAnAbsence(String name) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
@@ -31,7 +35,7 @@ class ProvisionReadTest {
     }
 
     @ParameterizedTest(name = "getent passwd {0} fails with rc 3")
-    @ValueSource(strings = {"temper", "tpc"})
+    @ValueSource(strings = "temper")
     void anUnreadablePasswdBackendIsARefusalNotAFailureAfterThePlanBegan(String name) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
@@ -69,8 +73,8 @@ class ProvisionReadTest {
     }
 
     static Stream<String> unreadable() {
-        return Stream.of("etc/cron.allow", "etc/at.allow", "etc/sudoers.d/temper-gate", "usr/local/lib/temper-v2/gate/lib/drift-read", "etc/temper/ledger", "etc/temper/terms",
-                         "etc/temper/admins", "etc/temper/host-gates.rows", "etc/ssh/authorized_keys/temper", "etc/ssh/sshd_config.d/90-temper-login.conf", "etc/ssh/sshd_config");
+        return Stream.of("usr/local/lib/temper-v2/tool/lib/reader", "etc/temper/ledger", "etc/temper/terms", "etc/ssh/authorized_keys/temper",
+                         "etc/ssh/sshd_config.d/90-temper-login.conf", "etc/ssh/sshd_config");
     }
 
     @ParameterizedTest(name = "{0} cannot be read")
@@ -81,20 +85,6 @@ class ProvisionReadTest {
         try {
             f.unreadable(relative);
             assertRefusedUntouched(f, "unreadable " + relative);
-        } finally {
-            f.relax();
-        }
-    }
-
-    @Test
-    void theCrontabSpoolThatCannotBeListedIsARefusal() throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        try {
-            Files.createDirectories(f.root.resolve("var/spool/cron/crontabs"));
-            f.chmod("var/spool/cron/crontabs", "---------");
-            Assumptions.assumeFalse(Files.isReadable(f.root.resolve("var/spool/cron/crontabs")), "root reads a mode-000 directory");
-            assertRefusedUntouched(f, "unlistable crontabs");
         } finally {
             f.relax();
         }

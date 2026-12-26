@@ -2,10 +2,13 @@ package org.pragmatica.temper.v2.agent.adapter;
 
 import java.util.Map;
 
+import org.pragmatica.temper.v2.agent.book.AcceptRecord;
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.window.ComparisonCgroups.Picked;
 import org.pragmatica.temper.v2.agent.window.EventCounts;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonValue;
 
 
@@ -13,7 +16,15 @@ import com.fasterxml.jackson.annotation.JsonValue;
 /// one way in besides the picker and no code can call it.
 public sealed interface BaselineMixins {
     /// The mixins `BookStores` registers.
-    Map<Class<?>, Class<?>> ALL = Map.of(Picked.class, PickedMixin.class);
+    Map<Class<?>, Class<?>> ALL = Map.of(Picked.class, PickedMixin.class, AcceptRecord.class, AcceptRecordMixin.class);
+
+    /// temper#624: only a slot job's `accept.json` has the key.
+    abstract class AcceptRecordMixin {
+        AcceptRecordMixin() {}
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        abstract Option<Boolean> slot();
+    }
 
     abstract class PickedMixin {
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)

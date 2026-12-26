@@ -5,12 +5,16 @@ import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// `temper-provision` against a fake root (DESTDIR style: `--root` and `--tools`): order, idempotence, refusals, resumption.
 /// The scenarios are `ProvisionScenarios` methods so `ProvisionMutantTest` can run the same assertions against mutants.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionTest {
     @TempDir
     Path work;
@@ -53,11 +57,6 @@ class ProvisionTest {
     @Test
     void aToolWithoutARealFlagIsRefusedInThePreflight() throws Exception {
         ProvisionScenarios.flagAbsentRefused(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void visudoChecksTheAsideLineBeforeItIsInstalled() throws Exception {
-        ProvisionScenarios.visudoGuardsTheLine(ProvisionFixture.SCRIPT, work);
     }
 
     @Test

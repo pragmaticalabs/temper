@@ -8,12 +8,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// I7 (one ledger line, last, iff something changed), I8 (a rerun makes no write call), I9 (the plan is read before the first write), I10 (a foreign file is never
 /// overwritten), I12 (the seam never reaches the real root) and I14 (the ledger precondition).
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class SeedHostPlanTest {
     private static final String SLICE = "etc/systemd/system/temper.slice";
     private static final String DOCKER_UNIT = "etc/systemd/user/temper-docker.service";
@@ -50,33 +54,15 @@ class SeedHostPlanTest {
         assertThat(lines.get(0)).isEqualTo(SeedHostFixture.ledgerLine("provision"));
         assertThat(fields).hasSize(6);
         assertThat(fields[1]).isEqualTo("seed-host");
-        assertThat(fields[2]).as("md5 of the installed rows").isEqualTo(fx.installedMd5("etc/temper/host-gates.rows"));
+        assertThat(fields[2]).as("the hash of the stage's inputs").matches("[0-9a-f]{32}");
         assertThat(fields[3]).as("md5 of the installed terms").isEqualTo(fx.installedMd5("etc/temper/terms"));
-        assertThat(fields[4]).isEqualTo(SeedHostFixture.REV);
+        assertThat(fields[4]).isEqualTo("none");
         assertThat(fields[5]).isEqualTo(SeedHostFixture.TIP);
 
         var calls = fx.writeCalls(0);
 
         assertThat(calls.stream().filter(c -> c.startsWith("ledger-append")).count()).isEqualTo(1);
         assertThat(calls.get(calls.size() - 1)).startsWith("ledger-append");
-    }
-
-    /// C-SWITCH-R10c1: field 3 is ledger_form.rows_digest: with /etc/temper/exceptions holding bytes, md5(rows + "\0temper-exceptions\0" + exceptions).
-    @Test
-    void withAnExceptionsFile_theSeedHostLinesField3FoldsItIntoTheRowsMd5() throws Exception {
-        fx.plant("etc/temper/ledger", SeedHostFixture.ledgerLine("provision") + "\n");
-        fx.plant("etc/temper/exceptions", "syslog group adm 4\n");
-        fx.tighten();
-
-        var r = fx.apply();
-
-        assertThat(r.rc()).as(r.out()).isZero();
-        var lines = ledger();
-        var fields = lines.get(lines.size() - 1).split(" ");
-
-        assertThat(fields[1]).isEqualTo("seed-host");
-        assertThat(fields[2]).as("rows folded with the exceptions file")
-                             .isEqualTo(SeedHostFixture.md5(Files.readString(fx.root.resolve("etc/temper/host-gates.rows")) + "\0temper-exceptions\0" + "syslog group adm 4\n"));
     }
 
     @Test
@@ -183,11 +169,11 @@ class SeedHostPlanTest {
 
     @Test
     void theSeamNeverReachesTheRealRoot() throws Exception {
-        var real = fx.raw("apply", "--tip", SeedHostFixture.TIP, "--rev", SeedHostFixture.REV, "--root", "/", "--seam-anchor", work.toString(),
+        var real = fx.raw("apply", "--tip", SeedHostFixture.TIP, "--root", "/", "--seam-anchor", work.toString(),
                           "--seam-uid", SeedHostFixture.uid());
-        var dotted = fx.raw("apply", "--tip", SeedHostFixture.TIP, "--rev", SeedHostFixture.REV, "--root", "//./..", "--tools",
+        var dotted = fx.raw("apply", "--tip", SeedHostFixture.TIP, "--root", "//./..", "--tools",
                             fx.tools.toString());
-        var noSeam = fx.raw("apply", "--tip", SeedHostFixture.TIP, "--rev", SeedHostFixture.REV, "--root", fx.root.toString());
+        var noSeam = fx.raw("apply", "--tip", SeedHostFixture.TIP, "--root", fx.root.toString());
 
         assertThat(real.rc()).as(real.out()).isEqualTo(2);
         assertThat(dotted.rc()).as(dotted.out()).isEqualTo(2);

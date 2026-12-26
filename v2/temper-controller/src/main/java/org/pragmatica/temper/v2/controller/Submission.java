@@ -23,7 +23,8 @@ public record Submission(TicketId id,
                          Option<HostName> pin,
                          String source,
                          Option<DedupKey> dedupKey,
-                         Option<RebookLink> rebook) {
+                         Option<RebookLink> rebook,
+                         Option<Forecast> forecast) {
     public static Submission submission(TicketId id,
                                         Spec spec,
                                         int priority,
@@ -33,7 +34,17 @@ public record Submission(TicketId id,
                                         Option<HostName> pin,
                                         String source,
                                         Option<DedupKey> dedupKey) {
-        return new Submission(id, spec, priority, submittedAt, deadline, budget, pin, source, dedupKey, Option.none());
+        return new Submission(id,
+                              spec,
+                              priority,
+                              submittedAt,
+                              deadline,
+                              budget,
+                              pin,
+                              source,
+                              dedupKey,
+                              Option.none(),
+                              Option.none());
     }
 
     /// A submission that replaces a sealed one (#538): the link names the original and the host to avoid.
@@ -47,12 +58,33 @@ public record Submission(TicketId id,
                                         String source,
                                         Option<DedupKey> dedupKey,
                                         Option<RebookLink> rebook) {
-        return new Submission(id, spec, priority, submittedAt, deadline, budget, pin, source, dedupKey, rebook);
+        return new Submission(id,
+                              spec,
+                              priority,
+                              submittedAt,
+                              deadline,
+                              budget,
+                              pin,
+                              source,
+                              dedupKey,
+                              rebook,
+                              Option.none());
     }
 
     /// This submission booking `booked` instead (#576: a learned booking); everything else, the dedup key included, is unchanged.
     public Submission withBudget(long booked) {
-        return new Submission(id, spec, priority, submittedAt, deadline, booked, pin, source, dedupKey, rebook);
+        return new Submission(id, spec, priority, submittedAt, deadline, booked, pin, source, dedupKey, rebook, forecast);
+    }
+
+    public Submission withForecast(Option<Forecast> expected) {
+        return new Submission(id, spec, priority, submittedAt, deadline, budget, pin, source, dedupKey, rebook, expected);
+    }
+
+    /// temper#624: the peak memory this job is expected to reach, never above its budget; without a forecast its budget.
+    public long expectedPeak() {
+        return forecast.map(expected -> Math.min(expected.peak(),
+                                                 budget))
+                       .or(budget);
     }
 
     /// What the lane asked for, in bytes: `--mem`, or the default of the kind. `budget` may be below it (temper#576).
@@ -80,5 +112,12 @@ public record Submission(TicketId id,
     public boolean avoids(HostName host) {
         return rebook.filter(link -> link.avoids(host))
                      .isPresent();
+    }
+
+    /// temper#624: `peak` is the expected peak in bytes, `small` that the job is expected to be short enough for the small slot.
+    public record Forecast(long peak, boolean small) {
+        public static Forecast forecast(long peak, boolean small) {
+            return new Forecast(peak, small);
+        }
     }
 }

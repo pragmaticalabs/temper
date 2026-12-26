@@ -10,8 +10,8 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// #330: the toolchain's root directory is named by the definition's `root` line and also by three literals that cannot read it (root-io's TOOLS_PARENT, which confines install-tarball;
-/// the provisioner's TOOLS_ROOT; the install-writes row the S3 gate reads). A literal that drifts from the definition is a provisioned host the unit's PATH does not point at: red here.
+/// #330: the toolchain's root directory is named by the definition's `root` line and also by two literals that cannot read it (root-io's TOOLS_PARENT, which confines install-tarball;
+/// the provisioner's TOOLS_ROOT). A literal that drifts from the definition is a provisioned host the unit's PATH does not point at: red here.
 class ToolsRootPinTest {
     private static final Path DEFINITION = ProvisionFixture.ROOT_IO.resolveSibling("../provision/toolchain").normalize();
     private static final Path PROVISION = ProvisionFixture.ROOT_IO.resolveSibling("../provision/temper-provision").normalize();
@@ -31,10 +31,5 @@ class ToolsRootPinTest {
     @Test
     void theProvisionersRootIsTheDefinitionsRoot() throws Exception {
         assertThat(Files.readString(PROVISION)).contains("TOOLS_ROOT = \"" + root() + "\"");
-    }
-
-    @Test
-    void theInstallWritesTableNamesTheDefinitionsRootAsAProvisionTree() throws Exception {
-        assertThat(Files.readAllLines(ProvisionFixture.INSTALL_WRITES)).contains(root() + " tree provision");
     }
 }

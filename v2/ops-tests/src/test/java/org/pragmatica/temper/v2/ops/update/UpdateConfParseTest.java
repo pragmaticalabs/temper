@@ -30,7 +30,7 @@ class UpdateConfParseTest {
         fx.trustState();
         Files.writeString(fx.root.resolve("etc/temper/update.conf"), Files.readString(fx.root.resolve("etc/temper/update.conf")) + extraConf);
 
-        var p = HermeticProcess.builder(List.of("/usr/bin/python3", "-I", HARNESS.toString(), UpdateFixture.SCRIPT.toString(), fx.dir.resolve("seam.json").toString(), fx.main())).redirectErrorStream(true).start();
+        var p = HermeticProcess.start(HermeticProcess.builder(List.of("/usr/bin/python3", "-I", HARNESS.toString(), UpdateFixture.SCRIPT.toString(), fx.dir.resolve("seam.json").toString(), fx.main())).redirectErrorStream(true));
         var out = new String(p.getInputStream().readAllBytes());
 
         assertThat(p.waitFor(60, TimeUnit.SECONDS)).as("<<harness finished>> %s", out).isTrue();
@@ -38,13 +38,13 @@ class UpdateConfParseTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"through stage-1\n", "tunnel-key /etc/temper/tunnel.pub\nmove 1\n", ""})
+    @ValueSource(strings = {"through stage-1\n", "tunnel-key /etc/temper/tunnel.pub\nmove 1\n", "exception not-a-row\n", "admin temper\n", ""})
     void valuesTheRealParserAcceptsAreAccepted(String extra) throws Exception {
         assertThat(verdict(extra)).as("<<accepted: %s>>", extra).isEqualTo("ACCEPTED");
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"through -bad\n", "exception not-a-row\n", "admin root\n", "admin temper\n"})
+    @ValueSource(strings = {"through -bad\n"})
     void valuesTheRealParserRefusesAreRefusedHere(String extra) throws Exception {
         assertThat(verdict(extra)).as("<<refused: %s>>", extra).startsWith("REFUSED").contains("argument parser");
     }

@@ -212,7 +212,7 @@ HOST_EXEC = {
     "temper-terms": [("derive", "temperd", Pin("terms_figure")), ("get", "P")],
 }
 
-# The change-ledger line (C-LEDGER-FORM as amended by C-134N 3, C-B5-GAPS3): `<UTC> <act> <md5 rows> <md5 terms> <rev> <sha>`, single spaces. The
+# The change-ledger line (C-LEDGER-FORM as amended by C-134N 3, C-B5-GAPS3): `<UTC> <act> <md5 inputs> <md5 terms> <rev> <sha>`, single spaces. The
 # grammar is a constant HERE and is never imported from ops/v2/gate/lib/ledger_form.py (root-io runs -I; a sibling import would be a second,
 # unwalked trust path). RootIoLedgerTest pins this constant against that reader on one corpus of lines: identical accept/refuse.
 LEDGER_ID = rb"[A-Za-z0-9][A-Za-z0-9._-]*"
@@ -234,7 +234,7 @@ SHOWN_CHANGES = 8
 # `remove` unlinks exactly these paths, as components (C-V247-G2 6; C-SH-PLAN 7c; C-OOMD-PLAN G2): the sshd drop-in the provisioner takes back out when sshd rejects it, and the
 # three files `provision/oomd-dropins off` takes out (the user@ and -.slice rows and the started marker), and the files seed-host's unseed takes back (W1 temper.slice, W2 the user manager's drop-in, W3 the docker unit, W13/W14 the user and system slice drop-ins, the sysctl ports drop-in: CTO C-R1-TC-PORTS-2; the docker unit's dockerd drop-in: seed-host's port row. The dockerd wrapper is LIB code and is not on this list: C-R1-TC-PORTS-3). The one
 # non-literal component is W2's directory, `user@<uid>.service.d`: the uid is the host's, so it is matched as a positive decimal without a leading zero (never root's
-# `user@0`). A new entry needs a CTO ruling. No sudoers path, ever: the gate's sudoers file is not removable through root-io.
+# `user@0`). A new entry needs a CTO ruling. No sudoers path, ever.
 UID_DROPIN = re.compile(r"user@[1-9][0-9]*\.service\.d")
 UID_SLICE_DROPIN = re.compile(r"user-[1-9][0-9]*\.slice\.d")  # w18: the same rule for the per-uid slice's directory
 REMOVABLE = (("etc", "ssh", "sshd_config.d", "90-temper-login.conf"),

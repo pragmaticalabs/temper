@@ -12,6 +12,7 @@ import org.pragmatica.temper.v2.agent.memory.MemInfo;
 import org.pragmatica.temper.v2.agent.memory.Overbook;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.protocol.check.Components;
+import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.spec.NetMode;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
@@ -27,7 +28,8 @@ public record Admission(HostFiles files,
                         AgentCgroup agentCgroup,
                         long agentTerm,
                         Option<Integer> overbookPercent,
-                        boolean paced) {
+                        boolean paced,
+                        boolean smallSlot) {
     /// D_max: the longest run deadline the agent accepts, so a unit is stopped (`RuntimeMaxSec`) before the collection could reach its ticket: `GcPlan.TICKET_LIFE` (L_gc, 7 days) exceeds `Ticket.OFFER_LIFETIME` (15 s, controller) + D_max + `GcPlan.RUN_MARGIN` (2 days), pinned by `TicketLifeCoversTheOfferAndTheRunTest` (e2e-tests; `GcLimitsTest` pins D_max + RUN_MARGIN alone).
     /// [guess: 24 hours, the longest legitimate v1 run; no v1 duration figure is recorded in cutover-metrics.md; settle: CTO from the v1 queue]
     public static final int DEADLINE_MAX_SECONDS = Spec.RUN_DEADLINE_MAX_SECONDS;
@@ -41,7 +43,8 @@ public record Admission(HostFiles files,
                      AgentCgroup agentCgroup,
                      long agentTerm,
                      Option<Integer> overbookPercent,
-                     boolean paced) {
+                     boolean paced,
+                     boolean smallSlot) {
         this.files = files;
         this.cgroups = cgroups;
         this.tickets = tickets;
@@ -49,6 +52,7 @@ public record Admission(HostFiles files,
         this.agentTerm = agentTerm;
         this.overbookPercent = overbookPercent;
         this.paced = paced;
+        this.smallSlot = smallSlot;
         Components.nonNull(this);
     }
 
@@ -62,13 +66,19 @@ public record Admission(HostFiles files,
                                                                                                          agentCgroup,
                                                                                                          term,
                                                                                                          Option.none(),
+                                                                                                         false,
                                                                                                          false));
     }
 
     /// This admission on a host whose last answer stated how far its bookings may pass `H` (`Overbook`); none: they end at `H`.
     /// `justAccepted`: it took a job a moment ago.
     public Admission withOverbook(Option<Integer> percent, boolean justAccepted) {
-        return new Admission(files, cgroups, tickets, agentCgroup, agentTerm, percent, justAccepted);
+        return new Admission(files, cgroups, tickets, agentCgroup, agentTerm, percent, justAccepted, smallSlot);
+    }
+
+    /// This admission on a host whose last answer switched the small slot on or off (temper#624). Its pace is `withOverbook`'s `justAccepted`.
+    public Admission withSmallSlot(boolean on) {
+        return new Admission(files, cgroups, tickets, agentCgroup, agentTerm, overbookPercent, paced, on);
     }
 
     /// D761-762: `H = Q - A - pinned_residue` and the book, read now. `Standing.free` is what a poll reports.
@@ -124,19 +134,24 @@ public record Admission(HostFiles files,
                           cgroups.residue(Cgroups.QUEUE,
                                           agentCgroup.unit(),
                                           book.jobCgroups(agentCgroup)),
-                          overbook(book))
-                     .map((queue, residue, overbook) -> Standing.standing(Headroom.h(queue, agentTerm, residue),
-                                                                          residue,
-                                                                          book.sum())
-                                                                .withOverbook(overbook));
+                          reading(book))
+                     .map((queue, residue, reading) -> Standing.standing(Headroom.h(queue, agentTerm, residue),
+                                                                         residue,
+                                                                         book.ordinary())
+                                                               .withOverbook(reading.filter(_ -> overbookPercent.isPresent()))
+                                                               .withSlot(book.slotted(),
+                                                                         reading.filter(_ -> smallSlot)));
     }
 
-    private Result<Option<Overbook>> overbook(JobBook book) {
-        return overbookPercent.map(percent -> overbook(book, percent).map(Option::some))
-                              .or(success(Option.none()));
+    /// The host's figures, read once and only when a percent or the small slot needs them. The slot alone has no percent: the reading then
+    /// carries the neutral one, which neither `slotRoom` nor `slotRefusing` uses.
+    private Result<Option<Overbook>> reading(JobBook book) {
+        return overbookPercent.isPresent() || smallSlot
+               ? read(book, overbookPercent.or(AnswerBody.MIN_OVERBOOK)).map(Option::some)
+               : success(Option.none());
     }
 
-    private Result<Overbook> overbook(JobBook book, int percent) {
+    private Result<Overbook> read(JobBook book, int percent) {
         return book.unstarted(tickets)
                    .map(unstarted -> Overbook.read(files,
                                                    percent,

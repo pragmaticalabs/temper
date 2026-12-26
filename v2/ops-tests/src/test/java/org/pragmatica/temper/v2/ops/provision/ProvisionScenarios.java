@@ -16,39 +16,33 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// and against a mutant of it (must throw: `ProvisionMutantTest`). A scenario that no mutant can turn red proves nothing.
 final class ProvisionScenarios {
     /// The steps in the order the script runs them.
-    static final List<String> STEPS = List.of("packages", "toolchain", "allow-lists", "user-temper", "linger", "user-tpc", "login-key", "mirror", "gate-files",
-                                              "terms-tree", "sudoers", "sudoers-update", "etc-temper", "seed-host", "ledger");
+    static final List<String> STEPS = List.of("packages", "toolchain", "user-temper", "linger", "login-key", "mirror", "gate-files", "terms-tree",
+                                              "sudoers-update", "etc-temper", "seed-host", "ledger");
     /// `a` must run before `b`, with the reason. Every step is named in at least one pair, so moving any step past its partner is a violation.
     static final List<String[]> BEFORE = List.of(
             new String[] {"packages", "user-temper", "newuidmap and newgidmap exist before the first subuid user"},
             new String[] {"packages", "toolchain", "one apt-get at a time: the toolchain's git install reads the package database the packages step has just changed"},
             new String[] {"toolchain", "mirror", "the mirror step runs git, which the toolchain step installs"},
-            new String[] {"allow-lists", "user-temper", "temper never has a window in which it may schedule"},
             new String[] {"user-temper", "linger", "linger names a user that exists"},
-            new String[] {"user-temper", "user-tpc", "temper's uid is allocated first, so <T> is the same on every rebuilt host"},
             new String[] {"user-temper", "login-key", "the key lands in a home that belongs to temper"},
-            new String[] {"user-temper", "etc-temper", "<T> is read from the passwd line"},
+            new String[] {"user-temper", "etc-temper", "the terms are written only on a host whose uid temper is this provisioner's"},
             new String[] {"user-temper", "mirror", "git runs AS a uid that exists, in its own home"},
             new String[] {"mirror", "seed-host", "the agent's mirror exists before seed-host starts the host"},
-            new String[] {"user-temper", "sudoers", "the line names a user that exists"},
-            new String[] {"gate-files", "sudoers", "the line never points at an absent broker"},
             new String[] {"gate-files", "sudoers-update", "the rule never points at an absent entrypoint: the LIB move brings it"},
             new String[] {"sudoers-update", "seed-host", "the owner's update path is in place before seed-host acts"},
             new String[] {"gate-files", "terms-tree", "the ops/v2 tree install prunes LIB/terms, so the terms tree lands after it"},
             new String[] {"terms-tree", "seed-host", "seed-host runs LIB/terms/temper-terms, which must be installed before it acts (B1)"},
-            new String[] {"gate-files", "ledger", "the ledger pins installed bytes, the gate's among them"},
+            new String[] {"gate-files", "ledger", "the ledger step records what the run installed"},
             new String[] {"etc-temper", "ledger", "the ledger pins the installed inputs"},
-            new String[] {"seed-host", "ledger", "the ledger line is the LAST line and describes what seed-host left in the rows (C-V247-R1 addendum a)"},
-            new String[] {"sudoers", "seed-host", "the gate is usable before seed-host acts"},
+            new String[] {"seed-host", "ledger", "the ledger line is the LAST line and comes after seed-host's own"},
             new String[] {"login-key", "seed-host", "the host is reachable as temper before seed-host acts"});
     static final Pattern ACT = Pattern.compile("^act  (\\S+) done$", Pattern.MULTILINE);
     static final String V1 = "aether";
     static final Pattern PLAN = Pattern.compile("^plan (\\S+)\\s", Pattern.MULTILINE);
     /// The foreign-state inputs, one per guard: each must be refused with nothing written (L2 F3).
-    static final List<String> FOREIGN = List.of("uid tpc not ours", "unlocked recorded temper", "unlocked recorded tpc", "cron.allow other content",
-                                                "at.allow other content", "symlinked authorized_keys", "foreign gate lib file", "foreign terms before uid temper",
+    static final List<String> FOREIGN = List.of("unlocked recorded temper", "symlinked authorized_keys", "foreign lib file", "foreign terms before uid temper",
                                                 "foreign ledger line 1", "ledger line 1 is gate", "ledger line 1 is restore", "ledger line 1 is an unknown word",
-                                                "rows differ after a run", "mirror is not a bare repository");
+                                                "mirror is not a bare repository");
 
     private ProvisionScenarios() {}
 
@@ -105,30 +99,17 @@ final class ProvisionScenarios {
     static void result(Path script, Path work) throws Exception {
         var f = fresh(work);
 
-        for (var owner : List.of("backup", "temper", V1)) {
-            f.plant("var/spool/cron/crontabs/" + owner, "# crontab of " + owner + "\n");
-        }
-
         var r = f.live(script);
 
         assertThat(r.rc()).as("<<RUN-CRASH result r rc>> %s", r.out()).isZero();
 
         var root = f.root;
-        var cron = Files.readString(root.resolve("etc/cron.allow"));
-        var at = Files.readString(root.resolve("etc/at.allow"));
-        var rows = Files.readString(root.resolve("etc/temper/host-gates.rows"));
         var passwd = Files.readString(root.resolve("etc/passwd"));
         var temperUid = passwd.lines().filter(l -> l.startsWith("temper:")).findFirst().orElseThrow().split(":")[2];
 
-        assertThat(cron).as("<<result allow lists>>").isEqualTo("backup\nroot\n");
-        assertThat(at).isEqualTo("backup\nroot\n");
-        assertThat(rows).contains("uid " + temperUid).contains("sha256:" + ProvisionFixture.DIGEST).doesNotContain("<T>").doesNotContain("<D>");
         assertThat(Files.readString(root.resolve("etc/temper/terms"))).as("<<result terms file is the commit's blob for the host>>").isEqualTo(ProvisionFixture.TERMS);
         assertThat(Files.exists(root.resolve("etc/temper/standing"))).as("<<result no standing file>>").isFalse();
         assertThat(Files.exists(root.resolve("etc/temper/hosts.map"))).as("<<result hosts.map is dropped (C-134N 2)>>").isFalse();
-        assertThat(Files.readString(root.resolve("etc/temper/admins"))).as("<<result admins holds the invoking owner and nobody else (C-V276-R1 2)>>").isEqualTo("owner\n");
-        assertThat(java.nio.file.Files.getPosixFilePermissions(root.resolve("etc/temper/admins"))).as("<<result admins is root-only>>")
-                                                                                                       .isEqualTo(java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
         assertThat(Files.exists(root.resolve("etc/systemd/system/user-" + temperUid + ".slice.d/90-temper.conf"))).as("<<result the user slice cap is seed-host's alone (C-SH-PLAN 6)>>").isFalse();
         assertThat(Files.readString(root.resolve("etc/ssh/authorized_keys/temper"))).as("<<result login key at the root-owned path>>").isEqualTo(ProvisionFixture.KEY + "\n");
         assertThat(Files.exists(root.resolve("home/temper/.ssh"))).as("<<result nothing under ~temper/.ssh>>").isFalse();
@@ -147,14 +128,14 @@ final class ProvisionScenarios {
         assertThat(fields).as("<<result ledger line is the 6-field form>>").hasSize(6);
         assertThat(fields[0]).as("<<result ledger UTC>>").matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z");
         assertThat(fields[1]).isEqualTo("provision");
-        assertThat(fields[2]).as("<<result ledger md5 rows (the substituted bytes as installed)>>").isEqualTo(md5(rows));
+        assertThat(fields[2]).as("<<result ledger field 3 is the hash of the stage's inputs>>").matches("[0-9a-f]{32}");
         assertThat(fields[3]).as("<<result ledger md5 terms (the blob's)>>").isEqualTo(md5(ProvisionFixture.TERMS));
-        assertThat(fields[4]).as("<<result ledger rev (md5 of the unsubstituted rows at the tip)>>").isEqualTo(md5(Files.readString(f.src.resolve("ops/v2/gate/rows/host-gates.rows"))));
-        assertThat(fields[2]).as("<<result substituted and unsubstituted rows differ>>").isNotEqualTo(fields[4]);
+        assertThat(fields[4]).as("<<result ledger rev: a stage has no revision of its own>>").isEqualTo("none");
+        assertThat(fields[2]).as("<<result the two stages hash their own inputs>>").isNotEqualTo(ledger.get(1).split(" ")[2]);
         assertThat(fields[5]).as("<<result ledger sha is --tip>>").isEqualTo(f.tip());
         assertThat(ledger.get(0).split(" ")[5]).as("<<result the bootstrap's line names the tip>>").isEqualTo(f.tip());
 
-        for (var rel : List.of("etc/cron.allow", "etc/at.allow", "etc/sudoers.d/temper-gate", "etc/subuid", "etc/subgid", "etc/ssh/authorized_keys/temper", "etc/ssh/sshd_config.d/90-temper-login.conf",
+        for (var rel : List.of("etc/sudoers.d/temper-update", "etc/subuid", "etc/subgid", "etc/ssh/authorized_keys/temper", "etc/ssh/sshd_config.d/90-temper-login.conf",
                                "etc/temper/ledger")) {
             assertThat(Files.readString(root.resolve(rel)).toLowerCase()).as(rel).doesNotContain(V1);
         }
@@ -170,6 +151,10 @@ final class ProvisionScenarios {
 
         var before = f.snapshot();
         var traceBefore = f.traceText();
+        var dry = f.dry(script);
+
+        assertThat(dry.rc()).as("<<secondRunSkips dry rc>> %s", dry.out()).isZero();
+
         var r = f.live(script);
 
         assertThat(r.rc()).as("<<secondRunSkips r rc>> %s", r.out()).isZero();
@@ -220,13 +205,13 @@ final class ProvisionScenarios {
     static void foreignFileRefusedBeforeAnyWrite(Path script, Path work) throws Exception {
         var f = fresh(work);
 
-        f.plant("etc/sudoers.d/temper-gate", "temper ALL=(ALL) NOPASSWD: ALL\n");
+        f.plant("etc/sudoers.d/temper-update", "temper ALL=(ALL) NOPASSWD: ALL\n");
 
         var before = f.snapshot();
         var r = f.live(script);
 
         assertThat(r.rc()).as("<<foreignFileRefusedBeforeAnyWrite r rc>> %s", r.out()).isEqualTo(3);
-        assertThat(r.out()).containsPattern("plan sudoers\\s+REFUSE");
+        assertThat(r.out()).containsPattern("plan sudoers-update\\s+REFUSE");
         assertThat(f.snapshot()).as("<<foreignFileRefusedBeforeAnyWrite root unchanged>>").isEqualTo(before);
         assertThat(f.traceText()).as("<<foreignFileRefusedBeforeAnyWrite no tool called>>").isEmpty();
     }
@@ -259,20 +244,6 @@ final class ProvisionScenarios {
         assertThat(r.rc()).as("<<flagAbsentRefused r rc>> %s", r.out()).isEqualTo(3);
         assertThat(r.out()).contains("--create-home");
         assertThat(f.snapshot()).as("<<flagAbsentRefused root unchanged>>").isEqualTo(before);
-    }
-
-    /// `visudo --check --file` runs on the check copy under /run/temper-provision, before the sudoers file exists; a rejection leaves no sudoers file.
-    static void visudoGuardsTheLine(Path script, Path work) throws Exception {
-        var f = fresh(work);
-
-        f.flag("visudo.reject");
-
-        var r = f.live(script);
-
-        assertThat(r.rc()).as("<<visudoGuardsTheLine r rc>> %s", r.out()).isEqualTo(4);
-        assertThat(Files.exists(f.root.resolve("etc/sudoers.d/temper-gate"))).as("<<a rejected sudoers copy leaves no final file>>").isFalse();
-        assertThat(f.traceText()).as("<<visudo runs before the final file exists>>").contains("visudo copy final-absent " + f.root.resolve("run/temper-provision/")).doesNotContain("final-present");
-        assertThat(f.traceText()).as("<<the whole configuration is never checked after a rejected copy>>").doesNotContain("visudo whole");
     }
 
     /// A step that fails (sshd -t) ends the run with exit 4; after the cause is gone the next run SKIPs what was done and finishes the rest.
@@ -349,33 +320,24 @@ final class ProvisionScenarios {
     static void foreignRefused(String input, Path script, Path work) throws Exception {
         var f = fresh(work);
 
-        if (List.of("symlinked authorized_keys", "foreign ledger line 1", "ledger line 1 is gate", "ledger line 1 is restore", "ledger line 1 is an unknown word", "rows differ after a run", "mirror is not a bare repository").contains(input)) {
+        if (List.of("symlinked authorized_keys", "foreign ledger line 1", "ledger line 1 is gate", "ledger line 1 is restore", "ledger line 1 is an unknown word", "mirror is not a bare repository").contains(input)) {
             assertThat(f.live(script).rc()).as("<<RUN-CRASH foreign setup>>").isZero();
         }
 
         switch (input) {
-            case "uid tpc not ours" -> f.appendPasswd("tpc:x:1002:1002:somebody else:/nonexistent:/usr/sbin/nologin");
             case "unlocked recorded temper" -> {
                 f.appendPasswd("temper:x:1005:1005:temper (provisioned):/home/temper:/bin/bash");
                 f.appendShadow("temper:$6$salt$hash:19000:0:99999:7:::");
                 f.plant("etc/temper/provisioned", "temper 1005\n");
             }
-            case "unlocked recorded tpc" -> {
-                f.appendPasswd("tpc:x:1006:1006:temper drift scratch (provisioned):/nonexistent:/usr/sbin/nologin");
-                f.appendShadow("tpc:$6$salt$hash:19000:0:99999:7:::");
-                f.plant("etc/temper/provisioned", "tpc 1006\n");
-            }
-            case "cron.allow other content" -> f.plant("etc/cron.allow", "somebody\n");
-            case "at.allow other content" -> f.plant("etc/at.allow", "somebody\n");
             case "symlinked authorized_keys" -> f.symlink("etc/ssh/authorized_keys/temper", f.root.resolve("etc/passwd"));
-            case "foreign gate lib file" -> f.plant("usr/local/lib/temper-v2/gate/lib/drift-read", "#!/bin/sh\n# not ours\n");
+            case "foreign lib file" -> f.plant("usr/local/lib/temper-v2/lib/stage-key", "#!/bin/sh\n# not ours\n");
             case "foreign terms before uid temper" -> f.plant("etc/temper/terms", "x y z\n");
             case "foreign ledger line 1" -> lineOneAct(f, "provisioX");
             // C-V247-G2 (3): line 1 is a `provision` or a `seed-host` line and no other act id
             case "ledger line 1 is gate" -> lineOneAct(f, "gate");
             case "ledger line 1 is restore" -> lineOneAct(f, "restore");
             case "ledger line 1 is an unknown word" -> lineOneAct(f, "frobnicate");
-            case "rows differ after a run" -> f.plant("etc/temper/host-gates.rows", "# not the provisioner's rows\n");
             case "mirror is not a bare repository" -> {
                 var mirror = f.root.resolve("home/temper/.temper/mirror/pragmaticalabs/pragmatica.git");
 
@@ -420,15 +382,17 @@ final class ProvisionScenarios {
         assertThat(f.traceText().lines().filter(l -> l.equals("seed-host apply")).count()).as("<<seed-host was called again>>").isEqualTo(2);
     }
 
-    /// The ledger holds a seed-host line written by hand, not by the fake, whose terms md5 is the installed terms': seed-host is SKIP and is not called again.
+    /// The ledger holds a seed-host line written by hand, not by the fake, carrying seed-host's inputs and the installed terms' md5: seed-host is SKIP and is not
+    /// called again.
     static void seedHostIsSkippedOnASeedHostLine(Path script, Path work) throws Exception {
         var f = fresh(work);
 
         assertThat(f.live(script).rc()).as("<<RUN-CRASH seed rule setup>>").isZero();
 
         var ledger = f.root.resolve("etc/temper/ledger");
-        var provision = Files.readString(ledger).lines().filter(l -> l.split(" ")[1].equals("provision")).reduce((x, y) -> y).orElseThrow();
-        var fields = provision.split(" ");
+        var lines = Files.readAllLines(ledger);
+        var provision = lines.stream().filter(l -> l.split(" ")[1].equals("provision")).reduce((x, y) -> y).orElseThrow();
+        var fields = lines.stream().filter(l -> l.split(" ")[1].equals("seed-host")).findFirst().orElseThrow().split(" ");
 
         Files.writeString(ledger, provision + "\n2026-02-02T00:00:00Z seed-host " + fields[2] + " " + fields[3] + " by-hand " + fields[5] + "\n");
 
@@ -473,7 +437,7 @@ final class ProvisionScenarios {
 
         Files.writeString(p, Files.readString(p) + line);
         f.srcGit("add", ".");
-        f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "open conflict");
+        f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "change");
     }
 
     static void sliceIsSeedHostsAlone(Path script, Path work) throws Exception {
@@ -590,20 +554,6 @@ final class ProvisionScenarios {
         assertThat(r.out()).as("<<item2 DONE not printed>>").doesNotContain("DONE tip");
     }
 
-    static void openConflictRefused(String input, Path script, Path work) throws Exception {
-        var f = fresh(work);
-        var rows = "ops/v2/gate/rows/host-gates.rows";
-
-        switch (input) {
-            case "rows: pre row carries <A>" -> appendAndCommit(f, rows, "pre: test -d /home/<A> | target: uid <T>\n");
-            case "rows: own row carries <A>" -> appendAndCommit(f, rows, "own: <A> | target: uid <T>\n");
-            case "rows: indented act carries <A>" -> appendAndCommit(f, rows, "  act: gate /usr/bin/chown <A> /x | target: uid <T>\n");
-            default -> throw new IllegalArgumentException(input);
-        }
-
-        refusedUntouched(f, script, "item3 " + input);
-    }
-
     static void lookalikeTemperRefused(Path script, Path work) throws Exception {
         var f = fresh(work);
 
@@ -633,34 +583,7 @@ final class ProvisionScenarios {
 
         Files.write(passwd, lines);
 
-        if (name.equals("temper")) {
-            // everything the uid fed into (rows, ledger md5) is made consistent with the NEW uid, so the only thing left that can refuse is the identity
-            var rows = f.root.resolve("etc/temper/host-gates.rows");
-            var newRows = Files.readString(rows).replace("1001", "4242");
-            var ledger = f.root.resolve("etc/temper/ledger");
-            var ledgerLines = new ArrayList<>(Files.readAllLines(ledger));
-            var last = ledgerLines.size() - 1;
-            var fields = ledgerLines.get(last).split(" ");
-
-            fields[2] = md5(newRows);
-            ledgerLines.set(last, String.join(" ", fields));
-            Files.writeString(rows, newRows);
-            Files.write(ledger, ledgerLines);
-        }
-
         refusedUntouched(f, script, "item4 replaced " + name);
-    }
-
-    static void sudoTargetIsThePlanPath(Path script, Path work) throws Exception {
-        var f = fresh(work);
-        var r = f.live(script);
-
-        assertThat(r.rc()).as("<<RUN-CRASH item5 rc>> %s", r.out()).isZero();
-        assertThat(Files.readString(f.root.resolve("etc/sudoers.d/temper-gate"))).as("<<item5 sudoers line>>")
-                                                                                  .isEqualTo("temper ALL=(root) NOPASSWD: /usr/local/lib/temper-v2/gate/temper-gate\n");
-        assertThat(Files.readString(f.root.resolve("usr/local/lib/temper-v2/gate/temper-gate"))).as("<<item5 the broker is at the sudo target>>")
-                                                                                             .isEqualTo(f.srcGit("show", "HEAD:ops/v2/gate/temper-gate").out());
-        assertThat(Files.isExecutable(f.root.resolve("usr/local/lib/temper-v2/gate/temper-gate"))).as("<<item5 the broker is executable>>").isTrue();
     }
 
     static void otherAppenderIsNotSeedHostDone(Path script, Path work) throws Exception {

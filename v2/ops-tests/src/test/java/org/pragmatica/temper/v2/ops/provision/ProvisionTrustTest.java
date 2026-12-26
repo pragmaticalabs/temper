@@ -9,6 +9,8 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -20,13 +22,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// else can write, and acts on the canonical root. Behavioural: a planted link or a writable component is REFUSE with nothing written,
 /// whatever mechanism the fix uses. [guess: the owner half of the invariant (a component owned by another uid) cannot be built in a fake root
 /// without being root; it is a rehearsal-host check, listed in the facts.]
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionTrustTest {
     @TempDir
     Path work;
 
     static Stream<String> afterARun() {
         return Stream.of("link: /etc/ssh/authorized_keys", "link: /etc/ssh/sshd_config.d", "link: /usr/local/lib/temper-v2", "link: /etc/temper", "link: /usr/local/lib",
-                         "link: /etc/sudoers.d", "writable: /usr/local/lib/temper-v2", "writable: /usr/local/lib/temper-v2/gate/lib",
+                         "link: /etc/sudoers.d", "writable: /usr/local/lib/temper-v2", "writable: /usr/local/lib/temper-v2/tool/lib",
                          "writable: /etc/temper", "writable: /etc/ssh/authorized_keys", "writable: /etc/ssh/sshd_config.d", "writable: /etc/sudoers.d");
     }
 
@@ -39,7 +43,7 @@ class ProvisionTrustTest {
             case "link: /usr/local/lib" -> f.moveAndLink("usr/local/lib");
             case "link: /etc/sudoers.d" -> f.moveAndLink("etc/sudoers.d");
             case "writable: /usr/local/lib/temper-v2" -> f.chmod("usr/local/lib/temper-v2", "rwxrwxrwx");
-            case "writable: /usr/local/lib/temper-v2/gate/lib" -> f.chmod("usr/local/lib/temper-v2/gate/lib", "rwxrwxrwx");
+            case "writable: /usr/local/lib/temper-v2/tool/lib" -> f.chmod("usr/local/lib/temper-v2/tool/lib", "rwxrwxrwx");
             case "writable: /etc/temper" -> f.chmod("etc/temper", "rwxrwxr-x");
             case "writable: /etc/ssh/authorized_keys" -> f.chmod("etc/ssh/authorized_keys", "rwxrwx---");
             case "writable: /etc/ssh/sshd_config.d" -> f.chmod("etc/ssh/sshd_config.d", "rwxrwxrwx");

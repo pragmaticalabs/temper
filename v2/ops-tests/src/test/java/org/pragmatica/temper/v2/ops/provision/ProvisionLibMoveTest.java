@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Execution(ExecutionMode.CONCURRENT)
 class ProvisionLibMoveTest {
     private static final String LIB = "usr/local/lib/temper-v2";
-    private static final String BROKER = LIB + "/gate/temper-gate";
+    private static final String BROKER = LIB + "/tool/broker";
     private static final String BROKER_B = "#!/usr/bin/python3 -IS\n# the broker, stand-in, next release\n";
     private static final String BROKER_A = "#!/usr/bin/python3 -IS\n# the broker, stand-in\n";
     private static final String TERMS_PROGRAM_B = "#!/usr/bin/python3 -I\n# temper-terms, stand-in, next release\n" + ProvisionFixture.CHECK_STUB;
@@ -113,7 +113,7 @@ class ProvisionLibMoveTest {
     }
 
     private static String commitB(ProvisionFixture f) throws Exception {
-        Files.writeString(f.src.resolve("ops/v2/gate/temper-gate"), BROKER_B);
+        Files.writeString(f.src.resolve("ops/v2/tool/broker"), BROKER_B);
         Files.writeString(f.src.resolve(ProvisionFixture.TERMS_PROGRAM), TERMS_PROGRAM_B);
         Files.createDirectories(f.src.resolve("ops/v2/release"));
         Files.writeString(f.src.resolve("ops/v2/release/temper-release"), "#!/bin/sh\n# a file only B has, stand-in\n");  // a name A lacks: the move must bring new files, not only changed ones
@@ -139,6 +139,14 @@ class ProvisionLibMoveTest {
         return Files.readAllLines(f.root.resolve("etc/temper/ledger")).stream().filter(l -> !l.isBlank()).toList();
     }
 
+    /// A move between A and B changes the terms program, an input of seed-host: the move's line, seed-host's, then the ledger step's, all naming `tip`.
+    private static void assertMoveLines(List<String> ledger, int before, String tip) {
+        var appended = ledger.subList(before, ledger.size());
+
+        assertThat(appended.stream().map(l -> l.split(" ")[1]).toList()).as("<<lib-move the lines the move appends>>").containsExactly("provision", "seed-host", "provision");
+        assertThat(appended).as("<<lib-move every appended line names the tip>>").allMatch(l -> tipOf(l).equals(tip));
+    }
+
     private static String tipOf(String ledgerLine) {
         var fields = ledgerLine.split(" ");
 
@@ -159,9 +167,8 @@ class ProvisionLibMoveTest {
         assertThat(Files.readString(f.root.resolve(BROKER))).as("<<lib-move LIB holds B's broker>>").isEqualTo(BROKER_B);
         assertThat(Files.readString(f.root.resolve(TERMS_INSTALLED))).as("<<lib-move LIB/terms holds B's program>>").isEqualTo(TERMS_PROGRAM_B);
         assertThat(Files.exists(f.root.resolve(LIB + "/release/temper-release"))).as("<<lib-move LIB holds a file only B has>>").isTrue();
-        assertThat(Files.readString(f.root.resolve(LIB + ".prev/gate/temper-gate"))).as("<<lib-move the old tree is kept at LIB.prev>>").isEqualTo(BROKER_A);
-        assertThat(ledger(f)).as("<<lib-move the ledger gains one line>>").hasSize(linesBefore + 1);
-        assertThat(tipOf(ledger(f).getLast())).as("<<lib-move the ledger records B>>").isEqualTo(h.b());
+        assertThat(Files.readString(f.root.resolve(LIB + ".prev/tool/broker"))).as("<<lib-move the old tree is kept at LIB.prev>>").isEqualTo(BROKER_A);
+        assertMoveLines(ledger(f), linesBefore, h.b());
         assertThat(ledger(f).get(linesBefore - 1)).as("<<lib-move the previous line still names A>>").endsWith(h.a());
     }
 
@@ -227,7 +234,7 @@ class ProvisionLibMoveTest {
         var f = h.f();
 
         // D descends from B; the ledger is made to say B while LIB holds A's tree: the ledgered tip is not what LIB holds
-        Files.writeString(f.src.resolve("ops/v2/gate/lib/controller-hosts"), "#!/usr/bin/python3 -IS\n# controller-hosts, third\n");
+        Files.writeString(f.src.resolve("ops/v2/tool/lib/controller-hosts"), "#!/usr/bin/python3 -IS\n# controller-hosts, third\n");
         f.srcGit("add", ".");
         f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "D");
 
@@ -306,13 +313,12 @@ class ProvisionLibMoveTest {
 
         assertThat(r.rc()).as("<<RUN-CRASH lib-move ledger after the stop>> %s", r.out()).isZero();
         assertThat(r.out()).as("<<lib-move the next run gates again and appends the move's line>>").containsPattern("plan gate-files\\s+DO\\s+append the move's ledger line")
-                           .containsPattern("plan ledger\\s+SKIP");
-        assertThat(ledger(f)).as("<<lib-move the ledger gains the move's line>>").hasSize(lines.size() + 1);
-        assertThat(tipOf(ledger(f).getLast())).as("<<lib-move the line names B>>").isEqualTo(h.b());
+                           .containsPattern("plan seed-host\\s+DO").containsPattern("plan ledger\\s+DO");
+        assertMoveLines(ledger(f), lines.size(), h.b());
     }
 
     private static String commitMore(ProvisionFixture f, String name) throws Exception {
-        Files.writeString(f.src.resolve("ops/v2/gate/lib/controller-hosts"), "#!/usr/bin/python3 -IS\n# controller-hosts, " + name + "\n");
+        Files.writeString(f.src.resolve("ops/v2/tool/lib/controller-hosts"), "#!/usr/bin/python3 -IS\n# controller-hosts, " + name + "\n");
         f.srcGit("add", ".");
         f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", name);
 
@@ -333,7 +339,7 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        Files.writeString(f.src.resolve("ops/v2/gate/temper-gate"), BROKER_B + "# edited after the commit\n");
+        Files.writeString(f.src.resolve("ops/v2/tool/broker"), BROKER_B + "# edited after the commit\n");
         refused(f, h.b(), "not a clean checkout of the tip");
     }
 
@@ -342,7 +348,7 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        Files.writeString(f.src.resolve("ops/v2/gate/planted"), "x\n");
+        Files.writeString(f.src.resolve("ops/v2/tool/planted"), "x\n");
         refused(f, h.b(), "which the commit does not");
     }
 
@@ -353,8 +359,8 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        Files.createSymbolicLink(f.src.resolve("ops/v2/gate/linked"), f.src.resolve("ops/v2/lib"));
-        refused(f, h.b(), "symlink at gate/linked");
+        Files.createSymbolicLink(f.src.resolve("ops/v2/tool/linked"), f.src.resolve("ops/v2/lib"));
+        refused(f, h.b(), "symlink at tool/linked");
     }
 
     /// The other half of F1: a commit whose ops/v2 holds a link (any target) is never a tree root-io accepts, so no checkout's link can match one. A pin: root-io refused such a
@@ -364,7 +370,7 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        Files.createSymbolicLink(f.src.resolve("ops/v2/gate/linked"), Path.of("lib"));
+        Files.createSymbolicLink(f.src.resolve("ops/v2/tool/linked"), Path.of("lib"));
         f.srcGit("add", ".");
         f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "C with a link");
 
@@ -382,7 +388,7 @@ class ProvisionLibMoveTest {
     @Test
     void ciApiWithoutTheTestSeamIsUsageAndTheServerIsNeverAsked() throws Exception {
         var f = ProvisionScenarios.fresh(work);
-        var command = List.of(f.install(ProvisionFixture.SCRIPT).toString(), "--src", f.src.toString(), "--digest", ProvisionFixture.DIGEST,
+        var command = List.of(f.install(ProvisionFixture.SCRIPT).toString(), "--src", f.src.toString(), 
                               "--login-key", ProvisionFixture.KEY_ARG, "--host", ProvisionFixture.HOST, "--tip", f.tip(), "--ci-api", ciBase());
         var r = ProvisionFixture.run(command, Map.of());
 
@@ -527,7 +533,7 @@ class ProvisionLibMoveTest {
     void aCheckoutMissingAFileOfTheTipIsRefused() throws Exception {
         var h = provisionedAtA();
 
-        Files.delete(h.f().src.resolve("ops/v2/gate/lib/drift-read"));
+        Files.delete(h.f().src.resolve("ops/v2/tool/lib/reader"));
         refused(h.f(), h.b(), "not a clean checkout of the tip");
     }
 
@@ -569,7 +575,7 @@ class ProvisionLibMoveTest {
     /// C = A plus one file, nothing changed: before v310 no file differed, so LIB was installed in place with no gate at all.
     private static String addOnly(Host h) throws Exception {
         h.f().srcGit("checkout", "-q", h.a());
-        Files.writeString(h.f().src.resolve("ops/v2/gate/lib/added-only"), "# a file A lacks, nothing else changed\n");
+        Files.writeString(h.f().src.resolve("ops/v2/tool/lib/added-only"), "# a file A lacks, nothing else changed\n");
 
         return commit(h.f(), "C adds only");
     }
@@ -592,9 +598,9 @@ class ProvisionLibMoveTest {
 
         assertThat(r.rc()).as("<<RUN-CRASH add-only move>> %s", r.out()).isZero();
         assertThat(asked).as("<<add-only: ci-ok of C was asked>>").anyMatch(q -> q.contains("/commits/" + c + "/"));
-        assertThat(Files.exists(f.root.resolve(LIB + "/gate/lib/added-only"))).as("<<add-only: LIB holds the added file>>").isTrue();
-        assertThat(Files.exists(f.root.resolve(LIB + ".prev/gate/lib/added-only"))).as("<<add-only: A's tree, without it, was exchanged to LIB.prev>>").isFalse();
-        assertThat(Files.readString(f.root.resolve(LIB + ".prev/gate/temper-gate"))).as("<<add-only: LIB.prev is A's tree>>").isEqualTo(BROKER_A);
+        assertThat(Files.exists(f.root.resolve(LIB + "/tool/lib/added-only"))).as("<<add-only: LIB holds the added file>>").isTrue();
+        assertThat(Files.exists(f.root.resolve(LIB + ".prev/tool/lib/added-only"))).as("<<add-only: A's tree, without it, was exchanged to LIB.prev>>").isFalse();
+        assertThat(Files.readString(f.root.resolve(LIB + ".prev/tool/broker"))).as("<<add-only: LIB.prev is A's tree>>").isEqualTo(BROKER_A);
         assertThat(tipOf(ledger(f).getLast())).as("<<add-only: the ledger names C>>").isEqualTo(c);
     }
 
@@ -637,7 +643,7 @@ class ProvisionLibMoveTest {
 
         f.srcGit("checkout", "-q", h.a());
         f.srcGit("checkout", "-q", "--orphan", "orphan");
-        Files.writeString(f.src.resolve("ops/v2/gate/lib/orphan-added"), "# extra file on a commit with no parent\n");
+        Files.writeString(f.src.resolve("ops/v2/tool/lib/orphan-added"), "# extra file on a commit with no parent\n");
 
         var orphan = commit(f, "orphan: A's files and one more");
 
@@ -665,8 +671,8 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        f.plant(LIB + "/gate/lib/planted", "# not the tip's\n");
-        f.chmod(LIB + "/gate/lib/planted", "rw-r--r--");
+        f.plant(LIB + "/tool/lib/planted", "# not the tip's\n");
+        f.chmod(LIB + "/tool/lib/planted", "rw-r--r--");
         refused(f, h.a(), "LIB has drifted from the ledgered tip " + h.a());
     }
 
@@ -675,7 +681,7 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        Files.delete(f.root.resolve(LIB + "/gate/lib/drift-read"));
+        Files.delete(f.root.resolve(LIB + "/tool/lib/reader"));
         refused(f, h.a(), "LIB has drifted from the ledgered tip " + h.a());
     }
 
@@ -693,9 +699,8 @@ class ProvisionLibMoveTest {
         assertThat(r.rc()).as("<<RUN-CRASH rollback>> %s", r.out()).isZero();
         assertThat(r.out()).as("<<rollback: gate-files plans the rollback>>").containsPattern("plan gate-files\\s+DO\\s+roll LIB back from " + h.b() + " to " + h.a());
         assertThat(Files.readString(f.root.resolve(BROKER))).as("<<rollback: LIB is A's tree>>").isEqualTo(BROKER_A);
-        assertThat(Files.readString(f.root.resolve(LIB + ".prev/gate/temper-gate"))).as("<<rollback: LIB.prev holds B's tree>>").isEqualTo(BROKER_B);
-        assertThat(ledger(f)).as("<<rollback: one ledger line>>").hasSize(lines.size() + 1);
-        assertThat(tipOf(ledger(f).getLast())).as("<<rollback: the line names A>>").isEqualTo(h.a());
+        assertThat(Files.readString(f.root.resolve(LIB + ".prev/tool/broker"))).as("<<rollback: LIB.prev holds B's tree>>").isEqualTo(BROKER_B);
+        assertMoveLines(ledger(f), lines.size(), h.a());
 
         var again = f.provisionWithTip(ProvisionFixture.SCRIPT, h.a(), "--live");
 
