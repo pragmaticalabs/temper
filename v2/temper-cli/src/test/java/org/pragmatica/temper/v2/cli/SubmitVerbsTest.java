@@ -41,7 +41,7 @@ class SubmitVerbsTest {
 
     @Test
     void build_bundlesUploadsThenSubmitsASpecNamingTheHeadAndTheBlob() {
-        var answer = run("build", "--src", "work", "--repo", "pragmaticalabs/temper", "--lane", "lane-a", "--mem", "8",
+        var answer = run("build", "--src", "work", "--repo", "pragmaticalabs/temper", "--lane", "lane-a", "--mem", "8", "--mem-reason", "needs 8",
                          "--tests", "FooTest#bar,BazTest", "--net", "isolated", "--deadline", "15", "--host", "cloudbb-11",
                          "--", "test", "-pl", "v2", "-am");
 
@@ -316,7 +316,7 @@ class SubmitVerbsTest {
         assertThat(submittedBody().spec().memGiB()).isEqualTo(Option.some(4));
 
         submitted.clear();
-        assertThat(submit("build", List.of("--tests", "FooTest", "--mem", "6"), List.of("-pl", "x", "-am", "test")).code()).isZero();
+        assertThat(submit("build", List.of("--tests", "FooTest", "--mem", "6", "--mem-reason", "r"), List.of("-pl", "x", "-am", "test")).code()).isZero();
         assertThat(submittedBody().spec().memGiB()).isEqualTo(Option.some(6));
     }
 
@@ -436,6 +436,58 @@ class SubmitVerbsTest {
         assertThat(over.err()).contains("--full-reason must be 1 to 200 characters");
         assertThat(calls).isEmpty();
         assertThat(submit("build", List.of("--mem", "4", "--full-reason", "x".repeat(200)), List.of("verify")).code()).isZero();
+    }
+
+    /// #623: each small shape that asks above 4 GiB without a reason is booked at 4, and one line says so.
+    @Test
+    void aSmallBuildAskingMoreThanFourGiB_isBookedAtFour_andSaysSo() {
+        var small = List.of(List.of("--mem", "8"), List.of("--mem", "6", "--tests", "A,B#x,B#y,C"));
+        var commands = List.of(List.of("-pl", "v2/temper-cli", "-am", "clean", "test-compile"),
+                               List.of("-pl", "aether/node", "-am", "test"));
+
+        for (var index = 0; index < small.size(); index++) {
+            submitted.clear();
+
+            var answer = submit("build", small.get(index), commands.get(index));
+
+            assertThat(answer.code()).as(answer.err()).isZero();
+            assertThat(answer.out()).isEqualTo("ticket t-9\n");
+            assertThat(answer.err()).startsWith("booked at 4 GiB, not " + small.get(index).get(1) + ": ").endsWith("\n").containsOnlyOnce("\n");
+            assertThat(submittedBody().spec().memGiB()).isEqualTo(Option.some(4));
+        }
+    }
+
+    @Test
+    void anythingElse_orAReason_isBookedAsAsked() {
+        var compile = List.of("-pl", "x", "-am", "test-compile");
+        var test = List.of("-pl", "x", "-am", "test");
+
+        kept(List.of("--mem", "8", "--mem-reason", "killed at 4"), compile);
+        kept(List.of("--mem", "8", "--tests", "A", "--mem-reason", "killed at 4"), test);
+        kept(List.of("--mem", "6"), List.of("test-compile"));
+        kept(List.of("--mem", "6"), List.of("-pl", "!aether/ember", "-am", "test-compile"));
+        kept(List.of("--mem", "6", "--tests", "A"), List.of("-pl", "aether/ember", "-am", "test"));
+        kept(List.of("--mem", "6", "--tests", "A"), List.of("-pl", "x,:ember", "-am", "test"));
+        kept(List.of("--mem", "6", "--tests", "A,B,C,D"), test);
+        kept(List.of("--mem", "6", "--tests", "*Test"), test);
+        kept(List.of("--mem", "6", "--tests", "Foo*"), test);
+        kept(List.of("--mem", "6", "--tests", "A", "--its", "BIT"), List.of("-pl", "x", "-am", "verify"));
+        kept(List.of("--mem", "6"), test);
+        kept(List.of("--mem", "6"), List.of("-pl", "x", "-am", "-amd", "test-compile"));
+        kept(List.of("--mem", "6", "--bootstrap", "x"), compile);
+        kept(List.of("--mem", "4", "--tests", "A"), test);
+        kept(List.of("--mem", "2"), compile);
+    }
+
+    private void kept(List<String> flags, List<String> command) {
+        submitted.clear();
+
+        var answer = submit("build", flags, command);
+
+        assertThat(answer.code()).as(flags + " " + command + " " + answer.err()).isZero();
+        assertThat(answer.err()).as(flags + " " + command).isEmpty();
+        assertThat(submittedBody().spec().memGiB()).as(flags + " " + command)
+                                                   .isEqualTo(Option.some(Integer.parseInt(flags.get(1))));
     }
 
     private Cli.Answer run(String... args) {
