@@ -4,15 +4,19 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileStore;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
+import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -447,6 +451,15 @@ public sealed interface HostAdapters {
 
             return count;
         };
+    }
+
+    /// A file opened for reading (and for forcing to the disk): a channel that can read is opened here and nowhere else.
+    static Result<FileChannel> readChannel(Path file, Fn1<Cause, Throwable> failure, LinkOption... links) {
+        var options = new HashSet<OpenOption>(Arrays.asList(links));
+
+        options.add(StandardOpenOption.READ);
+
+        return Result.lift(failure, (ThrowingFn0<FileChannel>)() -> FileChannel.open(file, options));
     }
 
     /// The first `limit` bytes of a file and the file's whole length, no link followed: a file longer than the limit is never read whole.

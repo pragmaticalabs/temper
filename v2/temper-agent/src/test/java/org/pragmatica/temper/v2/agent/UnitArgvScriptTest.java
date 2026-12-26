@@ -73,4 +73,23 @@ class UnitArgvScriptTest {
         assertThat(command(vector(JobKind.EXEC, "verify", "-Dx=$HOME"))).containsExactly("verify", "-Dx=$HOME");
         assertThat(command(vector(JobKind.MUTATE, "verify", "-Dx=$HOME"))).containsExactly("verify", "-Dx=$HOME");
     }
+
+    private static List<String> selecting(JobKind kind, List<String> tests, String... args) {
+        var spec = Spec.spec("pragmaticalabs/temper", SHA, kind, List.of(args), tests, List.of(), Option.some(2), 1, false, List.of(), false, NetMode.HOST, Option.some(600), Option.none())
+                       .unwrap();
+        var argv = UnitArgv.unitArgv(UID, SCRIPT).unwrap().withLayout(UnitArgv.Layout.layout("/home/temper/.temper/ws", "/home/temper/.temper/mirror", "/home/temper/.temper/out", "/home/temper/.temper/jobs"));
+
+        return argv.start(TicketId.fromWire("t00000000001"), 2 * GIB, spec, Option.none()).unwrap();
+    }
+
+    @Test
+    void testcasesAreRequiredOfATestsSelectionWhosePhaseRunsTests() {
+        assertThat(phase(selecting(JobKind.BUILD, List.of("ATest"), "verify"))).contains("--require-testcases");
+        assertThat(phase(selecting(JobKind.EXEC, List.of("ATest"), "test"))).contains("--require-testcases");
+        assertThat(selecting(JobKind.BUILD, List.of(), "verify")).doesNotContain("--require-testcases");
+        assertThat(selecting(JobKind.BUILD, List.of("ATest"), "compile")).doesNotContain("--require-testcases");
+        assertThat(selecting(JobKind.BUILD, List.of("ATest"), "verify", "-DskipTests")).doesNotContain("--require-testcases");
+        assertThat(selecting(JobKind.BUILD, List.of("ATest"), "verify", "-Dmaven.test.skip=true")).doesNotContain("--require-testcases");
+        assertThat(phase(selecting(JobKind.BUILD, List.of("ATest"), "verify", "-DskipTests=false"))).contains("--require-testcases");
+    }
 }

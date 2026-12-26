@@ -5,6 +5,8 @@
 set -eu
 D=$1; S=$2; mode=${3:-}
 umask 022
+# no background git in the fixture's repositories: it makes and removes files while the script walks the mirror
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
 R=$D/root; T=$D/tools; ST=$D/state
 rm -rf "$D"; mkdir -p "$R" "$T" "$ST" "$D/work"
 for t in git env; do ln -s "$(command -v $t)" "$T/$t"; done
