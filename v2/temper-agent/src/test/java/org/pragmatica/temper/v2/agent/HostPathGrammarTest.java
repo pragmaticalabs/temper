@@ -33,8 +33,7 @@ class HostPathGrammarTest {
                                                                          Map.entry(HostPath.CGROUP_EVENTS, Grammar.CGROUP_EVENTS),
                                                                          Map.entry(HostPath.CGROUP_OOM_GROUP, Grammar.OOM_GROUP),
                                                                          Map.entry(HostPath.CGROUP_ROOT, Grammar.NO_TEXT),
-                                                                         Map.entry(HostPath.CGROUP_DIR, Grammar.NO_TEXT),
-                                                                         Map.entry(HostPath.ATQ, Grammar.NO_TEXT));
+                                                                         Map.entry(HostPath.CGROUP_DIR, Grammar.NO_TEXT));
 
     @Test
     void theTableOfThisTestNamesEveryEntry() {
