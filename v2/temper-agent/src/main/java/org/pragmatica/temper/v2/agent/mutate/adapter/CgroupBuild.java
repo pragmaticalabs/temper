@@ -86,13 +86,20 @@ public record CgroupBuild(CgroupTree tree,
         }
     }
 
+    /// What `Result.lift` caught: an `Error` it did not let through is a [Fatal] too.
+    private static Cause causeOf(Throwable thrown) {
+        return thrown instanceof Error error
+               ? Fatal.fatal(error)
+               : Causes.fromThrowable(thrown);
+    }
+
     /// The one place that owns the final kill: the sub-cgroup is killed exactly once on EVERY way out of a started build (it ended,
     /// any step of it failed, or it threw), after the run's own counters were read, and the failure is returned after the kill.
     /// BER (compensate by inverse): the kill undoes the start. A kill that fails after a run that already failed is absorbed: the
     /// run's own failure is the cause returned (the same failure either way reads as `NOT-RUN`, which carries no verdict); a kill that
     /// fails after a run that succeeded is the failure, since a daemon may still be running. Pinned by `CgroupBuildTest`.
     private Result<BuildEnd> killedAfter(String mid, ThrowingFn0<Result<BuildEnd>> run) {
-        var outcome = guarded(() -> Result.lift(Causes::fromThrowable, run).flatMap(result -> result));
+        var outcome = guarded(() -> Result.lift(CgroupBuild::causeOf, run).flatMap(result -> result));
 
         return tree.kill(mid)
                    .fold(killFailure -> outcome.flatMap(_ -> killFailure.<BuildEnd> result()),

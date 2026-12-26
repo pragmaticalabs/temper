@@ -281,14 +281,32 @@ public final class BoundedAttributes extends FilterInputStream {
                  : 2;
     }
 
+    /// The five predefined names, or a character reference to a character XML allows.
     private boolean validReference() {
         var name = new String(token, 1, tokenLength - 2, StandardCharsets.US_ASCII);
 
         return switch (name) {
             case "lt", "gt", "amp", "quot", "apos" -> true;
-            default -> name.matches("#[0-9]{1,7}") && legal(Integer.parseInt(name.substring(1))) || name.matches("#x[0-9a-fA-F]{1,6}") && legal(Integer.parseInt(name.substring(2),
-                                                                                                                                                                 16));
+            default -> name.startsWith("#x")
+                       ? numeric(2, 16)
+                       : name.startsWith("#") && numeric(1, 10);
         };
+    }
+
+    /// The reference's digits, from `skip` characters after the `&` to before the `;`.
+    private boolean numeric(int skip, int radix) {
+        var point = 0;
+        var digits = tokenLength - 2 - skip;
+
+        for (var at = 1 + skip; at < tokenLength - 1 && point >= 0; at++) {
+            var digit = Character.digit(token[at], radix);
+
+            point = digit < 0 || point > 0x10FFFF
+                    ? -1
+                    : point * radix + digit;
+        }
+
+        return digits > 0 && legal(point);
     }
 
     private boolean validCharacter() {
