@@ -8,8 +8,10 @@ Items: /etc/sudoers.d/temper-gate, the files host-gates.rows, admins, exceptions
 /etc/cron.allow, /etc/at.allow, and the system account tpc.
 
 --live is refused, with nothing removed, while the installed agent is one that still asks whether temper may use cron or at (its jar holds
-drift/EntryPoints.class): without the two allow files that agent reports a drift at every poll and accepts no work. The account tpc is
-removed only if /etc/temper/provisioned names it with the uid it has now, so an account somebody else made is never deleted. The two allow
+drift/EntryPoints.class): without the two allow files that agent reports a drift at every poll and accepts no work. It is refused too while the installed
+/usr/local/lib/temper-v2/install/temper-update is one that requires the two files: it would refuse every later update. The account tpc is
+removed only if /etc/temper/provisioned names it with the uid it has now, so an account somebody else made is never deleted;
+its line goes from that file with it. The two allow
 files are printed whole, so that they can be written back: with them gone cron and at answer to the distribution's own defaults again.
 
 --root DIR reads and writes below DIR (tests): no root needed, and userdel is DIR/usr/sbin/userdel.
@@ -27,6 +29,8 @@ FILES = ("etc/sudoers.d/temper-gate", "etc/temper/host-gates.rows", "etc/temper/
          "etc/temper/drift-baseline.json") + ALLOW
 ACCOUNT = "tpc"
 FENCE_CLASS = "org/pragmatica/temper/v2/agent/drift/EntryPoints.class"
+UPDATER = "usr/local/lib/temper-v2/install/temper-update"
+UPDATER_READY = b"An absent list is not a refusal."  # what an updater that works without the allow files says of them
 
 
 class Refuse(Exception):
@@ -94,8 +98,39 @@ def check_agent(root):
     print("agent    %s does not need the allow files" % directory)
 
 
+def check_updater(root):
+    try:
+        with open(os.path.join(root, UPDATER), "rb") as f:
+            ready = UPDATER_READY in f.read()
+    except FileNotFoundError:
+        print("updater  not installed")
+        return
+    except OSError as e:
+        raise Refuse("the installed temper-update cannot be read: %s" % e)
+    if not ready:
+        raise Refuse("the installed temper-update requires the cron and at allow files: update the host first")
+    print("updater  does not need the allow files")
+
+
+def forget(root, name, uid):
+    """drop the line `name uid` from /etc/temper/provisioned, by a rename"""
+    path = os.path.join(root, "etc/temper/provisioned")
+    with open(path, encoding="utf-8") as f:
+        kept = [line for line in f if line.split() != [name, uid]]
+    old = os.stat(path)
+    fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("".join(kept))
+        f.flush()
+        os.fchown(f.fileno(), old.st_uid, old.st_gid)
+        os.fchmod(f.fileno(), stat.S_IMODE(old.st_mode))
+        os.fsync(f.fileno())
+    os.rename(path + ".new", path)
+
+
 def remove(root):
     check_agent(root)
+    check_updater(root)
     entry = account(root, ACCOUNT)
     if entry and not recorded(root, ACCOUNT, entry[0]):
         raise Refuse("the account %s (uid %s) is not recorded in /etc/temper/provisioned" % (ACCOUNT, entry[0]))
@@ -104,7 +139,11 @@ def remove(root):
         print("removed  /%s" % path)
     if entry:
         done = subprocess.run([os.path.join(root, "usr/sbin/userdel"), ACCOUNT], stdin=subprocess.DEVNULL, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
-        print("removed  account %s" % ACCOUNT if done.returncode == 0 else "FAILED   userdel %s: exit %d" % (ACCOUNT, done.returncode))
+        if done.returncode != 0:
+            print("FAILED   userdel %s: exit %d" % (ACCOUNT, done.returncode))
+            return
+        print("removed  account %s" % ACCOUNT)
+        forget(root, ACCOUNT, entry[0])
 
 
 def main(argv):

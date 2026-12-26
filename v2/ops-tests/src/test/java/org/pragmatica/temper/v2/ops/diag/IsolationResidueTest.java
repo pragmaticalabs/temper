@@ -31,6 +31,8 @@ class IsolationResidueTest {
                                                       "etc/cron.allow",
                                                       "etc/at.allow");
 
+    private static final String UPDATER = "usr/local/lib/temper-v2/install/temper-update";
+
     @TempDir
     Path dir;
     private Path root;
@@ -51,6 +53,7 @@ class IsolationResidueTest {
                                             "#!/bin/sh\ngrep -v \"^$1:\" '" + root + "/etc/passwd' > '" + root + "/p' && mv '" + root + "/p' '" + root + "/etc/passwd'\n"),
                                       PosixFilePermissions.fromString("rwxr-xr-x"));
         agent("org/pragmatica/temper/v2/agent/drift/Drift.class");
+        write(UPDATER, Files.readString(SCRIPT.resolveSibling("../install/temper-update")));
     }
 
     @Test
@@ -73,6 +76,7 @@ class IsolationResidueTest {
         FILES.forEach(file -> assertThat(root.resolve(file)).doesNotExist());
         assertThat(root.resolve("etc/passwd")).content().contains("temper:x:990").doesNotContain("tpc");
         assertThat(root.resolve("etc/temper/ledger")).hasContent("kept");
+        assertThat(root.resolve("etc/temper/provisioned")).hasContent("temper 990");
 
         var again = run("--live");
 
@@ -90,6 +94,12 @@ class IsolationResidueTest {
     void aLiveRunRemovesNothingWhenTheAgentCannotBeRead() throws Exception {
         write("home/temper/.temper/agent-abc/agent.jar", "not a jar");
         assertRefused("jar cannot be read");
+    }
+
+    @Test
+    void aLiveRunRemovesNothingWhileTheUpdaterNeedsTheAllowFiles() throws Exception {
+        write(UPDATER, "Both allow-lists must exist\n");
+        assertRefused("update the host first");
     }
 
     @Test
@@ -158,7 +168,7 @@ class IsolationResidueTest {
         var builder = HermeticProcess.cleared(HermeticProcess.builder(command));
 
         builder.environment().put("PATH", "/usr/bin:/bin");
-        var rc = builder.redirectOutput(out.toFile()).redirectError(err.toFile()).start().waitFor();
+        var rc = HermeticProcess.start(builder.redirectOutput(out.toFile()).redirectError(err.toFile())).waitFor();
 
         return new Outcome(rc, Files.readString(out), Files.readString(err));
     }
