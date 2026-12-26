@@ -6,6 +6,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.pragmatica.lang.Cause;
@@ -79,6 +81,11 @@ public sealed interface GitSources {
                                                                 PomXml.pomXml(),
                                                                 root,
                                                                 paths));
+        }
+
+        @Override
+        public Result<Map<String, String>> texts(String directory, String sha, Set<String> paths) {
+            return GitScope.texts(directory, sha, paths::contains);
         }
 
         @Override
