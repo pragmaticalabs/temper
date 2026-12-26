@@ -172,6 +172,15 @@ class CliVerbsTest {
         }
     }
 
+    /// The subagent limit is help text: listed with the verbs and beside the right form of a wrong `wait` call.
+    @Test
+    void theSubagentWaitAdvice_isPartOfTheHelp() {
+        var advice = "subagents: --deadline <= 4, re-issue on DEADLINE";
+
+        assertThat(run().err()).contains(advice);
+        assertThat(run("wait", "--help").err()).contains(advice);
+    }
+
     /// A `wait` against a controller that answers every read with `verdict`, on a clock the sleeps advance.
     private Cli.Answer waiting(List<String> read, Option<Verdict> verdict, String subject) {
         var now = new Instant[]{Instant.parse("2026-12-05T10:00:00Z")};
