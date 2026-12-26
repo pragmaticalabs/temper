@@ -262,7 +262,7 @@ class RootIoGateTest {
 
     // ---- fix round 1, item 6: the gate is evidence only over a non-empty, named file set; no failure-dropping form passes -----------
 
-    private static final String LIST = "gate-scripts.txt";
+    private static final String LIST = "lib/root-io-scripts.txt";
     private static final String CLEAN = "#!/usr/bin/env bash\nset -euo pipefail\ntrue\n";
     private static final String CALLS_ROOT_IO = "#!/usr/bin/env bash\nset -euo pipefail\nROOT_IO=\"$HERE/../lib/root-io\"\ntrue\n";
 

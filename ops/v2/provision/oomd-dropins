@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# oomd-dropins on|off: the narrow root program the gate's two C7 acts run (C-V2-LAYOUT-B item 3, C-OOMD-PLAN). It writes three fixed files under
-# /etc/systemd and starts or stops `systemd-oomd`; no ledger, no gate input, no package install (the owner installs systemd-oomd), nothing else.
+# oomd-dropins on|off: the narrow root program of the rehearsal's C7 row (C-V2-LAYOUT-B item 3, C-OOMD-PLAN). It writes three fixed files under
+# /etc/systemd and starts or stops `systemd-oomd`; no ledger, no package install (the owner installs systemd-oomd), nothing else.
 #   on   : rows 1 and 2 (the distribution's oomd defaults: `kill` on every user manager, ManagedOOMSwap on the root slice), reload, and start
 #          systemd-oomd when it was stopped, writing row 3 first so `off` knows it was started here.
 #   off  : removes rows 1 and 2; stops systemd-oomd only when row 3 is there, then removes row 3 last (a failed stop leaves the marker, so a retry

@@ -23,7 +23,6 @@ ops/v2/provision/* RootIoGateTest
 - SeedHostPlanModeTest writes terms into a temp repo
 - TouchesCodeTest builds a temp git repo of not-code paths
 - NotCodeReadersTest this guard: names the forms and walks the test sources
-- InstallWrites walks a temp host root for its snapshot
 - SeedHostFixture walks the temp terra source and temp host trees
 - TunnelFixture walks temp work and root trees
 - InstallFixture walks temp work, root and --src trees

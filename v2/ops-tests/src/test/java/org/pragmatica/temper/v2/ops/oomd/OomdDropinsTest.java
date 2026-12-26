@@ -372,16 +372,7 @@ class OomdDropinsTest {
     /// The program is listed for the root-io gate and shipped executable.
     @Test
     void theRootIoGateListsTheProgramAndItIsExecutable() throws Exception {
-        assertThat(Files.readAllLines(OomdHost.OPS.resolve("gate-scripts.txt"))).as("<<gate-scripts.txt names provision/oomd-dropins>>").contains("provision/oomd-dropins");
+        assertThat(Files.readAllLines(OomdHost.OPS.resolve("lib/root-io-scripts.txt"))).as("<<lib/root-io-scripts.txt names provision/oomd-dropins>>").contains("provision/oomd-dropins");
         assertThat(OomdHost.PROGRAM).isExecutable();
-    }
-
-    /// The two C7 acts of the gate rows call this very path with the verb pinned.
-    @Test
-    void theC7ActsNameTheInstalledPathOfThisProgram() throws Exception {
-        var rows = Files.readString(OomdHost.OPS.resolve("gate/rows/host-gates.rows"));
-
-        assertThat(rows).contains("act: gate /usr/local/lib/temper-v2/provision/oomd-dropins on |", "act: gate /usr/local/lib/temper-v2/provision/oomd-dropins off |");
-        assertThat(OomdHost.PROGRAM.toString()).endsWith("ops/v2/provision/oomd-dropins");
     }
 }

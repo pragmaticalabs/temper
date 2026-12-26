@@ -1,4 +1,4 @@
-"""Measures `ops/v2/gate/lib/alloc`.
+"""Measures `ops/v2/diag/alloc`.
   alloc_rss.py main <script> <args...>: runs it the way the installed file runs (`python3 -I -S <script> <args>`) as a child and prints
       `rc=<exit code> rss_kib=<the child's peak resident set, KiB> out=<stdout bytes> err=<stderr bytes>` (the exit code and the streams; the
       peak is a loose figure: it counts file pages, which vary from run to run).

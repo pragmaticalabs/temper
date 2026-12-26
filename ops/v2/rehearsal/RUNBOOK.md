@@ -17,8 +17,7 @@ Red = the step's own red column; any red stops the day at that step, is fixed an
 ## 0. Preconditions (refuse to start while any is false)
 
 0.1 Head. Pick the rehearsal head `H` = a commit of `main` containing every PR in 0.3. `git -C <tree> rev-parse H` goes in `EV/00-head.txt`.
-0.2 Empty registers (C-V219-F3, C-REQUIRED-HOST). At `H`:
-- `grep -v '^#' ops/v2/gate/rows/required-host.tsv | grep -c .` prints `0` (the file holds zero rows).
+0.2 Empty register (C-V219-F3). At `H`:
 - `v2/temper-agent/src/main/resources/org/pragmatica/temper/v2/agent/pending-seams.tsv` holds no entry tagged REQUIRED.
 - FIRST ROW: NoUnwiredSeamsArchTest green at `H`, run on a build host (never the Mac): the arch-tests module of the `v2` reactor, filtered to `NoUnwiredSeamsArchTest`. [guess: exact `-pl`; settle: `v2/arch-tests/pom.xml` and the host wrapper `bb-build`.] Red = any REQUIRED entry, or the test red. A red refuses the rehearsal before the agent starts.
 Who: LEAD runs 0.2; CTO reads. Evidence: `EV/00-registers.txt`.
@@ -45,7 +44,7 @@ Expected: the host answers `ssh`; `cat /etc/os-release` says Ubuntu 24.04; `syst
 
 ## 2. Install the repo's v2 files on the host
 
-2.1 GAP-4: there is no install step for the v2 artifacts (temperd, the agent jar and `job.sh`, the CLI, `temper-terms`, `temper-gate`, the cutover scripts, the `/usr/local/lib/temper-v2/` layout with root-owned chain). The lead reads packaging separately; this runbook starts at "files are at `/usr/local/lib/temper-v2/` and the jars at the paths the units name". Until then each step below names the repo path it expects the file to come from.
+2.1 GAP-4: there is no install step for the v2 artifacts (temperd, the agent jar and `job.sh`, the CLI, `temper-terms`, the cutover scripts, the `/usr/local/lib/temper-v2/` layout with root-owned chain). The lead reads packaging separately; this runbook starts at "files are at `/usr/local/lib/temper-v2/` and the jars at the paths the units name". Until then each step below names the repo path it expects the file to come from.
 2.2 Trust check (R-C Trust): `namei -l /usr/local/lib/temper-v2/cutover/v1-stop` shows root-owned, not group/other-writable along the chain. Red: any other owner.
 
 ## 3. Provisioner and seed-host (OWNER-ROOT)
@@ -228,7 +227,7 @@ Rulings: C-RUNBOOK-GAPS (CTO, 2026-12-07, `round2-inputs.md:2399`).
 1. GAP-1 OPEN (work item): no v2 `seed-host` script in the tree (S2's; `ops/seed-host.sh` was v1's, now only on branch v1-archive). The provisioner refuses a commit without `ops/v2/provision/seed-host`. Owner of the fix: S2's lane [unverified: lane name not read].
 2. GAP-2: WITHDRAWN (lead): #228 (bc6999b99) ships FaultLog, which writes every 5xx cause and every open alarm to stderr.
 3. GAP-3: RULED (C-RUNBOOK-GAPS): argv copied from `describe cloudbb-9`, image ubuntu-24.04, delete at step 17. Step 1.1.
-4. GAP-4 OPEN (work item): no install step for the v2 artifacts (temperd, agent jar and `job.sh`, the CLI under `~/.temper/cli/`, `temper-terms`, `temper-gate`, the `/usr/local/lib/temper-v2/` layout, a JDK and Maven for step 13.3). Not in C-RUNBOOK-GAPS; the lead reads packaging separately (INSTALL item).
+4. GAP-4 OPEN (work item): no install step for the v2 artifacts (temperd, agent jar and `job.sh`, the CLI under `~/.temper/cli/`, `temper-terms`, the `/usr/local/lib/temper-v2/` layout, a JDK and Maven for step 13.3). Not in C-RUNBOOK-GAPS; the lead reads packaging separately (INSTALL item).
 5. GAP-5 OPEN (work item): no unit, script or compose file for temperd and its `temper2-pg` container and volume (image, port, credentials, agent keys, env). Not in C-RUNBOOK-GAPS.
 6. GAP-6: RULED as a NEW prod-path item (level B): the CLI `mutate` verb; precondition PR in 0.3, work item OPEN until it lands (lane not yet named). Step 11.
 7. GAP-7: closed, step 12 is removed.

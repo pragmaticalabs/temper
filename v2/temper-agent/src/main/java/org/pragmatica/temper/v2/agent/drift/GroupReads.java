@@ -13,7 +13,7 @@ import static org.pragmatica.lang.Result.success;
 
 
 /// The group set of uid `temper` is {`temper`} and nothing else (S6, "jobs never reach the system docker"; C-134N(4), C-134N-F4F6
-/// pick (2): the agent reads it at every poll, and root's drift-read reads it independently). Drift when the group database gives
+/// pick (2): the agent reads it at every poll). Drift when the group database gives
 /// `temper` a group beside its own (`id -Gn temper`; each extra group is named) or does not give it its own, when the live groups of
 /// the user manager or of the agent hold a gid other than `temper`'s primary gid, or when `temper`'s passwd row is missing or is not
 /// the agent's own uid's. A set that cannot be read fails the read, never a quiet one.
