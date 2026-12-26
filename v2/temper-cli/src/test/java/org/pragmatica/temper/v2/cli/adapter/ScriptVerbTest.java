@@ -159,6 +159,14 @@ class ScriptVerbTest {
     }
 
     @Test
+    void aFixedPathBelowTmp_isRefused_andTheControllerGetsNoRequest() throws Exception {
+        Files.writeString(work.resolve("ops/tmp.sh"), "bash ops/check.sh\necho > /tmp/run.log\n");
+        FixtureRepo.commitAll(work, "tmp");
+
+        assertRefused(sized("ops/tmp.sh"), "ops/tmp.sh:2: /tmp/run.log", "$TMPDIR");
+    }
+
+    @Test
     void theSynopsis_namesTheVerb() {
         assertThat(Cli.run(List.of()).err()).contains("|script|");
     }

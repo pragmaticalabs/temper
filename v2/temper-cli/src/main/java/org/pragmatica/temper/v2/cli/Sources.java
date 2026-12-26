@@ -1,6 +1,8 @@
 package org.pragmatica.temper.v2.cli;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -55,6 +57,12 @@ public interface Sources {
     /// A source that reads no repository refuses; the adapter that reads the working directory overrides this.
     default Result<String> script(String directory, String sha, String path) {
         return Refusal.usage("script: this source reads no repository").result();
+    }
+
+    /// The text of each of `paths` that is a file of the commit `sha` of the repository at `directory`; a source that reads no
+    /// repository has none.
+    default Result<Map<String, String>> texts(String directory, String sha, Set<String> paths) {
+        return Result.success(Map.of());
     }
 
     /// The commit the bundle ends on and the bundle's bytes.

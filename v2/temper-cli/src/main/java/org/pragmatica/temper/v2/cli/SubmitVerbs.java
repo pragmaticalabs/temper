@@ -516,7 +516,16 @@ public sealed interface SubmitVerbs {
                                    .script(ask.src(),
                                            bundle.head(),
                                            path)
-                                   .map(_ -> bundle));
+                                   .flatMap(_ -> tmpFree(ask, env, bundle, path)));
+    }
+
+    private static Result<Sources.Bundle> tmpFree(Ask ask, Env env, Sources.Bundle bundle, String path) {
+        return FixedTmpCheck.check(path,
+                                   paths -> env.sources()
+                                               .texts(ask.src(),
+                                                      bundle.head(),
+                                                      paths))
+                            .map(_ -> bundle);
     }
 
     /// A mutate's definitions must exist at the sha the bundle ends on (#451): the agent reads them from that checkout, and the local file is not evidence of it. The other kinds name no file.
