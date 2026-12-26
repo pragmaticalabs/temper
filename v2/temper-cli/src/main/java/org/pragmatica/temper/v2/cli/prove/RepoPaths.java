@@ -6,7 +6,7 @@ import org.pragmatica.lang.Option;
 
 
 /// Repository paths: `/`-separated and relative to the root, whose directory is "".
-sealed interface RepoPaths {
+public sealed interface RepoPaths {
     static String directory(String path) {
         return path.substring(0,
                               Math.max(path.lastIndexOf('/'), 0));

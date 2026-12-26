@@ -49,15 +49,20 @@ class HostReadGateTest {
     /// named here so that they stay visible and no other file joins them; the drift guard's owner removes them.
     private static final List<String> OUTPUT_CALL_RESIDUE = List.of("Commands.java");
     /// Reaching for the host's text without `HostFiles`: a raw file read (`Files.read*`, `Files.lines`, `Files.newBufferedReader`,
-    /// `Files.newInputStream`, a file reader or stream, a stream's `readAllBytes`), a raw process read (`ProcessBuilder`, `Runtime
+    /// `Files.newInputStream`, a file reader or stream, a readable channel, a URL's stream or connection, a stream's `readAllBytes`), a raw process read (`ProcessBuilder`, `Runtime
     /// exec`, a process's output stream or reader), or a host path computed from the `HostPath` table (the string a caller would
     /// hand to a read). Host text arrives only via `HostFiles`, so only the `seam` package and the adapter that implements it may.
     /// A reader of JSON text (`JsonMapper`, `ProtocolJson.readString`) is not a host read and is not flagged.
-    private static final Pattern ACCESS = Pattern.compile("\\bFiles\\s*\\.\\s*(read\\w*|lines|newBufferedReader|newInputStream)\\s*\\("
+    private static final Pattern ACCESS = Pattern.compile("\\bFiles\\s*\\.\\s*(read\\w*|lines|newBufferedReader|newInputStream|newByteChannel)\\s*\\("
+                                                          + "|\\bFiles\\s*::\\s*(read\\w*|lines|newBufferedReader|newInputStream|newByteChannel)\\b"
                                                           + "|\\.\\s*(readAllBytes|readAllLines|newBufferedReader)\\s*\\("
-                                                          + "|\\bnew\\s+(\\w+\\s*\\.\\s*)*(FileReader|FileInputStream|ProcessBuilder)\\b"
+                                                          + "|\\bimport\\s+static\\s+java\\.nio\\.(file\\.Files|channels\\.FileChannel)\\b"
+                                                          // a channel is a read unless it is opened to write and not to read
+                                                          + "|\\b(Asynchronous)?FileChannel\\s*\\.\\s*open\\s*\\((?![^;]*\\bWRITE\\b)"
+                                                          + "|\\b(Asynchronous)?FileChannel\\s*\\.\\s*open\\s*\\([^;]*\\bREAD\\b"
+                                                          + "|\\bnew\\s+(\\w+\\s*\\.\\s*)*(FileReader|FileInputStream|RandomAccessFile|ProcessBuilder)\\b"
                                                           + "|\\bRuntime\\s*\\.\\s*getRuntime\\s*\\(\\s*\\)\\s*\\.\\s*exec\\b"
-                                                          + "|\\.\\s*(getInputStream|getErrorStream|inputReader|errorReader)\\s*\\("
+                                                          + "|\\.\\s*(openStream|openConnection|getInputStream|getErrorStream|inputReader|errorReader)\\s*\\("
                                                           + "|\\bHostPath\\s*\\.\\s*\\w+\\s*\\.\\s*(path|in)\\s*\\(");
     /// A value of the type `HostFiles`, by the name its declaration gives it: it is passed to `HostText.read` and `HostText.find`
     /// and never asked for text (`<name>.read(` or `<name>.find(`), which is how the grammar is bypassed.
@@ -78,6 +83,15 @@ class HostReadGateTest {
         }
     }
 
+    /// The pattern runs over the whole text, so a call split over lines (`Files` on one, `.readString(` on the next) is still a hit.
+    private static List<String> linesMatching(Pattern pattern, String text, Path file) {
+        return pattern.matcher(text)
+                      .results()
+                      .map(match -> file + ":" + (1 + text.substring(0, match.start()).chars().filter(c -> c == '\n').count()))
+                      .distinct()
+                      .toList();
+    }
+
     private static List<String> hits(Pattern pattern, List<Path> files, List<String> exempt) throws IOException {
         var found = new ArrayList<String>();
 
@@ -85,12 +99,7 @@ class HostReadGateTest {
             if (exempt.contains(file.getFileName().toString())) {
                 continue;
             }
-            var lines = Files.readAllLines(file);
-            for (var i = 0; i < lines.size(); i++) {
-                if (pattern.matcher(lines.get(i)).find()) {
-                    found.add(file + ":" + (i + 1));
-                }
-            }
+            found.addAll(linesMatching(pattern, Files.readString(file), file));
         }
         return found;
     }
@@ -310,26 +319,23 @@ class HostReadGateTest {
         assertThat(hits(PARSE, outsideTheManifest(sources(MAIN)), PARSER_HOMES)).isEmpty();
     }
 
-    /// A read of a resource packed in the agent's own jar (`X.class.getResourceAsStream(..).readAllBytes()`) is classpath, not host:
-    /// that span is blanked (newlines kept, so line numbers hold) before the access pattern runs. The resource name holds no
-    /// parenthesis and no newline, so no call (and no comment spanning lines) can sit inside the blanked span. Every other read in a
-    /// non-seam file is a hit, whatever the file is called; only `HostAdapters` (the seam's adapter) is exempt as a file, and no call site is.
-    private static final Pattern CLASSPATH_READ = Pattern.compile("\\.\\s*class\\s*\\.\\s*getResourceAsStream\\s*\\([^()\\n]*\\)\\s*\\.\\s*readAllBytes\\s*\\(\\s*\\)");
+    /// A read of a resource packed in the agent's own jar (through a class or a class loader) is classpath, not host, wherever it is
+    /// written: that span is blanked (newlines kept, so line numbers hold) before the access pattern runs. Only the call chained onto the
+    /// lookup is recognized; a stream held in a variable and read later is a hit. The resource name holds no parenthesis and no newline,
+    /// so no call (and no comment spanning lines) can sit inside the blanked span. Every other read in a non-seam file is a hit, whatever
+    /// the file is called; only `HostAdapters` (the seam's adapter) is exempt as a file, and no call site is.
+    private static final Pattern CLASSPATH_READ = Pattern.compile("(\\.\\s*class|\\b(getClass|getClassLoader|getContextClassLoader)\\s*\\(\\s*\\))\\s*"
+                                                                  + "(\\.\\s*getClassLoader\\s*\\(\\s*\\)\\s*)?"
+                                                                  + "\\.\\s*(getResourceAsStream\\s*\\([^()\\n]*\\)\\s*\\.\\s*readAllBytes\\s*\\(\\s*\\)"
+                                                                  + "|getResource\\s*\\([^()\\n]*\\)\\s*\\.\\s*(openStream\\s*\\(\\s*\\)(\\s*\\.\\s*readAllBytes\\s*\\(\\s*\\))?"
+                                                                  + "|openConnection\\s*\\(\\s*\\)(\\s*\\.\\s*getInputStream\\s*\\(\\s*\\))?))");
 
     private static String blankedClasspathReads(String text) {
         return CLASSPATH_READ.matcher(text).replaceAll(found -> found.group().replaceAll("[^\\n]", " "));
     }
 
     private static List<String> accessHitsIn(Path file) throws IOException {
-        var lines = blankedClasspathReads(Files.readString(file)).split("\n", -1);
-        var found = new ArrayList<String>();
-
-        for (var i = 0; i < lines.length; i++) {
-            if (ACCESS.matcher(lines[i]).find()) {
-                found.add(file + ":" + (i + 1));
-            }
-        }
-        return found;
+        return linesMatching(ACCESS, blankedClasspathReads(Files.readString(file)), file);
     }
 
     private static List<String> accessHits(Path dir) throws IOException {
@@ -490,5 +496,50 @@ class HostReadGateTest {
         }
         assertThat(holders).isNotEmpty();
         assertThat(hits(TOKEN, holders, List.of())).isEmpty();
+    }
+
+    @Test
+    void everyFormOfAHostReadIsRed(@TempDir Path root) throws IOException {
+        var bodies = List.of("URI.create(\"file:///etc/passwd\").toURL().openStream()",
+                             "new URL(\"file:///etc/passwd\").openStream()",
+                             "url.openConnection().getContent()",
+                             "FileChannel.open(file)",
+                             "FileChannel.open(file, StandardOpenOption.READ)",
+                             "FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE)",
+                             "AsynchronousFileChannel.open(file)",
+                             "new RandomAccessFile(\"x\", \"r\")",
+                             "Files.newByteChannel(file)",
+                             "Files\n    .readString(file)",
+                             "Files.\n    newInputStream(file)",
+                             "map(Files::readString)");
+
+        for (var index = 0; index < bodies.size(); index++) {
+            guardClass(root, "Form" + index, bodies.get(index));
+        }
+        source(root, "StaticImport", "import static java.nio.file.Files.readString;");
+
+        assertThat(accessHits(root)).hasSize(bodies.size() + 1);
+    }
+
+    @Test
+    void aChannelOpenedOnlyToWriteIsNotARead(@TempDir Path root) throws IOException {
+        guardClass(root, "WriteOnly", "FileChannel.open(temp,\n StandardOpenOption.CREATE,\n StandardOpenOption.WRITE)");
+
+        assertThat(accessHits(root)).isEmpty();
+    }
+
+    @Test
+    void aClasspathResourceReadIsGreenInAnyClassAndByAnyLookup(@TempDir Path root) throws IOException {
+        var bodies = List.of("getClass().getResourceAsStream(\"a\").readAllBytes()",
+                             "getClass().getClassLoader().getResourceAsStream(\"a\").readAllBytes()",
+                             "Thread.currentThread().getContextClassLoader().getResourceAsStream(\"a\").readAllBytes()",
+                             "Anything.class.getResource(\"a\").openStream().readAllBytes()",
+                             "Anything.class.getResource(\"a\").openConnection().getInputStream()");
+
+        for (var index = 0; index < bodies.size(); index++) {
+            guardClass(root, "Resource" + index, bodies.get(index));
+        }
+
+        assertThat(accessHits(root)).isEmpty();
     }
 }

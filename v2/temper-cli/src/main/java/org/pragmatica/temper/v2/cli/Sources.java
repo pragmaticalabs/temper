@@ -1,10 +1,13 @@
 package org.pragmatica.temper.v2.cli;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.cli.prove.ModulePaths;
 
 
 /// Where the code of a submitted ticket comes from (D:1119-1121, TK2): the commit at `HEAD` of a working directory, as a git
@@ -41,10 +44,25 @@ public interface Sources {
         return Refusal.usage("this source reads no poms").result();
     }
 
+    /// The first of `paths` that names no module of the reactor under the pom `root` in the commit `sha` of the repository at
+    /// `directory`; none when there is none, and for a source that reads no poms. A failure means the reactor is not known.
+    default Result<Option<ModulePaths.Outside>> outsideReactor(String directory,
+                                                               String sha,
+                                                               String root,
+                                                               List<String> paths) {
+        return Result.success(Option.none());
+    }
+
     /// `path`, when the commit `sha` of the repository at `directory` holds a regular file there (`temper script`, #550): the agent runs the file from the checkout of the submitted sha, so an absent path, a symlink, a directory or a submodule is refused here by name, before the ticket exists.
     /// A source that reads no repository refuses; the adapter that reads the working directory overrides this.
     default Result<String> script(String directory, String sha, String path) {
         return Refusal.usage("script: this source reads no repository").result();
+    }
+
+    /// The text of each of `paths` that is a file of the commit `sha` of the repository at `directory`; a source that reads no
+    /// repository has none.
+    default Result<Map<String, String>> texts(String directory, String sha, Set<String> paths) {
+        return Result.success(Map.of());
     }
 
     /// The commit the bundle ends on and the bundle's bytes.

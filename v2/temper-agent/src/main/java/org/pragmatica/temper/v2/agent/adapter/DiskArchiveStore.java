@@ -79,11 +79,14 @@ public sealed interface DiskArchiveStore {
     }
 
     static Result<LogTail> tailOf(Path file) {
+        return HostAdapters.readChannel(file, unusable(file), LinkOption.NOFOLLOW_LINKS).flatMap(opened -> tailOf(file,
+                                                                                                                  opened));
+    }
+
+    private static Result<LogTail> tailOf(Path file, FileChannel opened) {
         return Result.lift(unusable(file),
                            (ThrowingFn0<LogTail>)() -> {
-                               try (var channel = FileChannel.open(file,
-                                                                   StandardOpenOption.READ,
-                                                                   LinkOption.NOFOLLOW_LINKS)) {
+                               try (var channel = opened) {
                                var size = channel.size();
                                var buffer = ByteBuffer.allocate((int) Math.min(size, ArchiveTars.LOG_LIMIT));
 
