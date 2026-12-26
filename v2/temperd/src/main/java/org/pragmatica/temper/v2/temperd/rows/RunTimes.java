@@ -7,7 +7,10 @@ import org.pragmatica.lang.Promise;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.controller.ShapeKey;
 import org.pragmatica.temper.v2.controller.SmallForecast;
+import org.pragmatica.temper.v2.protocol.record.UsualRun;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
+import org.pragmatica.temper.v2.protocol.verdict.FailureKind;
+import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 
 /// temper#624: how long the newest runs of a job's shape took (`tickets.run_seconds`), and the small slot's verdict on a job from it.
@@ -19,6 +22,19 @@ public sealed interface RunTimes {
                   + " FROM (SELECT run_seconds FROM tickets WHERE md5(shape_key) = md5(?) AND shape_key = ? AND run_use IS NOT NULL"
                   + " AND run_seconds IS NOT NULL ORDER BY run_ended_at DESC LIMIT " + SmallForecast.RUNS
                   + ") newest) middle";
+
+    /// temper#625: the median of the same newest runs, where a run that ended at its own deadline counts as that deadline, the
+    /// least it would have taken. `at_least` says a middle run of the median is one of those. The small slot does not read this.
+    String USUAL = "WITH newest AS (SELECT coalesce(run_seconds, (spec->>'run_deadline_seconds')::bigint) AS seconds,"
+                 + " run_seconds IS NULL AS limited FROM tickets WHERE md5(shape_key) = md5(?) AND shape_key = ? AND run_use IS NOT NULL"
+                 + " AND (run_seconds IS NOT NULL OR (state_detail->>'verdict' = ? AND spec->>'run_deadline_seconds' IS NOT NULL))"
+                 + " ORDER BY run_ended_at DESC LIMIT " + SmallForecast.RUNS
+                 + "),"
+                 + " ranked AS (SELECT seconds, limited, row_number() OVER (ORDER BY seconds, limited) AS place,"
+                 + " count(*) OVER () AS total FROM newest)"
+                 + " SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds) AS median, count(*) > 0 AS median_set,"
+                 + " coalesce(bool_or(limited) FILTER (WHERE place IN ((total + 1) / 2, total / 2 + 1)), false) AS at_least"
+                 + " FROM ranked";
 
     /// What was read: `readable` is false when there was nothing to read it for or the read failed, and then no job is small.
     record History(boolean readable, Option<Double> median) {
@@ -49,6 +65,30 @@ public sealed interface RunTimes {
 
     private static Result<Option<Double>> median(RowAccessor row) {
         return Parsing.nullable(row, "median", Double.class);
+    }
+
+    /// The hint of a submit (temper#625), none without a deadline, a stored run or a median close to the deadline.
+    /// FER: a history that cannot be read costs the submit its hint, never the submit.
+    static Promise<Option<UsualRun>> usual(SqlConnector connector, Option<Spec> spec) {
+        return spec.flatMap(parsed -> parsed.runDeadlineSeconds()
+                                            .map(deadline -> usual(connector, parsed, deadline)))
+                   .or(Promise.success(Option.none()))
+                   .recover(_ -> Option.none());
+    }
+
+    private static Promise<Option<UsualRun>> usual(SqlConnector connector, Spec spec, long deadline) {
+        var key = ShapeKey.shapeKey(spec).text();
+        var timedOut = Verdict.Failed.failed(FailureKind.TIMEOUT).text();
+
+        return connector.queryOne(USUAL, row -> hint(row, deadline), key, key, timedOut);
+    }
+
+    private static Result<Option<UsualRun>> hint(RowAccessor row, long deadline) {
+        return Result.all(median(row),
+                          row.getBoolean("at_least"))
+                     .map((median, atLeast) -> median.flatMap(seconds -> UsualRun.nearDeadline(seconds,
+                                                                                               deadline,
+                                                                                               atLeast)));
     }
 
     record unused() implements RunTimes {}

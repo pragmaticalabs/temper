@@ -12,6 +12,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.parse.Number;
 import org.pragmatica.temper.v2.cli.wait.ReadFailure;
+import org.pragmatica.temper.v2.protocol.record.UsualRun;
 import org.pragmatica.temper.v2.protocol.spec.Arguments;
 import org.pragmatica.temper.v2.protocol.spec.BootstrapModules;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
@@ -576,7 +577,21 @@ public sealed interface SubmitVerbs {
                                 + "\n" + fullReason.fold(() -> "",
                                                          reason -> "full-reason: " + reason + "\n"),
                                  memNote.fold(() -> "",
-                                              note -> note + "\n"));
+                                              note -> note + "\n") + answer.usualRun()
+                                                                           .map(SubmitVerbs::runTimeNote)
+                                                                           .or(""));
+    }
+
+    private static String runTimeNote(UsualRun usual) {
+        return "run time: the last runs of this shape took " + (usual.atLeast()
+                                                                ? "at least "
+                                                                : "") + minutes(usual.medianSeconds())
+             + " min (median); --deadline is " + minutes(usual.deadlineSeconds())
+             + " min\n";
+    }
+
+    private static long minutes(long seconds) {
+        return Math.round(seconds / 60.0);
     }
 
     record unused() implements SubmitVerbs {}
