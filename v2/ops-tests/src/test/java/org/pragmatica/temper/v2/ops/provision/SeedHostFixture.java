@@ -78,7 +78,6 @@ final class SeedHostFixture {
         plant("etc/subuid", "temper:100000:65536\n");
         plant("etc/subgid", "temper:100000:65536\n");
         plant("etc/temper/provisioned", "temper " + UID_T + "\n");
-        plant("etc/temper/host-gates.rows", "# fixture rows\nrow one\n");
         plant("var/lib/fake-dpkg", "uidmap\nslirp4netns\npasst\ndocker-ce=5:29.10.1-1~ubuntu.24.04~noble\ndocker-ce-cli=5:29.10.1-1~ubuntu.24.04~noble\ndocker-ce-rootless-extras=5:29.10.1-1~ubuntu.24.04~noble\n");
         plant("sys/kernel/security/apparmor/profiles", "rootlesskit (enforce)\n");
         // the stock Ubuntu 24.04 shape: the systemd package ships /etc/xdg/systemd/user as a symlink to ../../systemd/user (cloudbb-14, 2026-12-09)
@@ -86,8 +85,11 @@ final class SeedHostFixture {
         Files.createSymbolicLink(root.resolve("etc/xdg/systemd/user"), Path.of("../../systemd/user"));
         Files.createDirectories(root.resolve("home/temper"));
         plant(WRAPPER, "#!/bin/sh\nexec dockerd \"$@\"\n");
-        // the installed ledger grammar (LIB/gate/lib/ledger_form.py, the real file): seed-host folds the exceptions file into ledger field 3 with its rows_digest (C-SWITCH-R10c1)
-        plant("usr/local/lib/temper-v2/gate/lib/ledger_form.py", Files.readString(Path.of("..", "..", "ops", "v2", "gate", "lib", "ledger_form.py").toAbsolutePath().normalize()));
+        // the rest of what the stage's skip key is made of (lib/stage-key), as the installer lays it in LIB
+        for (var name : List.of("lib/stage-key", "lib/root-io", "lib/busctl-shim/busctl", "provision/seed-host")) {
+            plant("usr/local/lib/temper-v2/" + name, Files.readString(Path.of("..", "..", "ops", "v2").resolve(name).toAbsolutePath().normalize()));
+        }
+        plant("usr/local/lib/temper-v2/terms/temper-terms", "#!/usr/bin/env python3\n");
         // the installed data-root definition (LIB/provision/docker-root, the real file): the one place seed-host takes the rootless docker's data root from
         plant("usr/local/lib/temper-v2/provision/docker-root", Files.readString(DOCKER_ROOT_SOURCE));
         Files.setPosixFilePermissions(root.resolve(WRAPPER), PosixFilePermissions.fromString("rwxr-xr-x"));
@@ -377,7 +379,7 @@ final class SeedHostFixture {
 
     /// `seed-host apply` with the fixture's tip, rev and the seam; `extra` follows, so a repeated option overrides (the last one wins).
     Out apply(String... extra) throws IOException, InterruptedException {
-        var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "apply", "--tip", TIP, "--rev", REV, "--src", terraSrc.toString(), "--terra-tar",
+        var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "apply", "--tip", TIP, "--src", terraSrc.toString(), "--terra-tar",
                                                     "/srv/temper/incoming/" + TerraFixture.name(TerraFixture.PIN), "--release-record", "/srv/temper/incoming/RELEASE-RECORD"));
 
         command.addAll(seam());
@@ -399,7 +401,7 @@ final class SeedHostFixture {
 
     /// `seed-host apply` WITHOUT the frozen Terra arguments: what a caller that forgot them runs
     Out applyBare(String... extra) throws IOException, InterruptedException {
-        var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "apply", "--tip", TIP, "--rev", REV));
+        var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "apply", "--tip", TIP));
 
         command.addAll(seam());
         command.addAll(List.of(extra));

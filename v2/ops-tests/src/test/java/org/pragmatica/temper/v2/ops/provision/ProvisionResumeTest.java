@@ -15,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// the next run is the resume. The property pinned: every stop resumes to the one fresh ledger shape [provision, seed-host, provision] with the last line describing
 /// the installed bytes, except exactly the two stops inside the bootstrap that leave LIB present with no provision line (before the exchange: an empty LIB; before
 /// the bootstrap's line: LIB at the tip's tree), and those are REFUSED with nothing written, never healed. One older class is not #307's and is classified, not
-/// changed: a stop inside user-temper or user-tpc after useradd and before the provisioner's record (/etc/temper/provisioned) leaves a uid the record does not
+/// changed: a stop inside user-temper after useradd and before the provisioner's record (/etc/temper/provisioned) leaves a uid the record does not
 /// name, which the rerun REFUSES as a lookalike (it cannot tell its own unrecorded uid from a foreign one); such a stop is always before the mirror step acts.
 /// Tool calls outside root-io (useradd, loginctl, the package manager) are not stop points here: a stop after one of them is the stop before the next root-io write.
 class ProvisionResumeTest {
@@ -73,8 +73,7 @@ class ProvisionResumeTest {
                                                                        .containsExactly("provision", "seed-host", "provision");
             assertThat(lines.getFirst().split(" ")[5]).as("<<resume n=%d: the bootstrap's line names the tip>>", n).isEqualTo(f.tip());
             assertThat(last[5]).as("<<resume n=%d: the last line names the tip>>", n).isEqualTo(f.tip());
-            assertThat(last[2]).as("<<resume n=%d: the last line's rows md5 is the installed rows'>>", n)
-                               .isEqualTo(ProvisionScenarios.md5(Files.readString(f.root.resolve("etc/temper/host-gates.rows"))));
+            assertThat(last[2]).as("<<resume n=%d: the last line holds the stage's inputs hash>>", n).matches("[0-9a-f]{32}");
             assertThat(last[3]).as("<<resume n=%d: the last line's terms md5 is the installed terms'>>", n).isEqualTo(ProvisionScenarios.md5(ProvisionFixture.TERMS));
         }
 

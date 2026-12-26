@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 
-/// The provisioner's seed-host call and its S3 check (C-SH-PLAN 2-6, 13, 15, 17). The scenarios are in `ProvisionSeedScenarios`.
+/// The provisioner's seed-host call and what makes it run again. The scenarios are in `ProvisionSeedScenarios`.
 class ProvisionSeedTest {
     @TempDir
     Path work;
@@ -37,8 +37,8 @@ class ProvisionSeedTest {
     }
 
     @Test
-    void seedHostRunsAgainWhenTheLastSeedHostLineCarriesOtherTerms() throws Exception {
-        ProvisionSeedScenarios.seedHostRunsAgainWhenTheLastLinesTermsDiffer(ProvisionFixture.SCRIPT, work);
+    void seedHostRunsAgainWhenTheLastSeedHostLineCarriesAnotherHash() throws Exception {
+        ProvisionSeedScenarios.seedHostRunsAgainWhenTheLastLinesHashDiffers(ProvisionFixture.SCRIPT, work);
     }
 
     @Test
@@ -57,101 +57,6 @@ class ProvisionSeedTest {
     }
 
     @Test
-    void anAetherThatHoldsNoPrivilegeOverTemperProceeds() throws Exception {
-        ProvisionSeedScenarios.anAetherThatHoldsNothingProceeds(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void anotherIdentityHoldingPrivilegeOverTemperIsRefusedBeforeAnyWrite() throws Exception {
-        ProvisionSeedScenarios.anotherIdentityWithPrivilegeIsRefusedBeforeAnyWrite(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void aGroupTemperWithNoOtherMemberPasses() throws Exception {
-        ProvisionSeedScenarios.aGroupTemperWithNoOtherMemberPasses(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void aLongMultiRowS3FindingIsShownWhole() throws Exception {
-        ProvisionSeedScenarios.aLongMultiRowFindingIsShownWhole(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void anUnreadS3SourceIsRefused() throws Exception {
-        ProvisionSeedScenarios.anUnreadReaderIsRefused(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void theS3ReaderIsLoadedFromTheTipCommitNotTheWorkingTree() throws Exception {
-        ProvisionSeedScenarios.theReaderIsLoadedFromTheTipCommit(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void aDryRunIsRefusedByS3Too() throws Exception {
-        ProvisionSeedScenarios.aDryRunIsRefusedByS3Too(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void realReaderGreenArm() throws Exception {
-        ProvisionSeedScenarios.theRealReaderPassesAHostWithNoOtherIdentity(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void realReaderRedArmASecondSudoer() throws Exception {
-        ProvisionSeedScenarios.theRealReaderRefusesASecondSudoerThatIsNotListed(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void theInvokingOwnerIsSeededAsTheAdmin() throws Exception {
-        ProvisionSeedScenarios.theInvokingOwnerIsTheAdmin(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void aFurtherAdminComesOnlyFromTheFlag() throws Exception {
-        ProvisionSeedScenarios.aFurtherAdminComesOnlyFromTheFlag(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void aPolkitExceptionFromTheFlagIsJudgedAndWritten() throws Exception {
-        ProvisionSeedScenarios.aPolkitExceptionFromTheFlagIsJudgedAndWritten(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void aPolkitExceptionWhoseFileDoesNotHashToTheRowIsRefused() throws Exception {
-        ProvisionSeedScenarios.aPolkitExceptionWhoseFileDoesNotHashToTheRowIsRefused(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void aPolkitExceptionThatIsNotAccountPathSha256IsAUsageError() throws Exception {
-        ProvisionSeedScenarios.aPolkitExceptionThatIsNotAccountPathSha256IsAUsageError(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void aGroupExceptionFromTheFlagIsJudgedAndWritten() throws Exception {
-        ProvisionSeedScenarios.aGroupExceptionFromTheFlagIsJudgedAndWritten(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void anAttestedPolkitExceptionCoversAnUnreadFileAndIsPrintedApart() throws Exception {
-        ProvisionSeedScenarios.anAttestedPolkitExceptionCoversAnUnreadFileAndIsPrintedApart(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void aPolkitExceptionFileThatHoldsRowsIsKept() throws Exception {
-        ProvisionSeedScenarios.aPolkitExceptionFileThatHoldsRowsIsKept(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void aWorldWritableEtcTemperIsRefusedAndNothingIsWritten() throws Exception {
-        ProvisionSeedScenarios.aWorldWritableEtcTemperIsRefusedByTheRealReader(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void anAdminsListThatNamesTheOwnerIsKept() throws Exception {
-        ProvisionSeedScenarios.anAdminsListThatNamesTheOwnerIsKept(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
     void aBareRerunAfterThroughRunsApplyAgain() throws Exception {
         ProvisionSeedScenarios.aBareRerunAfterThroughRunsApplyAgain(ProvisionFixture.SCRIPT, work);
     }
@@ -167,12 +72,22 @@ class ProvisionSeedTest {
     }
 
     @Test
-    void theSameStageSetAgainIsSkipped() throws Exception {
-        ProvisionSeedScenarios.theSameStageSetAgainIsSkipped(ProvisionFixture.SCRIPT, work);
+    void aChangedDockerRootRunsApplyAgainAndOnlyOnce() throws Exception {
+        ProvisionSeedScenarios.aChangedDockerRootRunsApplyAgainOnce(ProvisionFixture.SCRIPT, work);
     }
 
     @Test
-    void anAdminsListThatIsItselfWritableIsNeverGreen() throws Exception {
-        ProvisionSeedScenarios.anAdminsListThatIsItselfWritableIsNeverGreen(ProvisionFixture.SCRIPT, work);
+    void termsThatChangeQRunApplyAgainAndOnlyOnce() throws Exception {
+        ProvisionSeedScenarios.changedTermsRunApplyAgainOnce(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aHostProvisionedBeforePassesAndItsLeftoversStay() throws Exception {
+        ProvisionSeedScenarios.anOldShapeHostPassesAndItsLeftoversStay(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void theSameStageSetAgainIsSkipped() throws Exception {
+        ProvisionSeedScenarios.theSameStageSetAgainIsSkipped(ProvisionFixture.SCRIPT, work);
     }
 }

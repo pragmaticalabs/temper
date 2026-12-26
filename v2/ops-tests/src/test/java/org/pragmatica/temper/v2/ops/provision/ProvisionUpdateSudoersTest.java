@@ -30,7 +30,7 @@ class ProvisionUpdateSudoersTest {
             .isEqualTo("Defaults!" + ENTRY + " env_reset, !setenv, secure_path=\"/usr/sbin:/usr/bin:/sbin:/bin\"\n" + "owner ALL=(root) NOPASSWD: " + ENTRY + " ^[0-9a-f]{40}$\n");
         assertThat(Files.getPosixFilePermissions(f.root.resolve(DROP_IN))).as("<<the drop-in mode>>").isEqualTo(PosixFilePermissions.fromString("r--r-----"));
         assertThat(f.traceText()).as("<<the drop-in's check copy is validated before the final file exists, the whole configuration after>>")
-            .contains("visudo copy final-present " + f.root.resolve("run/temper-provision/temper-update"));
+            .contains("visudo copy final-absent " + f.root.resolve("run/temper-provision/temper-update"));
     }
 
     @Test

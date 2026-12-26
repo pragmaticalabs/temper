@@ -46,18 +46,6 @@ class ProvisionItemsTest {
         ProvisionScenarios.noopSeedHostIsNotDone(ProvisionFixture.SCRIPT, work);
     }
 
-    // ---- item 3: the open conflicts fail closed ----------------------------------------------------------------------------------
-
-    static Stream<String> openConflicts() {
-        return Stream.of("rows: pre row carries <A>", "rows: own row carries <A>", "rows: indented act carries <A>");
-    }
-
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("openConflicts")
-    void anOpenConflictInTheSourceIsRefusedBeforeAnyAct(String input) throws Exception {
-        ProvisionScenarios.openConflictRefused(input, ProvisionFixture.SCRIPT, work);
-    }
-
     // ---- item 4: "ours" is a provisioner record that names the uid, not a GECOS string -------------------------------------
 
     @Test
@@ -66,17 +54,12 @@ class ProvisionItemsTest {
     }
 
     @ParameterizedTest(name = "uid {0} replaced by another uid with the same GECOS")
-    @ValueSource(strings = {"temper", "tpc"})
+    @ValueSource(strings = "temper")
     void aUidThatIsNotTheOneRecordedIsRefusedOnARerun(String name) throws Exception {
         ProvisionScenarios.replacedUidRefused(name, ProvisionFixture.SCRIPT, work);
     }
 
     // ---- item 5: the sudo target is the plan's path ------------------------------------------------------------------------------
-
-    @Test
-    void theSudoTargetIsThePlanPathAndHoldsTheBroker() throws Exception {
-        ProvisionScenarios.sudoTargetIsThePlanPath(ProvisionFixture.SCRIPT, work);
-    }
 
     // ---- item 8: a foreign state is refused, per input ---------------------------------------------------------------------------
 

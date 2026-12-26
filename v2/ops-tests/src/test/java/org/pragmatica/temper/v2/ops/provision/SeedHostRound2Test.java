@@ -122,11 +122,10 @@ class SeedHostRound2Test {
         assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(fx.root.resolve("etc/sysctl.d")))).isEqualTo("rwxr-xr-x");
     }
 
-    // ---- item 6: a trailing newline is no tip or rev ----
+    // ---- item 6: a trailing newline is no tip ----
 
     @Test
-    void aTipOrRevWithATrailingNewlineIsAUsageError() throws Exception {
+    void aTipWithATrailingNewlineIsAUsageError() throws Exception {
         assertThat(fx.apply("--tip", SeedHostFixture.TIP + "\n").rc()).isEqualTo(2);
-        assertThat(fx.apply("--rev", SeedHostFixture.REV + "\n").rc()).isEqualTo(2);
     }
 }

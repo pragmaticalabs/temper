@@ -56,11 +56,6 @@ class ProvisionTest {
     }
 
     @Test
-    void visudoChecksTheAsideLineBeforeItIsInstalled() throws Exception {
-        ProvisionScenarios.visudoGuardsTheLine(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
     void aFailedRunResumesAtTheFailedStep() throws Exception {
         ProvisionScenarios.resumes(ProvisionFixture.SCRIPT, work);
     }

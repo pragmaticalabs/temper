@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -IS
 """seed-host: lays down the temper partition on a provisioned host (bigbang-plan section 2 S5, G5), and takes it back out. Standard library only; run as root.
 
-  seed-host apply --tip SHA --rev MD5 [--through S2|S3] [--move] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
+  seed-host apply --tip SHA [--through S2|S3] [--move] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
   (apply and plan also take --terra-tar /srv/temper/incoming/terra-<pin12>.tar --release-record PATH and, for apply, --src DIR: the frozen Terra rows w21 w22, #361b; apply refuses without them)
   seed-host unseed [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
   seed-host plan --tip SHA --host NAME --src DIR [--through S2|S3] [--move] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
@@ -14,16 +14,16 @@ file operation goes through root-io (C-ROOT-IO), found at ../lib/root-io beside 
   --through S2  the rows of stage S2 (the queue slice, uid temper's manager, the docker unit, the seed directory, the state tree); bare `apply` is the cutover set
                 (S3: also the L, S and t_L caps)
   (temper.slice's MemoryMax is Q, `temper-terms derive q` of the host's terms: the one source, the same function the agent's drift guard reads; no argument sets it)
-  --rev, --tip  the rows revision (md5) and the commit the provisioner installed from: the fields of the ledger line
+  --tip         the commit the provisioner installed from: a field of the ledger line
   --move        a move onto this host: a provisional term is refused, and user@T may restart under a running agent or job
 
 Every read of the host goes through root-io. The whole plan is read BEFORE the first write: any REFUSE ends the run with the host untouched. Idempotent: a rerun
-with equal inputs makes no write call and appends nothing. The ledger line (`seed-host <md5 rows> <md5 terms> <rev> <tip>`) is appended by root-io, LAST, when a
-row changed or the last seed-host line does not describe the installed rows and terms (a run stopped before its append). `unseed` removes the files and links of
+with equal inputs makes no write call and appends nothing. The ledger line (`seed-host <inputs hash> <md5 terms> none <tip>`; the hash: lib/stage-key) is appended
+by root-io, LAST, when a row changed or the last seed-host line does not carry this run's inputs hash and installed terms (a run stopped before its append). `unseed` removes the files and links of
 the table, never a directory, and appends one `unseed` line.
 
-PLAN (C-SWITCH-R3 3): `plan` does every host read of `apply` and writes nothing, on a host that is not provisioned yet. The rows and the terms digests come from the commit
-(`--src DIR --tip SHA --host NAME`, the provisioner's source: ops/v2/gate/rows/host-gates.rows and ops/v2/provision/terms/NAME.toml, read by root-io show-from-commit); what only the
+PLAN (C-SWITCH-R3 3): `plan` does every host read of `apply` and writes nothing, on a host that is not provisioned yet. The terms come from the commit
+(`--src DIR --tip SHA --host NAME`, the provisioner's source: ops/v2/provision/terms/NAME.toml, read by root-io show-from-commit); what only the
 provisioner creates (uid temper, /etc/temper, LIB) is a `wait` line, not a refusal. It COLLECTS every refusal (a `refuse` line each, then `REFUSED: N refusals`) and still prints a
 `plan` line per row. Exit 0 with none, 3 with some; nothing is written either way. The enforcer is root-io: every root-io call carries `--plan`, under which root-io refuses every
 writing verb (rc 12) and every host-read that is not a read argv; a tool this script would run itself (ctx.run, as_temper) is refused here in plan mode, except the as-temper `test` and `cat` reads.
@@ -58,14 +58,12 @@ PACKAGES = ("uidmap", "slirp4netns", "passt")
 DOCKER_PACKAGES = ("docker-ce", "docker-ce-cli", "docker-ce-rootless-extras")  # one version for all three (C-SWITCH-R4 b): the provisioner pins it, this script refuses a skew
 APPARMOR_PROFILES = "/sys/kernel/security/apparmor/profiles"
 INPUT_DIR = "/etc/temper"
-ROWS_PATH, TERMS_PATH, LEDGER = INPUT_DIR + "/host-gates.rows", INPUT_DIR + "/terms", INPUT_DIR + "/ledger"
-EXCEPTIONS_PATH = INPUT_DIR + "/exceptions"  # the provisioner's (C-SWITCH-R10): read here only to fold into field 3 of the ledger line (C-SWITCH-R10c1)
+TERMS_PATH, LEDGER = INPUT_DIR + "/terms", INPUT_DIR + "/ledger"
 PROVISIONED = INPUT_DIR + "/provisioned"
 MEMINFO_SEAM = "/proc/meminfo"  # only the NAME of the live-memory file a fake root gives temper-terms as its --meminfo-file: this script never opens it
 Q_MIN = 8 << 30
-HEX = re.compile(r"[0-9a-f]+")  # argv tip (40) and rev (32) are lowercase hex of a fixed length; not the ledger grammar
-# the ledger grammar is defined once (ops/v2/gate/lib/ledger_form.py, and root-io's append check): this script reads a ledger line by its six fields only, and root-io
-# refuses a malformed line at the append
+HEX = re.compile(r"[0-9a-f]+")  # the argv tip (40) is lowercase hex of a fixed length; not the ledger grammar
+# the ledger grammar is root-io's append check: this script reads a ledger line by its six fields only, and root-io refuses a malformed line at the append
 
 
 def is_hex(text, length):
@@ -78,7 +76,8 @@ HOST_RANGE, DOCKER_RANGE = (49152, 60999), (32768, 49151)
 RANGE_KEY = "net.ipv4.ip_local_port_range"
 TERRA_INCOMING = "/srv/temper/incoming"  # where the owner stages terra-<pin12>.tar and the RELEASE record (row w20)
 PORTS_CONF = "/etc/sysctl.d/90-temper-ports.conf"
-LEDGER_FORM = "/usr/local/lib/temper-v2/gate/lib/ledger_form.py"  # LIB code (ops/v2/gate/lib/ledger_form.py): its rows_digest is field 3 (C-SWITCH-R10c1); read, never written
+LIB = "/usr/local/lib/temper-v2"
+STAGE_KEY = "lib/stage-key"  # the one definition of ledger field 3, run from its bytes
 WRAPPER = "/usr/local/lib/temper-v2/lib/dockerd-narrow"  # LIB code (ops/v2/lib/dockerd-narrow), installed by the installer: referenced here, never written or removed
 SHIM_DIR = "/usr/local/lib/temper-v2/lib/busctl-shim"  # LIB code (ops/v2/lib/busctl-shim/busctl), installed by the installer: first on temper-docker's PATH so runc's DetectUID finds an OwnerUID (#512)
 SHIM_PATH = SHIM_DIR + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -249,15 +248,31 @@ def md5(data):
     return hashlib.md5(data).hexdigest()
 
 
-def rows_digest(ctx, rows, exceptions):
-    """Field 3 of a ledger line: ledger_form.rows_digest (C-SWITCH-R10c1), from the installed LIB copy (LEDGER_FORM: the file the gate loads, which the
-    provisioner's gate-files step installs before seed-host runs), read through root-io (a link or a foreign owner refuses) and run from those bytes."""
-    source = read_bytes(ctx, LEDGER_FORM)
+def stage_file(ctx, keys, name):
+    """the bytes of one input of a stage: LIB's (apply, unseed) or the commit's (plan); absent is a REFUSE"""
+    if ctx.plan:
+        if name == keys["TERMS_CHECKER"]:
+            return commit_file(ctx, "temper-terms", "v2/temper-terms/src/main/python")
+        return commit_file(ctx, name)
+    data = read_bytes(ctx, LIB + "/" + name)
+    if data is None:
+        raise Refuse("%s/%s is absent: the installer has not installed LIB" % (LIB, name))
+    return data
+
+
+def key_of(ctx, stage, q, terms):
+    """ledger field 3: the hash of all inputs of `stage` (lib/stage-key); an unseed has no stage set and derives no Q"""
+    namespace = {"__name__": "stage_key"}
+    source = commit_file(ctx, STAGE_KEY) if ctx.plan else read_bytes(ctx, LIB + "/" + STAGE_KEY)
     if source is None:
-        raise Refuse("%s is absent: the installer has not installed LIB" % LEDGER_FORM)
-    namespace = {"__name__": "ledger_form"}
-    exec(compile(source, LEDGER_FORM, "exec", dont_inherit=True), namespace)
-    return namespace["rows_digest"](rows, exceptions or b"")
+        raise Refuse("%s/%s is absent: the installer has not installed LIB" % (LIB, STAGE_KEY))
+    exec(compile(source, "stage-key", "exec", dont_inherit=True), namespace)
+    stages = "-"
+    if stage == "seed-host":
+        tar = os.path.basename(ctx.args.terra_tar) if ctx.args.terra_tar else None
+        stages = namespace["stage_set"](ctx.args.through, ctx.args.move, tar)
+    files = {name: stage_file(ctx, namespace, name) for name in namespace["FILES"][stage]}
+    return namespace["stage_key"](stage, terms, q, stages, files)
 
 
 # ---- root-io: the one way this script reads the trusted host or writes it --------------------------------------------------------
@@ -479,12 +494,9 @@ def ledger_lines(ctx):
     return lines
 
 
-def installed_digests(ctx):
-    """(field 3: the rows with the exceptions file folded in (C-SWITCH-R10c1), md5 of the terms) as INSTALLED, read back through root-io"""
-    rows = read_bytes(ctx, ROWS_PATH)
-    if rows is None:
-        raise Refuse("%s is absent: the provisioner has not installed the rows" % ROWS_PATH)
-    return rows_digest(ctx, rows, read_bytes(ctx, EXCEPTIONS_PATH)), md5(read_bytes(ctx, TERMS_PATH) or b"")
+def installed_terms(ctx):
+    """the terms as INSTALLED, read back through root-io: the ledger line describes these bytes, never the source's"""
+    return read_bytes(ctx, TERMS_PATH) or b""
 
 
 def file_state(ctx, row, want):
@@ -685,7 +697,7 @@ def check_ports(ctx):
 
 
 def described(lines, digests):
-    """True when the last seed-host line of the ledger describes the installed rows and terms (a run that stopped before its append does not)"""
+    """True when the last seed-host line of the ledger carries `digests`: this run's inputs hash and the installed terms' md5 (a run that stopped before its append does not)"""
     ours = [l.split() for l in (lines or []) if len(l.split()) == 6 and l.split()[1] == "seed-host"]
     return bool(ours) and ours[-1][2:4] == list(digests)
 
@@ -753,7 +765,8 @@ def apply(ctx):
     v, m_ppm = check_terms(ctx)
     check_wrapper(ctx)
     lines = ledger_lines(ctx)
-    digests = installed_digests(ctx)  # read once, before the first write: the ledger line below is these
+    terms = installed_terms(ctx)  # read once, before the first write: the ledger line below is of these
+    digests = (key_of(ctx, "seed-host", v["Q"], terms), md5(terms))
     plan = []
     for row in selected(ctx.args.through):
         if row is LEDGER_ROW:
@@ -797,19 +810,19 @@ def apply(ctx):
     if not changed and finished:
         print("DONE restarted only: no ledger line")
         return 0
-    land(ctx, LEDGER_ROW, rio_fields=["seed-host", digests[0], digests[1], ctx.args.rev, ctx.args.tip])
+    land(ctx, LEDGER_ROW, rio_fields=["seed-host", digests[0], digests[1], "none", ctx.args.tip])
     print("DONE tip %s" % ctx.args.tip)
     return 0
 
 
 # ---- plan ------------------------------------------------------------------------------------------------------------------------------
 
-def commit_file(ctx, path):
-    """one file of the commit's ops/v2 tree, through root-io show-from-commit (the provisioner's own source); absent is a REFUSE"""
+def commit_file(ctx, path, subdir="ops/v2"):
+    """one file of the commit's ops/v2 tree (or of `subdir`), through root-io show-from-commit (the provisioner's own source); absent is a REFUSE"""
     a = ctx.args
-    r = rio(ctx, "show-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", "ops/v2", path)
+    r = rio(ctx, "show-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", subdir, path)
     if r.returncode == 10:
-        raise Refuse("the commit holds no ops/v2/%s" % path)
+        raise Refuse("the commit holds no %s/%s" % (subdir, path))
     return check(ctx, r, "commit file " + path).stdout
 
 
@@ -855,7 +868,6 @@ def plan_row(ctx, row, v):
 def plan(ctx):
     """every read of apply, no write: the plan, with every refusal collected (exit 3) or none (exit 0)"""
     a = ctx.args
-    rows = attempt(ctx, commit_file, ctx, "gate/rows/host-gates.rows")
     terms = attempt(ctx, commit_file, ctx, "provision/terms/%s.toml" % a.host)
     try:
         e = passwd(ctx, TEMPER)
@@ -883,9 +895,13 @@ def plan(ctx):
     else:
         attempt(ctx, check_wrapper, ctx)
     lines = attempt(ctx, ledger_lines, ctx)
-    digests = (md5(rows), md5(terms)) if rows is not None and terms is not None else None
-    if digests:
-        print("plan src  rows %s terms %s (commit %s, host %s)" % (digests[0], digests[1], a.tip, a.host))
+    # the line apply would append: known only when the installed terms are the commit's (Q is derived from the installed file)
+    digests = None
+    if v is not None and terms is not None and attempt(ctx, installed_terms, ctx) == terms:
+        key = attempt(ctx, key_of, ctx, "seed-host", v["Q"], terms)
+        digests = (key, md5(terms)) if key else None
+    if terms is not None:
+        print("plan src  terms %s (commit %s, host %s)" % (md5(terms), a.tip, a.host))
     changed = []
     missing = terra_missing(a)
     if missing:  # the provisioner supplies them when it runs: not a refusal, and the checks that need them are named as skipped
@@ -914,9 +930,9 @@ def plan(ctx):
     host = attempt(ctx, host_read, ctx, "sysctl", "-n", RANGE_KEY)
     if host is not None and parse_range(host[1].decode("utf-8", "replace"), "the host " + RANGE_KEY) != HOST_RANGE:
         print("plan sysctl -p %s" % PORTS_CONF)
-    if digests:
-        finished = described(lines, digests)
-        print("plan %-4s %-6s %s %s" % (LEDGER_ROW.id, "SKIP" if finished and not changed else "DO", LEDGER, "seed-host %s %s %s %s" % (digests[0], digests[1], digests[0], a.tip)))
+    if terms is not None:
+        finished = digests is not None and described(lines, digests)
+        print("plan %-4s %-6s %s %s" % (LEDGER_ROW.id, "SKIP" if finished and not changed else "DO", LEDGER, "seed-host %s %s none %s" % (digests[0] if digests else "?", md5(terms), a.tip)))
     if ctx.refusals:
         print("REFUSED: %d refusals; nothing was written" % len(ctx.refusals))
         return 3
@@ -963,14 +979,15 @@ def unseed(ctx):
     lines = ledger_lines(ctx)
     if lines is None:
         raise Refuse("there is no ledger to append the unseed line to")
-    rows_md5, terms_md5 = installed_digests(ctx)
+    terms = installed_terms(ctx)
+    key, terms_md5 = key_of(ctx, "unseed", "-", terms), md5(terms)
     ctx.acting = True
     ctx.run("systemctl", "--user", "-M", TEMPER + "@", "stop", "temper-docker", ok=(0, 5))
     for row in todo:
         unland(ctx, row)
         print("rm   %-4s done" % row.id)
     ctx.run("systemctl", "daemon-reload")
-    land(ctx, LEDGER_ROW, rio_fields=["unseed", rows_md5, terms_md5, lines[-1].split()[4], lines[-1].split()[5]])
+    land(ctx, LEDGER_ROW, rio_fields=["unseed", key, terms_md5, lines[-1].split()[4], lines[-1].split()[5]])
     return unseeded(ctx, "unseeded")
 
 
@@ -1005,7 +1022,6 @@ def parse(argv):
             p.add_argument("--release-record", default=None)
         if name == "apply":
             p.add_argument("--tip", required=True)
-            p.add_argument("--rev", required=True)
             p.add_argument("--through", default=STAGES[-1])
             p.add_argument("--move", action="store_true")
             p.add_argument("--src", default=None)
@@ -1034,8 +1050,8 @@ def parse(argv):
     if not real_root(args.root) and not (args.tools and args.seam_anchor is not None):
         print("usage: a fake --root needs --tools and the seam: it never reaches the real tools", file=sys.stderr)
         return None
-    if args.verb == "apply" and not (is_hex(args.tip, 40) and is_hex(args.rev, 32)):
-        print("usage: --tip is 40 lowercase hex, --rev 32", file=sys.stderr)
+    if args.verb == "apply" and not is_hex(args.tip, 40):
+        print("usage: --tip is 40 lowercase hex", file=sys.stderr)
         return None
     if args.verb == "plan" and not (is_hex(args.tip, 40) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.host or "")):
         print("usage: --tip is 40 lowercase hex, --host an id token", file=sys.stderr)

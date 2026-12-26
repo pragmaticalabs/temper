@@ -2,47 +2,19 @@ package org.pragmatica.temper.v2.ops.provision;
 
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 
-/// The seed-host call and the S3 check of the provisioner (C-SH-PLAN 2-6, 13, 15, 17), each one a method over a script path so the mutants of
-/// `ProvisionMutantTest` run the same assertion. The fake seed-host records its argv and its environment outside the root (`seed-argv.log`, `seed-env.log`);
-/// the S3 reader stand-in records how it was called in `s3-called.log`.
+/// The seed-host call of the provisioner and what makes it run again, each one a method over a script path so the mutants of
+/// `ProvisionMutantTest` run the same assertion. The fake seed-host records its argv and its environment outside the root (`seed-argv.log`, `seed-env.log`).
 final class ProvisionSeedScenarios {
-    /// A drift-read whose `s3` mode refuses (82) when group temper has a member other than temper, and ends `@RC@` otherwise.
-    private static final String READER = """
-            #!/usr/bin/python3 -IS
-            import os, sys
-            root = os.environ["DRIFT_ROOT"]
-            with open(os.path.join(os.path.dirname(root), "s3-called.log"), "a") as log:
-                log.write("%s DRIFT_ROOT=%s DRIFT_BIN=%s\\n" % (" ".join(sys.argv[1:]), root, os.environ.get("DRIFT_BIN")))
-            if sys.argv[1:] != ["s3"]:
-                sys.exit(83)
-            try:
-                groups = open(os.path.join(root, "etc/group")).read().splitlines()
-            except FileNotFoundError:
-                groups = []
-            for line in groups:
-                f = line.split(":")
-                if f[0] == "temper" and [m for m in f[3].split(",") if m and m != "temper"]:
-                    print("red: group temper has another member: " + f[3])
-                    sys.exit(82)
-            sys.exit(@RC@)
-            """;
-
     private ProvisionSeedScenarios() {}
 
-    static String reader(int rc) {
-        return READER.replace("@RC@", Integer.toString(rc));
-    }
-
     private static String seedArgv(ProvisionFixture f, String tip, String through) throws Exception {
-        var rows = Files.readString(f.src.resolve("ops/v2/gate/rows/host-gates.rows"));
-
-        return "apply --tip " + tip + " --rev " + ProvisionScenarios.md5(rows) + " --src " + f.src + " --terra-tar /srv/temper/incoming/" + TerraFixture.name(TerraFixture.PIN) + " --release-record /srv/temper/incoming/RELEASE-RECORD" + through + " --root " + f.root + " --tools " + f.tools
+        return "apply --tip " + tip + " --src " + f.src + " --terra-tar /srv/temper/incoming/" + TerraFixture.name(TerraFixture.PIN) + " --release-record /srv/temper/incoming/RELEASE-RECORD" + through + " --root " + f.root + " --tools " + f.tools
                + " --seam-anchor " + f.work + " --seam-uid " + ProvisionFixture.uid();
     }
 
@@ -114,30 +86,38 @@ final class ProvisionSeedScenarios {
         return (int) f.traceText().lines().filter(l -> l.equals("seed-host apply")).count();
     }
 
-    /// The last seed-host line carries other terms than the installed ones (a new Q): apply runs again, so the new Q reaches temper.slice.
-    static void seedHostRunsAgainWhenTheLastLinesTermsDiffer(Path script, Path work) throws Exception {
+    private static String[] lastProvisionLine(ProvisionFixture f) throws IOException {
+        return Files.readAllLines(f.root.resolve("etc/temper/ledger")).stream().map(l -> l.split(" ")).filter(l -> l[1].equals("provision")).reduce((x, y) -> y).orElseThrow();
+    }
+
+    private static String[] lastSeedHostLine(ProvisionFixture f) throws IOException {
+        return Files.readAllLines(f.root.resolve("etc/temper/ledger")).stream().map(l -> l.split(" ")).filter(l -> l[1].equals("seed-host")).reduce((x, y) -> y).orElseThrow();
+    }
+
+    /// The last seed-host line carries another hash than this run's inputs: apply runs again.
+    static void seedHostRunsAgainWhenTheLastLinesHashDiffers(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
-        assertThat(f.live(script).rc()).as("<<RUN-CRASH seedTerms setup>>").isZero();
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH seedHash setup>>").isZero();
 
-        var p = lastProvisionLine(f);
+        var p = lastSeedHostLine(f);
         var ledger = f.root.resolve("etc/temper/ledger");
 
-        Files.writeString(ledger, Files.readString(ledger) + "2026-02-02T00:00:00Z seed-host " + p[2] + " " + "f".repeat(32) + " " + p[4] + " " + p[5] + "\n");
+        Files.writeString(ledger, Files.readString(ledger) + "2026-02-02T00:00:00Z seed-host " + "f".repeat(32) + " " + p[3] + " " + p[4] + " " + p[5] + "\n");
 
         var r = f.live(script);
 
-        assertThat(r.out()).as("<<seedTerms other terms md5 runs apply>>").containsPattern("plan seed-host\\s+DO");
-        assertThat(seedCalls(f)).as("<<seedTerms apply ran again>>").isEqualTo(2);
+        assertThat(r.out()).as("<<seedHash another hash runs apply>>").containsPattern("plan seed-host\\s+DO");
+        assertThat(seedCalls(f)).as("<<seedHash apply ran again>>").isEqualTo(2);
     }
 
-    /// Only the LAST seed-host line counts: an older one with other terms does not force an apply when the last one carries the installed terms.
+    /// Only the LAST seed-host line counts: an older one with another hash does not force an apply when the last one carries this run's.
     static void onlyTheLastSeedHostLineCounts(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
         assertThat(f.live(script).rc()).as("<<RUN-CRASH seedLast setup>>").isZero();
 
-        var p = lastProvisionLine(f);
+        var p = lastSeedHostLine(f);
         var ledger = f.root.resolve("etc/temper/ledger");
         var lines = Files.readAllLines(ledger);
 
@@ -156,7 +136,7 @@ final class ProvisionSeedScenarios {
 
         assertThat(f.live(script).rc()).as("<<RUN-CRASH seedUnseed setup>>").isZero();
 
-        var p = lastProvisionLine(f);
+        var p = lastSeedHostLine(f);
         var ledger = f.root.resolve("etc/temper/ledger");
 
         Files.writeString(ledger, Files.readString(ledger) + "2026-02-02T00:00:00Z unseed " + p[2] + " " + p[3] + " " + p[4] + " " + p[5] + "\n");
@@ -180,399 +160,6 @@ final class ProvisionSeedScenarios {
         assertThat(Files.exists(f.root.resolve("etc/systemd/system/user-" + uid + ".slice.d"))).as("<<userSlice the provisioner never writes user-<T>.slice.d>>").isFalse();
         assertThat(f.filesHolding("MemoryMax=infinity")).as("<<userSlice no MemoryMax=infinity anywhere>>").isEmpty();
         assertThat(f.traceText()).as("<<userSlice no daemon-reload for a slice the provisioner does not write>>").doesNotContain("systemctl daemon-reload");
-    }
-
-    // ---- C-SH-PLAN 17: S3 --------------------------------------------------------------------------------------------
-
-    /// aether holding no privilege over temper: the provisioner proceeds (it no longer refuses on the name).
-    static void anAetherThatHoldsNothingProceeds(Path script, Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitDriftRead(reader(0));
-        f.appendPasswd("aether:x:1001:1001:v1:/home/aether:/bin/bash");
-
-        var r = f.live(script);
-
-        assertThat(r.rc()).as("<<aetherProceeds rc>> %s", r.out()).isZero();
-        assertThat(Files.readString(work.resolve("s3-called.log")).strip()).as("<<aetherProceeds the reader ran in s3 mode on the fake root>>")
-                                                                          .isEqualTo("s3 DRIFT_ROOT=" + f.root + " DRIFT_BIN=" + f.tools);
-    }
-
-    /// Another identity holds privilege over temper (a second member of group temper): refused (3), nothing written, no tool called.
-    static void anotherIdentityWithPrivilegeIsRefusedBeforeAnyWrite(Path script, Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitDriftRead(reader(0));
-        f.appendPasswd("aether:x:1001:1001:v1:/home/aether:/bin/bash");
-        f.plant("etc/group", "temper:x:1099:aether\n");
-
-        var before = f.snapshot();
-        var r = f.live(script);
-
-        assertThat(r.rc()).as("<<s3Refused rc>> %s", r.out()).isEqualTo(3);
-        assertThat(r.out()).as("<<s3Refused names S3>>").contains("REFUSED").contains("S3");
-        assertThat(f.snapshot()).as("<<s3Refused root unchanged>>").isEqualTo(before);
-        assertThat(f.traceText()).as("<<s3Refused no tool called>>").isEmpty();
-    }
-
-    /// The control of the refusal: the same reader and the same group with no other member passes.
-    static void aGroupTemperWithNoOtherMemberPasses(Path script, Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitDriftRead(reader(0));
-        f.plant("etc/group", "temper:x:1099:\n");
-
-        var r = f.live(script);
-
-        assertThat(r.rc()).as("<<s3Control rc>> %s", r.out()).isZero();
-    }
-
-    /// 83 (a source unread) is never green.
-    static void anUnreadReaderIsRefused(Path script, Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitDriftRead(reader(83));
-
-        var before = f.snapshot();
-        var r = f.live(script);
-
-        assertThat(r.rc()).as("<<s3Unread rc>> %s", r.out()).isEqualTo(3);
-        assertThat(f.snapshot()).as("<<s3Unread root unchanged>>").isEqualTo(before);
-    }
-
-    /// a multi-row finding reaches the operator whole: the refusal text is not cut at 300 characters (rehearsal 2026-12-13: the rows after the first were lost).
-    static void aLongMultiRowFindingIsShownWhole(Path script, Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitDriftRead("#!/usr/bin/python3 -IS\nimport sys\nfor i in range(12):\n    print('red: temper path /var/lib/temper-update/work/run-x/row-%02d is writable by uid:995 (owner, mode 755)' % i)\nsys.exit(82)\n");
-
-        var r = f.live(script);
-
-        assertThat(r.rc()).as("<<s3Long rc>> %s", r.out()).isEqualTo(3);
-        assertThat(r.out()).as("<<s3Long the first and the last row are both in the refusal>>").contains("row-00").contains("row-11");
-    }
-
-    /// The reader is the source of the tip COMMIT: an uncommitted working-tree copy that would pass does not stand in for it.
-    static void theReaderIsLoadedFromTheTipCommit(Path script, Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitDriftRead(reader(0));
-        f.plant("etc/group", "temper:x:1099:aether\n");
-        Files.writeString(f.src.resolve("ops/v2/gate/lib/drift-read"), "#!/usr/bin/python3 -IS\n# a passing copy in the working tree only\n");
-
-        var r = f.live(script);
-
-        assertThat(r.rc()).as("<<s3Commit rc>> %s", r.out()).isEqualTo(3);
-        assertThat(r.out()).as("<<s3Commit refused by S3>>").contains("S3").doesNotContain("preflight ok");  // #307 F2: the LIB move's checkout gate refuses this dirty tree too; S3 must be the refuser
-    }
-
-    /// A dry run reads only, and S3 is a read: it refuses a dry run too.
-    static void aDryRunIsRefusedByS3Too(Path script, Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitDriftRead(reader(0));
-        f.plant("etc/group", "temper:x:1099:aether\n");
-
-        var r = f.dry(script);
-
-        assertThat(r.rc()).as("<<s3Dry rc>> %s", r.out()).isEqualTo(3);
-    }
-
-    // ---- C-V276-R1 2, 4: the REAL drift-read through the provisioner (python3 -IS - s3, the production stdin and environment) --------------
-
-    private static String adminsOf(ProvisionFixture f) throws IOException {
-        return Files.readString(f.root.resolve("etc/temper/admins"));
-    }
-
-    /// F3 green arm: no sudoer, no foreign writer: the real reader answers 0 and the provisioner runs to the end.
-    static void theRealReaderPassesAHostWithNoOtherIdentity(Path script, Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitRealDriftRead();
-
-        var r = f.live(script);
-
-        assertThat(r.rc()).as("<<realS3 green rc>> %s", r.out()).isZero();
-        assertThat(r.out()).as("<<realS3 green preflight>>").contains("preflight ok: S3 holds");
-        assertThat(Files.readString(work.resolve("getent-calls.log"))).as("<<realS3 green: the reader asked getent about a root-equivalent group, so its absence is an answer>>")
-                                                                      .contains("getent group docker");
-        assertThat(Files.readAllLines(work.resolve("s3-env.log"))).as("<<realS3 the reader's seams are the fake root's alone: no DRIFT_ROOT_UID reaches it>>")
-                                                              .containsExactly("DRIFT_ADMINS", "DRIFT_BIN", "DRIFT_EXCEPTIONS", "DRIFT_INSTALL_WRITES", "DRIFT_ROOT");
-    }
-
-    /// F3 red arm, F2: another sudoer (neither SUDO_USER nor listed): the real reader answers 82 on a dry AND a live run, naming that principal, and nothing is written.
-    static void theRealReaderRefusesASecondSudoerThatIsNotListed(Path script, Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitRealDriftRead();
-        f.sudoer("owner", 1001);
-        f.sudoer("bob", 1002);
-
-        var before = f.snapshot();
-
-        for (var live : new boolean[] {false, true}) {
-            var r = live ? f.live(script) : f.dry(script);
-
-            assertThat(r.rc()).as("<<realS3 second sudoer rc live=%s>> %s", live, r.out()).isEqualTo(3);
-            assertThat(Files.readString(work.resolve("sudo-calls.log"))).as("<<realS3 the reader asked sudo about bob (the fake tool found its work dir)>>").contains("sudo -l -U bob");
-            assertThat(r.out()).as("<<realS3 second sudoer names bob, not the owner, live=%s>>", live).contains("S3").contains("rc 82").contains("principal bob")
-                               .doesNotContain("principal owner");
-            assertThat(f.snapshot()).as("<<realS3 second sudoer writes nothing live=%s>>", live).isEqualTo(before);
-        }
-    }
-
-    /// F1 through the provisioner: a world-writable /etc/temper is 82 and nothing is written.
-    static void aWorldWritableEtcTemperIsRefusedByTheRealReader(Path script, Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitRealDriftRead();
-        f.plant("etc/temper/.keep", "");
-        f.chmod("etc/temper", "rwxrwxrwx");
-
-        var before = f.snapshot();
-        var r = f.live(script);
-
-        assertThat(r.rc()).as("<<realS3 etc/temper 0777 rc>> %s", r.out()).isEqualTo(3);
-        assertThat(r.out()).as("<<realS3 etc/temper 0777 verdict>>").contains("rc 82").contains("temper path /etc/temper is writable");
-        assertThat(f.snapshot()).as("<<realS3 etc/temper 0777 writes nothing>>").isEqualTo(before);
-    }
-
-    /// A refused read of the admins list is never green: the list itself group/other-writable under an otherwise clean /etc/temper is a refusal, nothing written (whichever layer, the reader's own check of the list or the provisioner's fallback guard, refuses first).
-    static void anAdminsListThatIsItselfWritableIsNeverGreen(Path script, Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitRealDriftRead();
-        f.plant("etc/temper/admins", "owner\n");
-        f.chmod("etc/temper/admins", "rw-rw-rw-");
-
-        var before = f.snapshot();
-        var r = f.live(script);
-
-        assertThat(r.rc()).as("<<adminsWritable rc>> %s", r.out()).isEqualTo(3);
-        assertThat(r.out()).as("<<adminsWritable verdict>>").contains("S3").contains("/etc/temper/admins");
-        assertThat(f.snapshot()).as("<<adminsWritable writes nothing>>").isEqualTo(before);
-    }
-
-    /// F2: the invoking owner is the only sudoer and there is no admins file: S3 judges {SUDO_USER}, green on a dry run (nothing written) and on a live one, which
-    /// writes exactly that set (root-only) in its act phase.
-    static void theInvokingOwnerIsTheAdmin(Path script, Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitRealDriftRead();
-        f.sudoer("owner", 1001);
-
-        var before = f.snapshot();
-        var dry = f.dry(script);
-
-        assertThat(dry.rc()).as("<<admins owner dry rc>> %s", dry.out()).isZero();
-        assertThat(f.snapshot()).as("<<admins owner dry writes nothing>>").isEqualTo(before);
-
-        var r = f.live(script);
-
-        assertThat(r.rc()).as("<<admins owner rc>> %s", r.out()).isZero();
-        assertThat(adminsOf(f)).as("<<admins owner is the list>>").isEqualTo("owner\n");
-        assertThat(Files.getPosixFilePermissions(f.root.resolve("etc/temper/admins"))).as("<<admins owner root-only>>").isEqualTo(PosixFilePermissions.fromString("rw-------"));
-        assertThat(Files.readString(f.root.resolve("etc/temper/ledger"))).as("<<admins owner the run is recorded in the ledger>>").contains(" provision ");
-    }
-
-    /// F2: further admins come only from the explicit flag.
-    static void aFurtherAdminComesOnlyFromTheFlag(Path script, Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitRealDriftRead();
-        f.sudoer("owner", 1001);
-        f.sudoer("bob", 1002);
-
-        var r = f.provision(script, "--live", "--admin", "bob");
-
-        assertThat(r.rc()).as("<<admins flag rc>> %s", r.out()).isZero();
-        assertThat(adminsOf(f)).as("<<admins flag list>>").isEqualTo("owner\nbob\n");
-    }
-
-    /// F2: a list that already names the owner is the owner's: kept as it is, never rewritten.
-    static void anAdminsListThatNamesTheOwnerIsKept(Path script, Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitRealDriftRead();
-        f.sudoer("owner", 1001);
-        f.sudoer("bob", 1002);
-        f.plant("etc/temper/admins", "# the owner's list\nowner\nbob\n");
-        f.chmod("etc/temper/admins", "rw-------");
-
-        var r = f.live(script);
-
-        assertThat(r.rc()).as("<<admins kept rc>> %s", r.out()).isZero();
-        assertThat(adminsOf(f)).as("<<admins kept bytes>>").isEqualTo("# the owner's list\nowner\nbob\n");
-    }
-
-    // ---- C-SWITCH-R10 (2), amendments a and b: exception rows, from `--exception ACCOUNT:polkit:PATH:SHA256[:OPERATOR:REVIEWER:DATE]` or
-    // `--exception ACCOUNT:group:NAME:GID` [guess: the flag], into /etc/temper/exceptions [guess: the path] -------------------------------------------------
-
-    static final String GEO_RULE = "usr/share/polkit-1/rules.d/geo.rules";
-    static final String GEO_TEXT = "polkit.addRule(function(action, subject) {\n    if (subject.user == \"geo\") { return polkit.Result.YES; }\n});\n";
-    static final String GEO_ROW = "geo polkit /" + GEO_RULE + " " + sha256(GEO_TEXT);
-
-    static String sha256(String text) {
-        try {
-            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    /// The owner, and a nologin service account `geo` that one polkit rule file grants.
-    private static ProvisionFixture aHostWithAGrantedServiceAccount(Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitRealDriftRead();
-        f.sudoer("owner", 1001);
-        f.appendPasswd("geo:x:3003:3003::/nonexistent:/usr/sbin/nologin");
-        f.plant(GEO_RULE, GEO_TEXT);
-        return f;
-    }
-
-    private static String exceptionsOf(ProvisionFixture f) throws IOException {
-        return Files.readString(f.root.resolve("etc/temper/exceptions"));
-    }
-
-    private static String[] lastProvisionLine(ProvisionFixture f) throws IOException {
-        return Files.readString(f.root.resolve("etc/temper/ledger")).lines().filter(l -> l.split(" ")[1].equals("provision")).reduce((a, b) -> b).orElseThrow().split(" ");
-    }
-
-    /// Field 3 by C-SWITCH-R10c1, written apart from ledger_form.rows_digest: md5(installed rows + "\0temper-exceptions\0" + installed exceptions).
-    private static String foldedRowsDigest(ProvisionFixture f) throws Exception {
-        var out = new java.io.ByteArrayOutputStream();
-
-        out.write(Files.readAllBytes(f.root.resolve("etc/temper/host-gates.rows")));
-        out.write("\0temper-exceptions\0".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-        out.write(Files.readAllBytes(f.root.resolve("etc/temper/exceptions")));
-        return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("MD5").digest(out.toByteArray()));
-    }
-
-    /// Without a row the grant is red on a dry run; with the flag, S3 judges the row on a dry run (nothing written) as on a live one, which writes exactly the
-    /// row, root-only, and records the run in the ledger.
-    static void aPolkitExceptionFromTheFlagIsJudgedAndWritten(Path script, Path work) throws Exception {
-        var f = aHostWithAGrantedServiceAccount(work);
-        var before = f.snapshot();
-        var none = f.dry(script);
-
-        assertThat(none.rc()).as("<<pkx no row rc>> %s", none.out()).isEqualTo(3);
-        assertThat(none.out()).as("<<pkx no row names geo>>").contains("rc 82").contains("principal geo: polkit rule /" + GEO_RULE);
-
-        var flag = "geo:polkit:/" + GEO_RULE + ":" + sha256(GEO_TEXT);
-        var dry = f.provision(script, "--exception", flag);
-
-        assertThat(dry.rc()).as("<<pkx dry rc>> %s", dry.out()).isZero();
-        assertThat(f.snapshot()).as("<<pkx dry writes nothing>>").isEqualTo(before);
-
-        var r = f.provision(script, "--live", "--exception", flag);
-
-        assertThat(r.rc()).as("<<pkx live rc>> %s", r.out()).isZero();
-        assertThat(exceptionsOf(f)).as("<<pkx the file holds the row>>").isEqualTo(GEO_ROW + "\n");
-        assertThat(Files.getPosixFilePermissions(f.root.resolve("etc/temper/exceptions"))).as("<<pkx root-only>>").isEqualTo(PosixFilePermissions.fromString("rw-------"));
-        assertThat(Files.readString(f.root.resolve("etc/temper/ledger"))).as("<<pkx the run that wrote it is in the ledger>>").contains(" provision ");
-        assertThat(lastProvisionLine(f)[2]).as("<<pkx field 3 folds the exceptions file (C-SWITCH-R10c1)>>").isEqualTo(foldedRowsDigest(f));
-
-        var again = f.live(script);
-
-        assertThat(again.rc()).as("<<pkx a rerun reads the written file rc>> %s", again.out()).isZero();
-        assertThat(exceptionsOf(f)).as("<<pkx kept>>").isEqualTo(GEO_ROW + "\n");
-    }
-
-    /// The provisioner refuses a row whose file does not hash to the row NOW (a dry and a live run alike), and writes nothing.
-    static void aPolkitExceptionWhoseFileDoesNotHashToTheRowIsRefused(Path script, Path work) throws Exception {
-        var f = aHostWithAGrantedServiceAccount(work);
-        var before = f.snapshot();
-
-        for (var row : new String[] {"geo:polkit:/" + GEO_RULE + ":" + "0".repeat(64), "geo:polkit:/usr/share/polkit-1/rules.d/gone.rules:" + sha256(GEO_TEXT),
-                                     "geo:polkit:/" + GEO_RULE + ":" + "0".repeat(64) + ":siy:cto:2026-12-10"}) {
-            for (var live : new boolean[] {false, true}) {
-                var r = live ? f.provision(script, "--live", "--exception", row) : f.provision(script, "--exception", row);
-
-                assertThat(r.rc()).as("<<pkx hash rc live=%s %s>> %s", live, row, r.out()).isEqualTo(3);
-                assertThat(r.out()).as("<<pkx hash names the flag>>").contains("--exception " + row);
-                assertThat(f.snapshot()).as("<<pkx hash writes nothing>>").isEqualTo(before);
-            }
-        }
-    }
-
-    static void aPolkitExceptionThatIsNotAccountPathSha256IsAUsageError(Path script, Path work) throws Exception {
-        var f = aHostWithAGrantedServiceAccount(work);
-        var sha = sha256(GEO_TEXT);
-
-        for (var row : new String[] {"geo", "geo:polkit:/" + GEO_RULE, "geo:polkit:" + GEO_RULE + ":" + sha, "geo:polkit:/" + GEO_RULE + ":" + sha.toUpperCase(),
-                                     "root:polkit:/" + GEO_RULE + ":" + sha, "temper:polkit:/" + GEO_RULE + ":" + sha, "Geo:polkit:/" + GEO_RULE + ":" + sha,
-                                     "geo:polkit:/a b.rules:" + sha, "geo:/" + GEO_RULE + ":" + sha, "geo:sudo:/" + GEO_RULE + ":" + sha,
-                                     "geo:polkit:/" + GEO_RULE + ":" + sha + ":siy:siy:2026-12-10", "geo:polkit:/" + GEO_RULE + ":" + sha + ":siy:cto",
-                                     "geo:polkit:/" + GEO_RULE + ":" + sha + ":siy:cto:10-12-2026", "syslog:group:adm", "syslog:group:adm:x", "syslog:group:adm:04",
-                                     "syslog:group:adm:4:siy:cto:2026-12-10", "root:group:adm:4"}) {
-            var r = f.provision(script, "--exception", row);
-
-            assertThat(r.rc()).as("<<pkx usage %s>> %s", row, r.out()).isEqualTo(2);
-        }
-    }
-
-    /// A file that already holds rows is the operator's: S3 judges it and it is never rewritten (as the admins list).
-    static void aPolkitExceptionFileThatHoldsRowsIsKept(Path script, Path work) throws Exception {
-        var f = aHostWithAGrantedServiceAccount(work);
-
-        f.plant("etc/temper/exceptions", "# the operator's rows\n" + GEO_ROW + "\n");
-        f.chmod("etc/temper/exceptions", "rw-------");
-
-        var r = f.live(script);
-
-        assertThat(r.rc()).as("<<pkx kept rc>> %s", r.out()).isZero();
-        assertThat(exceptionsOf(f)).as("<<pkx kept bytes>>").isEqualTo("# the operator's rows\n" + GEO_ROW + "\n");
-    }
-
-    /// amendment a: a group row exempts its one membership at its gid. The real reader is red on a nologin syslog in adm (a root-equivalent group) without
-    /// the row, green with it, and the row is written; a row whose gid is not the group's is refused before any write.
-    static void aGroupExceptionFromTheFlagIsJudgedAndWritten(Path script, Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitRealDriftRead();
-        f.sudoer("owner", 1001);
-        f.appendPasswd("syslog:x:3004:3004::/nonexistent:/usr/sbin/nologin");
-        Files.writeString(f.root.resolve("etc/group"), "adm:x:4:syslog\n", java.nio.file.StandardOpenOption.APPEND);
-
-        var none = f.dry(script);
-
-        assertThat(none.rc()).as("<<gx no row rc>> %s", none.out()).isEqualTo(3);
-        assertThat(none.out()).as("<<gx no row names syslog>>").contains("principal syslog: holds group adm");
-
-        var before = f.snapshot();
-        var wrong = f.provision(script, "--live", "--exception", "syslog:group:adm:40");
-
-        assertThat(wrong.rc()).as("<<gx gid rc>> %s", wrong.out()).isEqualTo(3);
-        assertThat(wrong.out()).as("<<gx gid names the flag>>").contains("--exception syslog:group:adm:40: the group is absent or its gid is not the row's");
-        assertThat(f.snapshot()).as("<<gx gid writes nothing>>").isEqualTo(before);
-
-        var r = f.provision(script, "--live", "--exception", "syslog:group:adm:4");
-
-        assertThat(r.rc()).as("<<gx live rc>> %s", r.out()).isZero();
-        assertThat(exceptionsOf(f)).as("<<gx the file holds the row>>").isEqualTo("syslog group adm 4\n");
-    }
-
-    /// amendment b: an attested row covers a rule file the reader cannot read whole (pinned by its sha256), and the run prints it as operator-attested.
-    static void anAttestedPolkitExceptionCoversAnUnreadFileAndIsPrintedApart(Path script, Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-        var text = "polkit.addRule(function(action, subject) {\n    var ok = subject.user == \"geo\";\n    if (ok) return 'yes';\n});\n";
-
-        f.commitRealDriftRead();
-        f.sudoer("owner", 1001);
-        f.appendPasswd("geo:x:3003:3003::/nonexistent:/usr/sbin/nologin");
-        f.plant(GEO_RULE, text);
-
-        var unattested = f.provision(script, "--exception", "geo:polkit:/" + GEO_RULE + ":" + sha256(text));
-
-        assertThat(unattested.rc()).as("<<ax unattested rc>> %s", unattested.out()).isEqualTo(3);
-        assertThat(unattested.out()).as("<<ax unattested is unread>>").contains("rc 83").contains(GEO_RULE);
-
-        var r = f.provision(script, "--live", "--exception", "geo:polkit:/" + GEO_RULE + ":" + sha256(text) + ":siy:cto:2026-12-10");
-
-        assertThat(r.rc()).as("<<ax live rc>> %s", r.out()).isZero();
-        assertThat(r.out()).as("<<ax census>>").contains("S3 operator-attested: geo polkit /" + GEO_RULE + " " + sha256(text) + " siy cto 2026-12-10");
-        assertThat(exceptionsOf(f)).as("<<ax the file holds the row>>").isEqualTo("geo polkit /" + GEO_RULE + " " + sha256(text) + " siy cto 2026-12-10\n");
     }
 
     // ---- C-V276-R1 3: the stage set is part of the skip key -----------------------------------------------------------------------------------------
@@ -599,6 +186,87 @@ final class ProvisionSeedScenarios {
 
         assertThat(r.out()).as("<<stageMove move after plain plans DO>>").containsPattern("plan seed-host\\s+DO");
         assertThat(seedCalls(f)).as("<<stageMove apply ran again>>").isEqualTo(2);
+    }
+
+    /// One byte of docker-root: it is one of seed-host's inputs.
+    static void aChangedDockerRootRunsApplyAgainOnce(Path script, Path work) throws Exception {
+        aChangedInputRunsApplyAgainOnce(script, work, "ops/v2/provision/docker-root", "# one more byte\n", "stageDockerRoot");
+    }
+
+    /// Terms from which `temper-terms derive q` answers another value (the stand-in's derived value is the terms' length).
+    static void changedTermsRunApplyAgainOnce(Path script, Path work) throws Exception {
+        aChangedInputRunsApplyAgainOnce(script, work, "ops/v2/provision/terms/" + ProvisionFixture.HOST + ".toml", "# a larger q\n", "stageTerms");
+    }
+
+    private static void aChangedInputRunsApplyAgainOnce(Path script, Path work, String relative, String appended, String label) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH %s setup>>", label).isZero();
+        ProvisionScenarios.appendAndCommit(f, relative, appended);
+
+        var changed = f.live(script);
+
+        assertThat(changed.out()).as("<<%s changed input plans DO>>", label).containsPattern("plan seed-host\\s+DO");
+        assertThat(changed.rc()).as("<<RUN-CRASH %s changed rc>> %s", label, changed.out()).isZero();
+
+        var again = f.live(script);
+
+        assertThat(again.out()).as("<<%s unchanged rerun plans SKIP>>", label).containsPattern("plan seed-host\\s+SKIP");
+        assertThat(seedCalls(f)).as("<<%s apply ran once more, not twice>>", label).isEqualTo(2);
+    }
+
+    // ---- a host provisioned before: old files, old ledger ---------------------------------------------------------
+
+    /// The host was provisioned from a commit that still installed the gate tree, holds its files, accounts and lists, and its ledger lines carry other third
+    /// and fifth fields. Dry and live pass, seed-host runs once more, and the leftovers are left alone.
+    static void anOldShapeHostPassesAndItsLeftoversStay(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        Files.createDirectories(f.src.resolve("ops/v2/gate"));
+        Files.writeString(f.src.resolve("ops/v2/gate/temper-gate"), "#!/usr/bin/python3 -IS\n# old\n");
+        f.srcGit("add", ".");
+        f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "old tree");
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH oldShape setup>>").isZero();
+        f.srcGit("rm", "-rq", "ops/v2/gate");
+        f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "new tree");
+
+        var leftovers = List.of("etc/temper/host-gates.rows", "etc/temper/admins", "etc/temper/exceptions", "etc/sudoers.d/temper-gate", "etc/cron.allow", "etc/at.allow");
+
+        for (var rel : leftovers) {
+            f.plant(rel, "left over: " + rel + "\n");
+        }
+
+        f.appendPasswd("tpc:x:1002:1002:temper drift scratch (provisioned):/nonexistent:/usr/sbin/nologin");
+        f.appendShadow("tpc:!:19000:0:99999:7:::");
+        f.plant("etc/temper/provisioned", Files.readString(f.root.resolve("etc/temper/provisioned")) + "tpc 1002\n");
+
+        var ledger = f.root.resolve("etc/temper/ledger");
+        var old = Files.readAllLines(ledger).stream().map(l -> l.split(" ")).map(l -> String.join(" ", l[0], l[1], "a".repeat(32), l[3], "b".repeat(32), l[5])).toList();
+
+        Files.write(ledger, old);
+
+        var before = f.snapshot();
+        var dry = f.dry(script);
+
+        assertThat(dry.rc()).as("<<oldShape dry rc>> %s", dry.out()).isZero();
+        assertThat(f.snapshot()).as("<<oldShape dry writes nothing>>").isEqualTo(before);
+
+        var live = f.live(script);
+
+        assertThat(live.out()).as("<<oldShape old third field does not match>>").containsPattern("plan seed-host\\s+DO");
+        assertThat(live.rc()).as("<<oldShape live rc>> %s", live.out()).isZero();
+
+        for (var rel : leftovers) {
+            assertThat(Files.readString(f.root.resolve(rel))).as("<<oldShape %s left alone>>", rel).isEqualTo("left over: " + rel + "\n");
+        }
+
+        assertThat(Files.readString(f.root.resolve("etc/passwd"))).as("<<oldShape tpc left alone>>").contains("tpc:x:1002:");
+        assertThat(Files.readAllLines(ledger)).as("<<oldShape old lines are kept>>").startsWith(old.toArray(String[]::new));
+
+        var again = f.live(script);
+
+        assertThat(again.out()).as("<<oldShape rerun skips>>").containsPattern("plan seed-host\\s+SKIP");
+        assertThat(seedCalls(f)).as("<<oldShape apply ran once more>>").isEqualTo(2);
     }
 
     /// The control: the same stage set again is a SKIP (apply is idempotent, so an unchanged rerun is free).

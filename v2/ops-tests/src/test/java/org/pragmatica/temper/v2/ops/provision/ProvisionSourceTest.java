@@ -17,15 +17,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// nothing written, or finish with the marker nowhere under the root and the ledger's unsubstituted-rows md5 taken from the commit.
 class ProvisionSourceTest {
     static final String MARK = "WORKTREE-ONLY-MARK-7f3a91";
-    static final String GATE = "ops/v2/gate/temper-gate";
-    static final String ROWS = "ops/v2/gate/rows/host-gates.rows";
+    static final String BROKER = "ops/v2/tool/broker";
+    static final String DATA = "ops/v2/tool/lib/controller-hosts";
 
     @TempDir
     Path work;
 
     static Stream<String> workingTreeOnly() {
-        return Stream.of("edited broker", "edited lib file", "edited rows", "edited seed-host", "edit staged but not committed", "untracked lib file", "untracked file in the gate directory",
-                         "untracked link in lib", "untracked link in rows");
+        return Stream.of("edited broker", "edited lib file", "edited data file", "edited seed-host", "edit staged but not committed", "untracked lib file", "untracked file in the tool directory",
+                         "untracked link in lib", "untracked link among the data files");
     }
 
     private void taint(ProvisionFixture f, String input) throws Exception {
@@ -34,18 +34,18 @@ class ProvisionSourceTest {
         Files.writeString(outside, MARK + "\n");
 
         switch (input) {
-            case "edited broker" -> append(f, GATE);
-            case "edited lib file" -> append(f, "ops/v2/gate/lib/drift-read");
-            case "edited rows" -> append(f, ROWS);
+            case "edited broker" -> append(f, BROKER);
+            case "edited lib file" -> append(f, "ops/v2/tool/lib/reader");
+            case "edited data file" -> append(f, DATA);
             case "edited seed-host" -> append(f, "ops/v2/provision/seed-host");
             case "edit staged but not committed" -> {
-                append(f, GATE);
-                f.srcGit("add", GATE);
+                append(f, BROKER);
+                f.srcGit("add", BROKER);
             }
-            case "untracked lib file" -> Files.writeString(f.src.resolve("ops/v2/gate/lib/extra"), "#!/bin/sh\n# " + MARK + "\n");
-            case "untracked file in the gate directory" -> Files.writeString(f.src.resolve("ops/v2/gate/stray"), MARK + "\n");
-            case "untracked link in lib" -> Files.createSymbolicLink(f.src.resolve("ops/v2/gate/lib/linked"), outside);
-            case "untracked link in rows" -> Files.createSymbolicLink(f.src.resolve("ops/v2/gate/rows/linked.rows"), outside);
+            case "untracked lib file" -> Files.writeString(f.src.resolve("ops/v2/tool/lib/extra"), "#!/bin/sh\n# " + MARK + "\n");
+            case "untracked file in the tool directory" -> Files.writeString(f.src.resolve("ops/v2/tool/stray"), MARK + "\n");
+            case "untracked link in lib" -> Files.createSymbolicLink(f.src.resolve("ops/v2/tool/lib/linked"), outside);
+            case "untracked link among the data files" -> Files.createSymbolicLink(f.src.resolve("ops/v2/tool/lib/linked.txt"), outside);
             default -> throw new IllegalArgumentException(input);
         }
     }
@@ -60,8 +60,6 @@ class ProvisionSourceTest {
     @MethodSource("workingTreeOnly")
     void nothingThatIsOnlyInTheWorkingTreeIsInstalled(String input) throws Exception {
         var f = ProvisionScenarios.fresh(work);
-        var committedRows = f.srcGit("show", "HEAD:" + ROWS).out();
-
         taint(f, input);
 
         var before = f.snapshot();
@@ -79,7 +77,7 @@ class ProvisionSourceTest {
 
         var line1 = Files.readString(f.root.resolve("etc/temper/ledger")).lines().reduce((first, last) -> last).orElseThrow().split(" ");
 
-        assertThat(line1[4]).as("<<S2 %s ledger rev is the md5 of the unsubstituted rows of the commit>>", input).isEqualTo(ProvisionScenarios.md5(committedRows));
+        assertThat(line1[5]).as("<<S2 %s the ledger names the commit>>", input).isEqualTo(f.tip());
     }
 
     @Test
@@ -88,7 +86,7 @@ class ProvisionSourceTest {
         var outside = work.resolve("outside.txt");
 
         Files.writeString(outside, MARK + "\n");
-        Files.createSymbolicLink(f.src.resolve("ops/v2/gate/lib/linked"), outside);
+        Files.createSymbolicLink(f.src.resolve("ops/v2/tool/lib/linked"), outside);
         f.srcGit("add", ".");
         f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "a link in lib");
 
@@ -107,11 +105,11 @@ class ProvisionSourceTest {
 
         assertThat(r.rc()).as("<<RUN-CRASH S2 clean rc>> %s", r.out()).isZero();
 
-        for (var lib : f.srcGit("ls-tree", "--name-only", "HEAD:ops/v2/gate/lib/").out().split("\\s+")) {
-            assertThat(Files.readString(f.root.resolve("usr/local/lib/temper-v2/gate/lib/" + lib))).as("<<S2 lib %s is the commit's>>", lib).isEqualTo(f.srcGit("show", "HEAD:ops/v2/gate/lib/" + lib).out());
+        for (var lib : f.srcGit("ls-tree", "--name-only", "HEAD:ops/v2/tool/lib/").out().split("\\s+")) {
+            assertThat(Files.readString(f.root.resolve("usr/local/lib/temper-v2/tool/lib/" + lib))).as("<<S2 lib %s is the commit's>>", lib).isEqualTo(f.srcGit("show", "HEAD:ops/v2/tool/lib/" + lib).out());
         }
 
-        assertThat(f.filesHolding(f.srcGit("show", "HEAD:" + GATE).out())).as("<<S2 the broker is the commit's>>").isNotEmpty();
+        assertThat(f.filesHolding(f.srcGit("show", "HEAD:" + BROKER).out())).as("<<S2 the broker is the commit's>>").isNotEmpty();
         try (var installed = Files.walk(f.root.resolve("usr/local/lib/temper-v2"))) {
             var have = installed.filter(Files::isRegularFile).map(p -> f.root.resolve("usr/local/lib/temper-v2").relativize(p).toString()).filter(p -> !p.startsWith("terms/")).sorted().toList();
             var want = f.srcGit("ls-tree", "-r", "--name-only", "HEAD:ops/v2").out().lines().sorted().toList();

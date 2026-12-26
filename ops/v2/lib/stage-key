@@ -1,0 +1,31 @@
+"""The skip key of a provisioning stage: ledger field 3. One hash over every input of the stage a ledger line records, so a stage is
+skipped only when nothing it reads has changed. temper-provision runs this from the commit's bytes, seed-host from LIB's (or, in plan mode,
+the commit's); neither imports it. Standard library only.
+"""
+import hashlib
+
+TERMS_CHECKER = "terms/temper-terms"  # the one name below that is not a file of ops/v2: LIB/terms is the commit's temper-terms tree
+_SEED = ("provision/seed-host", "provision/docker-root", "lib/dockerd-narrow", "lib/busctl-shim/busctl", "lib/root-io", "lib/stage-key", TERMS_CHECKER)
+# the code and data files of each stage, as paths below LIB
+FILES = {"provision": ("provision/temper-provision", "provision/toolchain", "provision/mirrors.txt", "lib/root-io", "lib/stage-key", TERMS_CHECKER),
+         "seed-host": _SEED, "unseed": _SEED}
+DEFAULT_THROUGH = "S3"  # seed-host's bare apply
+
+
+def stage_set(through, move, terra_tar):
+    """the stages of the run, whether it is a move, and the frozen Terra it installs (the tar's name carries the pin; "-" when there is none)"""
+    return "through=%s move=%d terra=%s" % (through or DEFAULT_THROUGH, 1 if move else 0, terra_tar or "-")
+
+
+def stage_key(stage, terms, q, stages, files):
+    """32 lowercase hex over the stage's name, the terms bytes, Q (temper-terms derive q), the stage set and {name: bytes} of FILES[stage].
+    Every part is length-prefixed: no two different sets of inputs spell the same bytes."""
+    parts = [stage, terms, str(q), stages]
+    for name in FILES[stage]:
+        parts += [name, files[name]]
+    digest = hashlib.md5()
+    for part in parts:
+        data = part.encode() if isinstance(part, str) else part
+        digest.update(b"%d:" % len(data))
+        digest.update(data)
+    return digest.hexdigest()

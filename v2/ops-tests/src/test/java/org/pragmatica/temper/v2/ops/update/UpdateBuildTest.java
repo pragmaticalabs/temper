@@ -249,21 +249,19 @@ class UpdateBuildTest {
         assertThat(request).as("<<the unit starts in the checkout>>").containsPattern("-p WorkingDirectory=\\S+/build-src ");
     }
 
-    // ---- cron and at: an allow-list that denies the throwaway user is required, nothing is written to it
+    // ---- cron and at: an allow-list that is there must not name the throwaway user, nothing is written to it
 
     @ParameterizedTest
     @ValueSource(strings = {"cron.allow", "at.allow"})
-    void anAbsentSchedulerAllowListRefusesBeforeTheUserExists(String file) throws Exception {
+    void anAbsentSchedulerAllowListIsNoRefusalAndIsNotCreated(String file) throws Exception {
         var fx = new UpdateFixture(tmp, false);
 
         Files.delete(fx.root.resolve("etc").resolve(file));
 
         var r = fx.run(fx.main());
 
-        assertThat(r.rc()).as("<<absent %s rc>> %s", file, r.out()).isEqualTo(3);
-        assertThat(r.out()).as("<<absent %s named>>", file).contains("/etc/" + file);
-        assertThat(fx.log("tools.log")).as("<<absent %s: no useradd>>", file).doesNotContain("useradd");
-        assertThat(fx.log("mvn.log")).as("<<absent %s: no build>>", file).isEmpty();
+        assertThat(r.rc()).as("<<absent %s rc>> %s", file, r.out()).isZero();
+        assertThat(fx.root.resolve("etc").resolve(file)).as("<<%s is left absent>>", file).doesNotExist();
     }
 
     @ParameterizedTest

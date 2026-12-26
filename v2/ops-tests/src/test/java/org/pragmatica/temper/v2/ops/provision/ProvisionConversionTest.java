@@ -28,7 +28,7 @@ class ProvisionConversionTest {
     @Test
     void anAbsentTipIsAUsageError() throws Exception {
         var f = ProvisionScenarios.fresh(work);
-        var r = f.raw(ProvisionFixture.SCRIPT, "--src", f.src.toString(), "--digest", ProvisionFixture.DIGEST, "--login-key", ProvisionFixture.KEY_ARG,
+        var r = f.raw(ProvisionFixture.SCRIPT, "--src", f.src.toString(), "--login-key", ProvisionFixture.KEY_ARG,
                       "--host", ProvisionFixture.HOST, "--root", f.root.toString(), "--tools", f.tools.toString());
 
         assertThat(r.rc()).as("<<GAPS3 tip absent>> %s", r.out()).isEqualTo(2);
@@ -37,7 +37,7 @@ class ProvisionConversionTest {
     @Test
     void theSeamOptionsAreRefusedWithTheRealRoot() throws Exception {
         var f = ProvisionScenarios.fresh(work);
-        var r = f.raw(ProvisionFixture.SCRIPT, "--src", f.src.toString(), "--digest", ProvisionFixture.DIGEST, "--login-key", ProvisionFixture.KEY_ARG,
+        var r = f.raw(ProvisionFixture.SCRIPT, "--src", f.src.toString(), "--login-key", ProvisionFixture.KEY_ARG,
                       "--host", ProvisionFixture.HOST, "--tip", f.tip(), "--seam-anchor", work.toString(), "--seam-uid", ProvisionFixture.uid());
 
         assertThat(r.rc()).as("<<seam with the real root>> %s", r.out()).isEqualTo(3);
@@ -53,7 +53,7 @@ class ProvisionConversionTest {
 
         assertThat(f.live(ProvisionFixture.SCRIPT).rc()).as("<<RUN-CRASH layout>>").isZero();
 
-        for (var rel : List.of("gate/temper-gate", "gate/lib/drift-read", "gate/lib/controller-hosts", "gate/rows/host-gates.rows", "provision/seed-host", "provision/mirrors.txt",
+        for (var rel : List.of("tool/broker", "tool/lib/reader", "tool/lib/controller-hosts", "provision/seed-host", "provision/mirrors.txt",
                                "lib/root-io", "provision/temper-provision")) {
             assertThat(f.root.resolve("usr/local/lib/temper-v2").resolve(rel)).as("<<layout %s>>", rel).isRegularFile();
         }
@@ -110,21 +110,6 @@ class ProvisionConversionTest {
 
         assertThat(r.rc()).as("<<sshd foreign key rc>> %s", r.out()).isEqualTo(3);
         assertThat(f.snapshot()).as("<<sshd foreign key root unchanged>>").isEqualTo(before);
-    }
-
-    // ---- admins: root-only and empty on a cloud host (C-BB-AETHER-HUMAN) -------------------------------------------------------
-
-    @Test
-    void aForeignAdminsFileIsRefused() throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.plant("etc/temper/admins", "somebody\n");
-
-        var before = f.snapshot();
-        var r = f.live(ProvisionFixture.SCRIPT);
-
-        assertThat(r.rc()).as("<<admins foreign rc>> %s", r.out()).isEqualTo(3);
-        assertThat(f.snapshot()).as("<<admins foreign root unchanged>>").isEqualTo(before);
     }
 
     // ---- the mirror: git AS temper, never root (GAPS2 Q1b, Q4; GAPS3 Q-mirror-probe) ------------------------------------------
@@ -245,7 +230,7 @@ class ProvisionConversionTest {
         var f = ProvisionScenarios.fresh(work);
 
         assertThat(f.live(ProvisionFixture.SCRIPT).rc()).as("<<RUN-CRASH sudoers>>").isZero();
-        assertThat(Files.getPosixFilePermissions(f.root.resolve("etc/sudoers.d/temper-gate"))).as("<<sudoers final mode>>").isEqualTo(PosixFilePermissions.fromString("r--r-----"));
+        assertThat(Files.getPosixFilePermissions(f.root.resolve("etc/sudoers.d/temper-update"))).as("<<sudoers final mode>>").isEqualTo(PosixFilePermissions.fromString("r--r-----"));
         assertThat(Files.getPosixFilePermissions(f.root.resolve("run/temper-provision"))).as("<<sudoers check dir mode>>").isEqualTo(PosixFilePermissions.fromString("rwx------"));
 
         var trace = f.traceText();
@@ -264,7 +249,7 @@ class ProvisionConversionTest {
         var r = f.live(ProvisionFixture.SCRIPT);
 
         assertThat(r.rc()).as("<<sudoers whole fails rc>> %s", r.out()).isEqualTo(4);
-        assertThat(r.out()).as("<<sudoers whole fails names the file>>").contains("/etc/sudoers.d/temper-gate");
+        assertThat(r.out()).as("<<sudoers whole fails names the file>>").contains("/etc/sudoers.d/temper-update");
     }
 
     // ---- the ledger: ONE writer, root-io ledger-append (GAPS3 Q-ledger) --------------------------------------------------------
