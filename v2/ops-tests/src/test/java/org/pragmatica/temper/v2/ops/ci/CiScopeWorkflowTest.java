@@ -92,18 +92,20 @@ class CiScopeWorkflowTest {
         assertThat(text).doesNotContainPattern("(?m)^\\s+paths(-ignore)?:").doesNotContain("heavy-scope").contains("O-1221-PROC item 3");
         assertThat(jobs).containsKey("scope");
         assertThat(jobs.get("scope")).noneMatch(l -> l.startsWith("    if:")).anyMatch(l -> l.contains("v2/ci/touches-code.sh"));
-        for (var job : List.of("v2", "v2-ops", "v2-ops-sum", "v2-ops-heavy", "v2-ops-heavy-sum", "heavy-ok")) {
+        for (var job : List.of("v2-part", "v2", "v2-ops", "v2-ops-sum", "v2-ops-heavy", "v2-ops-heavy-sum", "heavy-ok")) {
             assertThat(needs(jobs.get(job))).as(job).contains("scope");
         }
     }
 
     @Test
     void everyV2StepPastTheScopeLineGatesOnCode() throws Exception {
-        var steps = steps(jobs().get("v2"));
+        for (var job : List.of("v2-part", "v2")) {
+            var steps = steps(jobs().get(job));
 
-        assertThat(steps.get(0)).contains("actions/checkout");
-        assertThat(steps.get(1)).contains("not code").doesNotContain("if:");
-        assertThat(steps.subList(2, steps.size())).isNotEmpty().allSatisfy(s -> assertThat(s).contains("if: needs.scope.outputs.code == 'true'"));
+            assertThat(steps.get(0)).as(job).contains("actions/checkout");
+            assertThat(steps.get(1)).as(job).contains("not code").doesNotContain("if:");
+            assertThat(steps.subList(2, steps.size())).as(job).isNotEmpty().allSatisfy(s -> assertThat(s).contains("if: needs.scope.outputs.code == 'true'"));
+        }
     }
 
     @Test
@@ -144,7 +146,7 @@ class CiScopeWorkflowTest {
                                              .contains("github.event_name == 'push' && github.ref == 'refs/heads/main'")
                                              .doesNotContain("pull_request");
         }
-        for (var job : List.of("v2", "v2-ops", "v2-ops-sum", "scope")) {
+        for (var job : List.of("v2-part", "v2", "v2-ops", "v2-ops-sum", "scope")) {
             assertThat(ifLine(jobs.get(job))).as("%s runs on every trigger, the queue included", job).isEmpty();
         }
         assertThat(ifLine(jobs.get("ci-ok"))).isEqualTo("    if: always()");

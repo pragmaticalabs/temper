@@ -4,9 +4,13 @@ import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 
 /// The provisioner's seed-host call and its S3 check (C-SH-PLAN 2-6, 13, 15, 17). The scenarios are in `ProvisionSeedScenarios`.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionSeedTest {
     @TempDir
     Path work;

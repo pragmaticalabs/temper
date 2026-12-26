@@ -1,5 +1,5 @@
 # Heavy ops-tests classes: run by the pre-merge gate (merge queue / push to main, C-TEMPER-MQ), not on every PR push.
-# Rule: a class is heavy when its max elapsed time in v2/ci/ops-shard-times.txt is >= 120 s. One class per line; ops-shard.sh errors on a name with no test source.
+# Rule: a class is heavy when it takes >= 120 s run alone (the times in v2/ci/ops-shard-times.txt are longer: classes run side by side there). One class per line; ops-shard.sh errors on a name with no test source.
 ProvisionConversionTest
 ProvisionItemsTest
 ProvisionLibMoveTest

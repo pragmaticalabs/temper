@@ -73,7 +73,7 @@ class RootIoReadLinksTest {
     void aFifoIsRefused() throws Exception {
         var fifo = fx.root.resolve("etc/pipe");
 
-        assertThat(HermeticProcess.cleared(HermeticProcess.builder(List.of("/usr/bin/mkfifo", "-m", "0644", fifo.toString()))).start().waitFor()).isZero();
+        assertThat(HermeticProcess.start(HermeticProcess.cleared(HermeticProcess.builder(List.of("/usr/bin/mkfifo", "-m", "0644", fifo.toString())))).waitFor()).isZero();
 
         var out = fx.call().softLimit(20).run("read", "--links", "/etc/pipe");
 

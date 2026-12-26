@@ -20,12 +20,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - `journalctl`: `window/WindowReader.java:170`, the kernel journal read of the run window (CTO C-S4H-GC-POM-2: allowed);
 /// - `getent`: `seam/HostRecords.java:32`, the passwd record read (allowed);
 /// - `id`: `seam/HostRecords.java:52`, `id -Gn` for the group read (allowed);
-/// - `docker`: `drift/Rootless.java:24`, `docker info` of the rootless daemon (allowed);
-/// - `crontab`: `drift/EntryPoints.java:25`, `crontab -l` of the drift read (allowed).
+/// - `docker`: `drift/Rootless.java:24`, `docker info` of the rootless daemon (allowed).
 /// The scan is `ProgramHeads` (a tripwire on the places that name a program, not a proof); its own failure input is `ProgramHeadsTest`. The mutation driver (`agent.mutate`, its own program `MutateMain`) is outside the agent process.
 @AnalyzeClasses(packages = "org.pragmatica.temper.v2.agent", importOptions = ImportOption.DoNotIncludeTests.class)
 class AgentLaunchesOnlyAllowedProgramsArchTest {
-    static final Set<String> ALLOWED = Set.of("git", "systemd-run", "systemctl", "journalctl", "getent", "id", "docker", "crontab");
+    static final Set<String> ALLOWED = Set.of("git", "systemd-run", "systemctl", "journalctl", "getent", "id", "docker");
 
     /// Classes whose constant tables are lists of WORDS that the scan reads as vector heads (a cgroup file's field names, the lifecycle phases, an archive's entry names): they launch nothing, and
     /// `theWordTables_launchNothing` pins that they depend on neither the command seam nor `ProcessBuilder`, so a launch added to one is red there. [guess: the scan cannot tell a word list from a vector]

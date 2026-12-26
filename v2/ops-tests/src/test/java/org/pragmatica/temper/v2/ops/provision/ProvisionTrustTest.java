@@ -9,6 +9,8 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -20,6 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// else can write, and acts on the canonical root. Behavioural: a planted link or a writable component is REFUSE with nothing written,
 /// whatever mechanism the fix uses. [guess: the owner half of the invariant (a component owned by another uid) cannot be built in a fake root
 /// without being root; it is a rehearsal-host check, listed in the facts.]
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionTrustTest {
     @TempDir
     Path work;

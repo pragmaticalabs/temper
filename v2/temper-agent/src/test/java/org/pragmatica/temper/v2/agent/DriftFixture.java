@@ -13,8 +13,8 @@ import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostTree;
 
 /// A clean fake host for the drift guard: the three slices at their terms, `init.scope` holding PID 1, the user manager (uid
-/// 1001, pid 4242) in `temper.slice`, eight empty mount units, the group set of `temper` is {temper} in the database and on the live sets, cron and at
-/// fenced, a rootless `temper-docker`. A test changes one thing and reads again.
+/// 1001, pid 4242) in `temper.slice`, eight empty mount units, the group set of `temper` is {temper} in the database and on the live sets, a
+/// rootless `temper-docker`. A test changes one thing and reads again.
 final class DriftFixture {
     static final long Q = 40_000_000_000L;
     static final long L = 8_000_000_000L;
@@ -28,11 +28,8 @@ final class DriftFixture {
     static final String DOCKER_ADJ = "systemctl --user show temper-docker.service --property=OOMScoreAdjust --value";
     static final String ID_GROUPS = "id -Gn temper";
     static final String PASSWD_ROW = "getent passwd temper";
-    static final String CRONTAB = "crontab -l";
-    static final String ATQ = HostPath.ATQ.path();
     static final String DOCKER_SECURITY = "docker -H unix:///run/user/1001/docker.sock info --format {{json .SecurityOptions}}";
     static final String DOCKER_ROOT = "docker -H unix:///run/user/1001/docker.sock info --format {{.DockerRootDir}}";
-    static final String CRON_REFUSAL = "You (temper) are not allowed to use this program (crontab)\nSee crontab(1) for more information\n";
     static final String ROOTLESS = "[\"name=seccomp,profile=builtin\",\"name=rootless\"]\n";
     static final String TEMPER_ROOT = "/var/lib/temper-docker\n";
 
@@ -56,12 +53,6 @@ final class DriftFixture {
         fixture.proc();
         fixture.scriptCommands();
         return fixture;
-    }
-
-    /// `atq` is installed: its file is on the fake host (the fence by absence is the clean fixture's state, no file).
-    DriftFixture atqInstalled() {
-        host.file(ATQ, "#!/bin/sh\n");
-        return this;
     }
 
     Result<DriftReading> read() {
@@ -147,7 +138,6 @@ final class DriftFixture {
                 .on(DOCKER_ADJ, 0, "-950\n")
                 .on(ID_GROUPS, 0, "temper\n")
                 .on(PASSWD_ROW, 0, "temper:x:1001:1001::/home/temper:/bin/bash\n")
-                .on(CRONTAB, 1, CRON_REFUSAL)
                 .on(DOCKER_SECURITY, 0, ROOTLESS)
                 .on(DOCKER_ROOT, 0, TEMPER_ROOT);
     }

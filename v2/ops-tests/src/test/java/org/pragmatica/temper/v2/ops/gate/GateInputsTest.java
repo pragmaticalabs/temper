@@ -293,7 +293,7 @@ class GateInputsTest {
             // the host's umask may be 002: a group-writable directory would be refused 86 for the wrong reason
             Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rwxr-xr-x"));
         } else {
-            HermeticProcess.builder("mkfifo", "-m", "644", file.toString()).inheritIO().start().waitFor();
+            HermeticProcess.start(HermeticProcess.builder("mkfifo", "-m", "644", file.toString()).inheritIO()).waitFor();
         }
         var result = host.run("--check", "reboot");
 

@@ -6,6 +6,8 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -15,6 +17,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// S2 (fixlist-bb5-r1): what the provisioner installs is exactly the tree of the commit its ledger records, never the working tree of `--src`.
 /// Every input below puts a marker into the working tree only (an edit, an untracked file, an untracked link); the run must either refuse with
 /// nothing written, or finish with the marker nowhere under the root and the ledger's unsubstituted-rows md5 taken from the commit.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionSourceTest {
     static final String MARK = "WORKTREE-ONLY-MARK-7f3a91";
     static final String GATE = "ops/v2/gate/temper-gate";

@@ -45,7 +45,7 @@ final class SoakFixture {
         builder.environment().putAll(env);
         builder.redirectOutput(out.toFile());
         builder.redirectError(err.toFile());
-        var process = builder.start();
+        var process = HermeticProcess.start(builder);
 
         try (var in = process.getOutputStream()) {
             if (stdin != null) {

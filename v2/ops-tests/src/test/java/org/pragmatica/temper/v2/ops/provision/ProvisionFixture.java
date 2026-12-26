@@ -966,23 +966,6 @@ final class ProvisionFixture {
         return provision(script, "--live");
     }
 
-    /// A test class that runs concurrently (ProvisionMutantTest, ProvisionLibMoveTest) writes an executable (the installed script, a fake tool) and then starts it while
-    /// another thread is starting a child: that child holds every inherited descriptor, the write one included, until its spawn helper closes them, and an exec of the file
-    /// in that window fails with ETXTBSY ("error=26, Text file busy"). Only that start failure is retried; the child never ran, so nothing the test checks has happened yet.
-    private static Process start(ProcessBuilder builder) throws IOException, InterruptedException {
-        for (int attempt = 1; ; attempt++) {
-            try {
-                return builder.start();
-            } catch (IOException e) {
-                if (attempt == 10 || e.getMessage() == null || !e.getMessage().contains("error=26,")) {
-                    throw e;
-                }
-
-                Thread.sleep(20L * attempt);
-            }
-        }
-    }
-
     static Out run(List<String> command, Map<String, String> env) throws IOException, InterruptedException {
         var builder = HermeticProcess.cleared(HermeticProcess.builder(command));
         var out = Files.createTempFile("provision-out", ".txt");
@@ -991,7 +974,7 @@ final class ProvisionFixture {
         builder.redirectErrorStream(true);
         builder.redirectOutput(out.toFile());
 
-        var process = start(builder);
+        var process = HermeticProcess.start(builder);
 
         if (!process.waitFor(120, TimeUnit.SECONDS)) {
             process.destroyForcibly();
