@@ -55,7 +55,7 @@ class SmallSlotPollHttpTest extends AgentsTestBase {
 
         var offers = answer(post(HOST_A, poll(1, List.of()))).offers();
 
-        assertThat(offers).extracting(offer -> offer.id().toString()).hasSize(1);
+        assertThat(offers).extracting(offer -> offer.id().value()).hasSize(1);
         assertThat(offers.getFirst().slot()).isEqualTo(Option.none());
         assertThat(query("SELECT coalesce(state_detail->>'slot', 'none') FROM tickets WHERE id = '" + SMALL + "'")).isEqualTo("none");
     }
@@ -93,7 +93,7 @@ class SmallSlotPollHttpTest extends AgentsTestBase {
 
         var offers = answer(post(HOST_A, full(1))).offers();
 
-        assertThat(offers).extracting(offer -> offer.id().toString()).containsExactly(SMALL);
+        assertThat(offers).extracting(offer -> offer.id().value()).containsExactly(SMALL);
     }
 
     /// Needs the controller rules of the small slot.
@@ -111,10 +111,10 @@ class SmallSlotPollHttpTest extends AgentsTestBase {
 
             for (var response : postTogether(List.of(HOST_A, HOST_B), List.of(full(1), full(1)))) {
                 assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
-                answer(response).offers().forEach(offer -> offered.add(offer.id().toString()));
+                answer(response).offers().forEach(offer -> offered.add(offer.id().value()));
             }
 
-            assertThat(offered.stream().filter(offer -> offer.contains(id))).hasSize(1);
+            assertThat(offered.stream().filter(id::equals)).hasSize(1);
             sql("UPDATE tickets SET state = 'PAST', state_detail = '{}'::jsonb WHERE id = '" + id + "'");
         }
     }
@@ -127,7 +127,8 @@ class SmallSlotPollHttpTest extends AgentsTestBase {
         sql("UPDATE tickets SET budget = 60 WHERE id = 'run000000001'");
         insertTicket("held00000001", "WAITING", "{}", 0);
         sql("UPDATE tickets SET budget = 70 WHERE id = 'held00000001'");
-        var free = pollFree(1, 30, List.of(accepted("run000000001", 1))).withSlotFree(Option.some(40L));
+        // The slot job takes nothing from `free`: all 100 are free, and only the peaks (60 + 70) keep the ticket out.
+        var free = pollFree(1, 100, List.of(accepted("run000000001", 1))).withSlotFree(Option.some(40L));
 
         post(HOST_A, free);
         var first = query("SELECT coalesce(slot_held_at::text, 'none') FROM tickets WHERE id = 'held00000001'");
