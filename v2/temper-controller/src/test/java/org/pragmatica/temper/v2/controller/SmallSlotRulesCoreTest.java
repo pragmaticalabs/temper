@@ -410,6 +410,26 @@ class SmallSlotRulesCoreTest {
             .containsExactly("head00000000");
     }
 
+    /// The shadow counts memory only, so a slot job holding a port the reserved head needs would delay it unseen.
+    @Test
+    void aSlotJob_neverHoldsAFixedPortTheReservedHeadNeeds() {
+        var head = Ticket.waiting(job("head00000000", withPorts(), 9, 38 * GIB));
+        var clashing = Ticket.waiting(forecasted(job("clash0000000", withPorts(), 0, 4 * GIB), 4 * GIB, true));
+
+        var admission = offers(h1(20 * GIB), filler(20 * GIB, 20 * GIB), head, clashing);
+
+        assertThat(admission.reservation()).isEqualTo(Option.some(Admission.Reservation.reservation(id("head00000000"), host("h1"))));
+        assertThat(slotIds(admission)).isEmpty();
+    }
+
+    private static Spec withPorts() {
+        return Spec.parse(RawSpec.rawSpec("pragmaticalabs/pragmatica", SHA, "build",
+                                          List.of("-f", "aether/pom.xml", "-pl", "forge/forge-tests", "-am", "verify", "-Pwith-e2e"),
+                                          List.of(), List.of(), Option.none(), 1, false, List.of(), false, "host", Option.some(100)),
+                          64 * GIB)
+                   .unwrap();
+    }
+
     @Test
     void aHostWithASlotJob_keepsRulesSevenAndEight_afterTheSwitchWasTurnedOff() {
         var off = slotHost("h1", 40 * GIB, 20 * GIB, Option.none(), false);
@@ -483,7 +503,7 @@ class SmallSlotRulesCoreTest {
             var peak = 1 + random.nextLong(budget);
             var small = random.nextBoolean();
             var exclusive = random.nextInt(8) == 0;
-            var submission = job("gen" + i + "00000000", kindSpec("build", exclusive, 100 + random.nextInt(2000)), random.nextInt(10), budget);
+            var submission = job("gen%09d".formatted(i), kindSpec("build", exclusive, 100 + random.nextInt(2000)), random.nextInt(10), budget);
             var expected = forecasts
                            ? forecasted(submission, peak, small)
                            : submission;
