@@ -241,6 +241,11 @@ class QueueBoundedTest {
         }
 
         @Override
+        public Result<String> smallSlot(String host, String set, String cause) {
+            return Result.success("{}");
+        }
+
+        @Override
         public Result<String> overbook(String host, String percent, Option<String> jobs, String cause) {
             return Result.success("{}");
         }

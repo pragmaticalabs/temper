@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.controller.ShapeKey;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Partitions;
 import org.pragmatica.temper.v2.protocol.record.Counts;
@@ -70,6 +71,66 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
 
     private String rebooksOf(String id) throws Exception {
         return query("SELECT count(*) FROM tickets WHERE rebook_of = '" + id + "'");
+    }
+
+    private void shortHistory() throws Exception {
+        var shape = ShapeKey.shapeKey(AgentsTestBase.spec()).text().replace("'", "''");
+
+        sql("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state, state_detail, shape_key, run_seconds,"
+            + " run_use, run_ended_at) VALUES ('past00000000', '{}'::jsonb, 5, now(), now(), 1, 'source', 0, 'PAST', '{}'::jsonb, '" + shape
+            + "', 10, 1, now())");
+    }
+
+    private String smallMarkOfTheRebook() throws Exception {
+        return query("SELECT coalesce(slot_small::text, 'none') FROM tickets WHERE rebook_of = '" + ORIGINAL + "'");
+    }
+
+    /// temper#624: a re-book computes its forecast as a submit does.
+    @Test
+    void aLostRun_isRebookedWithItsForecast() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+        shortHistory();
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.none()));
+
+        assertThat(smallMarkOfTheRebook()).isEqualTo("true");
+    }
+
+    /// temper#624: a job that was killed for memory is never small.
+    @Test
+    void aMemoryKill_isNeverRebookedAsSmall() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+        shortHistory();
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Oom.oom(), Option.none()));
+
+        assertThat(smallMarkOfTheRebook()).isEqualTo("false");
+    }
+
+    /// temper#624: a kill for the host's memory is a memory kill too.
+    @Test
+    void aHostMemoryKill_isNeverRebookedAsSmall() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+        shortHistory();
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Lost.lost(LostReason.HOST_OOM), Option.none()));
+
+        assertThat(smallMarkOfTheRebook()).isEqualTo("false");
+    }
+
+    /// temper#624: so is a JVM that ran out of heap below the asked memory.
+    @Test
+    void aHeapErrorBelowAsked_isNeverRebookedAsSmall() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+        shortHistory();
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.none(), Option.some("oom-jvm; java.lang.OutOfMemoryError")));
+
+        assertThat(smallMarkOfTheRebook()).isEqualTo("false");
     }
 
     /// #553: the replacement of a job with a parent lane is still that lane's job.

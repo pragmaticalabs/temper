@@ -88,6 +88,12 @@ final class EntryFixtures {
             return unit();
         }
 
+        /// Not recorded, as `overbook`: `SmallSlotHostTest` pins it through the production book.
+        @Override
+        public Unit smallSlot(Option<Boolean> stated) {
+            return unit();
+        }
+
         @Override
         public Result<Unit> accept(AnswerBody.Offer offer) {
             calls.add("accept:" + offer.id().value());

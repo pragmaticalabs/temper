@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.temperd.fleet;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -13,12 +14,14 @@ import org.pragmatica.temper.v2.controller.Alarm;
 import org.pragmatica.temper.v2.controller.Alarms;
 import org.pragmatica.temper.v2.controller.Fleet;
 import org.pragmatica.temper.v2.controller.Host;
+import org.pragmatica.temper.v2.controller.HostName;
 import org.pragmatica.temper.v2.controller.HostSilence;
 import org.pragmatica.temper.v2.controller.Overbook;
 import org.pragmatica.temper.v2.controller.ReadClock;
 import org.pragmatica.temper.v2.controller.Report;
 import org.pragmatica.temper.v2.controller.SilenceCause;
 import org.pragmatica.temper.v2.controller.Ticket;
+import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.controller.TunnelEvent;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
@@ -52,7 +55,9 @@ public interface FleetReads {
                       Option<UtcInstant> tunnelEventAt,
                       List<String> localAlarms,
                       Option<Integer> overbookPercent,
-                      Option<Integer> overbookJobs) {
+                      Option<Integer> overbookJobs,
+                      Option<Boolean> smallSlot,
+                      Option<List<SlotJob>> slotJobs) {
         public static HostServed hostServed(String name,
                                             String state,
                                             Option<Long> epoch,
@@ -63,7 +68,9 @@ public interface FleetReads {
                                             Option<UtcInstant> tunnelEventAt,
                                             List<String> localAlarms,
                                             Option<Integer> overbookPercent,
-                                            Option<Integer> overbookJobs) {
+                                            Option<Integer> overbookJobs,
+                                            Option<Boolean> smallSlot,
+                                            Option<List<SlotJob>> slotJobs) {
             return new HostServed(name,
                                   state,
                                   epoch,
@@ -74,10 +81,12 @@ public interface FleetReads {
                                   tunnelEventAt,
                                   List.copyOf(localAlarms),
                                   overbookPercent,
-                                  overbookJobs);
+                                  overbookJobs,
+                                  smallSlot,
+                                  slotJobs.map(List::copyOf));
         }
 
-        static HostServed served(Host host, ReadClock clock) {
+        static HostServed served(Host host, ReadClock clock, List<Ticket> slotRunning) {
             return hostServed(host.name().text(),
                               host.state().name(),
                               host.epoch(),
@@ -88,13 +97,61 @@ public interface FleetReads {
                               host.tunnel().map(TunnelEvent::at),
                               host.report().map(Report::localAlarms).or(List.of()),
                               host.overbook().map(Overbook::percent),
-                              host.overbook().map(Overbook::jobs));
+                              host.overbook().map(Overbook::jobs),
+                              switched(host),
+                              jobsOn(host, clock, slotRunning));
+        }
+
+        private static Option<Boolean> switched(Host host) {
+            return host.smallSlot()
+                   ? Option.some(true)
+                   : Option.none();
+        }
+
+        /// The jobs that run in the slot of `host`, whether or not its switch is still on; none when there is none.
+        private static Option<List<SlotJob>> jobsOn(Host host, ReadClock clock, List<Ticket> slotRunning) {
+            var jobs = slotRunning.stream()
+                                  .filter(ticket -> runsOn(ticket,
+                                                           host.name()))
+                                  .map(ticket -> SlotJob.served(ticket, clock))
+                                  .toList();
+
+            return Option.some(jobs).filter(found -> !found.isEmpty());
+        }
+
+        private static boolean runsOn(Ticket ticket, HostName host) {
+            return ticket.state() instanceof Running running && running.host()
+                                                                       .equals(host);
         }
 
         private static Option<String> staleCause(Host host, ReadClock clock) {
             return HostSilence.stale(host, clock)
                    ? HostSilence.silence(host, clock).map(SilenceCause::text)
                    : Option.none();
+        }
+    }
+
+    /// A job of the small slot (temper#624): `over` is stated once it has run for [#OVER]; nothing is killed for it.
+    record SlotJob(String id, Option<UtcInstant> started, Option<Boolean> over) {
+        public static final Duration OVER = Duration.ofMinutes(10);
+
+        public static SlotJob slotJob(String id, Option<UtcInstant> started, Option<Boolean> over) {
+            return new SlotJob(id, started, over);
+        }
+
+        static SlotJob served(Ticket ticket, ReadClock clock) {
+            var started = ticket.state() instanceof Running running
+                          ? running.since()
+                          : Option.<UtcInstant> none();
+
+            return slotJob(ticket.id().text(),
+                           started,
+                           overdue(started, clock));
+        }
+
+        private static Option<Boolean> overdue(Option<UtcInstant> started, ReadClock clock) {
+            return started.map(since -> clock.pastBy(since, OVER))
+                          .filter(over -> over);
         }
     }
 
@@ -140,10 +197,15 @@ public interface FleetReads {
         private static final String OPEN_TICKETS = TicketRows.SELECT_ROWS
                                                  + " WHERE t.state IN ('WAITING', 'OFFERED', 'RUNNING') ORDER BY t.id";
 
+        private static final String SLOT_RUNNING = TicketRows.SELECT_ROWS
+                                                 + " WHERE t.state = 'RUNNING' AND t.state_detail->>'slot' = 'true' ORDER BY t.id";
+
         @Override
         public Promise<List<HostServed>> hosts() {
             return Promise.all(ControllerClock.read().async(),
-                               HostRows.fleet(connector))
+                               HostRows.fleet(connector),
+                               connector.queryList(SLOT_RUNNING,
+                                                   RowRead.reading(TicketRows::ticket)))
                           .map(fleetReads::hostsServed);
         }
 
@@ -170,10 +232,13 @@ public interface FleetReads {
                           .flatMap(this::alarmsServed);
         }
 
-        private static List<HostServed> hostsServed(ReadClock clock, Fleet fleet) {
+        /// An unreadable row is left out of the slot jobs; reading it raised its alarm.
+        private static List<HostServed> hostsServed(ReadClock clock, Fleet fleet, List<RowRead<Ticket>> running) {
+            var decoded = running.stream().flatMap(RowRead::decodedOnly).toList();
+
             return fleet.hosts()
                         .stream()
-                        .map(host -> HostServed.served(host, clock))
+                        .map(host -> HostServed.served(host, clock, decoded))
                         .toList();
         }
 
