@@ -1,10 +1,12 @@
 package org.pragmatica.temper.v2.agent.mutate;
 
 import java.util.List;
+import java.util.Map;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import org.pragmatica.temper.v2.agent.mutate.MutantBuild.BuildEnd;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.mutate.adapter.LogNotes;
@@ -76,6 +78,20 @@ class MutateDriverTest {
         assertThat(end.rows()).extracting(row -> row.id(), row -> row.killers())
                               .containsExactly(tuple("m1", List.of("org.x.ATest#t")),
                                                tuple("m2", List.of()));
+    }
+
+    /// The expected test is last in the alphabet and six others failed with it: it leads the row and survives the cut.
+    @Test
+    void aKilledRowNamesTheExpectedFailureFirst_whenMoreTestsFailedThanARowHolds() {
+        var failures = List.of("a.BTest#t1", "a.BTest#t2", "a.BTest#t3", "a.BTest#t4", "a.BTest#t5", "a.BTest#t6", "org.x.ATest#t");
+
+        world.ends.put("m1", BuildEnd.buildEnd(OwnRun.ownRun(1, Map.of("org.x.ATest", 3), failures, false), false, 2_000_000L, 1_000L));
+
+        var end = (Finished) world.driver().run(job("", "m1")).unwrap();
+
+        assertThat(end.rows()).singleElement()
+                              .satisfies(row -> assertThat(row.killers())
+                                      .containsExactly("org.x.ATest#t", "a.BTest#t1", "a.BTest#t2", "a.BTest#t3", "a.BTest#t4"));
     }
 
     @Test

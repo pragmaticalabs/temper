@@ -3,6 +3,9 @@ package org.pragmatica.temper.v2.protocol.record;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
+import java.util.stream.Collectors;
+import java.util.function.Predicate;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
@@ -18,11 +21,11 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// The record's typed `mutate` block (§8): one outcome per mutant id, keyed by it (a second row for one id is refused, so a
 /// row cannot be counted twice). It is the only result of a mutate run: there is no status line to parse.
 ///
-/// `killers` (#539) is additive evidence beside the rows: per mutant id, the failing `<classname>#<name>` of its own run, at most
-/// [#MAX_KILLERS], in lexicographic order, empty for every outcome that is not a kill. No verdict rule reads it (`VerdictRules`,
+/// `killers` (#539) is additive evidence beside the rows: per mutant id, the failing `<classname>#<name>` of its own run: the expected
+/// ones first and all of them, then others up to [#MAX_KILLERS] entries in all, each part in lexicographic order; empty for every outcome that is not a kill. No verdict rule reads it (`VerdictRules`,
 /// `ExitCodes` read `rows` only). A record from an agent that wrote none reads as `none` (absence is an `Option`), and every `killersOf` is then empty.
 public record MutateBlock(Map<String, MutantOutcome> rows, Option<Map<String, List<String>>> killers) {
-    /// The most killers kept per mutant (#539).
+    /// The most killers kept per mutant (#539), unless more expected tests failed than this.
     public static final int MAX_KILLERS = 5;
     /// The exit code of a mutate unit whose control was red (G6): the CLI table's `control-red` code, which `ExitCodes` takes from here.
     public static final int CONTROL_RED_RC = 16;
@@ -106,7 +109,7 @@ public record MutateBlock(Map<String, MutantOutcome> rows, Option<Map<String, Li
                                Option.some(Map.copyOf(killers)));
     }
 
-    /// One row of the block; `killers` is #539's evidence, ordered, distinct and capped by [#mutantRow].
+    /// One row of the block; `killers` is #539's evidence, ordered, distinct and cut by [#mutantRow].
     public record MutantRow(String id, MutantOutcome outcome, List<String> killers) {
         public MutantRow(String id, MutantOutcome outcome, List<String> killers) {
             this.id = id;
@@ -119,11 +122,25 @@ public record MutateBlock(Map<String, MutantOutcome> rows, Option<Map<String, Li
             return new MutantRow(id, outcome, List.of());
         }
 
-        /// Deterministic cap: the failures distinct, sorted lexicographically, the first [#MAX_KILLERS].
-        public static MutantRow mutantRow(String id, MutantOutcome outcome, List<String> failures) {
+        /// Deterministic cut: the failures distinct and sorted; every one `expected` accepts comes first and is kept, the others
+        /// fill the row up to [#MAX_KILLERS].
+        public static MutantRow mutantRow(String id,
+                                          MutantOutcome outcome,
+                                          List<String> failures,
+                                          Predicate<String> expected) {
+            var parts = failures.stream().distinct().sorted().collect(Collectors.partitioningBy(expected));
+            var others = parts.get(false).stream().limit(Math.max(0,
+                                                                  MAX_KILLERS - parts.get(true).size()));
+
             return new MutantRow(id,
                                  outcome,
-                                 failures.stream().distinct().sorted().limit(MAX_KILLERS).toList());
+                                 Stream.concat(parts.get(true).stream(),
+                                               others).toList());
+        }
+
+        /// A row read back as it was sealed: its killers are already ordered and cut, so they stay as written.
+        public static MutantRow sealedRow(String id, MutantOutcome outcome, List<String> killers) {
+            return new MutantRow(id, outcome, killers);
         }
     }
 

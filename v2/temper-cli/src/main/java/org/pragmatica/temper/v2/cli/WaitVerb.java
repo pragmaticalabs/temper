@@ -28,6 +28,8 @@ import org.pragmatica.temper.v2.protocol.wait.WaitSubject;
 public sealed interface WaitVerb {
     String TICKET = "ticket:";
     String RIGHT_FORM = "temper wait <id>... --deadline <min> --result <file> [--unreach N]";
+    /// Advice for a caller whose context expires during a long blocking call. Help only: `--deadline` is not capped.
+    String SUBAGENTS = "subagents: --deadline <= 4, re-issue on DEADLINE";
 
     /// The parsed arguments: the ticket ids, the file the result goes to, and the spec the engine runs on.
     record Asked(WaitSpec spec, String resultPath) {
@@ -96,7 +98,9 @@ public sealed interface WaitVerb {
         var reasons = Refusal.together(cause).message().replace("\n", "; ");
 
         return Refusal.usage("this wait call is wrong (" + reasons
-                            + "); waiting again will not help. Right form: " + RIGHT_FORM);
+                            + "); waiting again will not help. Right form: " + RIGHT_FORM
+                            + " (" + SUBAGENTS
+                            + ")");
     }
 
     private static Result<Asked> asked(Flags flags) {

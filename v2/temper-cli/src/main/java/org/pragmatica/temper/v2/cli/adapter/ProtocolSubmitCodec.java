@@ -53,7 +53,7 @@ public sealed interface ProtocolSubmitCodec {
         }
 
         @Override
-        public Result<Bounded> bounded(List<String> live, String sealed, int keep) {
+        public Result<Bounded> bounded(List<String> live, List<String> sealed, int keep) {
             return QueueBound.bounded(live, sealed, keep);
         }
 

@@ -99,6 +99,20 @@ class MutateRowsBecomeTheMutateBlockTest {
         assertThat(record.mutate().unwrap().killersOf("m1")).containsExactly("org.x.ATest#t");
     }
 
+    /// A sealed row's killers are ordered and cut by the driver (the expected ones first): reading it back keeps them as written.
+    @Test
+    void aSealedRowsKillers_reachTheRecordInTheirSealedOrder(@TempDir Path out, @TempDir Path workspaces) throws IOException {
+        var rows = Files.createDirectories(run(out).resolve("rows"));
+
+        Files.writeString(rows.resolve("m1.json"),
+                          "{\"id\":\"m1\",\"outcome\":\"RED\",\"killers\":[\"z#w\",\"a#1\",\"a#2\",\"a#3\",\"a#4\",\"a#5\"]}");
+        Files.writeString(rows.resolve("m2.json"), "{\"id\":\"m2\",\"outcome\":\"SURVIVED\"}");
+
+        var record = sealed(out, workspaces, Exit.Exited.exited(0));
+
+        assertThat(record.mutate().unwrap().killersOf("m1")).containsExactly("z#w", "a#1", "a#2", "a#3", "a#4", "a#5");
+    }
+
     @Test
     void noRowsDirectory_isABlockOfZeroRows_notAMissingBlock(@TempDir Path out, @TempDir Path workspaces) throws IOException {
         run(out);

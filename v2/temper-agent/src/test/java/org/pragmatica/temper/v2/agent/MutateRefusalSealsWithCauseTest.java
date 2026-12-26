@@ -23,7 +23,7 @@ import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// #406: a mutate unit that ended `REFUSED(preflight-undecided)` (exit 12) left the reason in `<out>/<id>/refused` (`MutateProcess`); the seal carries that line as `TicketRecord.cause`, read by the production findings
-/// seam (`ReportFindings`). No file means no cause, and another exit never reads the file for this. The verdict never reads the cause, so `VERDICT_RULES_VERSION` does not move.
+/// seam (`ReportFindings`). No file means a cause that says the file is missing (#462), and another exit never reads the file for this. The verdict never reads the cause, so `VERDICT_RULES_VERSION` does not move.
 class MutateRefusalSealsWithCauseTest {
     private static final TicketId ID = SealFixture.TICKET;
     private static final String FAILED_RC12 = UnitShowFixture.shown("failed", "failed", "exit-code", "exited", 12);
@@ -60,8 +60,9 @@ class MutateRefusalSealsWithCauseTest {
     }
 
     @Test
-    void exit12WithoutTheFileCarriesNoCause(@TempDir Path root, @TempDir Path state) throws Exception {
-        assertThat(sealed(root, state, FAILED_RC12, null).cause()).isEqualTo(Option.none());
+    void exit12WithoutTheFileSaysTheReasonFileIsMissing(@TempDir Path root, @TempDir Path state) throws Exception {
+        assertThat(sealed(root, state, FAILED_RC12, null).cause())
+            .isEqualTo(Option.some("preflight-undecided: the reason file is missing or empty"));
     }
 
     @Test

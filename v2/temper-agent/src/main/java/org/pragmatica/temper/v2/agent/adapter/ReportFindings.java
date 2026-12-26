@@ -53,6 +53,8 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     /// `job.sh`'s refusal (#360): its exit code and the file naming the reason (`repo-local-in-config`).
     static final int REFUSED_RC = 3;
     static final String REFUSED = "refused";
+    /// The cause of an exit 12 whose reason file is absent, empty or unreadable (#462): such a record never carries a null cause.
+    static final String NO_REASON_FILE = "preflight-undecided: the reason file is missing or empty";
     /// `job.sh`'s bootstrap pre-step (#379): its exit code when `install -DskipTests -pl <modules> -am` failed (the main run never started), and the cause `TicketRecord.cause` carries.
     static final int BOOTSTRAP_RC = 8;
     static final String BOOTSTRAP_CAUSE = TicketCause.BOOTSTRAP.text();
@@ -64,6 +66,8 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     static final int MAVEN_EXITED_RC = 6;
     /// #438: a mutate control that exited 16 (control-red) has no cause file; its `mutate.log` is read for a resolution failure, by the same reader as the build's logs.
     static final String MUTATE_LOG = "mutate.log";
+    /// The most test or class names a red control's cause lists.
+    static final int NAMED_LIMIT = 10;
     /// The mutate driver's INCOMPLETE (`ExitCodes`), and the file in which it names the mutants not checked for want of heap.
     static final int MUTATE_INCOMPLETE_RC = 15;
     static final String HEAP_BOUND = HeapBoundBuild.MARKER;
@@ -114,11 +118,16 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
         return DiskRowSink.readControl(out.resolve(id.value()))
                           .onFailure(cause -> log.accept("mutate control: no evidence, the control file cannot be read: " + cause.message()))
                           .fold(_ -> findings,
-                                found -> found.map(control -> withControl(findings, control))
+                                found -> found.map(control -> withControl(findings,
+                                                                          control,
+                                                                          controlError(out.resolve(id.value()),
+                                                                                       control)))
                                               .or(findings));
     }
 
-    private static RecordFindings withControl(RecordFindings findings, DiskRowSink.ControlFile control) {
+    private static RecordFindings withControl(RecordFindings findings,
+                                              DiskRowSink.ControlFile control,
+                                              String firstError) {
         return findings.mutate()
                        .map(block -> RecordFindings.recordFindings(Counts.counts(PluginCount.pluginCount(control.testcases(),
                                                                                                          0,
@@ -126,7 +135,7 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
                                                                                  PluginCount.pluginCount(0, 0, 0)),
                                                                    findings.manifest(),
                                                                    Summary.summary(control.failures(),
-                                                                                   ""))
+                                                                                   firstError))
                                                    .withMutate(block))
                        .or(findings);
     }
@@ -175,7 +184,7 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
 
     /// #330: `job.sh` exit 7 is its toolchain preflight; `<out>/<id>/toolchain-missing` names the commands, one per line. The cause is `toolchain-missing: <commands>`, or `toolchain-missing` when the file is
     /// unreadable (the exit alone already names it). #360: exit 3 is its refusal; `<out>/<id>/refused` names the reason, and that name is the cause (`repo-local-in-config`); a build that ended rc 3 and left no
-    /// such file has no cause here. #406: exit 12 is a mutate unit's `REFUSED(preflight-undecided)`; the unit wrote its reason to the same file (`absent: <path>`, `not definitions: <parse message>`), and that line is the cause. #379: exit 8 is the bootstrap pre-step's failure, the cause `bootstrap`. #404: exit 9 is a build whose Maven exited 0 over a reported failure, the cause the sentence job.sh wrote. Exit 6 carries the FAILURE modules job.sh named, when it named any. No other exit has a cause here.
+    /// such file has no cause here. #406: exit 12 is a mutate unit's `REFUSED(preflight-undecided)`; the unit wrote its reason to the same file (`absent: <path>`, `not definitions: <parse message>`), and that line is the cause, or `NO_REASON_FILE` when there is none (#462). #379: exit 8 is the bootstrap pre-step's failure, the cause `bootstrap`. #404: exit 9 is a build whose Maven exited 0 over a reported failure, the cause the sentence job.sh wrote. Exit 6 carries the FAILURE modules job.sh named, when it named any. No other exit has a cause here.
     /// #550: a script that started owns its exit code, whatever job.sh means by the number: no cause is read when `<out>/<id>/script.log` is there (`job.sh` makes it only when it starts the script).
     /// A script ticket whose job ended non-zero without that file never started its script; when no other cause names the exit, `script-not-started` does. The controller reads a script's named cause so (`Rebooks`): with none, the
     /// exit is the script's own result. #596: the one exit of a started script that is not its own is the watcher's, exit 10 with `<out>/<id>/no-output` there.
@@ -210,7 +219,8 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     private static Option<String> jobCause(Path ticketOut, int rc) {
         return switch (rc) {
             case TOOLCHAIN_MISSING_RC -> Option.some(toolchainCause(ticketOut));
-            case REFUSED_RC, MutateBlock.PREFLIGHT_REFUSED_RC -> refusedCause(ticketOut);
+            case REFUSED_RC -> refusedCause(ticketOut);
+            case MutateBlock.PREFLIGHT_REFUSED_RC -> refusedCause(ticketOut).orElse(() -> Option.some(NO_REASON_FILE));
             case BOOTSTRAP_RC -> oomLed(List.of(ticketOut.resolve(ArchiveParts.BOOTSTRAP_LOG)),
                                         Option.some(BOOTSTRAP_CAUSE));
             case MAVEN_REPORTED_FAILURE_RC -> oomLed(buildLogs(ticketOut),
@@ -219,10 +229,72 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
             case MAVEN_EXITED_RC -> oomLed(buildLogs(ticketOut),
                                            led(depsCause(buildReadings(ticketOut)), namedModules(ticketOut)));
             case MutateBlock.CONTROL_RED_RC -> oomLed(List.of(ticketOut.resolve(MUTATE_LOG)),
-                                                      depsCause(mutateReadings(ticketOut)));
+                                                      led(depsCause(mutateReadings(ticketOut)), controlLeg(ticketOut)));
             case MUTATE_INCOMPLETE_RC -> heapBoundCause(ticketOut);
             default -> Option.none();
         };
+    }
+
+    /// #457: which leg of a red control failed, as the record's cause: `control-failures` (testcases failed), `control-compile` or `control-not-built` (the build), `control-uncredited` (a green build whose expected
+    /// classes ran no testcase), each with what it names or quotes. None without a readable control file. FER (degrade forward): the cause is a label, and no verdict or exit code reads it.
+    private static Option<String> controlLeg(Path ticketOut) {
+        return DiskRowSink.readControl(ticketOut)
+                          .fold(_ -> Option.<DiskRowSink.ControlFile> none(),
+                                found -> found)
+                          .flatMap(control -> leg(ticketOut, control));
+    }
+
+    /// None for a control file of an older agent that names no failure: it does not say whether the control built.
+    private static Option<String> leg(Path ticketOut, DiskRowSink.ControlFile control) {
+        return control.failures()
+                      .isEmpty()
+               ? control.unbuilt()
+                        .map(unbuilt -> unbuilt
+                                        ? unbuiltLeg(ticketOut, control)
+                                        : uncreditedLeg(control))
+               : Option.some("control-failures; " + named(control.failures()));
+    }
+
+    private static String unbuiltLeg(Path ticketOut, DiskRowSink.ControlFile control) {
+        return (compilerError(ticketOut).isPresent()
+                ? "control-compile; "
+                : "control-not-built; ") + controlError(ticketOut, control);
+    }
+
+    private static String uncreditedLeg(DiskRowSink.ControlFile control) {
+        return control.unran()
+                      .isEmpty()
+               ? "control-uncredited; the definitions name no expected test"
+               : "control-uncredited; no testcase ran in: " + named(control.unran());
+    }
+
+    /// The first error of a control that did not build: the compiler's, else Maven's failed goal; empty for a control that built.
+    private static String controlError(Path ticketOut, DiskRowSink.ControlFile control) {
+        return control.unbuilt()
+                      .or(false) && control.failures()
+                                           .isEmpty()
+               ? compilerError(ticketOut).orElse(() -> failedGoal(ticketOut))
+                              .or("the build log names no compiler error or failed goal")
+               : "";
+    }
+
+    private static Option<String> compilerError(Path ticketOut) {
+        return Option.from(mutateReadings(ticketOut).stream().flatMap(read -> read.compiler()
+                                                                                  .stream()).findFirst());
+    }
+
+    private static Option<String> failedGoal(Path ticketOut) {
+        return Option.from(mutateReadings(ticketOut).stream()
+                                         .flatMap(read -> read.failure()
+                                                              .stream())
+                                         .map(MavenLog.Failure::text)
+                                         .findFirst());
+    }
+
+    private static String named(List<String> names) {
+        return names.size() > NAMED_LIMIT
+               ? String.join(", ", names.subList(0, NAMED_LIMIT)) + " and " + (names.size() - NAMED_LIMIT) + " more"
+               : String.join(", ", names);
     }
 
     /// #484 (CTO ruling): a build, its bootstrap pre-step (#577) or a control that exited non-zero (these four exits are the only ones that read a Maven log) and whose WHOLE log holds a JVM's own `OutOfMemoryError` message leads the cause with `oom-jvm`; what the other readers said follows.

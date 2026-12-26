@@ -59,10 +59,10 @@ public record DiskRowSink(Path rows) implements RowSink {
 
     /// #497, #481: the control's evidence (red or green) is `control.json` beside the `rows` directory (`<out>/<id>/control.json`), written the way a row is (temp file, fsync, rename), before the first mutant is built or the driver ends with exit 16.
     @Override
-    public Result<Unit> control(OwnRun control) {
+    public Result<Unit> control(OwnRun control, List<String> unran) {
         var target = rows.resolveSibling(CONTROL_FILE);
 
-        return MAPPER.writeAsString(ControlFile.controlFile(control)).flatMap(text -> durable(target, text));
+        return MAPPER.writeAsString(ControlFile.controlFile(control, unran)).flatMap(text -> durable(target, text));
     }
 
     /// The control evidence sealed beside `rows`: none when the control file is not there (a record of an older agent, or a seal that failed), a failure when it is there and cannot be read. The three-way read of the one host-read seam (`HostAdapters.findIn`): only a missing file is `none`.
@@ -127,7 +127,7 @@ public record DiskRowSink(Path rows) implements RowSink {
         return HostAdapters.bytes(file, Causes::fromThrowable)
                            .map(bytes -> new String(bytes, StandardCharsets.UTF_8))
                            .flatMap(text -> MAPPER.readString(text, RowFile.class))
-                           .flatMap(parsed -> MutantOutcome.mutantOutcome(parsed.outcome()).map(outcome -> MutantRow.mutantRow(parsed.id(),
+                           .flatMap(parsed -> MutantOutcome.mutantOutcome(parsed.outcome()).map(outcome -> MutantRow.sealedRow(parsed.id(),
                                                                                                                                outcome,
                                                                                                                                parsed.killers())));
     }
@@ -174,16 +174,23 @@ public record DiskRowSink(Path rows) implements RowSink {
     }
 
     /// The control's file shape (#497, #481): the testcases its build ran, over every class, and its failing `<classname>#<name>`. Marked guess: no per-plugin split, `OwnRun` has none.
-    public record ControlFile(int testcases, List<String> failures) {
-        public ControlFile(int testcases, List<String> failures) {
+    /// #457: `unbuilt` says the build itself failed or did not compile; `unran` names the expected classes that ran no testcase. A file of an older agent has neither: `unbuilt` then reads as none, which is no statement about the build, and `unran` as empty.
+    public record ControlFile(int testcases, List<String> failures, Option<Boolean> unbuilt, List<String> unran) {
+        public ControlFile(int testcases, List<String> failures, Option<Boolean> unbuilt, List<String> unran) {
             this.testcases = testcases;
             this.failures = List.copyOf(failures);
+            this.unbuilt = unbuilt;
+            this.unran = unran == null
+                         ? List.of()
+                         : List.copyOf(unran);
             Components.nonNull(this);
         }
 
-        public static ControlFile controlFile(OwnRun control) {
+        public static ControlFile controlFile(OwnRun control, List<String> unran) {
             return new ControlFile(control.testcasesByClass().values().stream().mapToInt(Integer::intValue).sum(),
-                                   control.failures());
+                                   control.failures(),
+                                   Option.some(control.exitCode() != 0 || control.compileError()),
+                                   unran);
         }
     }
 
