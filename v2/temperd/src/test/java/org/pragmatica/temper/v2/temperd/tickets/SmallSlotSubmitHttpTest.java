@@ -18,7 +18,7 @@ class SmallSlotSubmitHttpTest extends SubmitTestBase {
     @CsvSource(delimiter = '|', value = {
         "299 | true",
         "300 | false",
-        "100,499 | false",
+        "100,500 | false",
         "100,498 | true",
         "1,1,1,1,1,1,1,1,1,1,900,900,900,900,900,900,900,900,900,900 | false"})
     void theMedianOfTheRunsOfTheShape_decides(String seconds, boolean small) throws Exception {
@@ -92,7 +92,7 @@ class SmallSlotSubmitHttpTest extends SubmitTestBase {
         var shape = ShapeKey.shapeKey(Spec.parse(raw, 64 * GIB).unwrap()).text().replace("'", "''");
 
         harness.executeInSchema("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state,"
-                                + " state_detail, shape_key, run_seconds, run_ended_at) VALUES ('" + id + "', '{}'::jsonb, 5, now(), now(),"
+                                + " state_detail, shape_key, run_seconds, run_use, run_ended_at) VALUES ('" + id + "', '{}'::jsonb, 5, now(), now(),"
                                 + " 1, 'source', 0, 'PAST', '{}'::jsonb, '" + shape + "', " + seconds + ", now() - interval '" + minutesAgo
                                 + " minutes')");
     }

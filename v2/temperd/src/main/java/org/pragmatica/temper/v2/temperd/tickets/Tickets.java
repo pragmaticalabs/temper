@@ -46,6 +46,7 @@ import org.pragmatica.temper.v2.temperd.rows.TicketRows.Stored;
 import org.pragmatica.temper.v2.temperd.rows.UnreadableRow;
 import org.pragmatica.temper.v2.temperd.rows.UnreadableRows;
 import org.pragmatica.temper.v2.temperd.tickets.PastRuns.Booking;
+import org.pragmatica.temper.v2.temperd.rows.RunTimes;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.BadRequest;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.NoSuchSource;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.NoSuchTicket;
@@ -172,6 +173,13 @@ public interface Tickets {
 
         private Result<HostName> pinName(String raw) {
             return HostName.hostName(raw).mapError(cause -> BadRequest.badRequest("pin", cause.message()));
+        }
+    }
+
+    /// What a submit reads from the runs behind it, before its transaction: the learned booking (#576) and the run times (temper#624).
+    record Past(Booking learned, RunTimes.History times) {
+        static Past past(Booking learned, RunTimes.History times) {
+            return new Past(learned, times);
         }
     }
 
@@ -693,19 +701,23 @@ public interface Tickets {
         /// see [Refusals].
         @Override
         public Promise<SubmitAnswer> submit(SubmitCommand command) {
-            return PastRuns.learned(connector,
-                                    command.parsedSpec())
-                           .flatMap(learned -> written(command, learned))
-                           .fold(result -> result.fold(cause -> Refusals.refusal(connector, command, cause),
-                                                       Promise::<SubmitAnswer> success));
+            return past(command.parsedSpec()).flatMap(past -> written(command, past))
+                       .fold(result -> result.fold(cause -> Refusals.refusal(connector, command, cause),
+                                                   Promise::<SubmitAnswer> success));
         }
 
-        /// The submit's transaction. `learned` is read before it (#576): a statement that fails inside a transaction aborts it, and
-        /// a submit does not fail for its history.
-        private Promise<SubmitAnswer> written(SubmitCommand command, Booking learned) {
+        private Promise<Past> past(Option<Spec> spec) {
+            return Promise.all(PastRuns.learned(connector, spec),
+                               RunTimes.history(connector, spec))
+                          .map(Past::past);
+        }
+
+        /// The submit's transaction. `past` is read before it (#576, temper#624): a statement that fails inside a transaction aborts
+        /// it, and a submit does not fail for its history.
+        private Promise<SubmitAnswer> written(SubmitCommand command, Past past) {
             return connector.transactional(transaction -> sourceHeld(transaction, command.source()).flatMap(_ -> submitted(transaction,
                                                                                                                            command,
-                                                                                                                           learned)));
+                                                                                                                           past)));
         }
 
         private Promise<Unit> sourceHeld(SqlConnector transaction, String sha256) {
@@ -714,7 +726,7 @@ public interface Tickets {
                                                                        : NoSuchSource.noSuchSource(sha256).promise());
         }
 
-        private Promise<SubmitAnswer> submitted(SqlConnector transaction, SubmitCommand command, Booking learned) {
+        private Promise<SubmitAnswer> submitted(SqlConnector transaction, SubmitCommand command, Past past) {
             return clockAndFleet(transaction).flatMap((clock, fleet) -> priority(transaction,
                                                                                  command.parent().or(command.lane())).flatMap(priority -> command.submission(priority,
                                                                                                                                                              clock,
@@ -725,7 +737,7 @@ public interface Tickets {
                                                                                                                command,
                                                                                                                fleet,
                                                                                                                clock,
-                                                                                                               learned)));
+                                                                                                               past)));
         }
 
         private Promise<Integer> priority(SqlConnector transaction, String lane) {
@@ -740,12 +752,12 @@ public interface Tickets {
                                               SubmitCommand command,
                                               Fleet fleet,
                                               ReadClock clock,
-                                              Booking learned) {
+                                              Past past) {
             return candidates(transaction, submission, fleet, clock).map(found -> Dedup.target(submission.dedupKey(),
                                                                                                found,
                                                                                                fleet,
                                                                                                clock))
-                             .flatMap(hit -> hit.fold(() -> admitted(transaction, submission, command, fleet, learned),
+                             .flatMap(hit -> hit.fold(() -> admitted(transaction, submission, command, fleet, past),
                                                       target -> Promise.success(SubmitAnswer.dedupOf(target))));
         }
 
@@ -804,23 +816,25 @@ public interface Tickets {
                                                Submission submission,
                                                SubmitCommand command,
                                                Fleet fleet,
-                                               Booking learned) {
+                                               Past past) {
             return Admission.admissible(submission, fleet)
                             .async()
                             .flatMap(admissible -> inserted(transaction,
-                                                            learned.applied(admissible),
+                                                            past.learned().applied(admissible),
                                                             command,
-                                                            learned));
+                                                            past));
         }
 
         private Promise<SubmitAnswer> inserted(SqlConnector transaction,
                                                Submission submission,
                                                SubmitCommand command,
-                                               Booking learned) {
+                                               Past past) {
             return TicketRows.insertParameters(submission,
                                                command.lane(),
                                                command.parent(),
-                                               learned.stored())
+                                               past.learned().stored(),
+                                               past.times().small(submission.spec(),
+                                                                  submission.budget()))
                              .async()
                              .flatMap(parameters -> transaction.update(TicketRows.INSERT, parameters))
                              .map(_ -> SubmitAnswer.created(submission.id()));

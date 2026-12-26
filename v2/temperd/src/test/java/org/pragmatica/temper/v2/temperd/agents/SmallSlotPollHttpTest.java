@@ -1,5 +1,8 @@
 package org.pragmatica.temper.v2.temperd.agents;
 
+import java.sql.SQLException;
+import java.sql.ResultSet;
+import java.sql.DriverManager;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -133,5 +136,61 @@ class SmallSlotPollHttpTest extends AgentsTestBase {
 
         assertThat(first).isNotEqualTo("none");
         assertThat(query("SELECT slot_held_at::text FROM tickets WHERE id = 'held00000001'")).isEqualTo(first);
+    }
+
+    @Test
+    void theSlotCandidates_areTheSmallTicketsTheSlotCanTake() throws Exception {
+        smallTicket("fits00000001");
+        smallTicket("wide00000001");
+        sql("UPDATE tickets SET budget = 101 WHERE id = 'wide00000001'");
+        smallTicket("pin000000001");
+        sql("UPDATE tickets SET pin = '" + HOST_B + "' WHERE id = 'pin000000001'");
+        insertTicket("plain0000001", "WAITING", "{}", 0);
+        smallTicket("lost00000001");
+
+        try (var connection = DriverManager.getConnection(jdbcUrl());
+             var statement = connection.prepareStatement("SELECT t.id FROM tickets t" + PollTransaction.SLOT_FITTING)) {
+            statement.setString(1, HOST_A);
+            statement.setLong(2, 100);
+            statement.setString(3, "lost00000001");
+
+            assertThat(ids(statement.executeQuery())).containsExactly("fits00000001");
+        }
+    }
+
+    @Test
+    void slotHeldAt_isWrittenOnlyWhereItIsNull_andALockedRowIsSkipped() throws Exception {
+        insertTicket("held00000001", "WAITING", "{}", 0);
+        insertTicket("held00000002", "WAITING", "{}", 0);
+        insertTicket("held00000003", "WAITING", "{}", 0);
+        sql("UPDATE tickets SET slot_held_at = '2026-01-01T00:00:00Z' WHERE id = 'held00000002'");
+
+        try (var held = holdRows("SELECT 1 FROM tickets WHERE id = 'held00000003' FOR UPDATE")) {
+            write("held00000001,held00000002,held00000003");
+            held.release();
+        }
+
+        assertThat(query("SELECT string_agg(coalesce(to_char(slot_held_at AT TIME ZONE 'UTC', 'YYYY'), 'none'), ',' ORDER BY id) FROM tickets"))
+            .isEqualTo("2026,2026,none");
+        assertThat(query("SELECT to_char(slot_held_at AT TIME ZONE 'UTC', 'MM-DD') FROM tickets WHERE id = 'held00000002'")).isEqualTo("01-01");
+    }
+
+    private void write(String ids) throws SQLException {
+        try (var connection = DriverManager.getConnection(jdbcUrl());
+             var statement = connection.prepareStatement(PollTransaction.HELD_BY_SLOT)) {
+            statement.setString(1, "2026-12-26T10:00:00Z");
+            statement.setString(2, ids);
+            statement.setQueryTimeout(5);
+            statement.executeUpdate();
+        }
+    }
+
+    private static List<String> ids(ResultSet rows) throws SQLException {
+        var ids = new ArrayList<String>();
+
+        while (rows.next()) {
+            ids.add(rows.getString(1));
+        }
+        return ids;
     }
 }

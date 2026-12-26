@@ -13,6 +13,7 @@ import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.controller.ControllerError.LocalAlarmsOutOfBound;
 import org.pragmatica.temper.v2.controller.Fleet;
 import org.pragmatica.temper.v2.controller.Host;
@@ -92,6 +93,14 @@ sealed interface PollTransaction {
     String HEAD = " WHERE t.state = 'WAITING'" + NOT_LOST + ORDER;
     String FITTING = " WHERE t.state = 'WAITING' AND (t.pin IS NULL OR t.pin = ?) AND t.budget <= ?" + NOT_LOST + ORDER;
 
+    /// temper#624: what the small slot of this host can take; read only for a host whose switch is on and whose slot has room.
+    String SLOT_FITTING = " WHERE t.state = 'WAITING' AND (t.pin IS NULL OR t.pin = ?) AND t.slot_small AND t.budget <= ?" + NOT_LOST + ORDER;
+
+    /// temper#624: the first time the slot held a ticket up, for reading only; no rule reads it. A row another transaction holds is
+    /// skipped, so this can neither wait for another poll nor deadlock with it; the next poll writes it.
+    String HELD_BY_SLOT = "UPDATE tickets SET slot_held_at = ?::timestamptz WHERE id IN (SELECT id FROM tickets"
+                        + " WHERE id = ANY (string_to_array(?, ',')) AND slot_held_at IS NULL ORDER BY id FOR UPDATE SKIP LOCKED)";
+
     String CLAIM = " WHERE t.id = ANY (string_to_array(?, ',')) AND t.state = 'WAITING' ORDER BY t.id FOR UPDATE SKIP LOCKED";
 
     /// The problem detail of a refused poll whose cause may quote the body: the status text, nothing of the body.
@@ -116,6 +125,18 @@ sealed interface PollTransaction {
         long offerableFree() {
             return Math.max(0,
                             parsed.poll().free() - withheld);
+        }
+
+        /// The room of the small slot this poll may fill: none unless the host's switch is on and the poll states room above 0.
+        Option<Long> slotRoom() {
+            var switched = hosts.stream()
+                                .map(Stored::host)
+                                .anyMatch(host -> host.name()
+                                                      .equals(parsed.host()) && host.smallSlot());
+
+            return parsed.poll()
+                         .slotFree()
+                         .filter(room -> switched && room > 0);
         }
 
         Set<String> ids() {
@@ -344,7 +365,20 @@ sealed interface PollTransaction {
                     skipped -> new Object[]{held.parsed()
                                                 .host()
                                                 .text(), held.offerableFree(), skipped},
-                    lost).map(fitting -> unheld(held, head, fitting));
+                    lost).flatMap(fitting -> slotFitting(tx, held, lost).map(small -> unheld(held,
+                                                                                             head,
+                                                                                             distinct(fitting, small))));
+    }
+
+    private static Promise<List<Ticket>> slotFitting(SqlConnector tx, Held held, Set<String> lost) {
+        return held.slotRoom()
+                   .map(room -> page(tx,
+                                     SLOT_FITTING,
+                                     skipped -> new Object[]{held.parsed()
+                                                                 .host()
+                                                                 .text(), room, skipped},
+                                     lost))
+                   .or(Promise.success(List.of()));
     }
 
     /// The decodable rows of one candidate page. `SCAN_CAP` counts rows read, so a full page that holds unreadable rows is read again without
@@ -466,7 +500,19 @@ sealed interface PollTransaction {
                      .flatMap(_ -> Sealing.stated(tx,
                                                   locked.parsed().host(),
                                                   locked.parsed().poll()))
-                     .flatMap(acks -> reply(locked, answered, acks));
+                     .flatMap(acks -> heldBySlot(tx, locked, answered).flatMap(_ -> reply(locked, answered, acks)));
+    }
+
+    /// The last statement of the poll, so the rows it locks are held for the shortest time.
+    private static Promise<Unit> heldBySlot(SqlConnector tx, Locked locked, Answered answered) {
+        var ids = answered.admission().heldBySlot();
+
+        return ids.isEmpty()
+               ? Promise.success(Unit.unit())
+               : tx.update(HELD_BY_SLOT,
+                           locked.clock().now().text(),
+                           ids.stream().map(TicketId::value).collect(Collectors.joining(",")))
+                   .map(_ -> Unit.unit());
     }
 
     private static Result<Writes> writes(Locked locked, Answered answered) {
@@ -525,7 +571,14 @@ sealed interface PollTransaction {
                               acks,
                               Option.none(),
                               Option.none(),
-                              List.of()).withOverbook(answered.host().overbook().map(Overbook::percent));
+                              List.of()).withOverbook(answered.host().overbook().map(Overbook::percent))
+                                        .withSmallSlot(switched(answered.host()));
+    }
+
+    private static Option<Boolean> switched(Host host) {
+        return host.smallSlot()
+               ? Option.some(true)
+               : Option.none();
     }
 
     record unused() implements PollTransaction {}
