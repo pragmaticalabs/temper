@@ -90,6 +90,10 @@ sealed interface WireMixins {
         /// #565: as for `kinds`; an empty list is written, since it says the agent holds no mirror.
         @JsonInclude(JsonInclude.Include.NON_EMPTY)
         abstract Option<List<String>> mirrors();
+
+        /// temper#624: stated only while the answer switches the small slot on.
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        abstract Option<Long> slotFree();
     }
 
     /// The design's key is `H_ctl_override` (design-v2-r13.md section 5.1).
@@ -100,6 +104,16 @@ sealed interface WireMixins {
         /// O-1224: an answer to a host that is not overbooked writes the wire shape it had before the field existed.
         @JsonInclude(JsonInclude.Include.NON_EMPTY)
         abstract Option<Integer> overbookPercent();
+
+        /// temper#624: as for `overbook_percent`.
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        abstract Option<Boolean> smallSlot();
+    }
+
+    /// temper#624: an ordinary offer writes the wire shape it had before the small slot existed.
+    interface OfferMixin {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        Option<Boolean> slot();
     }
 
     record unused() implements WireMixins {}
