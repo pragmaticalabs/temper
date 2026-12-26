@@ -43,7 +43,7 @@ class QueueBoundedTest {
 
         assertThat(answer.out()).contains("\"id\":\"r1\"");
         assertThat(rows(answer.out())).isEqualTo(21);
-        assertThat(answer.err()).contains("10 older sealed rows cut").contains("--all");
+        assertThat(answer.err()).contains("11 older sealed rows cut").contains("--all");
         assertThat(answer.out().trim()).startsWith("[").endsWith("]");
     }
 
@@ -55,7 +55,17 @@ class QueueBoundedTest {
         assertThat(CALLS).containsExactly("- WAITING -",
                                           "- OFFERED -",
                                           "- RUNNING -",
-                                          "- SEALED 2026-12-04T10:00:00Z");
+                                          "- SEALED 2026-12-04T10:00:00Z",
+                                          "- INGESTED 2026-12-04T10:00:00Z");
+    }
+
+    /// An uploaded record moves a finished ticket to INGESTED: the default listing holds those too, newest first among the sealed.
+    @Test
+    void defaultQueue_listsTheNewestIngestedRowsBesideTheSealedOnes() {
+        var out = run("queue").out();
+
+        assertThat(out).contains("\"id\":\"i1\"").doesNotContain("\"id\":\"s10\"");
+        assertThat(out.indexOf("\"id\":\"i1\"")).isLessThan(out.indexOf("\"id\":\"s29\""));
     }
 
     @Test
@@ -102,7 +112,7 @@ class QueueBoundedTest {
 
         assertThat(answer.out().split("\"id\":\"u1\"", -1)).hasSize(2);
         assertThat(rows(answer.out())).isEqualTo(22);
-        assertThat(answer.err()).contains("10 older sealed rows cut");
+        assertThat(answer.err()).contains("11 older sealed rows cut");
     }
 
     @Test
@@ -184,12 +194,14 @@ class QueueBoundedTest {
         private static String served(Option<String> state) {
             var running = row("r1", "RUNNING", 59);
             var sealed = sealedRows();
+            var ingested = row("i1", "INGESTED", 58);
 
-            return state.map(wanted -> wanted.equals("RUNNING")
-                                       ? running
-                                       : wanted.equals("SEALED")
-                                         ? sealed
-                                         : "")
+            return state.map(wanted -> switch (wanted) {
+                case "RUNNING" -> running;
+                case "SEALED" -> sealed;
+                case "INGESTED" -> ingested;
+                default -> "";
+            })
                         .or(running + "," + sealed);
         }
 

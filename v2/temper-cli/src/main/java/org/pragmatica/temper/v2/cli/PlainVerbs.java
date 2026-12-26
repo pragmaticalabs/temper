@@ -18,6 +18,8 @@ public sealed interface PlainVerbs {
     int SEALED_KEPT = 20;
     Duration SEALED_WINDOW = Duration.ofHours(24);
     List<String> LIVE_STATES = List.of("WAITING", "OFFERED", "RUNNING");
+    /// The states of a finished ticket. `SEALED` is read first: a row that moves to `INGESTED` between the two reads is then seen in one of them.
+    List<String> SEALED_STATES = List.of("SEALED", "INGESTED");
 
     static Cli.Answer show(List<String> args, Env env) {
         return Flags.parse(args,
@@ -42,10 +44,10 @@ public sealed interface PlainVerbs {
                : Result.success(flags);
     }
 
-    /// `queue` (#504). Default: every live ticket (WAITING, OFFERED, RUNNING) plus the newest `SEALED_KEPT` sealed ones of the last
+    /// `queue` (#504). Default: every live ticket (WAITING, OFFERED, RUNNING) plus the newest `SEALED_KEPT` sealed or ingested ones of the last
     /// `SEALED_WINDOW`; what the cap left out is told on stderr, stdout stays one JSON array. `--all`, `--state` and `--since` ask
     /// the route as asked and print its body unbounded (`--all`: the old full listing). The route filters one state at a time, so
-    /// the default is four reads, filtered on the controller; `--limit`-style paging is not served (MARKED GUESS: 20 sealed rows
+    /// the default is five reads, filtered on the controller; `--limit`-style paging is not served (MARKED GUESS: 20 sealed rows
     /// in the last 24 h are enough to see recent verdicts; the issue's "about 20" is the only figure given).
     static Cli.Answer queue(List<String> args, Env env) {
         return Flags.parse(args,
@@ -67,36 +69,42 @@ public sealed interface PlainVerbs {
     private static Result<Bounded> bounded(Option<String> host, Env env) {
         var since = env.clock().instant().minus(SEALED_WINDOW).truncatedTo(ChronoUnit.SECONDS).toString();
 
-        return live(host, env.wire(), LIVE_STATES).flatMap(live -> sealedOnTop(live, host, since, env));
+        return reads(host, env.wire(), LIVE_STATES, Option.none()).flatMap(live -> sealedOnTop(live, host, since, env));
     }
 
     private static Result<Bounded> sealedOnTop(List<String> live, Option<String> host, String since, Env env) {
-        return env.wire()
-                  .queue(host,
-                         Option.some("SEALED"),
-                         Option.some(since))
-                  .flatMap(sealed -> env.codec()
-                                        .bounded(live, sealed, SEALED_KEPT));
+        return reads(host, env.wire(), SEALED_STATES, Option.some(since)).flatMap(sealed -> env.codec()
+                                                                                               .bounded(live,
+                                                                                                        sealed,
+                                                                                                        SEALED_KEPT));
     }
 
-    /// One read per state, in order, the first failure ends it (an auth or reach failure keeps its own exit code, which a composite of the four would lose).
-    private static Result<List<String>> live(Option<String> host, Wire wire, List<String> states) {
+    /// One read per state, in order, the first failure ends it (an auth or reach failure keeps its own exit code, which a composite of them all would lose).
+    private static Result<List<String>> reads(Option<String> host,
+                                              Wire wire,
+                                              List<String> states,
+                                              Option<String> since) {
         return states.isEmpty()
                ? Result.success(List.of())
                : wire.queue(host,
                             Option.some(states.getFirst()),
-                            Option.none())
-                     .flatMap(body -> liveAfter(body,
-                                                host,
-                                                wire,
-                                                states.subList(1,
-                                                               states.size())));
+                            since)
+                     .flatMap(body -> readsAfter(body,
+                                                 host,
+                                                 wire,
+                                                 states.subList(1,
+                                                                states.size()),
+                                                 since));
     }
 
-    private static Result<List<String>> liveAfter(String body, Option<String> host, Wire wire, List<String> rest) {
-        return live(host, wire, rest).map(later -> Stream.concat(Stream.of(body),
-                                                                 later.stream())
-                                                         .toList());
+    private static Result<List<String>> readsAfter(String body,
+                                                   Option<String> host,
+                                                   Wire wire,
+                                                   List<String> rest,
+                                                   Option<String> since) {
+        return reads(host, wire, rest, since).map(later -> Stream.concat(Stream.of(body),
+                                                                         later.stream())
+                                                                 .toList());
     }
 
     static Cli.Answer hosts(List<String> args, Env env) {
