@@ -121,7 +121,7 @@ final class ProvisionSeedScenarios {
         var ledger = f.root.resolve("etc/temper/ledger");
         var lines = Files.readAllLines(ledger);
 
-        lines.add(0, "2026-01-01T00:00:00Z seed-host " + p[2] + " " + "e".repeat(32) + " " + p[4] + " " + p[5]);
+        lines.add(0, "2026-01-01T00:00:00Z seed-host " + "e".repeat(p[2].length()) + " " + p[3] + " " + p[4] + " " + p[5]);
         Files.write(ledger, lines);
 
         var r = f.live(script);
