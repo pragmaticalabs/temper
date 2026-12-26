@@ -11,6 +11,7 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.ops.install.AgentInstallFixture.*;
@@ -75,7 +76,7 @@ class AgentInstallTest {
         assertThat(max).matches("\\[Service\\]\nMemoryMax=[1-9][0-9]{6,}\n");
         assertThat(xmx).matches("TEMPER_AGENT_XMX=[1-9][0-9]{6,}\nTEMPER_AGENT_GIT_MAX=536870912\n");
         // The program's own answers, asked the same way: the installer neither rounds nor defaults.
-        var ask = new ProcessBuilder("python3", "-I", host.home().resolve(".temper/agent-" + TIP + "/temper-terms").toString(), "derive", "agent", "memory_max").start();
+        var ask = HermeticProcess.start(new ProcessBuilder("python3", "-I", host.home().resolve(".temper/agent-" + TIP + "/temper-terms").toString(), "derive", "agent", "memory_max"));
 
         assertThat(new String(ask.getInputStream().readAllBytes()).trim()).isEqualTo(max.substring(max.indexOf('=') + 1).trim());
     }

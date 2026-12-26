@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.locks.ReentrantLock;
 
 /// The one place an ops test child process gets its environment. The build JVM's environment carries the build host's state
 /// (bb-submit's BB_*, a Claude session's CLAUDE*, git's GIT_*, credentials such as SSH_AUTH_SOCK); a child that inherits it can
@@ -51,6 +52,8 @@ public final class HermeticProcess {
                                                         "JDK_JAVA_OPTIONS",
                                                         "TMPDIR");
 
+    private static final ReentrantLock START = new ReentrantLock();
+
     private HermeticProcess() {}
 
     /// A builder for `command` whose environment has the host's families stripped.
@@ -78,20 +81,17 @@ public final class HermeticProcess {
         return builder;
     }
 
-    /// Starts the child. A test class that runs concurrently (`@Execution(CONCURRENT)`) writes an executable (the installed script, a fake tool) and then starts it while
-    /// another thread is starting a child: that child holds every inherited descriptor, the write one included, until its spawn helper closes them, and an exec of the file
-    /// in that window fails with ETXTBSY ("error=26, Text file busy"). Only that start failure is retried; the child never ran, so nothing the test checks has happened yet.
-    public static Process start(ProcessBuilder builder) throws IOException, InterruptedException {
-        for (int attempt = 1; ; attempt++) {
-            try {
-                return builder.start();
-            } catch (IOException e) {
-                if (attempt == 10 || e.getMessage() == null || !e.getMessage().contains("error=26,")) {
-                    throw e;
-                }
-
-                Thread.sleep(20L * attempt);
-            }
+    /// Starts the child, one start at a time in this JVM; every start in this module goes through here (`HermeticProcessTest`). Test classes
+    /// run concurrently, and a test writes an executable (the installed script, a fake tool) and then runs it, itself or through a script. A child
+    /// that another thread starts meanwhile holds every inherited descriptor, the write one included, until just before its own exec, and an exec
+    /// of the file in that window fails with ETXTBSY (seen as exit 126 from a shell). `ProcessBuilder.start` returns only after the child's exec,
+    /// so once this start has the lock no earlier child holds a file this test has finished writing.
+    public static Process start(ProcessBuilder builder) throws IOException {
+        START.lock();
+        try {
+            return builder.start();
+        } finally {
+            START.unlock();
         }
     }
 

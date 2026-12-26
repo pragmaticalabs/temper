@@ -10,6 +10,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -252,7 +253,7 @@ Security details are available in apt-secure(8).
 
         cmd.addAll(names);
 
-        var pr = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        var pr = HermeticProcess.start(new ProcessBuilder(cmd).redirectErrorStream(true));
         var out = new String(pr.getInputStream().readAllBytes());
 
         assertThat(pr.waitFor()).as("<<m02 python rc>> %s", out).isZero();

@@ -12,6 +12,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -183,7 +184,7 @@ class TemperdTerraTest {
 
         Files.delete(link);
         // `ln -s`, not Files.createSymbolicLink: a java.nio Path drops a trailing slash, and the target must keep every spelling
-        var ln = new ProcessBuilder("ln", "-s", "--", target, link.toString()).redirectErrorStream(true).start();
+        var ln = HermeticProcess.start(new ProcessBuilder("ln", "-s", "--", target, link.toString()).redirectErrorStream(true));
 
         assertThat(ln.waitFor()).as(new String(ln.getInputStream().readAllBytes())).isZero();
     }

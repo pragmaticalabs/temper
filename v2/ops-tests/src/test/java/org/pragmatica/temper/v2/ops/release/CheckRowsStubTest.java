@@ -308,7 +308,7 @@ class CheckRowsStubTest {
     @Test
     void aSignal_removesTheContainerAndTheWorkDir() throws Exception {
         Files.writeString(stub.resolve("slow"), "");
-        var process = builder(from("live-pg"), stub + ":/usr/bin:/bin").start();
+        var process = HermeticProcess.start(builder(from("live-pg"), stub + ":/usr/bin:/bin"));
         var until = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
         while (!Files.exists(stub.resolve("waiting")) && System.nanoTime() < until) {
             Thread.sleep(50);
@@ -371,7 +371,7 @@ class CheckRowsStubTest {
     }
 
     private Ran check(List<String> args, String path) throws Exception {
-        var process = builder(args, path).start();
+        var process = HermeticProcess.start(builder(args, path));
 
         assertThat(process.waitFor(2, TimeUnit.MINUTES)).as("<<check-rows ends>>").isTrue();
         return new Ran(process.exitValue(), Files.readString(dir.resolve("output")));

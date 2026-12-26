@@ -285,7 +285,7 @@ public final class GateFixture {
 
         builder.redirectOutput(out.toFile());
         builder.redirectError(err.toFile());
-        var process = builder.start();
+        var process = HermeticProcess.start(builder);
 
         if (stdin != null) {
             try (var in = process.getOutputStream()) {

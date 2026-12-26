@@ -52,7 +52,7 @@ class V2ShardTest {
         command.addAll(List.of(args));
 
         var out = Files.createTempFile(root, "out", ".txt");
-        var process = HermeticProcess.builder(command).redirectErrorStream(true).redirectOutput(out.toFile()).start();
+        var process = HermeticProcess.start(HermeticProcess.builder(command).redirectErrorStream(true).redirectOutput(out.toFile()));
 
         assertThat(process.waitFor(60, TimeUnit.SECONDS)).isTrue();
         return new Out(process.exitValue(), Files.readString(out));
