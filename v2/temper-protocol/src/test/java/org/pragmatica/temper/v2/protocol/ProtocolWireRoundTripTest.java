@@ -28,6 +28,7 @@ import org.pragmatica.temper.v2.protocol.record.Summary;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.ArchiveRef;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.record.UsualRun;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
@@ -97,6 +98,7 @@ class ProtocolWireRoundTripTest {
         var at = Rec.T;
         samples.put(Spec.class, List.of(spec(), mutateSpec(), bootstrapSpec()));
         samples.put(MutantDef.class, List.of(MutantDef.mutantDef("m1", "src/A.java", "a + b", "a - b", List.of("ATest", "BTest#m"))));
+        samples.put(UsualRun.class, List.of(UsualRun.usualRun(4260, 5400, false), UsualRun.usualRun(5400, 5400, true)));
         samples.put(RawSpec.class, List.of(Raw.build(List.of("verify", "-Dtest=X"))));
         samples.put(TicketRecord.class, List.of(Rec.rec().build(), Rec.rec().exited(3).build(), withSpec(), Rec.rec().findingsAbsent("unreadable: reports.xml is cut off").build()));
         samples.put(ArchiveRef.class, List.of(ArchiveRef.archiveRef("0".repeat(64), 0).unwrap(), ArchiveRef.archiveRef("ab".repeat(32), 2_097_152).unwrap(),

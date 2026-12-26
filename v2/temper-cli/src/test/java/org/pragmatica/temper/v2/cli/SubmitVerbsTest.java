@@ -95,6 +95,49 @@ class SubmitVerbsTest {
     }
 
     @Test
+    void anAnswerWithAUsualRun_saysBothNumbersOnStderr_andTheSubmitSucceeds() {
+        submitAnswer = Result.success(answerWithUsualRun(4_260, false));
+
+        var answer = run("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "90", "--", "true");
+
+        assertThat(answer.code()).as(answer.err()).isZero();
+        assertThat(answer.out()).isEqualTo("ticket t-9\n");
+        assertThat(answer.err()).isEqualTo("run time: the last runs of this shape took 71 min (median); --deadline is 90 min\n");
+    }
+
+    @Test
+    void aUsualRunThatEndedAtItsLimit_isSaidAsAtLeast() {
+        submitAnswer = Result.success(answerWithUsualRun(5_400, true));
+
+        assertThat(run("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "90", "--", "true").err())
+            .isEqualTo("run time: the last runs of this shape took at least 90 min (median); --deadline is 90 min\n");
+    }
+
+    /// A controller that does not send the field: nothing is said, and the answer still reads.
+    @Test
+    void anAnswerWithoutAUsualRun_saysNothing() {
+        var answer = run("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "90", "--", "true");
+
+        assertThat(answer.code()).as(answer.err()).isZero();
+        assertThat(answer.err()).isEmpty();
+    }
+
+    /// A CLI from before the field reads the answer into these three parts.
+    @Test
+    void aCliWithoutTheField_readsAnAnswerThatCarriesIt() {
+        var read = ProtocolJson.mapper().readString(answerWithUsualRun(4_260, false), EarlierAnswer.class);
+
+        assertThat(read.unwrap()).isEqualTo(new EarlierAnswer("t-9", false, "ticket t-9"));
+    }
+
+    record EarlierAnswer(String id, boolean dedup, String text) {}
+
+    private static String answerWithUsualRun(long median, boolean atLeast) {
+        return "{\"id\":\"t-9\",\"dedup\":false,\"text\":\"ticket t-9\",\"usual_run\":{\"median_seconds\":" + median
+               + ",\"deadline_seconds\":5400,\"at_least\":" + atLeast + "}}";
+    }
+
+    @Test
     void aBundleOf64MiBPlusOne_isRefusedBeforeAnyUpload_andOf64MiBIsAccepted() {
         bundle = Result.success(Sources.Bundle.bundle(HEAD, new byte[CAP + 1]));
 
