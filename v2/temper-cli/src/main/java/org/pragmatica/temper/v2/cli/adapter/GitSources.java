@@ -6,6 +6,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.pragmatica.lang.Cause;
@@ -18,6 +20,7 @@ import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.cli.MutantsFile;
 import org.pragmatica.temper.v2.cli.Refusal;
 import org.pragmatica.temper.v2.cli.Sources;
+import org.pragmatica.temper.v2.cli.prove.ModulePaths;
 import org.pragmatica.temper.v2.cli.prove.Upstream;
 import org.pragmatica.temper.v2.cli.prove.adapter.GitScope;
 import org.pragmatica.temper.v2.cli.prove.adapter.PomXml;
@@ -64,6 +67,25 @@ public sealed interface GitSources {
                                                              PomXml.pomXml(),
                                                              selected,
                                                              installed));
+        }
+
+        @Override
+        public Result<Option<ModulePaths.Outside>> outsideReactor(String directory,
+                                                                  String sha,
+                                                                  String root,
+                                                                  List<String> paths) {
+            return GitScope.texts(directory,
+                                  sha,
+                                  path -> path.endsWith(".xml"))
+                           .flatMap(poms -> ModulePaths.outside(poms,
+                                                                PomXml.pomXml(),
+                                                                root,
+                                                                paths));
+        }
+
+        @Override
+        public Result<Map<String, String>> texts(String directory, String sha, Set<String> paths) {
+            return GitScope.texts(directory, sha, paths::contains);
         }
 
         @Override
