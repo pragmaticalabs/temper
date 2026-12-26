@@ -123,6 +123,57 @@ class ControlRedSealsItsEvidenceTest {
         assertThat(record.summary().failures()).isEmpty();
     }
 
+    private static String cause(Path out, Path workspaces) {
+        return ReportFindings.reportFindings(workspaces, out, _ -> {})
+                             .cause(ID, Option.some(mutate()), Exit.Exited.exited(16))
+                             .or("none");
+    }
+
+    private static String causeOfRed(Path out, Path workspaces, OwnRun control, String log) throws IOException {
+        var run = run(out);
+
+        Files.writeString(run.resolve("mutate.log"), log);
+        driven(run, control);
+
+        return cause(out, workspaces);
+    }
+
+    @Test
+    void theCauseOfAFailedControl_namesTheFailedTests(@TempDir Path out, @TempDir Path workspaces) throws IOException {
+        assertThat(causeOfRed(out, workspaces, twoFailing(), "")).isEqualTo("control-failures; " + String.join(", ", TWO_FAILURES));
+    }
+
+    @Test
+    void theCauseOfAControlThatDidNotCompile_quotesTheCompiler_andSoDoesTheSummary(@TempDir Path out, @TempDir Path workspaces) throws IOException {
+        var log = """
+                  [INFO] BUILD FAILURE
+                  [ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile (default-compile) on project a: Compilation failure
+                  [ERROR] /w/A.java:[3,5] cannot find symbol
+                  """;
+
+        assertThat(causeOfRed(out, workspaces, OwnRun.ownRun(1, Map.of(), List.of(), true), log))
+            .isEqualTo("control-compile; /w/A.java:[3,5] cannot find symbol");
+        assertThat(sealed(out, workspaces).summary().firstError()).isEqualTo("/w/A.java:[3,5] cannot find symbol");
+    }
+
+    @Test
+    void theCauseOfAControlThatDidNotBuild_quotesTheFailedGoal(@TempDir Path out, @TempDir Path workspaces) throws IOException {
+        var log = """
+                  [INFO] BUILD FAILURE
+                  [ERROR] Failed to execute goal org.apache.maven.plugins:maven-enforcer-plugin:3.5.0:enforce (default) on project a: rule failed
+                  """;
+
+        assertThat(causeOfRed(out, workspaces, OwnRun.ownRun(1, Map.of(), List.of(), false), log))
+            .startsWith("control-not-built; Failed to execute goal").endsWith("on project a: rule failed");
+    }
+
+    @Test
+    void theCauseOfAGreenControlThatRanNothing_namesTheClasses(@TempDir Path out, @TempDir Path workspaces) throws IOException {
+        assertThat(causeOfRed(out, workspaces, OwnRun.ownRun(0, Map.of(), List.of(), false), "[INFO] BUILD SUCCESS\n"))
+            .isEqualTo("control-uncredited; no testcase ran in: MountClaimTest");
+        assertThat(sealed(out, workspaces).summary().firstError()).isEmpty();
+    }
+
     private static final class NoEdits implements Edits {
         @Override
         public Result<Original> apply(MutantDef definition) {

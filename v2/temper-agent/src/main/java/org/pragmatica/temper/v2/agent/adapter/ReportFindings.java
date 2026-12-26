@@ -64,6 +64,8 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     static final int MAVEN_EXITED_RC = 6;
     /// #438: a mutate control that exited 16 (control-red) has no cause file; its `mutate.log` is read for a resolution failure, by the same reader as the build's logs.
     static final String MUTATE_LOG = "mutate.log";
+    /// The most test or class names a red control's cause lists.
+    static final int NAMED_LIMIT = 10;
     /// The mutate driver's INCOMPLETE (`ExitCodes`), and the file in which it names the mutants not checked for want of heap.
     static final int MUTATE_INCOMPLETE_RC = 15;
     static final String HEAP_BOUND = HeapBoundBuild.MARKER;
@@ -114,11 +116,16 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
         return DiskRowSink.readControl(out.resolve(id.value()))
                           .onFailure(cause -> log.accept("mutate control: no evidence, the control file cannot be read: " + cause.message()))
                           .fold(_ -> findings,
-                                found -> found.map(control -> withControl(findings, control))
+                                found -> found.map(control -> withControl(findings,
+                                                                             control,
+                                                                             controlError(out.resolve(id.value()),
+                                                                                          control)))
                                               .or(findings));
     }
 
-    private static RecordFindings withControl(RecordFindings findings, DiskRowSink.ControlFile control) {
+    private static RecordFindings withControl(RecordFindings findings,
+                                              DiskRowSink.ControlFile control,
+                                              String firstError) {
         return findings.mutate()
                        .map(block -> RecordFindings.recordFindings(Counts.counts(PluginCount.pluginCount(control.testcases(),
                                                                                                          0,
@@ -126,7 +133,7 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
                                                                                  PluginCount.pluginCount(0, 0, 0)),
                                                                    findings.manifest(),
                                                                    Summary.summary(control.failures(),
-                                                                                   ""))
+                                                                                   firstError))
                                                    .withMutate(block))
                        .or(findings);
     }
@@ -219,10 +226,64 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
             case MAVEN_EXITED_RC -> oomLed(buildLogs(ticketOut),
                                            led(depsCause(buildReadings(ticketOut)), namedModules(ticketOut)));
             case MutateBlock.CONTROL_RED_RC -> oomLed(List.of(ticketOut.resolve(MUTATE_LOG)),
-                                                      depsCause(mutateReadings(ticketOut)));
+                                                      led(depsCause(mutateReadings(ticketOut)), controlLeg(ticketOut)));
             case MUTATE_INCOMPLETE_RC -> heapBoundCause(ticketOut);
             default -> Option.none();
         };
+    }
+
+    /// #457: which leg of a red control failed, as the record's cause: `control-failures` (testcases failed), `control-compile` or `control-not-built` (the build), `control-uncredited` (a green build whose expected
+    /// classes ran no testcase), each with what it names or quotes. None without a readable control file. FER (degrade forward): the cause is a label, and no verdict or exit code reads it.
+    private static Option<String> controlLeg(Path ticketOut) {
+        return DiskRowSink.readControl(ticketOut)
+                          .fold(_ -> Option.<DiskRowSink.ControlFile> none(),
+                                found -> found)
+                          .map(control -> leg(ticketOut, control));
+    }
+
+    private static String leg(Path ticketOut, DiskRowSink.ControlFile control) {
+        if (!control.failures().isEmpty()) {
+            return "control-failures; " + named(control.failures());
+        }
+
+        if (control.unbuilt()) {
+            return (compilerError(ticketOut).isPresent()
+                    ? "control-compile; "
+                    : "control-not-built; ") + controlError(ticketOut, control);
+        }
+
+        return control.unran()
+                      .isEmpty()
+               ? "control-uncredited; the definitions name no expected test"
+               : "control-uncredited; no testcase ran in: " + named(control.unran());
+    }
+
+    /// The first error of a control that did not build: the compiler's, else Maven's failed goal; empty for a control that built.
+    private static String controlError(Path ticketOut, DiskRowSink.ControlFile control) {
+        return control.unbuilt() && control.failures()
+                                           .isEmpty()
+               ? compilerError(ticketOut).orElse(() -> failedGoal(ticketOut))
+                              .or("the build log names no compiler error or failed goal")
+               : "";
+    }
+
+    private static Option<String> compilerError(Path ticketOut) {
+        return Option.from(mutateReadings(ticketOut).stream()
+                                          .flatMap(read -> read.compiler().stream())
+                                          .findFirst());
+    }
+
+    private static Option<String> failedGoal(Path ticketOut) {
+        return Option.from(mutateReadings(ticketOut).stream()
+                                          .flatMap(read -> read.failure().stream())
+                                          .map(MavenLog.Failure::text)
+                                          .findFirst());
+    }
+
+    private static String named(List<String> names) {
+        return names.size() > NAMED_LIMIT
+               ? String.join(", ", names.subList(0, NAMED_LIMIT)) + " and " + (names.size() - NAMED_LIMIT) + " more"
+               : String.join(", ", names);
     }
 
     /// #484 (CTO ruling): a build, its bootstrap pre-step (#577) or a control that exited non-zero (these four exits are the only ones that read a Maven log) and whose WHOLE log holds a JVM's own `OutOfMemoryError` message leads the cause with `oom-jvm`; what the other readers said follows.

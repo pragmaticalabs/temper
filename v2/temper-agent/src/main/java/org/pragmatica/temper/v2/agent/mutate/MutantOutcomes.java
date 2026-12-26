@@ -40,6 +40,16 @@ public sealed interface MutantOutcomes {
                                            .allMatch(expected -> ranTestcases(run, expected));
     }
 
+    /// The classes of the expected entries that ran no testcase, each once: what a red control names when it is not credited.
+    static List<String> unran(OwnRun run, List<String> expect) {
+        return expect.stream()
+                     .map(TestId::parse)
+                     .filter(expected -> !ranTestcases(run, expected))
+                     .map(TestId::className)
+                     .distinct()
+                     .toList();
+    }
+
     static boolean ranTestcases(OwnRun run, TestId expected) {
         return run.testcasesByClass()
                   .entrySet()
