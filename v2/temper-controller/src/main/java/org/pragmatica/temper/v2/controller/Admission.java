@@ -559,7 +559,7 @@ public record Admission(List<Ticket> changed,
                    : heldBack(ticket).otherwise(ticket);
         }
 
-        /// temper#624: a ticket that only the peaks beside a slot job bar. From it on this walk gives no slot, so the host drains to it.
+        /// temper#624: a ticket that only the peaks beside a slot job bar. From it on this walk gives no slot; a later ordinary ticket whose peak fits may still start.
         private Walk heldBack(Ticket ticket) {
             return new Walk(field,
                             free,

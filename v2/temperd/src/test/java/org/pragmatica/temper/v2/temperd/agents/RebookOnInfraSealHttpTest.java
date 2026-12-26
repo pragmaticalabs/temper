@@ -109,6 +109,30 @@ class RebookOnInfraSealHttpTest extends AgentsTestBase {
         assertThat(smallMarkOfTheRebook()).isEqualTo("false");
     }
 
+    /// temper#624: a kill for the host's memory is a memory kill too.
+    @Test
+    void aHostMemoryKill_isNeverRebookedAsSmall() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+        shortHistory();
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Lost.lost(LostReason.HOST_OOM), Option.none()));
+
+        assertThat(smallMarkOfTheRebook()).isEqualTo("false");
+    }
+
+    /// temper#624: so is a JVM that ran out of heap below the asked memory.
+    @Test
+    void aHeapErrorBelowAsked_isNeverRebookedAsSmall() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        running(ORIGINAL);
+        shortHistory();
+
+        upload(ORIGINAL, sealedWith(ORIGINAL, Exit.Exited.exited(1), Option.none(), Option.some("oom-jvm; java.lang.OutOfMemoryError")));
+
+        assertThat(smallMarkOfTheRebook()).isEqualTo("false");
+    }
+
     /// #553: the replacement of a job with a parent lane is still that lane's job.
     @Test
     void rebook_keepsTheParentLane() throws Exception {
