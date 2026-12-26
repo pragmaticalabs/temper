@@ -69,4 +69,22 @@ class TestIdTest {
     void aBareMethodCoversItsInvocationsASpelledOneStaysExact(String entry, String failure, boolean covered) {
         assertThat(TestId.parse(entry).covers(TestId.parse(failure))).isEqualTo(covered);
     }
+
+    @ParameterizedTest(name = "{0} names class {1}: {2}")
+    @CsvSource(delimiter = '|',
+               textBlock = """
+                           a.b.Outer   | a.b.Outer       | true
+                           a.b.Outer   | a.b.Outer$N     | true
+                           a.b.Outer   | x.a.b.Outer     | false
+                           a.b.Outer   | x.a.b.Outer$N   | false
+                           Outer       | a.b.Outer       | true
+                           Outer       | a.b.Outer$N     | true
+                           Outer       | a.b.MyOuter     | false
+                           Outer$N     | a.b.Outer$N     | true
+                           """)
+    void aPackageQualifiedEntryMatchesOnlyThatClass(String entry, String reported, boolean covered) {
+        assertThat(TestId.parse(entry).coversClass(reported)).isEqualTo(covered);
+        assertThat(TestId.parse(entry + "#m").coversClass(reported))
+                .isEqualTo(covered && (reported.equals(entry) || reported.endsWith("." + entry)));
+    }
 }
