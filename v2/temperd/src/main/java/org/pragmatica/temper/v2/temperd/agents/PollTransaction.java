@@ -26,6 +26,8 @@ import org.pragmatica.temper.v2.controller.PollRound.Gone;
 import org.pragmatica.temper.v2.controller.ReadClock;
 import org.pragmatica.temper.v2.controller.Statement.Revocation;
 import org.pragmatica.temper.v2.controller.Ticket;
+import org.pragmatica.temper.v2.controller.TicketState.Running;
+import org.pragmatica.temper.v2.controller.TicketState;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
@@ -98,6 +100,8 @@ sealed interface PollTransaction {
 
     /// temper#624: the first time the slot held a ticket up, for reading only; no rule reads it. A row another transaction holds is
     /// skipped, so this can neither wait for another poll nor deadlock with it; the next poll writes it.
+    String SLOT_STARTED = "UPDATE tickets SET slot_started_at = ?::timestamptz WHERE id = ANY (string_to_array(?, ',')) AND slot_started_at IS NULL";
+
     String HELD_BY_SLOT = "UPDATE tickets SET slot_held_at = ?::timestamptz WHERE id IN (SELECT id FROM tickets"
                         + " WHERE id = ANY (string_to_array(?, ',')) AND slot_held_at IS NULL ORDER BY id FOR UPDATE SKIP LOCKED)";
 
@@ -494,6 +498,7 @@ sealed interface PollTransaction {
     private static Promise<PollReply> stored(SqlConnector tx, Locked locked, Answered answered) {
         return writes(locked, answered).async()
                      .flatMap(writes -> write(tx, writes))
+                     .flatMap(_ -> slotStarted(tx, locked, answered))
                      .flatMap(_ -> Rebookings.afterSeals(tx,
                                                          answered.changed(),
                                                          locked.clock().now()))
@@ -501,6 +506,27 @@ sealed interface PollTransaction {
                                                   locked.parsed().host(),
                                                   locked.parsed().poll()))
                      .flatMap(acks -> heldBySlot(tx, locked, answered).flatMap(_ -> reply(locked, answered, acks)));
+    }
+
+    /// temper#624: the accept of a slot offer records when the job started; the column is written once and only read for counting.
+    private static Promise<Unit> slotStarted(SqlConnector tx, Locked locked, Answered answered) {
+        var ids = answered.changed()
+                          .stream()
+                          .filter(ticket -> runsInSlot(ticket.state()))
+                          .map(ticket -> ticket.id()
+                                               .value())
+                          .collect(Collectors.joining(","));
+
+        return ids.isEmpty()
+               ? Promise.success(Unit.unit())
+               : tx.update(SLOT_STARTED,
+                           locked.clock().now().text(),
+                           ids)
+                   .map(_ -> Unit.unit());
+    }
+
+    private static boolean runsInSlot(TicketState state) {
+        return state instanceof Running running && running.slot();
     }
 
     /// The last statement of the poll, so the rows it locks are held for the shortest time.
