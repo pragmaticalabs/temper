@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.temperd.rows;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 
 import org.pragmatica.lang.Cause;
@@ -21,6 +20,8 @@ import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.StoredVerdict;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
