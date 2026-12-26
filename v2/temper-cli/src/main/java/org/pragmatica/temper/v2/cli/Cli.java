@@ -22,6 +22,9 @@ public sealed interface Cli {
     /// What `--exclusive` costs, said where the verbs are listed.
     String EXCLUSIVE = "--exclusive (build, mutate, exec, script): the job runs alone; it starts only on a host with no other job, so behind a full queue it can wait for hours";
 
+    /// What a small build is booked at, said where the verbs are listed.
+    String MEM_REASON = "--mem-reason \"<why>\" (build): a test-compile, or a build of 1 to 3 --tests classes outside ember, each with -pl, is booked at 4 GiB unless it is given";
+
     /// What a run answers: the exit code (§10.2), the text for stdout and the text for stderr.
     record Answer(int code, String out, String err) {
         public static Answer answer(int code, String out, String err) {
@@ -50,7 +53,7 @@ public sealed interface Cli {
     /// The same run with what `prove` reads a repository through: it needs no controller, so it does not come with `Env`.
     static Answer run(List<String> args, Result<Env> env, Fallback fallback, ProofSources proofs) {
         return args.isEmpty()
-               ? usage(SYNOPSIS + "\n" + EXCLUSIVE)
+               ? usage(SYNOPSIS + "\n" + EXCLUSIVE + "\n" + MEM_REASON)
                : dispatch(args.getFirst(),
                           args.subList(1, args.size()),
                           env,

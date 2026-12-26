@@ -22,10 +22,12 @@ import org.pragmatica.temper.v2.protocol.wait.WaitSubject;
 
 
 /// `temper wait <subject>... --deadline <min> --result <file> [--unreach N]` (§10.3): the arguments into a `WaitSpec`, the
-/// engine run, the `WaitResult` left in the file, and the exit code the result carries. Only `ticket:<id>` subjects are served
+/// engine run, the `WaitResult` left in the file, and the exit code the result carries. Only tickets are served, named
+/// `<id>` or `ticket:<id>`
 /// (MARKED GUESS: `pr:` and `checks:` have no controller route on main, so they refuse with 30 and name the subject).
 public sealed interface WaitVerb {
     String TICKET = "ticket:";
+    String RIGHT_FORM = "temper wait <id>... --deadline <min> --result <file> [--unreach N]";
 
     /// The parsed arguments: the ticket ids, the file the result goes to, and the spec the engine runs on.
     record Asked(WaitSpec spec, String resultPath) {
@@ -39,6 +41,7 @@ public sealed interface WaitVerb {
                            Set.of("--deadline", "--result", "--unreach"),
                            Set.of())
                     .flatMap(WaitVerb::asked)
+                    .mapError(WaitVerb::wrongCall)
                     .fold(cause -> refused(args,
                                            cause,
                                            env.results(),
@@ -88,6 +91,14 @@ public sealed interface WaitVerb {
                                  answer.err() + "result file not written: " + cause.message() + "\n");
     }
 
+    /// One line: a wrong call is not a wait that ran out, so a caller must not repeat it.
+    private static Cause wrongCall(Cause cause) {
+        var reasons = Refusal.together(cause).message().replace("\n", "; ");
+
+        return Refusal.usage("this wait call is wrong (" + reasons
+                            + "); waiting again will not help. Right form: " + RIGHT_FORM);
+    }
+
     private static Result<Asked> asked(Flags flags) {
         return Result.all(subjects(flags.positional()),
                           flags.value("--deadline")
@@ -101,14 +112,18 @@ public sealed interface WaitVerb {
 
     private static Result<List<String>> subjects(List<String> positional) {
         return positional.isEmpty()
-               ? Refusal.usage("wait needs a subject: ticket:<id>").result()
+               ? Refusal.usage("wait needs a ticket id").result()
                : Result.allOf(positional.stream().map(WaitVerb::ticketId));
     }
 
     private static Result<String> ticketId(String subject) {
-        return subject.startsWith(TICKET) && subject.length() > TICKET.length()
-               ? Refusal.safeTicketId(subject.substring(TICKET.length()))
-               : Refusal.usage("subject " + subject + ": only ticket:<id> is served").result();
+        var id = subject.startsWith(TICKET)
+                 ? subject.substring(TICKET.length())
+                 : subject;
+
+        return id.isEmpty() || id.contains(":")
+               ? Refusal.usage("subject " + subject + ": only tickets are served").result()
+               : Refusal.safeTicketId(id);
     }
 
     private static Result<Duration> minutes(String raw) {

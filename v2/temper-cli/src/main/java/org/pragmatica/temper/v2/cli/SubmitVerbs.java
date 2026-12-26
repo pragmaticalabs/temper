@@ -25,10 +25,11 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// MARKED GUESSES: `--base` defaults to `origin/main`; `--repo` is required; `--deadline` is minutes (as on `wait`) and travels
 /// as seconds; `--sha` (a commit already on GitHub, no bundle) is refused because the controller's `source` names a blob. The CLI sends
 /// no agent version: VR8's key takes the fleet's, which the controller stamps.
+/// `build` alone takes `--mem-reason`, which keeps the memory a small build asked for (`SmallBuild`); it is not sent.
 /// `mutate` (C-MUTATE-WIRE) submits kind `mutate`: `--spec` is the definitions file, which must be `.temper/mutants.json` of `--src` (`MutantsFile`); its ids are the spec's `mutantIds`; the Maven arguments follow `--`.
 /// `script` (#550) submits kind `script`: the path of one regular file of the `HEAD` commit and its arguments follow `--`; nothing reads them as Maven arguments, and `--tests`, `--its`, `--bootstrap` and `--full-reason` are not its flags.
 public sealed interface SubmitVerbs {
-    long CAP = 64L<< 20;
+    long CAP = 64L << 20;
     String DEFAULT_BASE = "origin/main";
     String SEPARATOR = "--";
     String SHA256 = "[0-9a-f]{64}";
@@ -44,6 +45,7 @@ public sealed interface SubmitVerbs {
                Option<String> definitions,
                Option<String> script,
                Option<String> fullReason,
+               Option<String> memNote,
                Fn2<Result<List<String>>, Sources, String> selection,
                Fn2<RawSpec, String, List<String>> spec) {
         public static Ask ask(String src,
@@ -54,9 +56,10 @@ public sealed interface SubmitVerbs {
                               Option<String> definitions,
                               Option<String> script,
                               Option<String> fullReason,
+                              Option<String> memNote,
                               Fn2<Result<List<String>>, Sources, String> selection,
                               Fn2<RawSpec, String, List<String>> spec) {
-            return new Ask(src, base, repo, lane, pin, definitions, script, fullReason, selection, spec);
+            return new Ask(src, base, repo, lane, pin, definitions, script, fullReason, memNote, selection, spec);
         }
     }
 
@@ -76,6 +79,10 @@ public sealed interface SubmitVerbs {
                                       Option<Integer> deadlineSeconds,
                                       Option<List<String>> bootstrap) {
             return new Options(tests, its, mem, repeat, net, deadlineSeconds, bootstrap);
+        }
+
+        Options withMem(int gib) {
+            return options(tests, its, Option.some(gib), repeat, net, deadlineSeconds, bootstrap);
         }
     }
 
@@ -139,7 +146,8 @@ public sealed interface SubmitVerbs {
                            Set.of("--exclusive", "--fresh"))
                     .flatMap(flags -> sourced(kind, flags, command))
                     .flatMap(ask -> submitted(ask, env).map(answer -> printed(answer,
-                                                                              ask.fullReason())))
+                                                                              ask.fullReason(),
+                                                                              ask.memNote())))
                     .fold(Cli::failed, answer -> answer);
     }
 
@@ -160,7 +168,7 @@ public sealed interface SubmitVerbs {
         return switch (kind) {
             case "script" -> common.stream().filter(name -> !SELECTIONS.contains(name)).collect(Collectors.toSet());
             case "mutate" -> Stream.concat(common.stream(), Stream.of("--spec")).collect(Collectors.toSet());
-            case "build" -> Stream.concat(common.stream(), Stream.of("--bootstrap", "--full-reason")).collect(Collectors.toSet());
+            case "build" -> Stream.concat(common.stream(), Stream.of("--bootstrap", "--full-reason", "--mem-reason")).collect(Collectors.toSet());
             default -> common;
         };
     }
@@ -173,34 +181,69 @@ public sealed interface SubmitVerbs {
                             required(kind, flags, "--repo"),
                             required(kind, flags, "--lane"),
                             commandOf(kind, command),
-                            options(kind, flags, command)).flatMap((src, repo, lane, argv, options) -> buildChecked(kind,
-                                                                                                                    argv,
-                                                                                                                    options).flatMap(_ -> fullReason(kind,
-                                                                                                                                                     flags,
-                                                                                                                                                     argv,
-                                                                                                                                                     options))
-                                                                                                                   .flatMap(reason -> definitions(kind,
-                                                                                                                                                  flags).map(file -> Ask.ask(src,
-                                                                                                                                                                             flags.value("--base")
-                                                                                                                                                                                  .or(DEFAULT_BASE),
-                                                                                                                                                                             repo,
-                                                                                                                                                                             lane,
-                                                                                                                                                                             flags.value("--host"),
-                                                                                                                                                                             file,
-                                                                                                                                                                             scriptOf(kind,
-                                                                                                                                                                                      argv),
-                                                                                                                                                                             reason,
-                                                                                                                                                                             selection(kind,
-                                                                                                                                                                                       src,
-                                                                                                                                                                                       argv,
-                                                                                                                                                                                       options),
-                                                                                                                                                                             (sha, ids) -> spec(kind,
-                                                                                                                                                                                                repo,
-                                                                                                                                                                                                sha,
-                                                                                                                                                                                                argv,
-                                                                                                                                                                                                ids,
-                                                                                                                                                                                                flags,
-                                                                                                                                                                                                options)))));
+                            options(kind, flags, command)).flatMap((src, repo, lane, argv, options) -> asked(kind,
+                                                                                                             flags,
+                                                                                                             src,
+                                                                                                             repo,
+                                                                                                             lane,
+                                                                                                             argv,
+                                                                                                             options));
+    }
+
+    private static Result<Ask> asked(String kind,
+                                     Flags flags,
+                                     String src,
+                                     String repo,
+                                     String lane,
+                                     List<String> argv,
+                                     Options options) {
+        var booked = booked(kind, flags, argv, options);
+        var note = booked.equals(options)
+                   ? Option.<String> none()
+                   : SmallBuild.shape(argv, options).map(shape -> memNote(shape, options));
+
+        return buildChecked(kind, argv, options).flatMap(_ -> fullReason(kind, flags, argv, options))
+                           .flatMap(reason -> definitions(kind, flags).map(file -> Ask.ask(src,
+                                                                                           flags.value("--base")
+                                                                                                .or(DEFAULT_BASE),
+                                                                                           repo,
+                                                                                           lane,
+                                                                                           flags.value("--host"),
+                                                                                           file,
+                                                                                           scriptOf(kind, argv),
+                                                                                           reason,
+                                                                                           note,
+                                                                                           selection(kind,
+                                                                                                     src,
+                                                                                                     argv,
+                                                                                                     options),
+                                                                                           (sha, ids) -> spec(kind,
+                                                                                                              repo,
+                                                                                                              sha,
+                                                                                                              argv,
+                                                                                                              ids,
+                                                                                                              flags,
+                                                                                                              booked))));
+    }
+
+    /// The options a submit sends: a small `build` that asks more than [#PART_MEM] GiB without a `--mem-reason` asks [#PART_MEM] (#623).
+    private static Options booked(String kind, Flags flags, List<String> argv, Options options) {
+        var lowered = kind.equals("build") && flags.value("--mem-reason").filter(reason -> !reason.isBlank()).isEmpty() && options.mem()
+                                                                                                                                  .filter(mem -> mem > PART_MEM)
+                                                                                                                                  .isPresent() && SmallBuild.shape(argv,
+                                                                                                                                                                   options).isPresent();
+
+        return lowered
+               ? options.withMem(PART_MEM)
+               : options;
+    }
+
+    private static String memNote(String shape, Options options) {
+        return "booked at " + PART_MEM
+             + " GiB, not " + options.mem()
+                                     .or(PART_MEM)
+             + ": " + shape
+             + " seldom needs more; to book more, add --mem-reason \"<why>\"";
     }
 
     /// The reactor check of the arguments, asked once the sha of the submitted commit is known.
@@ -211,13 +254,27 @@ public sealed interface SubmitVerbs {
                                                                         Options options) {
         return (sources, sha) -> kind.equals("script")
                                  ? Result.success(argv)
-                                 : ReactorCheck.check(kind,
-                                                      argv,
-                                                      options.bootstrap(),
-                                                      (selected, installed) -> sources.missingUpstream(src,
-                                                                                                       sha,
-                                                                                                       selected,
-                                                                                                       installed));
+                                 : mavenSelection(kind, src, argv, options, sources, sha);
+    }
+
+    /// The path check comes first: for a module outside the reactor, adding `-am` would not help.
+    private static Result<List<String>> mavenSelection(String kind,
+                                                       String src,
+                                                       List<String> argv,
+                                                       Options options,
+                                                       Sources sources,
+                                                       String sha) {
+        return ReactorPathCheck.check(kind,
+                                      sha,
+                                      argv,
+                                      (root, paths) -> sources.outsideReactor(src, sha, root, paths))
+                               .flatMap(_ -> ReactorCheck.check(kind,
+                                                                argv,
+                                                                options.bootstrap(),
+                                                                (selected, installed) -> sources.missingUpstream(src,
+                                                                                                                 sha,
+                                                                                                                 selected,
+                                                                                                                 installed)));
     }
 
     /// A commit named by `--sha` has no bundle; for a mutate, whose definitions travel in the bundle of `--src`, the two flags together are refused by name.
@@ -341,14 +398,12 @@ public sealed interface SubmitVerbs {
                                                                                                        && flags.value("--bootstrap")
                                                                                                                .isEmpty()
                                                                                                        && isPart(tests,
-                                                                                                                 command))));
+                                                                                                                 Arguments.arguments(command)))));
     }
 
     /// Named tests and nothing beyond them: the goal is `test`, and every name starts as a name does, not with a wildcard, which selects a whole suite
     /// (`*`, `*Test`) [guess: `*FooTest` must say its memory too; settle: a caller who minds].
-    private static boolean isPart(List<String> tests, List<String> command) {
-        var arguments = Arguments.arguments(command);
-
+    static boolean isPart(List<String> tests, Arguments arguments) {
         return ! tests.isEmpty()
                && tests.stream()
                        .allMatch(name -> Character.isJavaIdentifierStart(name.charAt(0)))
@@ -506,12 +561,13 @@ public sealed interface SubmitVerbs {
     }
 
     /// The answer line, then `full-reason: <text>` when the build gave one, so the reason lands in the lane transcript.
-    private static Cli.Answer printed(SubmitAnswer answer, Option<String> fullReason) {
+    private static Cli.Answer printed(SubmitAnswer answer, Option<String> fullReason, Option<String> memNote) {
         return Cli.Answer.answer(0,
                                  answer.text()
                                 + "\n" + fullReason.fold(() -> "",
                                                          reason -> "full-reason: " + reason + "\n"),
-                                 "");
+                                 memNote.fold(() -> "",
+                                              note -> note + "\n"));
     }
 
     record unused() implements SubmitVerbs {}

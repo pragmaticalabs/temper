@@ -18,6 +18,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.cli.adapter.GitSources;
+import org.pragmatica.temper.v2.cli.prove.ModulePaths;
 import org.pragmatica.temper.v2.cli.adapter.ProtocolSubmitCodec;
 import org.pragmatica.temper.v2.cli.prove.Upstream;
 import org.pragmatica.temper.v2.cli.prove.adapter.PomXml;
@@ -34,6 +35,7 @@ class ReactorCheckTest {
 
     private final List<String> calls = new ArrayList<>();
     private Map<String, String> poms = Map.of();
+    private Option<ModulePaths.Outside> outside = Option.none();
 
     /// `app` depends on `lib`, `top` on `app`; `tool` depends on nothing.
     private static Map<String, String> reactor() {
@@ -234,6 +236,17 @@ class ReactorCheckTest {
     }
 
     @Test
+    void aSubmitAsksTheReactorOfTheCommit_andTheAlsoMakeHintDoesNotComeFirst() {
+        outside = Option.some(ModulePaths.Outside.outside("x", "x"));
+
+        var answer = build(List.of("-pl", "x", "test"));
+
+        assertThat(answer.code()).isEqualTo(30);
+        assertThat(answer.err()).contains("outside the reactor at " + HEAD).doesNotContain("-am");
+        assertThat(calls).doesNotContain("submit", "upload");
+    }
+
+    @Test
     void thePomsAreThoseOfTheSubmittedCommit(@TempDir Path directory) throws IOException, InterruptedException {
         for (var file : reactor().entrySet()) {
             Files.createDirectories(directory.resolve(file.getKey()).getParent());
@@ -376,6 +389,12 @@ class ReactorCheckTest {
                            @Override
                            public Result<String> definitions(String directory, String spec) {
                                return sources.definitions(directory, spec);
+                           }
+
+                           @Override
+                           public Result<Option<ModulePaths.Outside>> outsideReactor(String directory, String sha, String root, List<String> paths) {
+                               assertThat(sha).isEqualTo(HEAD);
+                               return Result.success(outside);
                            }
 
                            @Override
