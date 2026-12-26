@@ -38,8 +38,8 @@ class TicketRouteTest {
     @Test
     void start_emptyDatabase_createsTheTenTablesThroughTerraMigrations() throws Exception {
         assertThat(List.of(harness.tablesPresent(TABLES).split(","))).containsExactlyInAnyOrderElementsOf(TABLES);
-        // 16 migrations (V016: O-1224, the overbook pair of a host, no new table; V015: the poll's queue index with the head start of quick jobs, no new table; V014: #576, the booking_mode table; V013: #576, the shape and run evidence columns, no new table; V012: #553, the parent lane column, no new table; V011: #538, the rebook link columns and indexes, no new table): V001..V009 (V009: C-QUEUE-CONVOY, the poll's queue indexes; no new table, the ten tables stay) and V010 (#329: the first-seen stamp of old RUNNING rows)
-        assertThat(harness.queryString("SELECT COUNT(*) FROM aether_schema_history WHERE status = 'SUCCESS'")).isEqualTo("16");
+        // 17 migrations (V017: C-SMALLSLOT, the run time and small-slot mark of a ticket and the switch of a host, no new table; V016: O-1224, the overbook pair of a host, no new table; V015: the poll's queue index with the head start of quick jobs, no new table; V014: #576, the booking_mode table; V013: #576, the shape and run evidence columns, no new table; V012: #553, the parent lane column, no new table; V011: #538, the rebook link columns and indexes, no new table): V001..V009 (V009: C-QUEUE-CONVOY, the poll's queue indexes; no new table, the ten tables stay) and V010 (#329: the first-seen stamp of old RUNNING rows)
+        assertThat(harness.queryString("SELECT COUNT(*) FROM aether_schema_history WHERE status = 'SUCCESS'")).isEqualTo("17");
     }
 
     @Test
