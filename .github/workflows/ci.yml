@@ -148,11 +148,12 @@ jobs:
           path: v2-part-${{ matrix.part }}.txt
 
       # The *IT classes outside ops-tests read a real Linux machine. They come after the part's testcase list, which holds *Test only.
-      # The runner has the kernel's files and systemd's slices; only temper.slice is made here, as a cgroup.
+      # The runner has the kernel's files and systemd's slices; only temper.slice is made here, as a cgroup with a memory limit, which every host sets.
       - name: Host integration tests (*IT)
         if: needs.scope.outputs.code == 'true' && matrix.part == 6
         run: |
           sudo mkdir -p /sys/fs/cgroup/temper.slice
+          echo 8G | sudo tee /sys/fs/cgroup/temper.slice/memory.max
           its=$(git ls-files 'v2/*IT.java' ':!v2/ops-tests')
           [ -n "$its" ] || { echo "no *IT class outside ops-tests"; exit 1; }
           mods=$(cut -d/ -f2 <<< "$its" | sort -u | paste -sd,)
