@@ -153,9 +153,9 @@ class ProvisionMutantTest {
                 edit("a record for another uid is ours", "    return e is not None and recorded(ctx, name) == e[2] and locked(ctx, name)",
                      "    return e is not None and recorded(ctx, name) is not None and locked(ctx, name)",
                      (script, dir) -> ProvisionScenarios.replacedUidRefused("temper", script, dir), "item4 replaced temper rc"),
-                edit("the record of a created uid is not written", "        record_created(ctx, TEMPER)\n", "        pass\n", ProvisionScenarios::secondRunSkips, "secondRunSkips r rc"),
+                edit("the record of a created uid is not written", "        record_created(ctx, TEMPER)\n", "        pass\n", ProvisionScenarios::secondRunSkips, "secondRunSkips dry rc"),
                 edit("the dpkg-query format is read as -f=", "\"--show\", \"-f\", \"${Package}|${db:Status-Abbrev}|${Version}\\\\n\"", "\"--show\", \"-f=${Package}|${db:Status-Abbrev}|${Version}\\\\n\"",
-                     ProvisionScenarios::secondRunSkips, "secondRunSkips r rc"),
+                     ProvisionScenarios::secondRunSkips, "secondRunSkips dry rc"),
                 // L2 F3: every foreign-state guard turned into a DO survives only if no input reaches it
                 edit("a file that differs is installed over", "    return \"REFUSE\", \"%s exists and differs (bytes or mode %o)\" % (path, got)",
                      "    return \"DO\", path", ProvisionScenarios::foreignFileRefusedBeforeAnyWrite, "foreignFileRefusedBeforeAnyWrite r rc"),

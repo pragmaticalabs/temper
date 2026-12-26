@@ -87,7 +87,7 @@ final class ProvisionTermsScenarios {
         var r = f.live(script);
 
         assertThat(r.rc()).as("<<R readback mismatch rc>> %s", r.out()).isEqualTo(4);
-        assertThat(r.out()).as("<<R readback mismatch names the terms file>>").contains("/etc/temper/terms");
+        assertThat(r.out()).as("<<R readback mismatch names the terms file>>").contains("terms-not-repo: /etc/temper/terms");
         assertThat(provisionLines(f)).as("<<R readback mismatch appends no ledger line>>").hasSize(1);  // the bootstrap's LIB line only (#307 pick (a))
     }
 
