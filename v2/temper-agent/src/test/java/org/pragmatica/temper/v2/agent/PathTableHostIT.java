@@ -21,9 +21,10 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 
-/// H-host group (WP12c), compile only until c10: reads every path of the `HostPath` table on the machine it runs on, through
+/// Reads every path of the `HostPath` table on the machine it runs on, through
 /// the production adapter rooted at `/`. A path that cannot be read, or is absent where the design requires it, fails. Named
-/// `*IT` so surefire never picks it up with the unit suite; run it on a host by `-Dtest=PathTableHostIT`.
+/// `*IT` so surefire never picks it up with the unit suite; CI runs every `*IT` on a Linux runner in a step of its own, and on a
+/// host it runs by `-Dtest=PathTableHostIT`.
 ///
 /// Every file that is there is also read against its grammar. Required: every entry but the ZFS ones; the ZFS ones are required exactly when the host has the module (its
 /// `zfs_arc_max` is there), and then both are, so a wrong `arcstats` path fails on a ZFS host.
