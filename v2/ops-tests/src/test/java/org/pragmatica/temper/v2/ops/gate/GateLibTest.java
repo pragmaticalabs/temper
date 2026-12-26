@@ -176,7 +176,7 @@ class GateLibTest {
             Files.createDirectory(source());
             chmod(source(), "rwxr-xr-x");
         } else {
-            HermeticProcess.builder("mkfifo", "-m", "644", source().toString()).inheritIO().start().waitFor();
+            HermeticProcess.start(HermeticProcess.builder("mkfifo", "-m", "644", source().toString()).inheritIO()).waitFor();
         }
         var result = host.run("--check", "drift-read");
 

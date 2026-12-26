@@ -146,6 +146,7 @@ jobs:
         with:
           name: v2-part-${{ matrix.part }}
           path: v2-part-${{ matrix.part }}.txt
+          overwrite: true   # a re-run of a failed job replaces its list
 
       # The *IT classes outside ops-tests read a real Linux machine. They come after the part's testcase list, which holds *Test only.
       # The runner has the kernel's files and systemd's slices; only temper.slice is made here, as a cgroup with a memory limit, which every host sets.
@@ -303,6 +304,7 @@ jobs:
         with:
           name: ops-shard-${{ matrix.shard }}
           path: ops-shard-${{ matrix.shard }}.txt
+          overwrite: true   # a re-run of a failed job replaces its list
 
       - name: Test reports
         if: failure()
@@ -436,6 +438,7 @@ jobs:
         with:
           name: ops-heavy-shard-${{ matrix.shard }}
           path: ops-heavy-shard-${{ matrix.shard }}.txt
+          overwrite: true   # a re-run of a failed job replaces its list
 
       - name: Test reports
         if: failure()

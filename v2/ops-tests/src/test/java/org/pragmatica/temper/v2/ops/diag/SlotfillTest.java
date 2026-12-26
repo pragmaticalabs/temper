@@ -39,7 +39,7 @@ class SlotfillTest {
 
         builder.environment().put("PATH", "/usr/bin:/bin");
         builder.redirectErrorStream(true).redirectOutput(out.toFile());
-        var rc = builder.start().waitFor();
+        var rc = HermeticProcess.start(builder).waitFor();
 
         assertThat(rc).as(Files.readString(out)).isZero();
         return Files.readString(out).strip();

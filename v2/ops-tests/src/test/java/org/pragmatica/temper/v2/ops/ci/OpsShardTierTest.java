@@ -57,7 +57,7 @@ class OpsShardTierTest {
 
         builder.redirectOutput(stdout.toFile());
         builder.redirectError(stderr.toFile());
-        var process = builder.start();
+        var process = HermeticProcess.start(builder);
 
         if (!process.waitFor(60, TimeUnit.SECONDS)) {
             process.destroyForcibly();

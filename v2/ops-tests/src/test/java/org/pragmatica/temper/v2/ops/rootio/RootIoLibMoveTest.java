@@ -67,7 +67,7 @@ class RootIoLibMoveTest {
 
         builder.redirectErrorStream(true);
         builder.redirectOutput(outFile.toFile());
-        var process = builder.start();
+        var process = HermeticProcess.start(builder);
 
         assertThat(process.waitFor(60, TimeUnit.SECONDS)).isTrue();
         var text = Files.readString(outFile);

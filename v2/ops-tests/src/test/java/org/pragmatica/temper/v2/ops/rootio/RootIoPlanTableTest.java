@@ -14,6 +14,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -68,7 +69,7 @@ class RootIoPlanTableTest {
 
     /// the table, with every RootPath slot given a path under a placeholder root (the production table has the real root: the empty prefix)
     static List<Entry> entries(String rootPrefix) throws IOException, InterruptedException {
-        var process = new ProcessBuilder("python3", "-B", "-I", "-S", "-c", DUMP, RootIoFixture.ROOT_IO.toString(), rootPrefix).start();
+        var process = HermeticProcess.start(new ProcessBuilder("python3", "-B", "-I", "-S", "-c", DUMP, RootIoFixture.ROOT_IO.toString(), rootPrefix));
         var text = new String(process.getInputStream().readAllBytes());
 
         assertThat(process.waitFor(60, TimeUnit.SECONDS)).isTrue();

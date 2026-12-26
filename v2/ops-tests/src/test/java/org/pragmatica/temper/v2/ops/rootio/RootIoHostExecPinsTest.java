@@ -13,6 +13,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -40,7 +41,7 @@ class RootIoHostExecPinsTest {
     }
 
     private static String walk(String mode, Path other) throws IOException, InterruptedException {
-        var p = new ProcessBuilder("python3", "-I", "-S", "-B", WALK.toString(), mode, RootIoFixture.ROOT_IO.toString(), other.toString()).redirectErrorStream(true).start();
+        var p = HermeticProcess.start(new ProcessBuilder("python3", "-I", "-S", "-B", WALK.toString(), mode, RootIoFixture.ROOT_IO.toString(), other.toString()).redirectErrorStream(true));
 
         assertThat(p.waitFor(60, TimeUnit.SECONDS)).isTrue();
         return new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
