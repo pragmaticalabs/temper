@@ -160,7 +160,7 @@ public sealed interface ReportCounter {
 
     /// The one open of a report file, through the host adapter: the report readers (the tally here, the reported classes) share it.
     static Result<InputStream> opened(Path report) {
-        return HostAdapters.openedNoFollow(report, thrown -> failed(report, thrown));
+        return HostAdapters.openedNoFollow(report, thrown -> failed(report, thrown)).map(BoundedAttributes::boundedAttributes);
     }
 
     private static Result<Tally> closing(InputStream stream, Result<Tally> scanned, Path report) {

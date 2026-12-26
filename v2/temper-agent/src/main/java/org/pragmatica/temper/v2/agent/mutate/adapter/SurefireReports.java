@@ -1,13 +1,24 @@
 package org.pragmatica.temper.v2.agent.mutate.adapter;
 
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.SortedMap;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
-import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamConstants;
+import javax.xml.stream.XMLStreamReader;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
@@ -16,15 +27,12 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.adapter.ReportCounter;
 import org.pragmatica.temper.v2.agent.manifest.ReportIdentity;
 import org.pragmatica.temper.v2.agent.mutate.OwnRun;
 import org.pragmatica.temper.v2.agent.mutate.Reports;
 import org.pragmatica.temper.v2.agent.mutate.TestId;
 import org.pragmatica.temper.v2.protocol.check.Components;
-
-import org.w3c.dom.Element;
-import org.w3c.dom.Node;
-import org.w3c.dom.NodeList;
 
 
 /// What a build's own `TEST-*.xml` reports under the workspace (`target/surefire-reports`, `target/failsafe-reports`) say: the testcases
@@ -34,8 +42,8 @@ import org.w3c.dom.NodeList;
 /// elsewhere than `target/...-reports` (a tracked fixture) is neither read nor removed. Marked guess: the `target/` scope. Marked guesses: a compile error is not detected here (a build that did not compile has no
 /// reports and reads `BUILD-FAIL`, which carries no verdict either), and S4's report scan replaces this adapter when it lands.
 public record SurefireReports(Path workspace) implements Reports {
-    private static final String NO_DOCTYPE = "http://apache.org/xml/features/disallow-doctype-decl";
     private static final List<String> REPORT_DIRECTORIES = List.of("surefire-reports", "failsafe-reports");
+    private static final Cause DOCTYPE = Causes.cause("A report with a DOCTYPE is not read");
 
     private static final Fn1<Cause, String> LEFTOVER = Causes.forOneValue("A report from before the launch remains: %s");
 
@@ -61,7 +69,7 @@ public record SurefireReports(Path workspace) implements Reports {
 
     @Override
     public Result<OwnRun> collect(int exitCode) {
-        return reportFiles().flatMap(paths -> cases(paths).flatMap(found -> consumed(paths).map(_ -> found)))
+        return reportFiles().flatMap(paths -> tallies(paths).flatMap(found -> consumed(paths).map(_ -> found)))
                           .map(found -> run(exitCode, found));
     }
 
@@ -97,41 +105,84 @@ public record SurefireReports(Path workspace) implements Reports {
         return String.valueOf(path.getFileName());
     }
 
-    private static Result<List<Case>> cases(List<Path> paths) {
-        return Result.allOf(paths.stream().map(SurefireReports::testcases)).map(lists -> lists.stream()
-                                                                                              .flatMap(List::stream)
-                                                                                              .toList());
+    private static Result<List<Tally>> tallies(List<Path> paths) {
+        return Result.allOf(paths.stream().map(SurefireReports::tally));
     }
 
-    private static Result<List<Case>> testcases(Path path) {
-        return Result.success(DocumentBuilderFactory.newInstance())
-                     .flatMap(factory -> Result.lift(Causes::fromThrowable,
-                                                     () -> factory.setFeature(NO_DOCTYPE, true))
-                                               .map(_ -> factory))
-                     .flatMap(factory -> Result.lift(Causes::fromThrowable,
-                                                     () -> factory.newDocumentBuilder()
-                                                                  .parse(path.toFile())))
-                     .map(document -> casesOf(document.getElementsByTagName("testcase")));
+    /// One report, read as a stream over the factory of the agent's own reader (no DTD, CDATA in chunks) and its one open
+    /// (no link followed, long attribute values cut), so what is held does not grow with the report (#622). Names are read as
+    /// written, not by namespace.
+    private static Result<Tally> tally(Path path) {
+        return ReportCounter.opened(path).flatMap(stream -> closing(stream, scanned(stream)));
     }
 
-    private static List<Case> casesOf(NodeList elements) {
+    private static Result<Tally> closing(InputStream stream, Result<Tally> scanned) {
+        var closed = Result.lift(Causes::fromThrowable, stream::close);
+
+        return scanned.flatMap(tally -> closed.map(_ -> tally));
+    }
+
+    private static Result<Tally> scanned(InputStream stream) {
+        return Result.lift(Causes::fromThrowable,
+                           () -> unaware().createXMLStreamReader(stream))
+                     .flatMap(SurefireReports::drained);
+    }
+
+    private static XMLInputFactory unaware() {
+        var factory = ReportCounter.factory();
+
+        factory.setProperty(XMLInputFactory.IS_NAMESPACE_AWARE, false);
+
+        return factory;
+    }
+
+    private static Result<Tally> drained(XMLStreamReader reader) {
+        var tally = Tally.tally();
+        var more = Result.success(true);
+
+        while (more.fold(_ -> false, again -> again)) {
+            more = step(reader, tally);
+        }
+
+        return more.map(_ -> tally);
+    }
+
+    private static Result<Boolean> step(XMLStreamReader reader, Tally tally) {
+        return Result.lift(Causes::fromThrowable, reader::hasNext).flatMap(has -> has
+                                                                                  ? event(reader, tally)
+                                                                                  : Result.success(false));
+    }
+
+    private static Result<Boolean> event(XMLStreamReader reader, Tally tally) {
+        return Result.lift(Causes::fromThrowable, reader::next).flatMap(kind -> applied(reader, tally, kind));
+    }
+
+    private static Result<Boolean> applied(XMLStreamReader reader, Tally tally, int kind) {
+        return kind == XMLStreamConstants.DTD
+               ? DOCTYPE.result()
+               : Result.success(fed(tally, reader, kind)).map(_ -> true);
+    }
+
+    private static Tally fed(Tally tally, XMLStreamReader reader, int event) {
+        return switch (event) {
+            case XMLStreamConstants.START_ELEMENT -> tally.start(reader.getLocalName(),
+                                                                 attribute(reader, "classname"),
+                                                                 attribute(reader, "name"));
+            case XMLStreamConstants.END_ELEMENT -> tally.end();
+            default -> tally;
+        };
+    }
+
+    /// The attribute of exactly this name (no prefix), empty when there is none.
+    private static String attribute(XMLStreamReader reader, String name) {
         return IntStream.range(0,
-                               elements.getLength())
-                        .mapToObj(at -> (Element) elements.item(at))
-                        .map(SurefireReports::caseOf)
-                        .toList();
-    }
-
-    private static Case caseOf(Element element) {
-        var children = element.getChildNodes();
-        var failed = IntStream.range(0,
-                                     children.getLength())
-                              .mapToObj(children::item)
-                              .filter(node -> node.getNodeType() == Node.ELEMENT_NODE)
-                              .map(Node::getNodeName)
-                              .anyMatch(name -> name.equals("failure") || name.equals("error"));
-
-        return Case.testCase(element.getAttribute("classname"), element.getAttribute("name"), failed);
+                               reader.getAttributeCount())
+                        .filter(at -> name.equals(reader.getAttributeLocalName(at)) && Option.option(reader.getAttributePrefix(at))
+                                                                                             .or("")
+                                                                                             .isEmpty())
+                        .mapToObj(reader::getAttributeValue)
+                        .findFirst()
+                        .orElse("");
     }
 
     private static Result<Unit> consumed(List<Path> paths) {
@@ -140,22 +191,67 @@ public record SurefireReports(Path workspace) implements Reports {
                                                           () -> Files.deleteIfExists(path)))).map(_ -> Unit.unit());
     }
 
-    private static OwnRun run(int exitCode, List<Case> found) {
+    private static OwnRun run(int exitCode, List<Tally> found) {
         return OwnRun.ownRun(exitCode,
-                             found.stream().collect(Collectors.toMap(Case::className, _ -> 1, Integer::sum)),
-                             found.stream().filter(Case::failed).map(Case::id).toList(),
+                             found.stream()
+                                  .flatMap(tally -> tally.cases()
+                                                         .entrySet()
+                                                         .stream())
+                                  .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, Integer::sum)),
+                             found.stream().flatMap(tally -> tally.failed()
+                                                                  .values()
+                                                                  .stream()).toList(),
                              false);
     }
 
-    private record Case(String className, String name, boolean failed) {
-        static Case testCase(String className, String name, boolean failed) {
-            return new Case(className, name, failed);
+    /// An open element: a testcase has its number in start order and its id, any other element the number 0.
+    private record Open(int number, String id) {
+        static Open open(int number, String id) {
+            return new Open(number, id);
+        }
+    }
+
+    /// What one report has shown so far, updated in place: the testcases per class, the failing ids by start order, and the open
+    /// elements. A passing testcase leaves only its count.
+    private record Tally(Map<String, Integer> cases,
+                         SortedMap<Integer, String> failed,
+                         Deque<Open> open,
+                         AtomicInteger seen) {
+        static Tally tally() {
+            return new Tally(new HashMap<>(),
+                             new TreeMap<>(),
+                             new ArrayDeque<>(),
+                             new AtomicInteger(),
+                             new AtomicBoolean());
         }
 
-        String id() {
-            return TestId.testId(className,
-                                 Option.some(name))
-                         .text();
+        /// A `failure` or `error` fails the testcase it is a DIRECT child of.
+        Tally start(String element, String className, String name) {
+            if (element.equals("failure") || element.equals("error")) {
+                Option.option(open.peek())
+                      .filter(parent -> parent.number() > 0)
+                      .onPresent(parent -> failed.put(parent.number(),
+                                                      parent.id()));
+            }
+
+            open.push(element.equals("testcase")
+                      ? testcase(className, name)
+                      : Open.open(0, ""));
+
+            return this;
+        }
+
+        private Open testcase(String className, String name) {
+            cases.merge(className, 1, Integer::sum);
+
+            return Open.open(seen.incrementAndGet(),
+                             TestId.testId(className, Option.some(name)).text());
+        }
+
+        Tally end() {
+            open.pop();
+
+            return this;
         }
     }
 }
