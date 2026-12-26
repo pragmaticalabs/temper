@@ -45,7 +45,8 @@ public record MutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes 
         var verdict = Control.of(control.run(), job.expectAll());
 
         return switch (verdict) {
-            case CONTROL_RED -> sealed(control.run(), MutantOutcomes.unran(control.run(), job.expectAll()));
+            case CONTROL_RED -> sealed(control.run(),
+                                       MutantOutcomes.unran(control.run(), job.expectAll()));
             case GREEN -> Bound.bound(control.cpuUsec(), control.wallMillis()).flatMap(bound -> baselineSealed(control.run()).flatMap(_ -> mutants(job,
                                                                                                                                                    verdict,
                                                                                                                                                    bound)));
@@ -56,7 +57,8 @@ public record MutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes 
     /// are deleted once read (MU3) and the seal would find none. FER (degrade forward): a seal that fails leaves the record without counts, today's record; verdict, rows and exit code do not depend on it.
     /// Pinned by `GreenControlSealsItsCountsTest`.
     private Result<Unit> baselineSealed(OwnRun control) {
-        return rows.control(control, List.of())
+        return rows.control(control,
+                            List.of())
                    .recover(_ -> Unit.unit());
     }
 

@@ -53,6 +53,8 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     /// `job.sh`'s refusal (#360): its exit code and the file naming the reason (`repo-local-in-config`).
     static final int REFUSED_RC = 3;
     static final String REFUSED = "refused";
+    /// The cause of an exit 12 whose reason file is absent, empty or unreadable (#462): such a record never carries a null cause.
+    static final String NO_REASON_FILE = "preflight-undecided: the reason file is missing or empty";
     /// `job.sh`'s bootstrap pre-step (#379): its exit code when `install -DskipTests -pl <modules> -am` failed (the main run never started), and the cause `TicketRecord.cause` carries.
     static final int BOOTSTRAP_RC = 8;
     static final String BOOTSTRAP_CAUSE = TicketCause.BOOTSTRAP.text();
@@ -117,9 +119,9 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
                           .onFailure(cause -> log.accept("mutate control: no evidence, the control file cannot be read: " + cause.message()))
                           .fold(_ -> findings,
                                 found -> found.map(control -> withControl(findings,
-                                                                             control,
-                                                                             controlError(out.resolve(id.value()),
-                                                                                          control)))
+                                                                          control,
+                                                                          controlError(out.resolve(id.value()),
+                                                                                       control)))
                                               .or(findings));
     }
 
@@ -182,7 +184,7 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
 
     /// #330: `job.sh` exit 7 is its toolchain preflight; `<out>/<id>/toolchain-missing` names the commands, one per line. The cause is `toolchain-missing: <commands>`, or `toolchain-missing` when the file is
     /// unreadable (the exit alone already names it). #360: exit 3 is its refusal; `<out>/<id>/refused` names the reason, and that name is the cause (`repo-local-in-config`); a build that ended rc 3 and left no
-    /// such file has no cause here. #406: exit 12 is a mutate unit's `REFUSED(preflight-undecided)`; the unit wrote its reason to the same file (`absent: <path>`, `not definitions: <parse message>`), and that line is the cause. #379: exit 8 is the bootstrap pre-step's failure, the cause `bootstrap`. #404: exit 9 is a build whose Maven exited 0 over a reported failure, the cause the sentence job.sh wrote. Exit 6 carries the FAILURE modules job.sh named, when it named any. No other exit has a cause here.
+    /// such file has no cause here. #406: exit 12 is a mutate unit's `REFUSED(preflight-undecided)`; the unit wrote its reason to the same file (`absent: <path>`, `not definitions: <parse message>`), and that line is the cause, or `NO_REASON_FILE` when there is none (#462). #379: exit 8 is the bootstrap pre-step's failure, the cause `bootstrap`. #404: exit 9 is a build whose Maven exited 0 over a reported failure, the cause the sentence job.sh wrote. Exit 6 carries the FAILURE modules job.sh named, when it named any. No other exit has a cause here.
     /// #550: a script that started owns its exit code, whatever job.sh means by the number: no cause is read when `<out>/<id>/script.log` is there (`job.sh` makes it only when it starts the script).
     /// A script ticket whose job ended non-zero without that file never started its script; when no other cause names the exit, `script-not-started` does. The controller reads a script's named cause so (`Rebooks`): with none, the
     /// exit is the script's own result. #596: the one exit of a started script that is not its own is the watcher's, exit 10 with `<out>/<id>/no-output` there.
@@ -217,7 +219,8 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     private static Option<String> jobCause(Path ticketOut, int rc) {
         return switch (rc) {
             case TOOLCHAIN_MISSING_RC -> Option.some(toolchainCause(ticketOut));
-            case REFUSED_RC, MutateBlock.PREFLIGHT_REFUSED_RC -> refusedCause(ticketOut);
+            case REFUSED_RC -> refusedCause(ticketOut);
+            case MutateBlock.PREFLIGHT_REFUSED_RC -> refusedCause(ticketOut).orElse(() -> Option.some(NO_REASON_FILE));
             case BOOTSTRAP_RC -> oomLed(List.of(ticketOut.resolve(ArchiveParts.BOOTSTRAP_LOG)),
                                         Option.some(BOOTSTRAP_CAUSE));
             case MAVEN_REPORTED_FAILURE_RC -> oomLed(buildLogs(ticketOut),
@@ -268,16 +271,16 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     }
 
     private static Option<String> compilerError(Path ticketOut) {
-        return Option.from(mutateReadings(ticketOut).stream()
-                                          .flatMap(read -> read.compiler().stream())
-                                          .findFirst());
+        return Option.from(mutateReadings(ticketOut).stream().flatMap(read -> read.compiler()
+                                                                                  .stream()).findFirst());
     }
 
     private static Option<String> failedGoal(Path ticketOut) {
         return Option.from(mutateReadings(ticketOut).stream()
-                                          .flatMap(read -> read.failure().stream())
-                                          .map(MavenLog.Failure::text)
-                                          .findFirst());
+                                         .flatMap(read -> read.failure()
+                                                              .stream())
+                                         .map(MavenLog.Failure::text)
+                                         .findFirst());
     }
 
     private static String named(List<String> names) {
