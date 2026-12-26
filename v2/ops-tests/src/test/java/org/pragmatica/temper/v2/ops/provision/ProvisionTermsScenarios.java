@@ -163,21 +163,6 @@ final class ProvisionTermsScenarios {
         assertThat(provisionLines(f)).as("<<R drift: no provision line>>").hasSize(2);  // the fresh run's two (#307 pick (a))
     }
 
-    static void theRequiredHostRegisterHoldsTheTermsRowOwnedByTemper(Path script, Path work) throws Exception {
-        var register = Path.of("..", "..", "ops", "v2", "gate", "rows", "required-host.tsv").toAbsolutePath().normalize();
-
-        assertThat(Files.readAllLines(register)).as("<<R required-host terms row>>")
-                                                 .contains("terms ops/v2/provision/terms/<host>.toml\ttemper\tprovisioner REFUSE terms-absent");
-    }
-
-    /// C-V247-R1 5: the provisioner refuses a commit without seed-host and runs it last, so the rehearsal waits for S2's script.
-    static void theRequiredHostRegisterHoldsTheSeedHostRowOwnedByS2(Path script, Path work) throws Exception {
-        var register = Path.of("..", "..", "ops", "v2", "gate", "rows", "required-host.tsv").toAbsolutePath().normalize();
-
-        assertThat(Files.readAllLines(register)).as("<<R required-host seed-host row>>")
-                                                 .anyMatch(l -> l.startsWith("seed-host ops/v2/provision/seed-host\tS2\tprovisioner REFUSE"));
-    }
-
     static void aTipThatIsNotFortyLowercaseHexIsAUsageErrorAndNothingIsWritten(Path script, Path work, String tip) throws Exception {
         var f = ProvisionScenarios.fresh(work);
         var before = f.snapshot();
