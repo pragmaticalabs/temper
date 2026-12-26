@@ -74,9 +74,65 @@ class RunSecondsHttpTest extends AgentsTestBase {
         assertThat(seconds()).isEqualTo("none");
     }
 
+    @Test
+    void theAcceptOfASlotOffer_recordsTheStart_once_andTheSealKeepsIt() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        insertTicket(TICKET, "OFFERED", offered(HOST_A, 1, 1, 0).replace("}", ",\"slot\":true}"), 1);
+
+        post(HOST_A, poll(1, List.of(accepted(TICKET, 1))));
+        var first = slotStart();
+        post(HOST_A, poll(1, List.of(accepted(TICKET, 1))));
+
+        assertThat(first).isNotEqualTo("none");
+        assertThat(slotStart()).isEqualTo(first);
+
+        upload(Exit.Exited.exited(0), Counts.none(), START, END);
+
+        assertThat(query("SELECT state FROM tickets WHERE id = '" + TICKET + "'")).isEqualTo("INGESTED");
+        assertThat(slotStart()).isEqualTo(first);
+        assertTheNumbersOfTheFirstDays();
+    }
+
+    /// The numbers of the first days: per day the jobs the slot started and how many ran over 5 and over 10 minutes (the end is
+    /// the record's), and the tickets the slot held up with the time to their start.
+    private void assertTheNumbersOfTheFirstDays() throws Exception {
+        sql("UPDATE tickets SET slot_started_at = '2026-12-03T09:55:00Z', slot_held_at = '2026-12-03T09:54:00Z' WHERE id = '" + TICKET + "'");
+
+        assertThat(query("SELECT string_agg(concat_ws('|', day, started, over5, over10, ended), ';' ORDER BY day) FROM (SELECT"
+                         + " (t.slot_started_at AT TIME ZONE 'UTC')::date AS day, count(*) AS started,"
+                         + " count(*) FILTER (WHERE e.ended - t.slot_started_at > interval '5 minutes') AS over5,"
+                         + " count(*) FILTER (WHERE e.ended - t.slot_started_at > interval '10 minutes') AS over10, count(e.ended) AS ended"
+                         + " FROM tickets t LEFT JOIN records r ON r.id = t.id CROSS JOIN LATERAL"
+                         + " (SELECT (convert_from(r.raw, 'UTF8')::jsonb ->> 'ended_at')::timestamptz AS ended) e"
+                         + " WHERE t.slot_started_at IS NOT NULL GROUP BY 1) numbers")).isEqualTo("2026-12-03|1|1|0|1");
+        assertThat(query("SELECT concat_ws('|', count(*), count(started), max(extract(epoch FROM started - slot_held_at))::bigint)"
+                         + " FROM (SELECT t.slot_held_at, coalesce(t.slot_started_at, (convert_from(r.raw, 'UTF8')::jsonb ->> 'started_at')::timestamptz)"
+                         + " AS started FROM tickets t LEFT JOIN records r ON r.id = t.id WHERE t.slot_held_at IS NOT NULL) held"))
+            .isEqualTo("1|1|60");
+    }
+
+    @Test
+    void anOrdinaryAccept_recordsNoSlotStart() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        insertTicket(TICKET, "OFFERED", offered(HOST_A, 1, 1, 0), 1);
+
+        post(HOST_A, poll(1, List.of(accepted(TICKET, 1))));
+
+        assertThat(query("SELECT state FROM tickets WHERE id = '" + TICKET + "'")).isEqualTo("RUNNING");
+        assertThat(slotStart()).isEqualTo("none");
+    }
+
+    private String slotStart() throws Exception {
+        return query("SELECT coalesce(slot_started_at::text, 'none') FROM tickets WHERE id = '" + TICKET + "'");
+    }
+
     private void ingest(Exit exit, Counts counts, Option<String> started, Option<String> ended) throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         insertTicket(TICKET, "RUNNING", running(HOST_A, 1), 1);
+        upload(exit, counts, started, ended);
+    }
+
+    private void upload(Exit exit, Counts counts, Option<String> started, Option<String> ended) throws Exception {
         var at = UtcInstant.fromWire("2026-12-03T10:00:00Z");
         var record = TicketRecord.ticketRecord(TicketId.fromWire(TICKET), Option.none(), HOST_A, 1, "v1", at, started.map(UtcInstant::fromWire),
                                                ended.map(UtcInstant::fromWire), Option.some(at), Option.none(), exit,

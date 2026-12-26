@@ -4,3 +4,4 @@ ALTER TABLE tickets ADD COLUMN run_seconds BIGINT;
 ALTER TABLE tickets ADD COLUMN slot_small BOOLEAN;
 ALTER TABLE tickets ADD COLUMN slot_held_at TIMESTAMPTZ;
 ALTER TABLE hosts ADD COLUMN small_slot BOOLEAN;
+ALTER TABLE tickets ADD COLUMN slot_started_at TIMESTAMPTZ;

@@ -175,25 +175,6 @@ class SmallSlotPollHttpTest extends AgentsTestBase {
         assertThat(query("SELECT to_char(slot_held_at AT TIME ZONE 'UTC', 'MM-DD') FROM tickets WHERE id = 'held00000002'")).isEqualTo("01-01");
     }
 
-    /// The numbers of the first days: how long the runs forecast as small took, and how long the tickets the slot held up waited for
-    /// their start. A ticket has a start here only when its run gave a verdict of the tests.
-    @Test
-    void theNumbersOfTheFirstDays_areReadFromTheTickets() throws Exception {
-        insertTicket("num000000001", "WAITING", "{}", 0);
-        insertTicket("num000000002", "WAITING", "{}", 0);
-        sql("UPDATE tickets SET slot_small = true, run_seconds = 700, run_ended_at = '2026-12-26T10:20:00Z',"
-            + " slot_held_at = '2026-12-26T10:00:00Z' WHERE id = 'num000000001'");
-        sql("UPDATE tickets SET slot_small = true, run_seconds = 100, run_ended_at = '2026-12-26T11:00:00Z' WHERE id = 'num000000002'");
-
-        assertThat(query("SELECT string_agg(concat_ws('|', day, runs, over5, over10), ';' ORDER BY day) FROM (SELECT"
-                         + " ((run_ended_at - make_interval(secs => run_seconds)) AT TIME ZONE 'UTC')::date AS day, count(*) AS runs,"
-                         + " count(*) FILTER (WHERE run_seconds > 300) AS over5, count(*) FILTER (WHERE run_seconds > 600) AS over10"
-                         + " FROM tickets WHERE slot_small AND run_seconds IS NOT NULL GROUP BY 1) numbers")).isEqualTo("2026-12-26|2|1|1");
-        assertThat(query("SELECT concat_ws('|', count(*), count(run_seconds),"
-                         + " max(extract(epoch FROM run_ended_at - make_interval(secs => run_seconds) - slot_held_at))::bigint)"
-                         + " FROM tickets WHERE slot_held_at IS NOT NULL")).isEqualTo("1|1|500");
-    }
-
     private void write(String ids) throws SQLException {
         try (var connection = DriverManager.getConnection(jdbcUrl());
              var statement = connection.prepareStatement(PollTransaction.HELD_BY_SLOT)) {
