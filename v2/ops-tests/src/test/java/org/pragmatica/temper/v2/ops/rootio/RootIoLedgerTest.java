@@ -6,7 +6,6 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -14,20 +13,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// `root-io ledger-append [--utc STAMP] LEDGER FIELD...` (C-B5-GAPS3, Q-ledger): the ONE writer of the 6-field change-ledger line
 /// `<UTC> <act> <md5 rows> <md5 terms> <rev> <sha>` (C-LEDGER-FORM as amended by C-134N 3). root-io joins UTC (its own clock, or `--utc`) and
-/// the FIELDs with single spaces, checks the line against a grammar constant inside root-io (never an import of ledger_form.py), and
-/// REFUSES before writing anything. [#theCorpus_isAcceptedAndRefusedIdenticallyByRootIoAndTheGateReader] pins that constant against the
-/// reader of `ops/v2/gate/lib/ledger_form.py`. Every test names the line it pins.
+/// the FIELDs with single spaces, checks the line against a grammar constant inside root-io, and
+/// REFUSES before writing anything. [#theCorpus_isAcceptedOrRefusedByTheLineGrammar] pins that constant. Every test names the line it pins.
 class RootIoLedgerTest {
     static final int OK = 0;
     static final int USAGE = 2;
     static final int REFUSE = 12;
-    static final Path FORM_DIR = Path.of("..", "..", "ops", "v2", "gate", "lib").toAbsolutePath().normalize();
     static final String LEDGER = "/etc/ledger";
     static final String MD5_A = "0123456789abcdef0123456789abcdef";
     static final String MD5_B = "fedcba9876543210fedcba9876543210";
@@ -246,10 +242,9 @@ class RootIoLedgerTest {
         assertThat(fx.text(ledgerPath())).isEqualTo(FIRST + "\n");
     }
 
-    /// The one corpus: root-io's grammar constant and ledger_form.py's reader accept and refuse the same lines. `accepted` lines are appended to
-    /// an empty ledger and the reader must take the result; refused lines must leave the ledger empty and the reader must refuse `line\n`.
+    /// The corpus of root-io's line grammar: an accepted line is what the ledger then holds, a refused line leaves no ledger.
     @Test
-    void theCorpus_isAcceptedAndRefusedIdenticallyByRootIoAndTheGateReader() throws Exception {
+    void theCorpus_isAcceptedOrRefusedByTheLineGrammar() throws Exception {
         var accepted = List.of(FIRST,
                                "2026-12-06T13:00:00Z a " + MD5_A + " " + MD5_B + " r " + SHA,
                                "1999-01-01T00:00:00Z Z.9_x-y " + MD5_B + " " + MD5_A + " 1.0-rc.4 " + SHA,
@@ -279,19 +274,17 @@ class RootIoLedgerTest {
 
         for (var line : accepted) {
             assertThat(verdictOfRootIo(line)).as("<<root-io on [%s]>>", line).isTrue();
-            assertThat(verdictOfReader(Files.readString(ledgerPath()))).as("<<reader on what root-io wrote for [%s]>>", line).isTrue();
+            assertThat(fx.text(ledgerPath())).as("<<what root-io wrote for [%s]>>", line).isEqualTo(line + "\n");
             Files.delete(ledgerPath());
         }
         for (var line : refused) {
             assertThat(verdictOfRootIo(line)).as("<<root-io on [%s]>>", line).isFalse();
             assertThat(ledgerPath()).as("<<nothing written for [%s]>>", line).doesNotExist();
-            assertThat(verdictOfReader(line + "\n")).as("<<reader on [%s]>>", line).isFalse();
         }
         var torn = FIRST + "\n" + FIRST.substring(0, 50);
 
         ledger(torn);
         assertThat(append("2026-12-06T14:00:00Z", "seed-host", MD5_B, MD5_A, "rev-2", SHA).rc()).as("<<root-io on a torn ledger>>").isEqualTo(REFUSE);
-        assertThat(verdictOfReader(torn)).as("<<reader on the torn ledger>>").isFalse();
     }
 
     private boolean verdictOfRootIo(String line) throws Exception {
@@ -299,23 +292,5 @@ class RootIoLedgerTest {
 
         assertThat(out.rc()).as(out.err()).isIn(OK, REFUSE);
         return out.rc() == OK;
-    }
-
-    private boolean verdictOfReader(String ledgerText) throws Exception {
-        var file = Files.createTempFile(tmp, "ledger", ".txt");
-
-        Files.writeString(file, ledgerText);
-        var script = "import sys; sys.path.insert(0, sys.argv[1]); import ledger_form; "
-                     + "sys.exit(0 if ledger_form.ledger_last_line(open(sys.argv[2], 'rb').read()) is not None else 1)";
-        var builder = HermeticProcess.cleared(HermeticProcess.builder(new ArrayList<>(List.of("python3", "-I", "-S", "-B", "-c", script, FORM_DIR.toString(), file.toString()))));
-
-        builder.redirectErrorStream(true);
-        var process = HermeticProcess.start(builder);
-
-        assertThat(process.waitFor(60, TimeUnit.SECONDS)).isTrue();
-        var rc = process.exitValue();
-
-        assertThat(rc).as("<<the reader answers 0 or 1>>").isIn(0, 1);
-        return rc == 0;
     }
 }

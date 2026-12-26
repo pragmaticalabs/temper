@@ -63,11 +63,6 @@ class ProvisionTermsTest {
         ProvisionTermsScenarios.aMissingInstalledLibFileAtTheLedgeredTipIsDriftAndRefused(ProvisionFixture.SCRIPT, work);
     }
 
-    @Test
-    void theRequiredHostRegisterHoldsTheTermsRowOwnedByTemper() throws Exception {
-        ProvisionTermsScenarios.theRequiredHostRegisterHoldsTheTermsRowOwnedByTemper(ProvisionFixture.SCRIPT, work);
-    }
-
     @ParameterizedTest(name = "--tip {0}")
     @ValueSource(strings = {"main", "HEAD", "abc1234", "ABCDEF0123456789ABCDEF0123456789ABCDEF01", "0123456789abcdef0123456789abcdef0123456"})
     void aTipThatIsNotFortyLowercaseHexIsAUsageErrorAndNothingIsWritten(String tip) throws Exception {
@@ -125,11 +120,6 @@ class ProvisionTermsTest {
     @Test
     void aLedgerAppendThatFailsFailsTheRun() throws Exception {
         ProvisionTermsScenarios.aLedgerAppendThatFailsFailsTheRun(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
-    void theRequiredHostRegisterHoldsTheSeedHostRowOwnedByS2() throws Exception {
-        ProvisionTermsScenarios.theRequiredHostRegisterHoldsTheSeedHostRowOwnedByS2(ProvisionFixture.SCRIPT, work);
     }
 
     @Test

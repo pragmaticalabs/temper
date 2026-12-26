@@ -1,16 +1,15 @@
 #!/usr/bin/python3 -IS
-"""alloc <bytes>: allocate and touch <bytes> bytes of anonymous memory, exit 0. Nothing else: no network, no file, no process (C-V2-LAYOUT-C).
+"""alloc <bytes>: allocate and touch <bytes> bytes of anonymous memory, exit 0. Nothing else: no network, no file, no process.
 
-The allocator the two OOM-test rows (login-cap-oom, system-cap-oom) run as uid temper, through `systemd-run` under the gate's act form: the
-test needs resident anonymous memory up to a cgroup's cap, so every page is written, not only mapped. <bytes> is one decimal count of 1 to 13 digits
-(the gate's {bytes} hole; the row's bound on its size is the gate's, not this file's). Anything else exits 64 with nothing allocated.
-Standard library only. The cap-kill half (the cgroup's OOM kill of this process) is a host check in the rehearsal's C-rows.
+An operator runs it as uid temper through `systemd-run` in a slice to see that slice's memory cap kill: the test needs resident anonymous memory
+up to the cap, so every page is written, not only mapped. <bytes> is one decimal count of 1 to 13 digits. Anything else exits 64 with nothing
+allocated. Standard library only. The kill itself is a host check in the rehearsal's C-rows.
 """
 import mmap
 import re
 import sys
 
-USAGE = 64  # as the gate's: a usage refusal sits apart from Python's own exit 2
+USAGE = 64  # a usage refusal sits apart from Python's own exit 2
 FAILED = 70  # the allocation itself failed (the mapping was refused): never reported as a pass
 COUNT = re.compile(r"[1-9][0-9]{0,12}")
 

@@ -16,8 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// poll, the group set of uid `temper`, and it must be exactly {`temper`}. Any second group is `partition-drift` with `H=0`, and
 /// the difference names the extra groups. The set is read where the host keeps it (the group database, `id -Gn temper`) and
 /// where it is live (the `Groups:` line of the agent's and of the user manager's `/proc/<pid>/status`, against `temper`'s primary
-/// gid). A set that cannot be read fails the read (the poll loop turns that into `H=0`): it is never green. Root's drift-read
-/// reads the same set independently (`d1_aGroupInTheDatabase_isRed`), so this class pins the agent's reader alone.
+/// gid). A set that cannot be read fails the read (the poll loop turns that into `H=0`): it is never green.
 class GroupSetIsTemperOnlyTest {
     private static final String ID_GROUPS = DriftFixture.ID_GROUPS;
     private static final int OTHER_GID = 5000;

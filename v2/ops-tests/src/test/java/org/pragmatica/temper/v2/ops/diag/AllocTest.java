@@ -1,38 +1,53 @@
-package org.pragmatica.temper.v2.ops.gate;
+package org.pragmatica.temper.v2.ops.diag;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 
-/// C-V2-LAYOUT-C (CTO): `ops/v2/gate/lib/alloc`, the allocator the two OOM-test rows (`login-cap-oom`, `system-cap-oom`) run as uid temper through
-/// `systemd-run`: it allocates and touches `{bytes}` and exits 0, and does NOTHING else (no network, no file write). The bound on `{bytes}` is the
-/// row's, enforced by the gate (GateActTest, over the rows' own act and bound lines); `alloc` itself refuses what is not a decimal count. The cap-kill
-/// half (the cgroup's OOM kill of the allocator) is a HOST check in the rehearsal's C-rows: nothing here runs a cgroup.
+/// `ops/v2/diag/alloc`, the allocator an operator runs as uid temper through `systemd-run` to see a slice's memory cap kill: it allocates and touches
+/// the given bytes and exits 0, and does NOTHING else (no network, no file write). It refuses what is not a decimal count. The kill itself
+/// is a HOST check in the rehearsal's C-rows: nothing here runs a cgroup.
 ///
 /// Mutations: no touch (the pages are mapped, never resident); a touch of fewer pages; an argument that is not a decimal accepted; a zero or a
 /// 14-digit count accepted; an import of socket / subprocess; a file opened.
-class GateAllocTest {
-    static final Path ALLOC = GateFixture.GATE.resolveSibling("lib").resolve("alloc");
-    static final Path RSS = GateFixture.HARNESS.resolveSibling("alloc_rss.py");
+class AllocTest {
+    static final Path ALLOC = Path.of("..", "..", "ops", "v2", "diag", "alloc").toAbsolutePath().normalize();
+    static final Path RSS = Path.of("src", "test", "resources", "diag", "alloc_rss.py").toAbsolutePath();
     static final long MIB = 1024 * 1024;
 
     private record Run(int rc, long rssKib, int out, int err) {}
+
+    private record Result(String out, String err) {}
+
+    private static Result launch(List<String> command) throws IOException, InterruptedException {
+        var builder = HermeticProcess.cleared(HermeticProcess.builder(command));
+
+        builder.environment().put("PATH", "/usr/bin:/bin");
+        var process = HermeticProcess.start(builder);
+        var out = new String(process.getInputStream().readAllBytes());
+        var err = new String(process.getErrorStream().readAllBytes());
+
+        assertThat(process.waitFor(60, TimeUnit.SECONDS)).as("<<finished>> %s", command).isTrue();
+        return new Result(out, err);
+    }
 
     private static Run run(String... args) throws IOException, InterruptedException {
         var command = new java.util.ArrayList<>(List.of("python3", "-I", RSS.toString(), "main", ALLOC.toString()));
 
         command.addAll(List.of(args));
 
-        var result = GateFixture.launch(command);
+        var result = launch(command);
         var m = Pattern.compile("rc=(-?\\d+) rss_kib=(\\d+) out=(\\d+) err=(\\d+)\n").matcher(result.out());
 
         assertThat(m.matches()).as(result.out() + result.err()).isTrue();
@@ -41,7 +56,7 @@ class GateAllocTest {
     }
 
     @Test
-    void theScriptIsInTheRepoAtTheMirroredPath_andIsExecutable() {
+    void theScriptIsInTheRepo_andIsExecutable() {
         assertThat(ALLOC).isRegularFile();
         assertThat(ALLOC.toFile().canExecute()).as("mode 0755 (git: 100755)").isTrue();
     }
@@ -63,7 +78,7 @@ class GateAllocTest {
     }
 
     private static long anonGrowth(long bytes) throws IOException, InterruptedException {
-        var result = GateFixture.launch(List.of("python3", "-I", RSS.toString(), "anon", ALLOC.toString(), Long.toString(bytes)));
+        var result = launch(List.of("python3", "-I", RSS.toString(), "anon", ALLOC.toString(), Long.toString(bytes)));
         var m = Pattern.compile("rc=(-?\\d+) anon_before_kib=(\\d+) anon_during_kib=(\\d+)\n").matcher(result.out());
 
         assertThat(m.matches()).as(result.out() + result.err()).isTrue();
@@ -95,8 +110,8 @@ class GateAllocTest {
     @Test
     void aMappingTheKernelRefuses_exits70_notZero() throws Exception {
         var command = new java.util.ArrayList<>(List.of("python3", "-I", RSS.toString(), "limited", Long.toString(512 * MIB), ALLOC.toString()));
-        var control = GateFixture.launch(java.util.stream.Stream.concat(command.stream(), java.util.stream.Stream.of(Long.toString(8 * MIB))).toList());
-        var refused = GateFixture.launch(java.util.stream.Stream.concat(command.stream(), java.util.stream.Stream.of(Long.toString(4096 * MIB))).toList());
+        var control = launch(java.util.stream.Stream.concat(command.stream(), java.util.stream.Stream.of(Long.toString(8 * MIB))).toList());
+        var refused = launch(java.util.stream.Stream.concat(command.stream(), java.util.stream.Stream.of(Long.toString(4096 * MIB))).toList());
 
         assertThat(control.out()).as(control.err()).startsWith("rc=0 ");
         assertThat(refused.out()).as(refused.err()).startsWith("rc=70 ").contains(" out=0 ");

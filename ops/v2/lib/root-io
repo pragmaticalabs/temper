@@ -212,9 +212,8 @@ HOST_EXEC = {
     "temper-terms": [("derive", "temperd", Pin("terms_figure")), ("get", "P")],
 }
 
-# The change-ledger line (C-LEDGER-FORM as amended by C-134N 3, C-B5-GAPS3): `<UTC> <act> <md5 inputs> <md5 terms> <rev> <sha>`, single spaces. The
-# grammar is a constant HERE and is never imported from ops/v2/gate/lib/ledger_form.py (root-io runs -I; a sibling import would be a second,
-# unwalked trust path). RootIoLedgerTest pins this constant against that reader on one corpus of lines: identical accept/refuse.
+# The change-ledger line (C-LEDGER-FORM as amended by C-134N 3, C-B5-GAPS3): `<UTC> <act> <md5 inputs> <md5 terms> <rev> <sha>`, single spaces. RootIoLedgerTest
+# pins it on a corpus of lines.
 LEDGER_ID = rb"[A-Za-z0-9][A-Za-z0-9._-]*"
 LEDGER_MD5 = rb"[0-9a-f]{32}"
 LEDGER_LINE = re.compile(rb"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z " + LEDGER_ID + b" " + LEDGER_MD5 + b" " + LEDGER_MD5 + b" "

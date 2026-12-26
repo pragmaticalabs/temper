@@ -95,7 +95,7 @@ final class RootIoGate {
     }
 
     /// The data file, one path relative to the ops tree per line (`#` comments), naming the scripts the gate scans.
-    static final String LIST_FILE = "gate-scripts.txt";
+    static final String LIST_FILE = "lib/root-io-scripts.txt";
 
     /// The gate over the ops tree `ops`: evidence only over a non-empty, named file set. Findings: `NO-EVIDENCE: ...` when the tree or the
     /// list is missing, or when no script besides the exempt `lib/root-io` is listed and present (zero call sites scanned: never green);
