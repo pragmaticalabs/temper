@@ -56,7 +56,8 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     /// `job.sh`'s bootstrap pre-step (#379): its exit code when `install -DskipTests -pl <modules> -am` failed (the main run never started), and the cause `TicketRecord.cause` carries.
     static final int BOOTSTRAP_RC = 8;
     static final String BOOTSTRAP_CAUSE = TicketCause.BOOTSTRAP.text();
-    /// `job.sh`'s exit 9 (#404): every mvn exited 0 under `-fn`/`-fae` but its log reports a failure; `<out>/maven-reported-failure` says what, and that sentence is the cause.
+    /// `job.sh`'s exit 9 (#404): every mvn exited 0 under `-fn`/`-fae` but its log reports a failure; `<out>/maven-reported-failure` says what, and that sentence is the cause. A green `--tests` run with no testcase
+    /// ends the same way.
     static final int MAVEN_REPORTED_FAILURE_RC = 9;
     static final String MAVEN_REPORTED_FAILURE = "maven-reported-failure";
     /// `job.sh`'s exit 6 (a run's mvn exited non-zero): the cause is the FAILURE modules the file names, none when the reactor log named none.
