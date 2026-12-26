@@ -5,6 +5,7 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -32,6 +33,8 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.wire.WireName;
 
+import static org.pragmatica.lang.Option.none;
+import static org.pragmatica.lang.Option.some;
 import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
 
@@ -172,7 +175,8 @@ public record HostPollSource(HostFiles files,
                                    agentCgroup,
                                    read.a())
                         .map(admission -> admission.withOverbook(overbooking.percent(),
-                                                                 overbooking.paced()))
+                                                                 overbooking.paced())
+                                                   .withSmallSlot(overbooking.slotOn()))
                         .flatMap(admission -> Result.all(JobBook.jobBook(tickets),
                                                          SealedHashes.sealedHashes(bytes),
                                                          retired())
@@ -253,13 +257,28 @@ public record HostPollSource(HostFiles files,
                                       leftOut.stream().map(HostPollSource::oneLine).toList(),
                                       failures.listed())
                                   .flatMap(List::stream)
-                                  .toList()).withKinds(List.of(JobKind.values()));
+                                  .toList()).withKinds(List.of(JobKind.values()))
+                                            .withSlotFree(slotFree(capacity, h));
     }
 
     private static long free(Capacity capacity, long h) {
         return switch (capacity) {
             case Capacity.Known known -> known.standing().free(h);
             case Capacity.Unknown _ -> 0;
+        };
+    }
+
+    /// temper#624: reported only while the switch is on, and then 0 on a host whose capacity is unknown.
+    private Option<Long> slotFree(Capacity capacity, long h) {
+        return overbooking.slotOn()
+               ? some(slotRoom(capacity, h))
+               : none();
+    }
+
+    private static long slotRoom(Capacity capacity, long h) {
+        return switch (capacity) {
+            case Capacity.Known known -> known.standing().slotRoom(h);
+            case Capacity.Unknown unknown -> 0;
         };
     }
 

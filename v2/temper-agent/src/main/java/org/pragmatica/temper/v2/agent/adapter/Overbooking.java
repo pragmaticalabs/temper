@@ -19,11 +19,14 @@ import static org.pragmatica.lang.Unit.unit;
 ///
 /// It also holds when this host last took a job: a job loads the host most while it starts, and no load figure shows a start that has just
 /// begun, so the next job above `H` waits `PACE` after any other. A restart forgets it: the first job above `H` then does not wait.
+///
+/// The small slot's switch (temper#624) is held the same way: replaced by every answer, off after a restart and when an answer states none.
 public final class Overbooking {
     static final Duration PACE = Duration.ofMinutes(2);
 
     private final AtomicReference<Option<Integer>> stated = new AtomicReference<>(none());
     private final AtomicReference<Option<Instant>> accepted = new AtomicReference<>(none());
+    private final AtomicReference<Boolean> slotOn = new AtomicReference<>(false);
     private final Clock clock;
 
     private Overbooking(Clock clock) {
@@ -42,6 +45,16 @@ public final class Overbooking {
 
     public Option<Integer> percent() {
         return stated.get();
+    }
+
+    public Unit smallSlot(Option<Boolean> stated) {
+        slotOn.set(stated.or(false));
+
+        return unit();
+    }
+
+    public boolean slotOn() {
+        return slotOn.get();
     }
 
     /// A job was taken now, below or above `H`.
