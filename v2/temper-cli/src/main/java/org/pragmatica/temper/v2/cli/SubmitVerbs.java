@@ -254,13 +254,27 @@ public sealed interface SubmitVerbs {
                                                                         Options options) {
         return (sources, sha) -> kind.equals("script")
                                  ? Result.success(argv)
-                                 : ReactorCheck.check(kind,
-                                                      argv,
-                                                      options.bootstrap(),
-                                                      (selected, installed) -> sources.missingUpstream(src,
-                                                                                                       sha,
-                                                                                                       selected,
-                                                                                                       installed));
+                                 : mavenSelection(kind, src, argv, options, sources, sha);
+    }
+
+    /// The path check comes first: for a module outside the reactor, adding `-am` would not help.
+    private static Result<List<String>> mavenSelection(String kind,
+                                                       String src,
+                                                       List<String> argv,
+                                                       Options options,
+                                                       Sources sources,
+                                                       String sha) {
+        return ReactorPathCheck.check(kind,
+                                      sha,
+                                      argv,
+                                      (root, paths) -> sources.outsideReactor(src, sha, root, paths))
+                               .flatMap(_ -> ReactorCheck.check(kind,
+                                                                argv,
+                                                                options.bootstrap(),
+                                                                (selected, installed) -> sources.missingUpstream(src,
+                                                                                                                 sha,
+                                                                                                                 selected,
+                                                                                                                 installed)));
     }
 
     /// A commit named by `--sha` has no bundle; for a mutate, whose definitions travel in the bundle of `--src`, the two flags together are refused by name.
