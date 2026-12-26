@@ -160,10 +160,12 @@ jobs:
           mvn -B -ntp -Dmaven.repo.local=.m2-local -f v2/pom.xml test -pl "$mods" -am -Dmaven.repo.local.tail="$RUNNER_TEMP/terra-repo" \
             -Dtest='*IT' -Dsurefire.failIfNoSpecifiedTests=false -Djbct.skip=true
           for f in $its; do
-            c=$(basename "$f" .java)
-            n=$(find v2 -path "*/target/surefire-reports/TEST-*.$c.xml" -exec grep -o '<testcase[ >]' {} + | wc -l)
-            echo "$c $n testcases"
-            [ "$n" -gt 0 ] || { echo "$c ran no testcase"; exit 1; }
+            c=${f#*/src/test/java/}; c=${c%.java}; c=${c//\//.}
+            x="v2/$(cut -d/ -f2 <<< "$f")/target/surefire-reports/TEST-$c.xml"
+            [ -f "$x" ] || { echo "$c did not run"; exit 1; }
+            n=$(grep -o '<testcase[ >]' "$x" | wc -l); s=$(grep -o '<skipped' "$x" | wc -l) || true
+            echo "$c: $n testcases, $s skipped"
+            [ "$n" -gt "$s" ] || { echo "$c ran no testcase"; exit 1; }
           done
 
       - name: Test reports
