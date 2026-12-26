@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// temper#624: the small slot on the wire (`small_slot`, an offer's `slot`, `slot_free`). Breaking inputs: a key written where nobody uses the slot, a negative
 /// room, and a field an older reader does not know.
 class SmallSlotWireTest {
-    private static final TicketId ID = TicketId.ticketId("01JABCDEFGHJKMNPQRSTVWXYZ0").unwrap();
+    private static final TicketId ID = TicketId.ticketId("t00000000001").unwrap();
 
     private static AnswerBody.Offer offer() {
         var spec = Spec.parse(RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, "build", List.of("verify"), List.of(), List.of(), Option.none(), 1, false, List.of(), false, "host", Option.none()),
