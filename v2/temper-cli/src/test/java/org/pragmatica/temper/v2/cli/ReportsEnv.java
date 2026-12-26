@@ -104,6 +104,11 @@ final class ReportsEnv {
         }
 
         @Override
+        public Result<String> smallSlot(String host, String set, String cause) {
+            throw unasked();
+        }
+
+        @Override
         public Result<String> upload(byte[] bundle) {
             throw unasked();
         }
