@@ -145,6 +145,7 @@ class SourceIsPreparedAtStartTest {
     private static PollLoop afterThePrepareEnds(StartPathFixture path, PollLoop base) {
         return PollLoop.pollLoop(base.source(), base.transport(), new JobBook() {
             public Unit overbook(Option<Integer> percent) { return base.book().overbook(percent); }
+            public Unit smallSlot(Option<Boolean> stated) { return base.book().smallSlot(stated); }
             public Result<Unit> accept(Offer offer) { return base.book().accept(offer); }
             public Result<Option<TicketId>> grant(TicketId id, long epoch, long answerSeq) { return base.book().grant(id, epoch, answerSeq); }
             public Result<Unit> start(TicketId id) { return base.book().start(id); }

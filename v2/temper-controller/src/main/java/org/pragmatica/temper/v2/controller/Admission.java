@@ -16,6 +16,7 @@ import org.pragmatica.temper.v2.controller.ControllerError.HostLacksRepository;
 import org.pragmatica.temper.v2.controller.ControllerError.NoHostHoldsRepository;
 import org.pragmatica.temper.v2.controller.ControllerError.NoHostRunsKind;
 import org.pragmatica.temper.v2.controller.ControllerError.PinnedHostUnknown;
+import org.pragmatica.temper.v2.controller.Submission.Forecast;
 import org.pragmatica.temper.v2.controller.TicketState.Offered;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
@@ -67,7 +68,10 @@ import org.pragmatica.temper.v2.protocol.spec.JobKind;
 /// the earliest end by which the head fits, not the latest end of all rows (with a long-running small job the latest end is after the head
 /// could start), and the room check uses the reported `free` instead of `H_nominal` less the bookings (the same when the agent's book is
 /// the host's only use, stricter when it is not). On an overbooked host the shadow and the room check count from the smaller of the two (`Walk.room`, O-1224).
-public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reservation> reservation) {
+public record Admission(List<Ticket> changed,
+                        List<Offer> offers,
+                        Option<Reservation> reservation,
+                        List<TicketId> heldBySlot) {
     /// C-AD4-1: clock skew between controller and agent.
     static final Duration MARGIN = Duration.ofSeconds(60);
     /// At most this many jobs on a host (temper#576): RUNNING rows, open offers and this poll's offers together. A host at the cap is offered nothing.
@@ -76,6 +80,10 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     /// An overbooked host takes the number its operator set (O-1224).
     static final int JOBS_PER_HOST = 5;
     static final long MEMORY_PER_JOB = 7L<< 30;
+    /// temper#624: the largest budget the one extra slot for a small job takes.
+    static final long SLOT_BUDGET = 6L<< 30;
+    /// temper#624: a slot job running this long no longer bars a second one (ruled: it stays, and the peaks still have to fit).
+    static final Duration SLOT_OVERDUE = Duration.ofMinutes(10);
 
     static long maxJobs(Host host) {
         return host.overbook()
@@ -94,7 +102,14 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     }
 
     public static Admission admission(List<Ticket> changed, List<Offer> offers, Option<Reservation> reservation) {
-        return new Admission(List.copyOf(changed), List.copyOf(offers), reservation);
+        return admission(changed, offers, reservation, List.of());
+    }
+
+    public static Admission admission(List<Ticket> changed,
+                                      List<Offer> offers,
+                                      Option<Reservation> reservation,
+                                      List<TicketId> heldBySlot) {
+        return new Admission(List.copyOf(changed), List.copyOf(offers), reservation, List.copyOf(heldBySlot));
     }
 
     /// AD4's reservation: `head` holds `host` until it runs.
@@ -122,7 +137,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         var walk = walked(lapsed, Field.field(fleet, polling, lapsed, clock), withheld);
         var after = lapsed.stream().map(ticket -> walk.offeredRow(ticket)).toList();
 
-        return admission(changedRows(queue, after), walk.offers(), walk.reservation());
+        return admission(changedRows(queue, after), walk.offers(), walk.reservation(), walk.heldBySlot());
     }
 
     /// F14, the submit's guard: `b <= H_nominal(h)` when pinned, else `b <= max H_nominal` over the ACTIVE hosts (`ACTIVE`
@@ -277,14 +292,17 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         long free(Host host) {
             return host.report()
                        .map(Report::free)
-                       .or(0L) - openOffersOn(host).mapToLong(ticket -> ticket.submission()
-                                                                              .budget())
+                       .or(0L) - openOffersOn(host).filter(ticket -> !isSlot(ticket))
+                                             .mapToLong(ticket -> ticket.submission()
+                                                                        .budget())
                                              .sum();
         }
 
         boolean bookEmpty(Host host) {
-            return host.bookEmpty() && openOffersOn(host).findAny()
-                                                   .isEmpty();
+            return host.bookEmpty()
+                   && openOffersOn(host).findAny()
+                                  .isEmpty()
+                   && jobsOn(host, List.of()).noneMatch(Field::isSlot);
         }
 
         /// #538: a re-book prefers any host but the one it ran on: that host is skipped while another offerable host could take the ticket, never when it is the only one.
@@ -330,12 +348,76 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
             };
         }
 
+        /// Every job of `host`: its `RUNNING` rows (another host's too), its open offers and those of `offered`, this poll's own.
+        private Stream<Ticket> jobsOn(Host host, List<Ticket> offered) {
+            return Stream.of(rows, elsewhere, offered)
+                         .flatMap(List::stream)
+                         .filter(row -> isOn(row, host));
+        }
+
+        /// A job of the small slot (temper#624): it takes no place in the job limit and no memory of `free`.
+        static boolean isSlot(Ticket row) {
+            return switch (row.state()) {
+                case Running running -> running.slot();
+                case Offered offer -> offer.slot();
+                default -> false;
+            };
+        }
+
+        private long peaks(Host host, List<Ticket> offered) {
+            return jobsOn(host, offered).mapToLong(row -> row.submission()
+                                                             .expectedPeak())
+                         .sum();
+        }
+
+        /// While `host` has a slot job, another job starts only when the expected peaks of all its jobs and `ticket`'s fit `H`.
+        boolean peaksFit(Ticket ticket, Host host, List<Ticket> offered) {
+            return jobsOn(host, offered).noneMatch(Field::isSlot) || peaks(host, offered) + ticket.submission()
+                                                                                                  .expectedPeak() <= reportedH(host);
+        }
+
+        /// Whether the small slot of `host` takes `ticket`. The ticket counts with its budget here, not its expected peak.
+        boolean slotTakes(Ticket ticket, Host host, List<Ticket> offered) {
+            return open(ticket, host, offered)
+                   && !softAvoided(ticket, host, offered)
+                   && jobsOn(host, offered).noneMatch(row -> row.submission()
+                                                                .exclusive() || bars(row))
+                   && slotRoom(ticket, host)
+                   && peaks(host, offered) + ticket.submission()
+                                                   .budget() <= reportedH(host);
+        }
+
+        /// An open slot offer, or a slot job younger than [Admission#SLOT_OVERDUE] (one with no accept time counts as new).
+        private boolean bars(Ticket row) {
+            return switch (row.state()) {
+                case Running running -> running.slot() && running.since().filter(since -> !since.value()
+                                                                                                .plus(SLOT_OVERDUE)
+                                                                                                .isAfter(clock.now()
+                                                                                                              .value())).isEmpty();
+                case Offered offer -> offer.slot();
+                default -> false;
+            };
+        }
+
+        private static boolean slotRoom(Ticket ticket, Host host) {
+            return host.report()
+                       .flatMap(Report::slotFree)
+                       .filter(room -> room >= ticket.submission()
+                                                     .budget())
+                       .isPresent();
+        }
+
         /// Whether `host` takes the ticket now, with `left` of its memory.
         boolean takesNow(Ticket ticket, Host host, long left, List<Ticket> offered) {
+            return takesBesideSlot(ticket, host, left, offered) && peaksFit(ticket, host, offered);
+        }
+
+        /// [#takesNow] without the peaks a slot job adds ([#peaksFit]): the walk tells the two apart.
+        boolean takesBesideSlot(Ticket ticket, Host host, long left, List<Ticket> offered) {
             return open(ticket, host, offered) && !softAvoided(ticket, host, offered) && hasPlace(host,
                                                                                                   offered.stream()
                                                                                                          .filter(row -> isOn(row,
-                                                                                                                             host))
+                                                                                                                             host) && !isSlot(row))
                                                                                                          .count()) && (ticket.submission()
                                                                                                                              .exclusive()
                                                                                                                        ? bookEmpty(host)
@@ -391,7 +473,9 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
 
         /// Whether `host` takes one more job beside its bookings and `offeredNow` offers of this poll. Of another host only the open offers count, not its RUNNING rows (`elsewhere`).
         boolean hasPlace(Host host, long offeredNow) {
-            return bookingsOn(host).size() + offeredNow < maxJobs(host) && !heldAlone(host);
+            return bookingsOn(host).stream()
+                             .filter(row -> !isSlot(row))
+                             .count() + offeredNow < maxJobs(host) && !heldAlone(host);
         }
 
         /// An exclusive job is alone on its host, also where the agent still reports free beside it: its budget is at most three quarters of the machine's memory, which on a large host is less than `H`.
@@ -442,20 +526,91 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                 long withheld,
                 boolean offeredHere,
                 Option<Reservation> reservation,
-                List<Ticket> offered) {
+                List<Ticket> offered,
+                List<TicketId> heldBySlot) {
         static Walk start(Field field, long withheld) {
             return new Walk(field,
                             field.polling().map(field::free).or(0L) - withheld,
                             withheld,
                             withheld > 0,
                             Option.none(),
+                            List.of(),
                             List.of());
         }
 
+        /// The normal way first (placed, or backfilled beside this host's reservation), then the small slot, then the reservation.
         Walk step(Ticket ticket) {
-            return reservedHere()
-                   ? backfilled(ticket)
-                   : placed(ticket);
+            return field.polling()
+                        .filter(host -> normalHere(ticket, host))
+                        .map(host -> normally(ticket, host))
+                        .or(() -> otherwise(ticket));
+        }
+
+        private boolean normalHere(Ticket ticket, Host host) {
+            return ! (ticket.submission()
+                            .exclusive() && offeredHere)
+                   && field.takesBesideSlot(ticket, host, free, offered)
+                   && (!reservedHere() || backfillSafe(ticket));
+        }
+
+        private Walk normally(Ticket ticket, Host host) {
+            return field.peaksFit(ticket, host, offered)
+                   ? offeredOn(ticket, host, false).or(() -> reservedFor(ticket))
+                   : heldBack(ticket).otherwise(ticket);
+        }
+
+        /// temper#624: a ticket that only the peaks beside a slot job bar. From it on this walk gives no slot; a later ordinary ticket whose peak fits may still start.
+        private Walk heldBack(Ticket ticket) {
+            return new Walk(field,
+                            free,
+                            withheld,
+                            offeredHere,
+                            reservation,
+                            offered,
+                            Stream.concat(heldBySlot.stream(),
+                                          Stream.of(ticket.id())).toList());
+        }
+
+        private Walk otherwise(Ticket ticket) {
+            return field.polling()
+                        .filter(host -> slotHere(ticket, host))
+                        .flatMap(host -> offeredOn(ticket, host, true))
+                        .or(() -> reservedFor(ticket));
+        }
+
+        /// Whether the polling host's small slot takes `ticket` (temper#624): one small job beside the job limit and `free`.
+        private boolean slotHere(Ticket ticket, Host host) {
+            return host.smallSlot()
+                   && withheld == 0
+                   && heldBySlot.isEmpty()
+                   && slotSized(ticket.submission())
+                   && !bars(reservation, ticket, host)
+                   && field.slotTakes(ticket, host, offered)
+                   && fitsNoOtherHost(ticket);
+        }
+
+        private static boolean slotSized(Submission submission) {
+            var kind = submission.spec().kind();
+
+            return submission.budget() <= SLOT_BUDGET
+                   && !submission.exclusive()
+                   && kind != JobKind.EXEC
+                   && kind != JobKind.SCRIPT
+                   && submission.forecast()
+                                .map(Forecast::small)
+                                .or(false);
+        }
+
+        /// No slot beside a reservation of this host for an exclusive head, nor for a job holding a fixed port the head needs.
+        private boolean bars(Option<Reservation> held, Ticket ticket, Host host) {
+            return held.filter(reserved -> reserved.host()
+                                                   .equals(host.name()))
+                       .map(Reservation::head)
+                       .flatMap(field::row)
+                       .map(head -> head.submission()
+                                        .exclusive() || FixedPorts.clash(ticket.submission().spec(),
+                                                                         head.submission().spec()))
+                       .or(false);
         }
 
         List<Offer> offers() {
@@ -467,14 +622,6 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         Ticket offeredRow(Ticket ticket) {
             return Option.from(offered.stream().filter(row -> row.id()
                                                                  .equals(ticket.id())).findFirst()).or(ticket);
-        }
-
-        private Walk backfilled(Ticket ticket) {
-            return field.polling()
-                        .filter(host -> fitsHere(ticket, host))
-                        .filter(_ -> backfillSafe(ticket))
-                        .flatMap(host -> offeredOn(ticket, host))
-                        .or(this);
         }
 
         private boolean backfillSafe(Ticket ticket) {
@@ -539,8 +686,11 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         /// KNOWN LIMIT: a job in the agent's book that no row shows (a held id this controller revoked, an unreadable RUNNING row, #556) is not counted, so the shadow can be too early.
         private long room(Host host, List<Ticket> bookings) {
             var h = Field.reportedH(host);
-            var booked = bookings.stream().mapToLong(row -> row.submission()
-                                                               .budget()).sum();
+            var booked = bookings.stream()
+                                 .filter(row -> !Field.isSlot(row))
+                                 .mapToLong(row -> row.submission()
+                                                      .budget())
+                                 .sum();
 
             return host.overbook()
                        .isPresent() || booked > h
@@ -550,6 +700,7 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
 
         private long releasedBy(List<Ticket> bookings, Instant at) {
             return bookings.stream()
+                           .filter(row -> !Field.isSlot(row))
                            .filter(row -> field.end(row)
                                                .filter(end -> !end.isAfter(at))
                                                .isPresent())
@@ -569,13 +720,6 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                                                                         .budget();
         }
 
-        private Walk placed(Ticket ticket) {
-            return field.polling()
-                        .filter(host -> fitsHere(ticket, host))
-                        .flatMap(host -> offeredOn(ticket, host))
-                        .or(() -> reservedFor(ticket));
-        }
-
         private boolean reservedHere() {
             return field.polling()
                         .flatMap(host -> reservation.filter(held -> held.host()
@@ -583,28 +727,33 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                         .isPresent();
         }
 
-        private boolean fitsHere(Ticket ticket, Host host) {
-            return ! (ticket.submission()
-                            .exclusive() && offeredHere)
-                   && field.takesNow(ticket, host, free, offered);
-        }
-
-        private Option<Walk> offeredOn(Ticket ticket, Host host) {
+        private Option<Walk> offeredOn(Ticket ticket, Host host, boolean slot) {
             return host.liveEpoch()
                        .map(epoch -> withOffer(ticket.offeredTo(host.name(),
                                                                 epoch,
-                                                                field.clock().now())));
+                                                                field.clock().now(),
+                                                                slot)));
         }
 
+        /// A slot offer takes nothing of the walk's free.
         private Walk withOffer(Ticket row) {
             return new Walk(field,
-                            row.submission().exclusive()
-                            ? 0
-                            : free - row.submission().budget(),
+                            Field.isSlot(row)
+                            ? free
+                            : freeAfter(row),
                             withheld,
                             true,
                             reservation,
-                            Stream.concat(offered.stream(), Stream.of(row)).toList());
+                            Stream.concat(offered.stream(), Stream.of(row)).toList(),
+                            heldBySlot);
+        }
+
+        private long freeAfter(Ticket row) {
+            return row.submission()
+                      .exclusive()
+                   ? 0
+                   : free - row.submission()
+                               .budget();
         }
 
         private Walk reservedFor(Ticket ticket) {
@@ -616,7 +765,8 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                               field.reservable(ticket, offered)
                                    .map(host -> Reservation.reservation(ticket.id(),
                                                                         host.name())),
-                              offered)
+                              offered,
+                              heldBySlot)
                    : this;
         }
 
@@ -639,7 +789,8 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                                row.submission().spec(),
                                row.submission().budget(),
                                row.submission().deadline(),
-                               row.submission().source());
+                               row.submission().source())
+                        .withSlot(Option.some(true).filter(_ -> Field.isSlot(row)));
         }
     }
 }

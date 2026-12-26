@@ -18,7 +18,9 @@ import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.Rebook;
+import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
+import org.pragmatica.temper.v2.temperd.rows.RunTimes;
 import org.pragmatica.temper.v2.temperd.rows.StateCodec;
 
 
@@ -31,8 +33,8 @@ sealed interface Rebookings {
     String CLAIM = "UPDATE tickets SET rebooked_as = ? WHERE id = ? AND rebooked_as IS NULL";
 
     String INSERT = "INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, pin, source, dedup_key, last_seq, state, state_detail, lane, parent,"
-                  + " rebook_of, rebook_avoid, rebook_hard)"
-                  + " SELECT ?, spec, priority, ?, ?, ?, pin, source, NULL, 0, ?, ?::jsonb, lane, parent, id, NULLIF(?, ''), ? FROM tickets WHERE id = ?";
+                  + " rebook_of, rebook_avoid, rebook_hard, slot_small)"
+                  + " SELECT ?, spec, priority, ?, ?, ?, pin, source, NULL, 0, ?, ?::jsonb, lane, parent, id, NULLIF(?, ''), ?, ? FROM tickets WHERE id = ?";
 
     /// ACTIVE hosts other than the one the original ran on (all of them when it kept no host); a disk re-book needs one that builds the spec (C-T538
     /// ruling 2026-12-22, temper#565).
@@ -93,16 +95,17 @@ sealed interface Rebookings {
                                         SealCause seal,
                                         Option<HostName> ranOn) {
         return seal.rebook() == Rebook.OTHER_HOST
-               ? diskPlaced(tx, ticket, submission, ranOn)
-               : claimed(tx, ticket, submission);
+               ? diskPlaced(tx, ticket, submission, seal, ranOn)
+               : claimed(tx, ticket, submission, seal);
     }
 
     private static Promise<Unit> diskPlaced(SqlConnector tx,
                                             Ticket ticket,
                                             Submission submission,
+                                            SealCause seal,
                                             Option<HostName> ranOn) {
         return otherHost(tx, ticket, ranOn).flatMap(found -> found
-                                                             ? claimed(tx, ticket, submission)
+                                                             ? claimed(tx, ticket, submission, seal)
                                                              : stranded(tx, ticket));
     }
 
@@ -121,31 +124,58 @@ sealed interface Rebookings {
                  .map(_ -> Unit.unit());
     }
 
-    private static Promise<Unit> claimed(SqlConnector tx, Ticket ticket, Submission submission) {
+    private static Promise<Unit> claimed(SqlConnector tx, Ticket ticket, Submission submission, SealCause seal) {
         return tx.update(CLAIM,
                          submission.id().text(),
                          ticket.id().text())
                  .flatMap(taken -> taken == 1
-                                   ? inserted(tx, ticket, submission)
+                                   ? inserted(tx, ticket, submission, seal)
                                    : Promise.success(Unit.unit()));
     }
 
-    private static Promise<Unit> inserted(SqlConnector tx, Ticket ticket, Submission submission) {
+    private static Promise<Unit> inserted(SqlConnector tx, Ticket ticket, Submission submission, SealCause seal) {
+        return runTimes(tx, submission, seal).flatMap(times -> StateCodec.encode(Waiting.waiting())
+                                                                         .async()
+                                                                         .flatMap(waiting -> written(tx,
+                                                                                                     ticket,
+                                                                                                     submission,
+                                                                                                     waiting,
+                                                                                                     times.small(submission.spec(),
+                                                                                                                 submission.budget()))));
+    }
+
+    /// A re-book after a memory kill is never small; every other one computes it as a submit does (temper#624). The read is in
+    /// the seal's transaction: unlike a submit's, a database failure here fails the seal as any other statement of it would.
+    private static Promise<RunTimes.History> runTimes(SqlConnector tx, Submission submission, SealCause seal) {
+        return memoryKill(seal.cause())
+               ? Promise.success(RunTimes.History.UNREADABLE)
+               : RunTimes.history(tx,
+                                  Option.some(submission.spec()));
+    }
+
+    private static boolean memoryKill(TicketCause cause) {
+        return cause == TicketCause.OOM || cause == TicketCause.OOM_OWN || cause == TicketCause.OOM_JVM;
+    }
+
+    private static Promise<Unit> written(SqlConnector tx,
+                                         Ticket ticket,
+                                         Submission submission,
+                                         StateCodec.Columns waiting,
+                                         boolean small) {
         var link = submission.rebook();
 
-        return StateCodec.encode(Waiting.waiting())
-                         .async()
-                         .flatMap(waiting -> tx.update(INSERT,
-                                                       submission.id().text(),
-                                                       submission.submittedAt().value(),
-                                                       submission.deadline().value(),
-                                                       submission.budget(),
-                                                       waiting.state(),
-                                                       waiting.detail(),
-                                                       link.flatMap(RebookLink::avoid).map(HostName::text).or(""),
-                                                       link.map(RebookLink::hard).or(false),
-                                                       ticket.id().text()))
-                         .map(_ -> Unit.unit());
+        return tx.update(INSERT,
+                         submission.id().text(),
+                         submission.submittedAt().value(),
+                         submission.deadline().value(),
+                         submission.budget(),
+                         waiting.state(),
+                         waiting.detail(),
+                         link.flatMap(RebookLink::avoid).map(HostName::text).or(""),
+                         link.map(RebookLink::hard).or(false),
+                         small,
+                         ticket.id().text())
+                 .map(_ -> Unit.unit());
     }
 
     record unused() implements Rebookings {}

@@ -127,6 +127,15 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
     }
 
     @Override
+    public Result<String> smallSlot(String host, String set, String cause) {
+        return exchange(posting("/api/v1/hosts/" + segment(host)
+                               + "/small-slot?set=" + segment(set)
+                               + "&cause=" + segment(cause),
+                                "application/json",
+                                BodyPublishers.noBody())).flatMap(ControllerClient::overbookAnswer);
+    }
+
+    @Override
     public Result<String> upload(byte[] bundle) {
         return post("/api/v1/sources", "application/octet-stream", BodyPublishers.ofByteArray(bundle));
     }

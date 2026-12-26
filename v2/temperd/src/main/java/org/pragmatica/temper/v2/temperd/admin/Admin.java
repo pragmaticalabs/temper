@@ -56,6 +56,13 @@ public interface Admin {
         }
     }
 
+    /// The command of a host's small slot switch (temper#624): the host, `on` or `off` as text, the key, the cause.
+    record SmallSlotCommand(String host, String set, String key, String cause) {
+        public static SmallSlotCommand smallSlotCommand(String host, String set, String key, String cause) {
+            return new SmallSlotCommand(host, set, key, cause);
+        }
+    }
+
     /// The answer of an accepted call: the row written to `admin_acts` and the outcome of the effect (the host's new state, the
     /// ticket's new state, the lane's new priority).
     record Acted(String at, String verb, String target, String key, String cause, String outcome) {
@@ -86,6 +93,7 @@ public interface Admin {
     Promise<Acted> booking(BookingCommand command);
     /// Sets how far a host's bookings may pass its memory and how many jobs it then takes, or ends it (O-1224).
     Promise<Acted> overbook(OverbookCommand command);
+    Promise<Acted> smallSlot(SmallSlotCommand command);
 
     /// The slice over Postgres: every operation is one transaction.
     record admin(SqlConnector connector) implements Admin {
@@ -127,6 +135,11 @@ public interface Admin {
         @Override
         public Promise<Acted> overbook(OverbookCommand command) {
             return OverbookAct.overbook(connector, command);
+        }
+
+        @Override
+        public Promise<Acted> smallSlot(SmallSlotCommand command) {
+            return SmallSlotAct.smallSlot(connector, command);
         }
     }
 

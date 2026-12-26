@@ -107,6 +107,14 @@ class CliVerbsTest {
     }
 
     @Test
+    void adminSmallSlot_sendsOnOrOff_andNothingElse() {
+        assertThat(run("admin", "small-slot", "host-a", "on").out()).isEqualTo("small-slot host-a on ours\n");
+        assertThat(run("admin", "small-slot", "host-a", "off", "--cause", "product").out()).isEqualTo("small-slot host-a off product\n");
+        assertThat(run("admin", "small-slot", "host-a").code()).isEqualTo(30);
+        assertThat(run("admin", "small-slot", "host-a", "yes").code()).isEqualTo(30);
+    }
+
+    @Test
     void cancel_needsTheLane_andSendsIt() {
         assertThat(run("cancel", "t10000000000").code()).isEqualTo(30);
         assertThat(run("cancel", "t10000000000", "--lane", "lane-a").out()).isEqualTo("cancel t10000000000 lane-a\n");
@@ -251,6 +259,11 @@ class CliVerbsTest {
         @Override
         public Result<String> booking(String mode, String cause) {
             return said("booking " + mode + " " + cause);
+        }
+
+        @Override
+        public Result<String> smallSlot(String host, String set, String cause) {
+            return said("small-slot " + host + " " + set + " " + cause);
         }
 
         @Override
