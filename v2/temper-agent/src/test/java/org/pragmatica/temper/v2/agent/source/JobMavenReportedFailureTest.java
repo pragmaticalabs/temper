@@ -1,7 +1,9 @@
 package org.pragmatica.temper.v2.agent.source;
 
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -171,5 +173,36 @@ class JobMavenReportedFailureTest {
 
         assertThat(done.exit()).as(done.output()).isEqualTo(9);
         assertThat(done.output()).contains("Maven reported BUILD FAILURE with exit 0");
+    }
+
+    private JobFixture.Done selected(Map<String, String> env, String... flags) throws Exception {
+        var fx = new JobFixture(root, Map.of()).bundled();
+        var head = Stream.concat(Stream.of("--bundle", fx.bundle.toString()), Arrays.stream(flags));
+        var all = Stream.concat(head, Stream.of("--", "-B", "test", "-Dtest=B")).toArray(String[]::new);
+        var done = fx.job(env, all);
+
+        return new JobFixture.Done(done.exit(), done.output() + "\n--FILE--\n" + fx.file("maven-reported-failure"), null);
+    }
+
+    @Test
+    void aTestsSelectionThatReportsNoTestcaseEndsWithExit9AndSaysSo() throws Exception {
+        var done = selected(Map.of(), "--require-testcases");
+
+        assertThat(done.exit()).as(done.output()).isEqualTo(9);
+        assertThat(done.output()).contains("No test matched --tests");
+    }
+
+    @Test
+    void aTestsSelectionWithATestcasePasses() throws Exception {
+        var done = selected(Map.of("STUB_REPORT_ON", "test"), "--require-testcases", "--runs", "2");
+
+        assertThat(done.exit()).as(done.output()).isZero();
+    }
+
+    @Test
+    void withoutTheFlagARunWithNoTestcasePasses() throws Exception {
+        var done = selected(Map.of());
+
+        assertThat(done.exit()).as(done.output()).isZero();
     }
 }

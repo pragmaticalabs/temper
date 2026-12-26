@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The job's source phase (WP4; the step order is SourcePlan's, every step is traced to <out>/trace).
 #   job.sh --phase prepare|run --ws DIR --out DIR --sha SHA(40 lowercase hex) --mirror DIR [--bundle FILE] --maven-args STR
-#          [--runs N] [--bootstrap MODULES] [--pom-arg TOKEN]... [--mutate-budget BYTES --mutate-need BYTES [--mutate-under]] -- <mvn args>
+#          [--runs N] [--bootstrap MODULES] [--pom-arg TOKEN]... [--mutate-budget BYTES --mutate-need BYTES [--mutate-under]] [--require-testcases] -- <mvn args>
 #   job.sh ... --script -- <path in the workspace> <its args>
 # Two phases, ONE verdict authority (lead, 2026-12-04): job.sh reports facts, SourceCheckReader alone decides. `prepare` fetches or
 # unbundles, adds the worktree and writes the facts (<out>/source-head: the `git rev-parse HEAD` line; <out>/source-dirty: how many lines `git status --porcelain` printed; source-status: those lines) and exits
@@ -13,7 +13,7 @@
 # is exit 8 and the main run never starts. The selection, the effective-POM probe, the reports and the findings are the main run's alone: the launch marker is rewritten when the pre-step is done. It runs in the same unit, so the unit's deadline covers both.
 # Exit: 0 done, 2 usage (incl. a --sha that is not 40 lowercase hex, before any git call), 3 refused (<out>/refused),
 # 4 source failed (<out>/source-failed = fetch-failed; no such file when the workspace could not be entered, the script not read or script.log not written), 8 the bootstrap pre-step failed (<out>/bootstrap-exit, <out>/bootstrap.log), 7 toolchain missing (<out>/toolchain-missing names the commands), 6 a run's mvn exited non-zero (after every run and the final status are recorded; the
-# unit's exit is read from the unit alone, so a failed run must not read as exited 0), 9 every mvn exited 0 but its log reports BUILD FAILURE or a FAILURE/SKIPPED reactor row (#404: -fn/-fae; <out>/maven-reported-failure says which); exit 6 also writes that file when the reactor log names FAILURE modules.
+# unit's exit is read from the unit alone, so a failed run must not read as exited 0), 9 every mvn exited 0 but its log reports BUILD FAILURE or a FAILURE/SKIPPED reactor row (#404: -fn/-fae; <out>/maven-reported-failure says which); exit 6 also writes that file when the reactor log names FAILURE modules. 9 also: `--require-testcases` (the ticket has --tests and its phase runs tests), every mvn exited 0 and no surefire or failsafe report holds a testcase; the same file says so.
 # 10 the watcher ended a job that hung (<out>/no-output, see below).
 # No gate (CTO 2026-12-12): a job runs exactly the goals its ticket names; the repository's own CI is its gate, and a lane that wants `jbct:check` names it in its spec.
 # The effective-POM step (C-S4H-GC-POM item 2): the agent never runs source-supplied code, so the `mvn help:effective-pom` the manifest is computed from runs here, in the confined unit, as ONE mvn call
@@ -38,7 +38,7 @@
 # Output files: marker (the run's launch epoch in ns), trace, source-head, source-dirty, source-status, refused, pom-exit, pom.log, tree-changed (true|false), runs/<i>/exit, runs/<i>/reports/<ws path> (the reports of run i, kept before run i+1; the last run's stay in the workspace).
 set -u
 for v in $(compgen -e | grep '^GIT_'); do unset "$v"; done
-phase= ws= out= sha= mirror= bundle= margs= runs=1 pom=() mbudget= mneed= munder=false bootstrap= script=
+phase= ws= out= sha= mirror= bundle= margs= runs=1 pom=() mbudget= mneed= munder=false bootstrap= script= require=
 usage() { echo "job.sh: $1" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -56,6 +56,7 @@ while [ $# -gt 0 ]; do
     --mutate-need) mneed=${2:?}; shift 2;;
     --mutate-under) munder=true; shift;;
     --script) script=1; shift;;
+    --require-testcases) require=1; shift;;
     --) shift; break;;
     *) usage "unknown argument $1";;
   esac
@@ -208,6 +209,10 @@ keep_reports() {
   ( cd "$ws" && find . \( -name .git -o -name .m2-local -o -name .home \) -prune -o -type f -name 'TEST-*.xml' -newer "$out/marker" \( -path '*/target/surefire-reports/*' -o -path '*/target/failsafe-reports/*' \) -print0 \
       | while IFS= read -r -d '' f; do mkdir -p "$out/runs/$1/reports/$(dirname "$f")" && mv "$f" "$out/runs/$1/reports/$f"; done )
 }
+# has_testcase: whether any report written by this job's runs, the kept ones of earlier runs included, holds a testcase.
+has_testcase() {
+  [ -n "$( cd "$ws" && find . "$out/runs" \( -name .git -o -name .m2-local -o -name .home \) -prune -o -type f -name 'TEST-*.xml' -newer "$out/marker" \( -path '*/target/surefire-reports/*' -o -path '*/target/failsafe-reports/*' \) -exec grep -l '<testcase[[:space:]/>]' {} + )" ]
+}
 # jstr S: S as a JSON string (backslash, quote and the control characters a spec argument can hold).
 jstr() { local s=$1; s=${s//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\n'/\\n}; s=${s//$'\t'/\\t}; s=${s//$'\r'/\\r}; printf '"%s"' "$s"; }
 # mutate_exec ARGS...: write the job file and become the driver (see the header).
@@ -338,4 +343,6 @@ tree_status
 # A non-zero mvn (-fae and a plain failure exit 1) names its FAILURE modules the same way, so a known red reads without the log; none named, no file.
 [ "$failed" = 0 ] || { [ -z "$names" ] || echo "Maven exited non-zero; FAILURE modules: $names" > "$out/maven-reported-failure"; exit 6; }
 [ -z "$said" ] || { echo "Maven reported $said with exit 0 (--fail-never or --fail-at-end)${names:+; FAILURE modules: $names}" > "$out/maven-reported-failure"; exit 9; }
+# A --tests selection that matched nothing: surefire is told not to fail on it (the selection may name integration tests only), so it is judged here, over both plugins.
+[ -z "$require" ] || has_testcase || { echo "No test matched --tests: no surefire or failsafe report holds a testcase" > "$out/maven-reported-failure"; exit 9; }
 exit 0
