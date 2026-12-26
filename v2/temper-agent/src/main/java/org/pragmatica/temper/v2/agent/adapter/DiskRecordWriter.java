@@ -169,7 +169,7 @@ public sealed interface DiskRecordWriter {
 
     private static Result<Channel> open(Path file) {
         return Result.lift(unwritten(file),
-                           (ThrowingFn0<FileChannel>)() -> FileChannel.open(file, StandardOpenOption.READ))
+                           (ThrowingFn0<FileChannel>)() -> HostAdapters.readChannel(file))
                      .map(channel -> new Opened(channel, file));
     }
 

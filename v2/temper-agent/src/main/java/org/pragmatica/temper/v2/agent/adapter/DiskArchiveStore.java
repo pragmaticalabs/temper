@@ -1,7 +1,6 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
 import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -81,9 +80,7 @@ public sealed interface DiskArchiveStore {
     static Result<LogTail> tailOf(Path file) {
         return Result.lift(unusable(file),
                            (ThrowingFn0<LogTail>)() -> {
-                               try (var channel = FileChannel.open(file,
-                                                                   StandardOpenOption.READ,
-                                                                   LinkOption.NOFOLLOW_LINKS)) {
+                               try (var channel = HostAdapters.readChannel(file, LinkOption.NOFOLLOW_LINKS)) {
                                var size = channel.size();
                                var buffer = ByteBuffer.allocate((int) Math.min(size, ArchiveTars.LOG_LIMIT));
 
