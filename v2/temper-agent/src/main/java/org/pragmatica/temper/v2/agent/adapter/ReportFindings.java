@@ -241,20 +241,27 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
         return DiskRowSink.readControl(ticketOut)
                           .fold(_ -> Option.<DiskRowSink.ControlFile> none(),
                                 found -> found)
-                          .map(control -> leg(ticketOut, control));
+                          .flatMap(control -> leg(ticketOut, control));
     }
 
-    private static String leg(Path ticketOut, DiskRowSink.ControlFile control) {
-        if (!control.failures().isEmpty()) {
-            return "control-failures; " + named(control.failures());
-        }
+    /// None for a control file of an older agent that names no failure: it does not say whether the control built.
+    private static Option<String> leg(Path ticketOut, DiskRowSink.ControlFile control) {
+        return control.failures()
+                      .isEmpty()
+               ? control.unbuilt()
+                        .map(unbuilt -> unbuilt
+                                        ? unbuiltLeg(ticketOut, control)
+                                        : uncreditedLeg(control))
+               : Option.some("control-failures; " + named(control.failures()));
+    }
 
-        if (control.unbuilt()) {
-            return (compilerError(ticketOut).isPresent()
-                    ? "control-compile; "
-                    : "control-not-built; ") + controlError(ticketOut, control);
-        }
+    private static String unbuiltLeg(Path ticketOut, DiskRowSink.ControlFile control) {
+        return (compilerError(ticketOut).isPresent()
+                ? "control-compile; "
+                : "control-not-built; ") + controlError(ticketOut, control);
+    }
 
+    private static String uncreditedLeg(DiskRowSink.ControlFile control) {
         return control.unran()
                       .isEmpty()
                ? "control-uncredited; the definitions name no expected test"
@@ -263,7 +270,8 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
 
     /// The first error of a control that did not build: the compiler's, else Maven's failed goal; empty for a control that built.
     private static String controlError(Path ticketOut, DiskRowSink.ControlFile control) {
-        return control.unbuilt() && control.failures()
+        return control.unbuilt()
+                      .or(false) && control.failures()
                                            .isEmpty()
                ? compilerError(ticketOut).orElse(() -> failedGoal(ticketOut))
                               .or("the build log names no compiler error or failed goal")

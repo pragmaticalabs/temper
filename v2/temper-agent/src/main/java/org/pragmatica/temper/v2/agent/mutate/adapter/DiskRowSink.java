@@ -174,9 +174,9 @@ public record DiskRowSink(Path rows) implements RowSink {
     }
 
     /// The control's file shape (#497, #481): the testcases its build ran, over every class, and its failing `<classname>#<name>`. Marked guess: no per-plugin split, `OwnRun` has none.
-    /// #457: `unbuilt` says the build itself failed or did not compile; `unran` names the expected classes that ran no testcase. Both read as empty in a file without them.
-    public record ControlFile(int testcases, List<String> failures, boolean unbuilt, List<String> unran) {
-        public ControlFile(int testcases, List<String> failures, boolean unbuilt, List<String> unran) {
+    /// #457: `unbuilt` says the build itself failed or did not compile; `unran` names the expected classes that ran no testcase. A file of an older agent has neither: `unbuilt` then reads as none, which is no statement about the build, and `unran` as empty.
+    public record ControlFile(int testcases, List<String> failures, Option<Boolean> unbuilt, List<String> unran) {
+        public ControlFile(int testcases, List<String> failures, Option<Boolean> unbuilt, List<String> unran) {
             this.testcases = testcases;
             this.failures = List.copyOf(failures);
             this.unbuilt = unbuilt;
@@ -189,7 +189,7 @@ public record DiskRowSink(Path rows) implements RowSink {
         public static ControlFile controlFile(OwnRun control, List<String> unran) {
             return new ControlFile(control.testcasesByClass().values().stream().mapToInt(Integer::intValue).sum(),
                                    control.failures(),
-                                   control.exitCode() != 0 || control.compileError(),
+                                   Option.some(control.exitCode() != 0 || control.compileError()),
                                    unran);
         }
     }

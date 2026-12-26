@@ -174,6 +174,17 @@ class ControlRedSealsItsEvidenceTest {
         assertThat(sealed(out, workspaces).summary().firstError()).isEmpty();
     }
 
+    /// The file an agent before #457 wrote: it says nothing of the build, so its counts are read and the cause names no leg.
+    @Test
+    void aControlFileOfAnOlderAgent_keepsItsCounts_andNamesNoLeg(@TempDir Path out, @TempDir Path workspaces) throws IOException {
+        Files.writeString(run(out).resolve("control.json"), "{\"testcases\":8,\"failures\":[]}");
+
+        var record = sealed(out, workspaces);
+
+        assertThat(record.counts().surefire().testcases()).isEqualTo(8);
+        assertThat(cause(out, workspaces)).isEqualTo("none");
+    }
+
     private static final class NoEdits implements Edits {
         @Override
         public Result<Original> apply(MutantDef definition) {
