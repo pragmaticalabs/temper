@@ -367,7 +367,7 @@ class GateTotalTest {
         var fifo = dir.resolve("x").resolve("hosts.map");
 
         Files.createDirectories(fifo.getParent());
-        var made = HermeticProcess.builder("mkfifo", fifo.toString()).inheritIO().start().waitFor();
+        var made = HermeticProcess.start(HermeticProcess.builder("mkfifo", fifo.toString()).inheritIO()).waitFor();
 
         assertThat(made).isZero();
         // a gate that opened this for reading would block in open(2): the harness's 60 s would expire

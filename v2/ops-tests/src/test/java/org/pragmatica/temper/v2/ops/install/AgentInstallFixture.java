@@ -168,7 +168,7 @@ final class AgentInstallFixture {
         var command = new ArrayList<>(List.of("tar", "cf", tar.toString(), "-C", stage.toString(), "agent.jar", "job.sh", "temper-terms"));
 
         command.addAll(extraMembers);
-        var made = HermeticProcess.builder(command).redirectErrorStream(true).start();
+        var made = HermeticProcess.start(HermeticProcess.builder(command).redirectErrorStream(true));
         var text = new String(made.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 
         assertThat(made.waitFor(60, TimeUnit.SECONDS) && made.exitValue() == 0).as(text).isTrue();
@@ -200,7 +200,7 @@ final class AgentInstallFixture {
 
         var out = Files.createTempFile(dir, "out", ".txt");
         var err = Files.createTempFile(dir, "err", ".txt");
-        var p = builder.redirectOutput(out.toFile()).redirectError(err.toFile()).redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null"))).start();
+        var p = HermeticProcess.start(builder.redirectOutput(out.toFile()).redirectError(err.toFile()).redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null"))));
 
         if (!p.waitFor(120, TimeUnit.SECONDS)) { p.destroyForcibly(); throw new AssertionError("agent-install did not finish"); }
         return new Outcome(p.exitValue(), Files.readString(out), Files.readString(err));

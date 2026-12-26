@@ -6,6 +6,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -16,6 +18,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// whose FIRST LINE is the managed-by marker; it need not match the current rendering. Ours is replaced (DO); the exact current rendering is SKIP; anything else is foreign
 /// and REFUSEd with nothing written. Enforcer: `file_state` in temper-install. Owner run 4 failed because the old rule took "exact bytes" as the only ours, so a changed
 /// `--java-home` (the provisioned zulu toolchain instead of the hand-installed 12-10 path) refused every later temper-update.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class TemperdUnitMarkerTest {
     /// The one marker line every rendering starts with; the owner's adopt step writes exactly this line.
     static final String MARKER = "# managed-by: temper-install (replaced on update; do not edit)\n";

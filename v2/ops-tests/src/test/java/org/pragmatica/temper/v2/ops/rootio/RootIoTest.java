@@ -733,7 +733,7 @@ class RootIoTest {
 
         builder.redirectErrorStream(true);
         builder.redirectOutput(outFile.toFile());
-        var process = builder.start();
+        var process = HermeticProcess.start(builder);
 
         assertThat(process.waitFor(60, TimeUnit.SECONDS)).isTrue();
         var text = Files.readString(outFile);
@@ -1150,7 +1150,7 @@ class RootIoTest {
         var object = repo.resolve(".git/objects").resolve(blob.substring(0, 2)).resolve(blob.substring(2));
 
         Files.delete(object);
-        var made = HermeticProcess.cleared(HermeticProcess.builder(List.of("/usr/bin/mkfifo", object.toString()))).start().waitFor();
+        var made = HermeticProcess.start(HermeticProcess.cleared(HermeticProcess.builder(List.of("/usr/bin/mkfifo", object.toString())))).waitFor();
         var original = Files.readString(fx.rootIo);
         var patched = original.replace("TOOL_TIMEOUT = 120", "TOOL_TIMEOUT = 3");
 
@@ -1276,7 +1276,7 @@ class RootIoTest {
         builder.redirectErrorStream(true);
         builder.redirectInput(input.toFile());
         builder.redirectOutput(output.toFile());
-        var process = builder.start();
+        var process = HermeticProcess.start(builder);
 
         assertThat(process.waitFor(60, TimeUnit.SECONDS)).isTrue();
         assertThat(process.exitValue()).as(String.join(" ", args) + ": " + Files.readString(output)).isZero();
@@ -1574,7 +1574,7 @@ class RootIoTest {
     }
 
     private Path mkfifo(Path path) throws Exception {
-        var process = HermeticProcess.cleared(HermeticProcess.builder(List.of("/usr/bin/mkfifo", path.toString()))).start();
+        var process = HermeticProcess.start(HermeticProcess.cleared(HermeticProcess.builder(List.of("/usr/bin/mkfifo", path.toString()))));
 
         assertThat(process.waitFor(30, TimeUnit.SECONDS)).isTrue();
         assertThat(process.exitValue()).isZero();
@@ -1595,7 +1595,7 @@ class RootIoTest {
     @Test
     void write_appendToAFifo_isRefused_nothingIsWritten() throws Exception {
         var fifo = fifo("pipe");
-        var holder = HermeticProcess.cleared(HermeticProcess.builder(List.of("/bin/sh", "-c", "exec 3<>\"$0\"; echo ready; exec sleep 60", fifo.toString()))).start();
+        var holder = HermeticProcess.start(HermeticProcess.cleared(HermeticProcess.builder(List.of("/bin/sh", "-c", "exec 3<>\"$0\"; echo ready; exec sleep 60", fifo.toString()))));
 
         try {
             assertThat(holder.inputReader().readLine()).as("a reader holds the fifo open").isEqualTo("ready");

@@ -6,6 +6,8 @@ import java.nio.file.attribute.PosixFilePermissions;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -13,6 +15,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// The provisioner's half of the password-free update (owner ruling 2026-12-13): the sudoers drop-in that lets the owner run exactly one root entrypoint with one
 /// argument, and the install-time check of that entrypoint's chain (enforcer ENTRY, install side; the entrypoint repeats it at every start).
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionUpdateSudoersTest {
     static final String ENTRY = "/usr/local/lib/temper-v2/install/temper-update";
     static final String DROP_IN = "etc/sudoers.d/temper-update";
