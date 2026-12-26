@@ -68,14 +68,14 @@ public record TestId(String className, Option<String> method) {
         return taken(name.chars().takeWhile(character -> character != '(' && character != '[')).length() == name.length();
     }
 
-    /// Whether this entry names the class the report calls `reported` (a simple name matches its qualified spelling, never a
-    /// longer simple name that merely ends the same way).
+    /// Whether this entry names the class the report calls `reported`. A simple name matches its qualified spelling, never a
+    /// longer simple name that merely ends the same way; a name with a package matches only that exact class.
     public boolean coversClass(String reported) {
         return method.fold(() -> enclosing(reported).anyMatch(this::sameClass), _ -> sameClass(reported));
     }
 
     private boolean sameClass(String reported) {
-        return reported.equals(className) || reported.endsWith("." + className);
+        return reported.equals(className) || !className.contains(".") && reported.endsWith("." + className);
     }
 
     /// The reported class and each class that encloses it, cut at every `$`.

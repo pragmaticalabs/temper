@@ -55,4 +55,36 @@ class LoggedDriftTest {
                                             "temper-agent drift: b is 3, not 4",
                                             "temper-agent drift: none any more");
     }
+
+    @Test
+    void aReadThatKeepsFailingIsJournaledWhenTheCauseChanges_andItsEndOnce() {
+        var journal = new ArrayList<String>();
+        var read = new AtomicReference<>(Result.success(DriftReading.driftReading(List.of(), List.of())));
+        var drift = LoggedDrift.loggedDrift(read::get, journal::add);
+        Result<DriftReading> first = Causes.cause("unreadable a").result();
+        Result<DriftReading> second = Causes.cause("unreadable b").result();
+
+        for (var next : List.of(first, first, second, second, read.get(), read.get(), first)) {
+            read.set(next);
+            drift.read();
+        }
+
+        assertThat(journal).containsExactly("temper-agent drift read failed: unreadable a",
+                                            "temper-agent drift read failed: unreadable b",
+                                            "temper-agent drift: none any more",
+                                            "temper-agent drift read failed: unreadable a");
+    }
+
+    @Test
+    void theSameDifferencesInAnotherOrderAreNotJournaledAgain() {
+        var journal = new ArrayList<String>();
+        var read = new AtomicReference<>(List.of("a", "b"));
+        var drift = LoggedDrift.loggedDrift(() -> Result.success(DriftReading.driftReading(read.get(), List.of())), journal::add);
+
+        drift.read();
+        read.set(List.of("b", "a"));
+        drift.read();
+
+        assertThat(journal).containsExactly("temper-agent drift: a", "temper-agent drift: b");
+    }
 }
