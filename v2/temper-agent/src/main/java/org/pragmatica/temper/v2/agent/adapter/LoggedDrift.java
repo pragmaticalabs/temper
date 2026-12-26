@@ -34,9 +34,7 @@ public record LoggedDrift(DriftSource source, Consumer<String> journal, AtomicRe
     }
 
     private void found(List<String> texts) {
-        var set = texts.stream()
-                       .sorted()
-                       .toList();
+        var set = texts.stream().sorted().toList();
 
         if (last.getAndSet(set).equals(set)) {
             return;

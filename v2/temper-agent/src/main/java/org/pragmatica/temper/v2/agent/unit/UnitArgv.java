@@ -43,11 +43,13 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
     public static final String JOBS = "jobs";
     public static final String JOB_TEMP = "tmp";
     /// The memory the mutate driver itself needs inside the unit (`D` of the cgroup tree, MU1): the driver's JVM and its stdin-held builds' launch. MARKED GUESS: 512 MiB; a measurement on a host settles it.
-    public static final long MUTATE_DRIVER_NEED = 512L<< 20;
-    private static final long GIB = 1L<< 30;
+    public static final long MUTATE_DRIVER_NEED = 512L << 20;
+    private static final long GIB = 1L << 30;
     private static final String PROGRAM = "systemd-run";
+
     /// The properties that make Maven run no test.
     private static final List<String> SKIP_TESTS = List.of("skipTests", "maven.test.skip", "maven.test.skip.exec");
+
     /// The file under `<out>/<id>` that holds the job unit's own `memory.events`, copied by the unit's `ExecStopPost` (#354).
     public static final String OWN_EVENTS = "own-memory.events";
     /// The files beside it that hold the job unit's own `memory.peak` and `memory.stat` at its end (#470), copied by the same stop step.
@@ -211,14 +213,16 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
 
     /// `--require-testcases`: the ticket has `--tests` and its Maven phase runs tests (not skipped by an argument), so `job.sh` fails a green run that reports none.
     private static Stream<String> requireTestcasesStep(TicketId id, Spec spec) {
-        return spec.kind() != JobKind.MUTATE && !spec.tests().isEmpty() && ManifestPlanner.plan(spec, id).map(UnitArgv::runsTests).or(false)
+        return spec.kind() != JobKind.MUTATE && !spec.tests()
+                                                     .isEmpty() && ManifestPlanner.plan(spec, id)
+                                                                                  .map(UnitArgv::runsTests)
+                                                                                  .or(false)
                ? Stream.of("--require-testcases")
                : Stream.empty();
     }
 
     private static boolean runsTests(ManifestSpec planned) {
-        return SKIP_TESTS.stream()
-                         .noneMatch(name -> "true".equalsIgnoreCase(planned.userProperties().get(name)));
+        return SKIP_TESTS.stream().noneMatch(name -> "true".equalsIgnoreCase(planned.userProperties().get(name)));
     }
 
     /// The words after `--`. A script's reach it unchanged, so each is written `literal`; Maven's are passed as they always were (systemd replaces a `$NAME` in them: not changed by #550).

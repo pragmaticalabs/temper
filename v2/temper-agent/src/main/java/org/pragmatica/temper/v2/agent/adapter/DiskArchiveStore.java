@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
 import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -78,19 +79,24 @@ public sealed interface DiskArchiveStore {
     }
 
     static Result<LogTail> tailOf(Path file) {
+        return HostAdapters.readChannel(file, unusable(file), LinkOption.NOFOLLOW_LINKS).flatMap(opened -> tailOf(file,
+                                                                                                                  opened));
+    }
+
+    private static Result<LogTail> tailOf(Path file, FileChannel opened) {
         return Result.lift(unusable(file),
                            (ThrowingFn0<LogTail>)() -> {
-                               try (var channel = HostAdapters.readChannel(file, LinkOption.NOFOLLOW_LINKS)) {
-                               var size = channel.size();
-                               var buffer = ByteBuffer.allocate((int) Math.min(size, ArchiveTars.LOG_LIMIT));
+                               try (var channel = opened) {
+                                   var size = channel.size();
+                                   var buffer = ByteBuffer.allocate((int) Math.min(size, ArchiveTars.LOG_LIMIT));
 
-                               channel.position(size - buffer.capacity());
-                               while (buffer.hasRemaining() && channel.read(buffer) >= 0) {
-                               continue;
-                           }
+                                   channel.position(size - buffer.capacity());
+                                   while (buffer.hasRemaining() && channel.read(buffer) >= 0) {
+                                       continue;
+                                   }
 
-                               return new LogTail(buffer.array(), size);
-                           }
+                                   return new LogTail(buffer.array(), size);
+                               }
                            });
     }
 

@@ -286,8 +286,8 @@ public sealed interface HostAdapters {
         }
     }
 
-    int HEAD = 64<< 10;
-    int CHUNK = 64<< 10;
+    int HEAD = 64 << 10;
+    int CHUNK = 64 << 10;
 
     /// A file scanned in chunks of `CHUNK` bytes, by an open that does not follow a link in its last name: the file is never held, only its first `HEAD` bytes (handed to `offsetOf` and dropped), one chunk and
     /// the last bytes of the chunk before it, so a needle that straddles two chunks is found.
@@ -454,11 +454,12 @@ public sealed interface HostAdapters {
     }
 
     /// A file opened for reading (and for forcing to the disk): a channel that can read is opened here and nowhere else.
-    static FileChannel readChannel(Path file, LinkOption... links) throws IOException {
+    static Result<FileChannel> readChannel(Path file, Fn1<Cause, Throwable> failure, LinkOption... links) {
         var options = new HashSet<OpenOption>(Arrays.asList(links));
 
         options.add(StandardOpenOption.READ);
-        return FileChannel.open(file, options);
+
+        return Result.lift(failure, (ThrowingFn0<FileChannel>)() -> FileChannel.open(file, options));
     }
 
     /// The first `limit` bytes of a file and the file's whole length, no link followed: a file longer than the limit is never read whole.
