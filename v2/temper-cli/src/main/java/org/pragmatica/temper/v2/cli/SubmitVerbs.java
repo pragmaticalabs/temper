@@ -30,7 +30,7 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// `mutate` (C-MUTATE-WIRE) submits kind `mutate`: `--spec` is the definitions file, which must be `.temper/mutants.json` of `--src` (`MutantsFile`); its ids are the spec's `mutantIds`; the Maven arguments follow `--`.
 /// `script` (#550) submits kind `script`: the path of one regular file of the `HEAD` commit and its arguments follow `--`; nothing reads them as Maven arguments, and `--tests`, `--its`, `--bootstrap` and `--full-reason` are not its flags.
 public sealed interface SubmitVerbs {
-    long CAP = 64L << 20;
+    long CAP = 64L<< 20;
     String DEFAULT_BASE = "origin/main";
     String SEPARATOR = "--";
     String SHA256 = "[0-9a-f]{64}";
