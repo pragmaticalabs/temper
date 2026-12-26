@@ -19,6 +19,8 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 public interface JobBook {
     /// O-1224, before IB1 step 1: how far the offers of this answer, and the polls after it, may book past `H`; none: not at all.
     Unit overbook(Option<Integer> percent);
+    /// temper#624, before IB1 step 1: whether this answer switches the small slot on; none: off.
+    Unit smallSlot(Option<Boolean> stated);
     /// IB1 step 1: checks the offer (AD3) and writes `accept.json`, which counts in the job book at once.
     Result<Unit> accept(Offer offer);
     /// IB1 step 4, first half: on `running[]`, writes `grant.json` (the epoch, the answer's `answer_seq`, the window baseline of

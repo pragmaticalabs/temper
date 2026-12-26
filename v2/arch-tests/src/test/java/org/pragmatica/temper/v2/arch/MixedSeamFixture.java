@@ -26,6 +26,11 @@ final class MixedSeamFixture implements JobBook {
     }
 
     @Override
+    public Unit smallSlot(Option<Boolean> stated) {
+        return real.smallSlot(stated);
+    }
+
+    @Override
     public Result<Unit> accept(Offer offer) {
         return AgentError.Pending.pending("the mixed fixture's accept").result();
     }

@@ -27,6 +27,8 @@ public record Overbook(int percent,
                        boolean paced) {
     /// Memory that overbooking leaves free on the host.
     static final long KEPT_FREE = 6L<< 30;
+    /// The largest job the small slot takes (temper#624).
+    static final long SLOT = 6L<< 30;
     private static final String MEM_AVAILABLE = "MemAvailable";
     private static final BigDecimal LOAD_PER_THREAD = new BigDecimal("1.3");
     private static final BigDecimal LOAD_PER_THREAD_ABOVE_H = new BigDecimal("0.75");
@@ -83,6 +85,29 @@ public record Overbook(int percent,
                      : paced
                        ? Bound.PACE
                        : Bound.MEMORY;
+    }
+
+    /// temper#624: what the small slot takes now, `max(0, min(SLOT, MemAvailable - 6 GiB - unstarted))`; 0 on a host closed to it (`h`), busy,
+    /// paced or without a `MemAvailable` figure. The percent and the 1.3 load bound of overbooking have no part in it.
+    public long slotRoom(long h) {
+        return h <= 0 || busy || paced
+               ? 0
+               : available.map(bytes -> Math.max(0,
+                                                 Math.min(SLOT, bytes - KEPT_FREE - unstarted)))
+                          .or(0L);
+    }
+
+    /// Why a budget above `slotRoom` is refused: the first bound it fails, in the order `H`, slot size, load, pace, memory.
+    public Bound slotRefusing(long h, long budget) {
+        return h <= 0
+               ? Bound.H
+               : budget > SLOT
+                 ? Bound.SLOT_SIZE
+                 : busy
+                   ? Bound.SLOT_LOAD
+                   : paced
+                     ? Bound.SLOT_PACE
+                     : Bound.MEMORY;
     }
 
     private long beyond(long h, long book) {
