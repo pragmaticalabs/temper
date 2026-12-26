@@ -45,12 +45,15 @@ class DriftReadFailureUnitTest {
         assertThat(fixture.read().isFailure()).isTrue();
     }
 
+    /// Whether `temper` may use cron or at is not the agent's question: a host where both work reads as clean, and neither is run.
     @Test
-    void aCrontabThatCannotBeStartedFailsTheRead(@TempDir Path dir) {
+    void theReadNeverAsksForCronOrAt(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.commands.unstartable(DriftFixture.CRONTAB);
-        assertThat(fixture.read().isFailure()).isTrue();
+        fixture.host.file("/usr/bin/atq", "#!/bin/sh\n");
+        fixture.commands.on("crontab -l", 0, "").on("/usr/bin/atq", 0, "");
+        assertThat(fixture.readOk().differences()).isEmpty();
+        assertThat(fixture.commands.calls()).noneMatch(call -> call.contains("crontab") || call.contains("atq"));
     }
 
     @ParameterizedTest

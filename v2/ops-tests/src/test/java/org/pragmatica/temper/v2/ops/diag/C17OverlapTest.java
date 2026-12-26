@@ -44,7 +44,7 @@ class C17OverlapTest {
 
         builder.environment().put("PATH", "/usr/bin:/bin");
         builder.redirectOutput(out.toFile()).redirectError(err.toFile());
-        var rc = builder.start().waitFor();
+        var rc = HermeticProcess.start(builder).waitFor();
 
         return new Outcome(rc, Files.readString(out), Files.readString(err));
     }
@@ -133,7 +133,7 @@ class C17OverlapTest {
     void theBasisNamesTheHostGiven_andTheHostItRunsOnByDefault() throws Exception {
         var given = run(List.of(slab("dnode_t", MIB)), java.util.Map.of("dnode_t", "0"), arc(0, 0, 0, 0), "--host", "cloudbb-77");
         var own = run(List.of(slab("dnode_t", MIB)), java.util.Map.of("dnode_t", "0"), arc(0, 0, 0, 0));
-        var name = new String(new ProcessBuilder("uname", "-n").start().getInputStream().readAllBytes()).strip();
+        var name = new String(HermeticProcess.start(new ProcessBuilder("uname", "-n")).getInputStream().readAllBytes()).strip();
 
         assertThat(given.stdout()).contains("C17 2026-12-12 cloudbb-77, c17-overlap blob ");
         assertThat(own.stdout()).contains("C17 2026-12-12 " + name + ", c17-overlap blob ");
@@ -166,7 +166,7 @@ class C17OverlapTest {
 
         again.environment().put("PATH", "/usr/bin:/bin");
         again.redirectErrorStream(false).redirectOutput(dir.resolve("o2").toFile()).redirectError(dir.resolve("e2").toFile());
-        assertThat(again.start().waitFor()).isNotZero();
+        assertThat(HermeticProcess.start(again).waitFor()).isNotZero();
         assertThat(Files.readString(dir.resolve("o2"))).isEmpty();
         assertThat(out.stdout()).as("the first run, with no cache at all, is a measured zero").contains("value = 0\n");
     }

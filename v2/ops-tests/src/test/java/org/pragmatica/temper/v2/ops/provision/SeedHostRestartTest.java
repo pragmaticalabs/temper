@@ -7,12 +7,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// C-R1-PROBE-B: temper.slice carries no Delegate (systemd 255 ignores it on a slice), the user@T drop-in carries Delegate=yes, and user@T restarts after the drop-in ONLY
 /// when its effective Slice is not temper.slice; a restart that would kill the agent or a job is refused unless `--move`.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class SeedHostRestartTest {
     private static final String RESTART = "systemctl restart user@1001.service";
 

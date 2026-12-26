@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -47,7 +48,7 @@ class RootIoGroupTest {
     /// weaker (a missing chown is invisible), which the assertion message says.
     private int someGid() throws Exception {
         var primary = (Integer) Files.getAttribute(tmp, "unix:gid");
-        var groups = new ProcessBuilder("id", "-G").start();
+        var groups = HermeticProcess.start(new ProcessBuilder("id", "-G"));
         var text = new String(groups.getInputStream().readAllBytes()).trim();
 
         for (var g : text.split("\\s+")) {

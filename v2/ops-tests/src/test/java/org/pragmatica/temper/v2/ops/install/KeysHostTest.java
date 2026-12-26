@@ -8,6 +8,7 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -339,7 +340,7 @@ class KeysHostTest {
     }
 
     private static String member(Path tar, String name) throws Exception {
-        var p = new ProcessBuilder("tar", "xOf", tar.toString(), name).start();
+        var p = HermeticProcess.start(new ProcessBuilder("tar", "xOf", tar.toString(), name));
         var text = new String(p.getInputStream().readAllBytes());
 
         assertThat(p.waitFor()).as("tar xOf " + tar + " " + name).isZero();
@@ -347,7 +348,7 @@ class KeysHostTest {
     }
 
     private static List<String> names(Path tar) throws Exception {
-        var p = new ProcessBuilder("tar", "tf", tar.toString()).redirectErrorStream(true).start();
+        var p = HermeticProcess.start(new ProcessBuilder("tar", "tf", tar.toString()).redirectErrorStream(true));
         var text = new String(p.getInputStream().readAllBytes());
 
         p.waitFor();

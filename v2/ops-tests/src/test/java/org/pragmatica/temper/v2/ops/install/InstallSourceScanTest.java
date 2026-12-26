@@ -12,6 +12,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -32,7 +33,7 @@ class InstallSourceScanTest {
     /// What the scanner prints for `content`: violation lines, then `nodes=<n>`.
     List<String> scan(byte[] content) throws Exception {
         var file = Files.write(tmp.resolve("scanned-" + System.nanoTime() + ".py"), content);
-        var process = new ProcessBuilder("python3", "-I", "-B", SCANNER.toString(), file.toString()).redirectErrorStream(true).start();
+        var process = HermeticProcess.start(new ProcessBuilder("python3", "-I", "-B", SCANNER.toString(), file.toString()).redirectErrorStream(true));
         var out = new String(process.getInputStream().readAllBytes());
 
         assertThat(process.waitFor(60, TimeUnit.SECONDS)).as("<<the scanner finished>>").isTrue();

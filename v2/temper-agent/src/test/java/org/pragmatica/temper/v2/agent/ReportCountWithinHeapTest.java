@@ -122,6 +122,24 @@ class ReportCountWithinHeapTest {
                                   .contains("ReportedClass[identity=p.LoudTest, testcases=2]");
     }
 
+    /// #622: the parser holds an attribute value whole; the readers cut a long one before it gets there.
+    @Test
+    void aReportWhoseFailureMessageIsFarLargerThanTheHeap_isCountedCorrectly(@TempDir Path root) throws Exception {
+        var file = report(root, "m-long", "p.LongTest");
+
+        try (OutputStream out = Files.newOutputStream(file)) {
+            write(out, DECLARATION + "<testsuite name=\"p.LongTest\" tests=\"1\" failures=\"1\">\n"
+                       + "<testcase name=\"a\" classname=\"p.LongTest\"><failure message=\"");
+            filler(out, BIG);
+            write(out, "\" type=\"T\"/></testcase>\n</testsuite>\n");
+        }
+
+        var ended = child(root);
+
+        assertThat(ended.exit()).as("the readers under a %s heap over a %d MiB attribute: %s", HEAP, BIG / MIB, ended.output()).isZero();
+        assertThat(ended.output()).contains("counts=Counts[surefire=PluginCount[testcases=1, failed=1, skipped=0]");
+    }
+
     @Test
     void aReportCutOffInsideItsLargeOutput_failsTheReadWithTheNamedCause_andNeverTheJvm(@TempDir Path root) throws Exception {
         var cut = cdataReport(root, "m-dht", "p.CutTest", BIG, true);

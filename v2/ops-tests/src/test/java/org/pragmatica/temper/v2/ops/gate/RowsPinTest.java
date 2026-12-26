@@ -83,9 +83,8 @@ class RowsPinTest {
     // ---- the derivation ----
     @Test
     void derivation_reproducesTheFiles(@org.junit.jupiter.api.io.TempDir Path out) throws Exception {
-        var run = HermeticProcess.builder("python3", "-I", GateData.ROWS_DIR.resolve("derive.py").toString(), GateData.ROWS_DIR.resolve("frozen-r13j").toString(), out.toString())
-                .redirectErrorStream(true)
-                .start();
+        var run = HermeticProcess.start(HermeticProcess.builder("python3", "-I", GateData.ROWS_DIR.resolve("derive.py").toString(), GateData.ROWS_DIR.resolve("frozen-r13j").toString(), out.toString())
+                .redirectErrorStream(true));
         var log = new String(run.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 
         assertThat(run.waitFor(60, TimeUnit.SECONDS)).isTrue();
@@ -98,7 +97,7 @@ class RowsPinTest {
 
     @Test
     void theDerivationsDroppedIds_areTheLintsList() throws IOException, InterruptedException {
-        var run = HermeticProcess.builder("python3", "-I", GateData.ROWS_DIR.resolve("derive.py").toString(), "--ids").start();
+        var run = HermeticProcess.start(HermeticProcess.builder("python3", "-I", GateData.ROWS_DIR.resolve("derive.py").toString(), "--ids"));
         var ids = new String(run.getInputStream().readAllBytes(), StandardCharsets.UTF_8).lines().toList();
 
         assertThat(run.waitFor(60, TimeUnit.SECONDS)).isTrue();

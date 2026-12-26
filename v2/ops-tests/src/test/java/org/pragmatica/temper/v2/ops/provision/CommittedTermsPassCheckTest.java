@@ -9,6 +9,7 @@ import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -78,9 +79,8 @@ class CommittedTermsPassCheckTest {
         Files.writeString(meminfo,
                           "MemTotal:       " + Long.parseLong(m.group(1)) / 1024 + " kB\nMemFree:        1048576 kB\nKReclaimable:    1024 kB\n");
 
-        var process = new ProcessBuilder(List.of("/usr/bin/python3", "-I", TERMS_PROGRAM.toString(), "--terms-file", file.toString(),
-                                                 "--meminfo-file", meminfo.toString(), "check")).redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                                                                                               .start();
+        var process = HermeticProcess.start(new ProcessBuilder(List.of("/usr/bin/python3", "-I", TERMS_PROGRAM.toString(), "--terms-file", file.toString(),
+                                                 "--meminfo-file", meminfo.toString(), "check")).redirectOutput(ProcessBuilder.Redirect.DISCARD));
         var stderr = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8).strip();
 
         assertThat(process.waitFor(30, TimeUnit.SECONDS)).as("temper-terms check of %s ends", file.getFileName()).isTrue();
