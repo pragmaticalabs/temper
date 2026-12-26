@@ -50,6 +50,7 @@ class AnswerLeavesTheAgentExtrasEmptyHttpTest extends AgentsTestBase {
                                                                         Map.entry("cancels", Handling.CARRIED_OUT),
                                                                         Map.entry("acks", Handling.CARRIED_OUT),
                                                                         Map.entry("overbookPercent", Handling.CARRIED_OUT),
+                                                                        Map.entry("smallSlot", Handling.CARRIED_OUT),
                                                                         Map.entry("hCtlOverride", Handling.PENDING),
                                                                         Map.entry("desiredAgent", Handling.PENDING),
                                                                         Map.entry("alarms", Handling.PENDING));

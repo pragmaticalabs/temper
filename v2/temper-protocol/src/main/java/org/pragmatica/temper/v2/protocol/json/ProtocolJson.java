@@ -86,7 +86,8 @@ public sealed interface ProtocolJson {
                                                       .addMixIn(Spec.class, WireMixins.BootstrapMixin.class)
                                                       .addMixIn(RawSpec.class, WireMixins.BootstrapMixin.class)
                                                       .addMixIn(PollBody.class, WireMixins.PollBodyMixin.class)
-                                                      .addMixIn(AnswerBody.class, WireMixins.AnswerBodyMixin.class));
+                                                      .addMixIn(AnswerBody.class, WireMixins.AnswerBodyMixin.class)
+                                                      .addMixIn(AnswerBody.Offer.class, WireMixins.OfferMixin.class));
     }
 
     record unused() implements ProtocolJson {}

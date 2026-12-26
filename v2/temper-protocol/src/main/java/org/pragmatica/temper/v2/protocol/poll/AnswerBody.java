@@ -15,6 +15,8 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// The controller's answer to a poll (§5.1). `epoch` is new only on the first poll or a readmit; `running` and `revoked` state
 /// only ids the poll reported. Types of `budget` (seconds) and `source` (the sha256 of the bundle) are marked guesses.
 /// `overbook_percent` (O-1224) is how far this host's bookings may pass `H`, in percent of `H`. Absent, bookings end at `H`; every answer to a host that is overbooked states it.
+/// `small_slot` (temper#624) switches on the one extra slot for a small job: absent means off, and every answer states it anew.
+/// An offer marked `slot` is for that slot.
 public record AnswerBody(long answerSeq,
                          Option<Long> epoch,
                          List<Offer> offers,
@@ -25,7 +27,8 @@ public record AnswerBody(long answerSeq,
                          Option<Long> hCtlOverride,
                          Option<DesiredAgent> desiredAgent,
                          List<String> alarms,
-                         Option<Integer> overbookPercent) {
+                         Option<Integer> overbookPercent,
+                         Option<Boolean> smallSlot) {
     public static final int MIN_OVERBOOK = 100;
     public static final int MAX_OVERBOOK = 175;
 
@@ -41,7 +44,8 @@ public record AnswerBody(long answerSeq,
                       Option<Long> hCtlOverride,
                       Option<DesiredAgent> desiredAgent,
                       List<String> alarms,
-                      Option<Integer> overbookPercent) {
+                      Option<Integer> overbookPercent,
+                      Option<Boolean> smallSlot) {
         Verify.ensure(overbookPercent, AnswerBody::overbookFits, BAD_OVERBOOK).unwrap();
         offers = List.copyOf(offers);
         running = List.copyOf(running);
@@ -60,6 +64,7 @@ public record AnswerBody(long answerSeq,
         this.desiredAgent = desiredAgent;
         this.alarms = alarms;
         this.overbookPercent = overbookPercent;
+        this.smallSlot = smallSlot;
         Components.nonNull(this);
     }
 
@@ -84,6 +89,7 @@ public record AnswerBody(long answerSeq,
              hCtlOverride,
              desiredAgent,
              alarms,
+             Option.none(),
              Option.none());
     }
 
@@ -99,7 +105,24 @@ public record AnswerBody(long answerSeq,
                               hCtlOverride,
                               desiredAgent,
                               alarms,
-                              percent);
+                              percent,
+                              smallSlot);
+    }
+
+    /// This answer switching the small slot on, or, with none, leaving it off.
+    public AnswerBody withSmallSlot(Option<Boolean> on) {
+        return new AnswerBody(answerSeq,
+                              epoch,
+                              offers,
+                              running,
+                              revoked,
+                              cancels,
+                              acks,
+                              hCtlOverride,
+                              desiredAgent,
+                              alarms,
+                              overbookPercent,
+                              on);
     }
 
     private static boolean overbookFits(Option<Integer> percent) {
@@ -107,19 +130,37 @@ public record AnswerBody(long answerSeq,
                       .isEmpty();
     }
 
-    public record Offer(TicketId id, long seq, Spec spec, long budget, UtcInstant deadline, String source) {
-        public Offer(TicketId id, long seq, Spec spec, long budget, UtcInstant deadline, String source) {
+    public record Offer(TicketId id,
+                        long seq,
+                        Spec spec,
+                        long budget,
+                        UtcInstant deadline,
+                        String source,
+                        Option<Boolean> slot) {
+        public Offer(TicketId id,
+                     long seq,
+                     Spec spec,
+                     long budget,
+                     UtcInstant deadline,
+                     String source,
+                     Option<Boolean> slot) {
             this.id = id;
             this.seq = seq;
             this.spec = spec;
             this.budget = budget;
             this.deadline = deadline;
             this.source = source;
+            this.slot = slot;
             Components.nonNull(this);
         }
 
         public static Offer offer(TicketId id, long seq, Spec spec, long budget, UtcInstant deadline, String source) {
-            return new Offer(id, seq, spec, budget, deadline, source);
+            return new Offer(id, seq, spec, budget, deadline, source, Option.none());
+        }
+
+        /// This offer marked as one for the small slot, or, with none, as an ordinary one.
+        public Offer withSlot(Option<Boolean> marked) {
+            return new Offer(id, seq, spec, budget, deadline, source, marked);
         }
     }
 

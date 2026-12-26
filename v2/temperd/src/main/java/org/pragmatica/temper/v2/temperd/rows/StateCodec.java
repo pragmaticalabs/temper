@@ -21,6 +21,8 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.StoredVerdict;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
 import static org.pragmatica.lang.Result.success;
@@ -29,7 +31,7 @@ import static org.pragmatica.lang.Result.success;
 /// The two `tickets` columns that hold a [TicketState]: `state` is the variant's name (`WAITING`, `OFFERED`, `RUNNING`,
 /// `SEALED`, `INGESTED`; the name a list filters on) and `state_detail` is the variant's fields as one JSON object (V001's
 /// column; MARKED GUESS: the design names neither). Every writer of a state and every reader of it goes through here, so the
-/// row has one form: a sibling slice that writes a ticket state calls [#encode]. An absent `cancel_requested` reads as false
+/// row has one form: a sibling slice that writes a ticket state calls [#encode]. An absent `slot` reads as false. An absent `cancel_requested` reads as false
 /// (a `RUNNING` row written without it, e.g. by a fixture or an older writer, is not corrupt).
 public sealed interface StateCodec {
     String WAITING = "WAITING";
@@ -76,7 +78,8 @@ public sealed interface StateCodec {
                   Option<String> verdict,
                   Option<String> hash,
                   Option<List<Held>> refusals,
-                  Option<Integer> rulesVersion) {
+                  Option<Integer> rulesVersion,
+                  @JsonInclude(JsonInclude.Include.NON_EMPTY) Option<Boolean> slot) {
         public static Detail detail(Option<String> refusal,
                                     Option<String> host,
                                     Option<Long> epoch,
@@ -86,7 +89,7 @@ public sealed interface StateCodec {
                                     Option<String> verdict,
                                     Option<String> hash,
                                     Option<List<Held>> refusals) {
-            return new Detail(refusal, host, epoch, seq, at, cancelRequested, verdict, hash, refusals, none());
+            return new Detail(refusal, host, epoch, seq, at, cancelRequested, verdict, hash, refusals, none(), none());
         }
 
         /// The detail of an `INGESTED` row: the verdict stored at its seal and the rules version it was derived under (#445), both absent for a row written before them.
@@ -101,7 +104,8 @@ public sealed interface StateCodec {
                                                                     .text()),
                               some(ingested.hash()),
                               none(),
-                              ingested.stored().map(StoredVerdict::verdictRulesVersion));
+                              ingested.stored().map(StoredVerdict::verdictRulesVersion),
+                              none());
         }
 
         static Detail ofWaiting(Waiting waiting, List<VersionRefusal> refusals) {
@@ -125,7 +129,7 @@ public sealed interface StateCodec {
                           none(),
                           none(),
                           none(),
-                          held(refusals));
+                          held(refusals)).marked(offered.slot());
         }
 
         static Detail ofRunning(Running running) {
@@ -137,7 +141,7 @@ public sealed interface StateCodec {
                           some(running.cancelRequested()),
                           none(),
                           none(),
-                          none());
+                          none()).marked(running.slot());
         }
 
         static Detail ofSealed(Sealed sealed) {
@@ -150,6 +154,23 @@ public sealed interface StateCodec {
                           some(sealed.verdict().text()),
                           none(),
                           none());
+        }
+
+        /// The slot mark is written only when set, so a row of a job outside the slot is the row older releases wrote.
+        private Detail marked(boolean inSlot) {
+            return new Detail(refusal,
+                              host,
+                              epoch,
+                              seq,
+                              at,
+                              cancelRequested,
+                              verdict,
+                              hash,
+                              refusals,
+                              rulesVersion,
+                              inSlot
+                              ? some(true)
+                              : none());
         }
 
         /// The refusals as stored: absent when there are none, so a row without any is the row older releases wrote.
@@ -244,7 +265,11 @@ public sealed interface StateCodec {
                           required(fields.seq(),
                                    "seq"),
                           instant(fields))
-                     .map(Offered::offered);
+                     .map((name, number, sequence, offeredAt) -> Offered.offered(name,
+                                                                                 number,
+                                                                                 sequence,
+                                                                                 offeredAt,
+                                                                                 fields.slot().or(false)));
     }
 
     /// `at` of a running row is its accept time (`since`); a row stored before the field existed has none.
@@ -260,7 +285,8 @@ public sealed interface StateCodec {
                      .map((name, number, accepted) -> Running.running(name,
                                                                       number,
                                                                       fields.cancelRequested().or(false),
-                                                                      accepted));
+                                                                      accepted,
+                                                                      fields.slot().or(false)));
     }
 
     private static Result<TicketState> sealed(Detail fields) {

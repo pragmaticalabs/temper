@@ -87,6 +87,19 @@ public final class JobBook {
                       .sum();
     }
 
+    /// The budgets of the jobs that are not in the small slot: what `H - book` subtracts.
+    public long ordinary() {
+        return sum() - slotted();
+    }
+
+    /// The budgets of the jobs taken in the small slot (temper#624).
+    public long slotted() {
+        return entries().stream()
+                      .filter(BookEntry::slot)
+                      .mapToLong(BookEntry::budget)
+                      .sum();
+    }
+
     /// What the tickets whose unit has not started are booked for: they use no memory yet. A grant is not a start: the source of a granted
     /// ticket is prepared for minutes before its unit exists.
     public Result<Long> unstarted(TicketStore store) {
@@ -189,8 +202,12 @@ public final class JobBook {
         return accept.map(record -> stated(id,
                                            some(record.seq()),
                                            record.b(),
-                                           grant.isPresent()))
+                                           grant.isPresent()).map(found -> marked(found, record)))
                      .or(() -> grantOnly(id, grant));
+    }
+
+    private static Option<BookEntry> marked(Option<BookEntry> entry, AcceptRecord record) {
+        return entry.map(found -> found.inSlot(record.slot().or(false)));
     }
 
     private static Result<Option<BookEntry>> grantOnly(TicketId id, Option<GrantBudget> grant) {

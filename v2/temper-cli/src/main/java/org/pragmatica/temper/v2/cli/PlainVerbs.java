@@ -141,7 +141,7 @@ public sealed interface PlainVerbs {
                     .fold(Cli::failed, PlainVerbs::served);
     }
 
-    /// `admin booking <off|shadow|on>` (#576) and `admin overbook <host> <percent> <jobs>` or `... <host> off` (O-1224), each with
+    /// `admin booking <off|shadow|on>` (#576) and `admin overbook <host> <percent> <jobs>` or `... <host> off` (O-1224) and `admin small-slot <host> <on|off>` (temper#624), each with
     /// `[--cause ours|product|service]`: the controller judges the values, the cause and the key. MARKED GUESS: the cause every admin act needs is
     /// `ours` unless it is given.
     static Cli.Answer admin(List<String> args, Env env) {
@@ -162,6 +162,7 @@ public sealed interface PlainVerbs {
             case "booking/2" -> wire.booking(words.get(1), cause);
             case "overbook/3" -> overbookOff(words.get(1), words.get(2), cause, wire);
             case "overbook/4" -> overbookPair(words, cause, wire);
+            case "small-slot/3" -> smallSlot(words.get(1), words.get(2), cause, wire);
             default -> adminUsage();
         };
     }
@@ -169,6 +170,12 @@ public sealed interface PlainVerbs {
     private static Result<String> overbookOff(String host, String word, String cause, Wire wire) {
         return "off".equals(word)
                ? wire.overbook(host, word, Option.none(), cause)
+               : adminUsage();
+    }
+
+    private static Result<String> smallSlot(String host, String set, String cause, Wire wire) {
+        return "on".equals(set) || "off".equals(set)
+               ? wire.smallSlot(host, set, cause)
                : adminUsage();
     }
 
@@ -183,7 +190,7 @@ public sealed interface PlainVerbs {
     }
 
     private static Result<String> adminUsage() {
-        return Refusal.usage("admin needs: booking <off|shadow|on> | overbook <host> <percent> <jobs> | overbook <host> off, each with [--cause <ours|product|service>]").result();
+        return Refusal.usage("admin needs: booking <off|shadow|on> | overbook <host> <percent> <jobs> | overbook <host> off | small-slot <host> <on|off>, each with [--cause <ours|product|service>]").result();
     }
 
     private static Result<String> one(Flags flags, String missing) {
