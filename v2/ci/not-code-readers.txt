@@ -23,6 +23,7 @@ ops/v2/provision/* RootIoGateTest
 - ProvisionTermsScenarios writes terms into the fixture's temp --src tree
 - SeedHostPlanModeTest writes terms into a temp repo
 - TouchesCodeTest builds a temp git repo of not-code paths
+- IsolationResidueTest lists the files of its own temp root; it reads the residue script and temper-update
 - NotCodeReadersTest this guard: names the forms and walks the test sources
 - InstallWrites walks a temp host root for its snapshot
 - SeedHostFixture walks the temp terra source and temp host trees
