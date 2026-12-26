@@ -67,7 +67,10 @@ import org.pragmatica.temper.v2.protocol.spec.JobKind;
 /// the earliest end by which the head fits, not the latest end of all rows (with a long-running small job the latest end is after the head
 /// could start), and the room check uses the reported `free` instead of `H_nominal` less the bookings (the same when the agent's book is
 /// the host's only use, stricter when it is not). On an overbooked host the shadow and the room check count from the smaller of the two (`Walk.room`, O-1224).
-public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reservation> reservation) {
+public record Admission(List<Ticket> changed,
+                        List<Offer> offers,
+                        Option<Reservation> reservation,
+                        List<TicketId> heldBySlot) {
     /// C-AD4-1: clock skew between controller and agent.
     static final Duration MARGIN = Duration.ofSeconds(60);
     /// At most this many jobs on a host (temper#576): RUNNING rows, open offers and this poll's offers together. A host at the cap is offered nothing.
@@ -94,7 +97,14 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     }
 
     public static Admission admission(List<Ticket> changed, List<Offer> offers, Option<Reservation> reservation) {
-        return new Admission(List.copyOf(changed), List.copyOf(offers), reservation);
+        return admission(changed, offers, reservation, List.of());
+    }
+
+    public static Admission admission(List<Ticket> changed,
+                                      List<Offer> offers,
+                                      Option<Reservation> reservation,
+                                      List<TicketId> heldBySlot) {
+        return new Admission(List.copyOf(changed), List.copyOf(offers), reservation, List.copyOf(heldBySlot));
     }
 
     /// AD4's reservation: `head` holds `host` until it runs.

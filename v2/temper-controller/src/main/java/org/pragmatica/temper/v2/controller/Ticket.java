@@ -119,7 +119,7 @@ public record Ticket(Submission submission,
     /// IB1 step 2, the CAS `OFFERED(h, epoch, seq) -> RUNNING(h, epoch)`: all three must match the row. Any other row is
     /// returned unchanged; the answer then states the id from that row (`Statement`).
     public Ticket accepted(HostName host, long epoch, long seq, UtcInstant at) {
-        return state instanceof Offered(var offeredHost, var offeredEpoch, var offeredSeq, _) && offeredHost.equals(host) && offeredEpoch == epoch && offeredSeq == seq
+        return state instanceof Offered(var offeredHost, var offeredEpoch, var offeredSeq, _, _) && offeredHost.equals(host) && offeredEpoch == epoch && offeredSeq == seq
                ? withState(Running.running(host, epoch, false, Option.some(at)))
                : this;
     }
@@ -282,9 +282,9 @@ public record Ticket(Submission submission,
     /// that is already sealed names that (`TicketAlreadySealed`, #453: it never heals); every other upload is not the lease holder's. All are `409`.
     public Result<Upload> uploaded(HostName host, long epoch, String hash, StoredVerdict sealed, UtcInstant at) {
         return switch (state) {
-            case Running(var holder, var holderEpoch, _, _) when holder.equals(host) && holderEpoch == epoch -> Result.success(stored(hash,
-                                                                                                                                      sealed,
-                                                                                                                                      at));
+            case Running(var holder, var holderEpoch, _, _, _) when holder.equals(host) && holderEpoch == epoch -> Result.success(stored(hash,
+                                                                                                                                         sealed,
+                                                                                                                                         at));
             case Ingested(var stored, _, _) when stored.equals(hash) -> Result.success(Upload.Repeat.repeat(this));
             case Ingested _ -> RecordConflict.recordConflict(id()).result();
             case Sealed _ -> TicketAlreadySealed.ticketAlreadySealed(id()).result();
@@ -293,13 +293,13 @@ public record Ticket(Submission submission,
     }
 
     public boolean isRunningOn(HostName host, long epoch) {
-        return state instanceof Running(var holder, var holderEpoch, _, _)
+        return state instanceof Running(var holder, var holderEpoch, _, _, _)
                && holder.equals(host)
                && holderEpoch == epoch;
     }
 
     public boolean isOfferedTo(HostName host, long epoch) {
-        return state instanceof Offered(var offeredHost, var offeredEpoch, _, _)
+        return state instanceof Offered(var offeredHost, var offeredEpoch, _, _, _)
                && offeredHost.equals(host)
                && offeredEpoch == epoch;
     }
