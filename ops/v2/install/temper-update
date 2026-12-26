@@ -284,8 +284,12 @@ def sweep(ctx):
 
 # ---- 6 mirror, 7 checkout ---------------------------------------------------------------------------------------------------------------------
 
+QUIET_GIT = ["-c", "gc.auto=0", "-c", "maintenance.auto=false"]
+
+
 def git(ctx, *args, cwd=None, ok=(0,), what=None):
-    return run(ctx, [ctx.tool("git")] + list(args), cwd=cwd, ok=ok, what=what or "git " + args[0])
+    """no git call starts background maintenance: a detached one makes and removes files of the mirror (objects/maintenance.lock) while tree_trusted walks it."""
+    return run(ctx, [ctx.tool("git")] + QUIET_GIT + list(args), cwd=cwd, ok=ok, what=what or "git " + args[0])
 
 
 def mirror_trusted(ctx, mirror=MIRROR):
