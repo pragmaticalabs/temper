@@ -7,6 +7,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.cli.Bounded;
 import org.pragmatica.temper.v2.cli.MutantsFile;
 import org.pragmatica.temper.v2.cli.Refusal;
+import org.pragmatica.temper.v2.cli.ServedArchive;
 import org.pragmatica.temper.v2.cli.SubmitAnswer;
 import org.pragmatica.temper.v2.cli.SubmitCodec;
 import org.pragmatica.temper.v2.cli.SubmitRequest;
@@ -44,6 +45,11 @@ public sealed interface ProtocolSubmitCodec {
         @Override
         public Result<String> brief(String body) {
             return BriefLine.brief(body);
+        }
+
+        @Override
+        public Result<ServedArchive> archive(String body) {
+            return ServedArchiveRead.servedArchive(body);
         }
 
         @Override

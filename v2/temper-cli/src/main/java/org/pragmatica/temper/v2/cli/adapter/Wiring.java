@@ -74,7 +74,8 @@ public sealed interface Wiring {
                        RESULTS,
                        GitSources.GIT,
                        ProtocolSubmitCodec.PROTOCOL)
-                  .withProgress(Wiring::said);
+                  .withProgress(Wiring::said)
+                  .withFiles(DiskReportFiles.DISK);
     }
 
     /// Standard error, so that standard output stays the answer.

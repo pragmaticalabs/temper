@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.cli.adapter.DiskReportFiles;
 import org.pragmatica.temper.v2.cli.adapter.ProtocolSubmitCodec;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.cli.wait.Reads;
@@ -95,6 +96,8 @@ class RefusingVerbsTest {
         table.put("wait", List.of("wait", "ticket:t10000000000", "--deadline", "1", "--result", "r.json"));
         table.put("show", List.of("show", "t10000000000"));
         table.put("log", List.of("log", "t10000000000"));
+        table.put("reports", List.of("reports", "t10000000000"));
+        table.put("fetch", List.of("fetch", "t10000000000", "fetched-nothing"));
         table.put("cancel", List.of("cancel", "t10000000000", "--lane", "lane-a"));
         table.put("queue", List.of("queue"));
         table.put("hosts", List.of("hosts"));
@@ -160,7 +163,8 @@ class RefusingVerbsTest {
                        Option::none,
                        (_, _) -> Result.success(Unit.unit()),
                        WorkingSources.bundling(Sources.Bundle.bundle(mutateHead, new byte[0])),
-                       ProtocolSubmitCodec.PROTOCOL);
+                       ProtocolSubmitCodec.PROTOCOL)
+                  .withFiles(DiskReportFiles.DISK);
     }
 
     private static InstantSource hourlyClock() {

@@ -12,12 +12,12 @@ import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
 
 /// The CLI's one entry (D:1343-1347): the arguments and what the verbs run on in, the exit code and the two texts out;
 /// `adapter.Main` builds the environment, prints the texts and exits. Every verb of S5 is dispatched here. `build`, `mutate`, `exec` and `script` bundle, upload and submit
-/// (`SubmitVerbs`); `log` reads the log route (`LogVerb`); `prove --plan` reads a repository and nothing else, `prove --check` also the commit's lane (`ProveVerb`); the rest read or act on the controller route their file names.
+/// (`SubmitVerbs`); `log` reads the log route (`LogVerb`), `reports` and `fetch` the reports route (`ReportsVerbs`, `FetchVerb`); `prove --plan` reads a repository and nothing else, `prove --check` also the commit's lane (`ProveVerb`); the rest read or act on the controller route their file names.
 public sealed interface Cli {
     String VERSION = "0.1.0-SNAPSHOT";
     int USAGE = ExitCodes.USAGE;
 
-    String SYNOPSIS = "usage: temper <build|mutate|exec|script|wait|show|log|cancel|queue|hosts|alarms|lane|admin|prove> [args] | --version";
+    String SYNOPSIS = "usage: temper <build|mutate|exec|script|wait|show|log|reports|fetch|cancel|queue|hosts|alarms|lane|admin|prove> [args] | --version";
 
     /// What `--exclusive` costs, said where the verbs are listed.
     String EXCLUSIVE = "--exclusive (build, mutate, exec, script): the job runs alone; it starts only on a host with no other job, so behind a full queue it can wait for hours";
@@ -82,6 +82,8 @@ public sealed interface Cli {
             case "exec" -> using(env, wired -> SubmitVerbs.exec(rest, wired));
             case "script" -> using(env, wired -> SubmitVerbs.script(rest, wired));
             case "log" -> using(env, wired -> LogVerb.run(rest, wired));
+            case "reports" -> using(env, wired -> ReportsVerbs.reports(rest, wired));
+            case "fetch" -> using(env, wired -> FetchVerb.fetch(rest, wired));
             case "prove" -> ProveVerb.run(rest, env, proofs);
             default -> usage("unknown verb: " + verb + " (" + SYNOPSIS + ")");
         };

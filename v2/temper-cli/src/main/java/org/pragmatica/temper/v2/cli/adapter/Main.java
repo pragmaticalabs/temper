@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.cli.adapter;
 
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.function.Function;
 
@@ -24,9 +26,15 @@ public sealed interface Main {
         return Cli.run(args, Wiring.environment(environment), Wiring.fallback(), Wiring.proofs());
     }
 
+    /// The answer's text as UTF-8 whatever the locale, so reports and logs come out as the controller served them.
+    @Contract
+    static void print(PrintStream stream, String text) {
+        stream.writeBytes(text.getBytes(StandardCharsets.UTF_8));
+    }
+
     @TerminalOperation
     private static Unit finish(Cli.Answer answer) {
-        System.out.print(answer.out());
+        print(System.out, answer.out());
         System.err.print(answer.err());
         System.out.flush();
         System.exit(answer.code());
