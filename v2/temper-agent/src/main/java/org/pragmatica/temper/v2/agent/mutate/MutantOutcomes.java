@@ -40,6 +40,16 @@ public sealed interface MutantOutcomes {
                                            .allMatch(expected -> ranTestcases(run, expected));
     }
 
+    /// The classes of the expected entries that ran no testcase, each once: what a red control names when it is not credited.
+    static List<String> unran(OwnRun run, List<String> expect) {
+        return expect.stream()
+                     .map(TestId::parse)
+                     .filter(expected -> !ranTestcases(run, expected))
+                     .map(TestId::className)
+                     .distinct()
+                     .toList();
+    }
+
     static boolean ranTestcases(OwnRun run, TestId expected) {
         return run.testcasesByClass()
                   .entrySet()
@@ -76,7 +86,7 @@ public sealed interface MutantOutcomes {
                      .anyMatch(entry -> entry.covers(actual));
     }
 
-    /// #539: the failing tests of a mutant that was killed (`RED` or `KILLED-ELSEWHERE`), for the row's `killers` (the row caps and
+    /// #539: the failing tests of a mutant that was killed (`RED` or `KILLED-ELSEWHERE`), for the row's `killers` (the row cuts and
     /// orders them); every other outcome has none, so `SURVIVED` and the no-verdict outcomes carry `[]`.
     static List<String> killers(OwnRun run, MutantOutcome outcome) {
         return outcome == MutantOutcome.RED || outcome == MutantOutcome.KILLED_ELSEWHERE

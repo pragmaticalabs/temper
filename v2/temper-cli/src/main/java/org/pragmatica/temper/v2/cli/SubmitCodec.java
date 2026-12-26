@@ -16,8 +16,8 @@ public interface SubmitCodec {
     Result<List<MutantDef>> definitions(String text);
     /// The one-line form of a served ticket body (`show --brief`): a body this CLI cannot read is a protocol failure, 32.
     Result<String> brief(String body);
-    /// The default `queue` listing from the live rows served and the sealed rows served: every live row, the newest `keep` sealed ones (#504); a body that is not a JSON array is a protocol failure, 32.
-    Result<Bounded> bounded(List<String> live, String sealed, int keep);
+    /// The default `queue` listing from the live rows served and the sealed and ingested rows served: every live row, the newest `keep` of the others (#504); a body that is not a JSON array is a protocol failure, 32.
+    Result<Bounded> bounded(List<String> live, List<String> sealed, int keep);
     /// The runs of a commit's lane for `prove --check` (#553), in the order served; a row that cannot be understood is kept as unreadable, and a body that is not a JSON array is a protocol failure, 32.
     Result<List<GroupRun>> group(String body);
 }
