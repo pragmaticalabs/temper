@@ -127,7 +127,7 @@ public record DiskRowSink(Path rows) implements RowSink {
         return HostAdapters.bytes(file, Causes::fromThrowable)
                            .map(bytes -> new String(bytes, StandardCharsets.UTF_8))
                            .flatMap(text -> MAPPER.readString(text, RowFile.class))
-                           .flatMap(parsed -> MutantOutcome.mutantOutcome(parsed.outcome()).map(outcome -> MutantRow.mutantRow(parsed.id(),
+                           .flatMap(parsed -> MutantOutcome.mutantOutcome(parsed.outcome()).map(outcome -> MutantRow.sealedRow(parsed.id(),
                                                                                                                                outcome,
                                                                                                                                parsed.killers())));
     }

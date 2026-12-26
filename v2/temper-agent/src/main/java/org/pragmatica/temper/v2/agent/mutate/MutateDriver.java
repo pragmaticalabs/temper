@@ -138,7 +138,8 @@ public record MutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes 
         return MutantRow.mutantRow(definition.id(),
                                    outcome,
                                    ended.fold(_ -> List.<String> of(),
-                                              end -> MutantOutcomes.killers(end.run(), outcome)));
+                                              end -> MutantOutcomes.killers(end.run(), outcome)),
+                                   failure -> MutantOutcomes.expected(failure, definition.expect()));
     }
 
     private static MutantOutcome classified(MutantDef definition, Bound bound, BuildEnd end) {

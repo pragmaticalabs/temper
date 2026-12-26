@@ -86,7 +86,7 @@ public sealed interface MutantOutcomes {
                      .anyMatch(entry -> entry.covers(actual));
     }
 
-    /// #539: the failing tests of a mutant that was killed (`RED` or `KILLED-ELSEWHERE`), for the row's `killers` (the row caps and
+    /// #539: the failing tests of a mutant that was killed (`RED` or `KILLED-ELSEWHERE`), for the row's `killers` (the row cuts and
     /// orders them); every other outcome has none, so `SURVIVED` and the no-verdict outcomes carry `[]`.
     static List<String> killers(OwnRun run, MutantOutcome outcome) {
         return outcome == MutantOutcome.RED || outcome == MutantOutcome.KILLED_ELSEWHERE
