@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
-import org.pragmatica.temper.v2.agent.seam.HostPrograms;
 import org.pragmatica.temper.v2.agent.seam.HostTable;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.seam.HostTree;
@@ -16,7 +15,7 @@ import org.pragmatica.temper.v2.agent.seam.HostTree;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The entry points that read through a `HostPath` entry so no caller computes a host path (the ACCESS gate): a per-process
-/// file, a per-cgroup `find`, the directories the tree lists, and the programs.
+/// file, a per-cgroup `find` and the directories the tree lists.
 class HostTableEntryPointsTest {
     @Test
     void aPerProcessFileIsReadAtItsPidAndAgainstItsGrammar(@TempDir Path dir) {
@@ -55,24 +54,5 @@ class HostTableEntryPointsTest {
     private static Result<List<String>> record(List<String> asked, String path) {
         asked.add(path);
         return Result.success(List.of());
-    }
-
-    @Test
-    void aProgramIsAskedAboutAndRunByItsTablePath(@TempDir Path dir) {
-        var host = FakeHost.under(dir);
-        var commands = new FakeCommands().on(HostPath.ATQ.path(), 3, "out\n");
-
-        assertThat(HostPrograms.present(host.files(), HostPath.ATQ).unwrap()).as("not installed").isFalse();
-        assertThat(HostPrograms.present(host.file(HostPath.ATQ.path(), "#!/bin/sh\n").files(), HostPath.ATQ).unwrap()).as("installed").isTrue();
-        assertThat(HostPrograms.run(commands, HostPath.ATQ).unwrap().exit()).as("a non-zero exit is an answer").isEqualTo(3);
-        assertThat(commands.calls()).containsExactly(HostPath.ATQ.path());
-    }
-
-    @Test
-    void aProgramThatCannotBeStartedIsUnreadableAndNamesItsPath() {
-        var failure = HostPrograms.run(new FakeCommands().unstartable(HostPath.ATQ.path()), HostPath.ATQ);
-
-        assertThat(failure.isFailure()).isTrue();
-        assertThat(ReadKind.message(failure)).startsWith("Cannot read " + HostPath.ATQ.path() + ": ");
     }
 }

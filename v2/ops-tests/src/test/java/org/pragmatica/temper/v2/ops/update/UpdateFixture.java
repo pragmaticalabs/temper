@@ -44,7 +44,7 @@ final class UpdateFixture {
         if (premirror) {
             args.add("premirror");
         }
-        var p = HermeticProcess.builder(args).redirectErrorStream(true).start();
+        var p = HermeticProcess.start(HermeticProcess.builder(args).redirectErrorStream(true));
         var out = new String(p.getInputStream().readAllBytes());
 
         assertThat(p.waitFor(120, TimeUnit.SECONDS)).as("<<mkroot finished>>").isTrue();
@@ -93,7 +93,7 @@ final class UpdateFixture {
         var builder = HermeticProcess.cleared(new ProcessBuilder(argv));
 
         builder.environment().putAll(env);
-        return builder.redirectErrorStream(true).start();
+        return HermeticProcess.start(builder.redirectErrorStream(true));
     }
 
     /// the seam's foreign patterns (host paths, fnmatch): everything they match is treated as owned by someone other than the trusted uid

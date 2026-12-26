@@ -6,11 +6,15 @@ import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// B1 of #284 (C-V2-LAYOUT): seed-host runs temper-terms from LIB/terms and the wrapper from LIB/lib, so the provisioner installs the commit's temper-terms tree
 /// into LIB/terms after the ops/v2 tree and before seed-host (`temper-install terms` refuses until LIB exists). Same predicate as temper-install's plan_terms.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionTermsTreeTest {
     private static final String PROGRAM = "usr/local/lib/temper-v2/terms/temper-terms";
     private static final String STAND_IN = ProvisionFixture.TERMS_STAND_IN;

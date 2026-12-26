@@ -228,8 +228,8 @@ class UpdateDrainTest {
         fx.ticket("bbbbbbbbbbbb", "accept.json", "grant.json");
         fx.ticket("cccccccccccc", "accept.json");
 
-        var p = HermeticProcess.builder(List.of("/usr/bin/python3", "-I", Path.of("src", "test", "resources", "update", "book_harness.py").toAbsolutePath().toString(), UpdateFixture.SCRIPT.toString(),
-                                                 fx.dir.resolve("seam.json").toString())).redirectErrorStream(true).start();
+        var p = HermeticProcess.start(HermeticProcess.builder(List.of("/usr/bin/python3", "-I", Path.of("src", "test", "resources", "update", "book_harness.py").toAbsolutePath().toString(), UpdateFixture.SCRIPT.toString(),
+                                                 fx.dir.resolve("seam.json").toString())).redirectErrorStream(true));
         var out = new String(p.getInputStream().readAllBytes());
 
         assertThat(p.waitFor(60, TimeUnit.SECONDS)).as("<<harness finished>> %s", out).isTrue();

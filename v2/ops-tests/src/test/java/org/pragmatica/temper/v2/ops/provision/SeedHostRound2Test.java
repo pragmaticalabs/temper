@@ -8,12 +8,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// C-V284-R1 items 2-6: the exit-code contract (rc 3 is "nothing written by this run"), live-state actions decided from live state, unseed never claiming a clean exit
 /// while live state persists, a land that leaves an existing parent directory's mode alone, and a tip or rev that ends in a newline.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class SeedHostRound2Test {
     @TempDir
     Path work;

@@ -7,12 +7,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// C-T513 condition 2: no host comes up without the pinned probe images. The apply inspects each image by digest on temper's own docker, pulls the absent ones by digest, tags them with the name the
 /// ITs use and inspects again; a host that cannot hold them FAILS the apply. The digests are a copy of `PinnedImage.REQUIRED`, and this test fails when the copy and the Java differ.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class SeedHostPinnedImagesTest {
     private static final String POSTGRES = "postgres@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585";
     private static final String RYUK = "testcontainers/ryuk@sha256:dd3f023a6ed7015b3f95a49ccd65a2daf0c56e681422c12952b19a810dfa6298";
