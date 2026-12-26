@@ -8,12 +8,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// W-P1 (the sysctl drop-in, applied), W-P2 (the unit drop-in naming the wrapper; the wrapper is LIB code the installer puts in place, checked here and never written) and the invariant
 /// (C-R1-TC-PORTS-2): the host's outgoing range and docker's child-namespace range are disjoint, read as they are after the apply; an overlap is rc 3 and no ledger line.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class SeedHostPortsTest {
     private static final String CONF = "etc/sysctl.d/90-temper-ports.conf";
     private static final String WRAPPER = SeedHostFixture.WRAPPER;

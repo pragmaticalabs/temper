@@ -7,6 +7,8 @@ import java.nio.file.attribute.PosixFilePermissions;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -17,6 +19,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `ExecStart=/bin/sh /srv/temper/controller/bin/terra` as `User=temperd` needs terra to exist, to be a regular root-owned file that nobody but root can write
 /// (and no directory above it either), and to be READABLE by temperd. The exec bit is not part of it. Every case starts from a host whose controller was installed
 /// by the real `temper-install controller --live` (InstallFixture.forTemperd), because the release zip carries no unix modes and install-archive writes 0444.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class TemperdTerraTest {
     static final int REFUSED = 3;
 

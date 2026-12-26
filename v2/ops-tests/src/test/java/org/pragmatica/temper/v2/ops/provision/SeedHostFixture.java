@@ -691,7 +691,7 @@ final class SeedHostFixture {
         builder.redirectErrorStream(true);
         builder.redirectOutput(out.toFile());
 
-        var process = builder.start();
+        var process = HermeticProcess.start(builder);
 
         if (!process.waitFor(120, TimeUnit.SECONDS)) {
             process.destroyForcibly();

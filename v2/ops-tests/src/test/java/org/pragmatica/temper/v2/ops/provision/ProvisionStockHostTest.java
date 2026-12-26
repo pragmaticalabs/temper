@@ -6,6 +6,8 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -14,6 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-R1-STOCK (CTO 2026-12-07): "do not merge a provisioner that fails on the target OS". Each test feeds a fake what the real stock Ubuntu 24.04 host
 /// r1 (apt 2.8.4, systemd 255, OpenSSH 9.6) printed or held, quoted from ~/temper-wt/rehearsal/2026-12-07-staged/ (EV), and asks for the run a stock host needs.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionStockHostTest {
     @TempDir
     Path work;

@@ -1,4 +1,4 @@
-# CI runs the v2 reactor (job `v2`, and `v2-ops` with `v2-ops-sum` for the ops/v2 host-script tests, module v2/ops-tests).
+# CI runs the v2 reactor (jobs `v2-part` with their sum `v2`, and `v2-ops` with `v2-ops-sum` for the ops/v2 host-script tests, module v2/ops-tests).
 # v1 was removed from main; it is archived on branch v1-archive.
 # `ci-ok` is the one always-run check that is green only when every job above it is green; branch protection requires it.
 #
@@ -24,7 +24,7 @@
 # NOT-CODE SHORT-CIRCUIT (ruling O-1221-PROC item 3, owner 2026-12-21, extending C-HEAVY-REQ's in-job short-circuit to ci-ok's Maven jobs
 # v2 and v2-ops). One job, `scope`, runs v2/ci/touches-code.sh on a pull_request (base...head of the PR) and on a merge_group (the queue's base_sha...head_sha;
 # push and workflow_dispatch are always code) and outputs
-# `code` and `readers`. On a change of only docs/, *.md or ops/v2/provision/terms/*.toml: the v2 job skips every step after its scope line
+# `code` and `readers`. On a change of only docs/, *.md or ops/v2/provision/terms/*.toml: the v2-part and v2 jobs skip every step after their scope line
 # (no v2-reactor test reads such a file: NotCodeReadersTest), and every ops shard, fast and heavy, runs only the classes `readers` names (the
 # tests v2/ci/not-code-readers.txt lists as reading a changed file; NONE = no test). Every job still runs and reports: never a workflow
 # `paths` filter, only steps are skipped, a skip is named in the log ("not code: ..."), and the sums check exactly the classes that had to run.
@@ -51,10 +51,17 @@ concurrency:
 jobs:
   # temper v2 (S1+): its own reactor under v2/, the jbct gate included (CTO ruling C-V2-LAYOUT). It does not build v1 (C-CI-V1-FROZEN);
   # the ops/v2 host-script tests (module v2/ops-tests, no dependency on another v2 module) run in the parallel job v2-ops (12-08 speed lever).
-  v2:
+  # Split by test class across runners, never as parallel forks of one runner: heap, CPU and silence are what some of these tests measure.
+  # Every part builds every module; v2/ci/v2-shard.sh gives it the classes to leave out, and the job `v2` proves each class ran in exactly one part.
+  v2-part:
     needs: [scope]
+    name: v2-part (${{ matrix.part }}/6)
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
 
@@ -103,9 +110,13 @@ jobs:
 
       # The jar check inside the v2 build compares CI-built jars with this directory's own SHA256SUMS: self-consistent, it
       # proves the same source (above), not the hosts' bytes.
-      - name: Build and test v2
+      # The format check (jbct) runs in part 1 only: it reads the sources, not the tests.
+      - name: Build and test v2 (part ${{ matrix.part }})
         if: needs.scope.outputs.code == 'true'
-        run: mvn -B -ntp -Dmaven.repo.local=.m2-local -f v2/pom.xml install -pl '!ops-tests' -Dmaven.repo.local.tail="$RUNNER_TEMP/terra-repo"
+        run: |
+          v2/ci/v2-shard.sh ${{ matrix.part }} 6 > "$RUNNER_TEMP/excludes.txt"
+          mvn -B -ntp -Dmaven.repo.local=.m2-local -f v2/pom.xml install -pl '!ops-tests' -Dmaven.repo.local.tail="$RUNNER_TEMP/terra-repo" \
+            -Dsurefire.excludesFile="$RUNNER_TEMP/excludes.txt" -Djbct.skip=${{ matrix.part != 1 }}
 
       # The v1 Docker canary is gone (C-CI-V1-FROZEN-G2-AMEND): the v2 Testcontainers tests (temperd, e2e-tests) must FAIL, never skip, when Docker is
       # missing. Fails on `disabledWithoutDocker`, `DockerClientFactory`, an assume*/abort statement naming docker, or an @EnabledIf*/@DisabledIf*
@@ -120,19 +131,60 @@ jobs:
         if: needs.scope.outputs.code == 'true'
         run: v2/check-testcases.sh
 
-      - name: Testcase counts (surefire, failsafe)
+      # One line per report: "<class> <testcases>", a nested class under its own name.
+      - name: Part testcase list
         if: needs.scope.outputs.code == 'true' && always()
-        run: for k in surefire failsafe; do echo "$k $(find v2 -path "*/target/$k-reports/TEST-*.xml" -exec grep -o '<testcase[ >]' {} + | wc -l)"; done
+        run: |
+          find v2 -path '*/target/surefire-reports/TEST-*.xml' | while read -r f; do
+            c=${f##*/TEST-}; echo "${c%.xml} $(grep -o '<testcase[ >]' "$f" | wc -l)"
+          done | LC_ALL=C sort > v2-part-${{ matrix.part }}.txt
+          awk '{t+=$2} END {print NR, "reports,", t+0, "testcases"}' v2-part-${{ matrix.part }}.txt
+
+      - name: Upload the part testcase list
+        if: needs.scope.outputs.code == 'true' && always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: v2-part-${{ matrix.part }}
+          path: v2-part-${{ matrix.part }}.txt
 
       - name: Test reports
         if: needs.scope.outputs.code == 'true' && failure()
         uses: actions/upload-artifact@v7
         with:
-          name: v2-test-reports
+          name: v2-test-reports-${{ matrix.part }}
           path: |
             v2/**/target/surefire-reports*/
             v2/**/target/failsafe-reports*/
           if-no-files-found: ignore
+
+  # The sum of the parts, under the name ci-ok and temper-release require: every v2 test class (v2-shard.sh classes) ran in exactly one part.
+  v2:
+    needs: [scope, v2-part]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Scope
+        run: |
+          echo "scope code=${{ needs.scope.outputs.code }}"
+          [ "${{ needs.scope.outputs.code }}" = true ] || echo "not code: the parts ran no test, so there is nothing to sum"
+
+      - uses: actions/download-artifact@v7
+        if: needs.scope.outputs.code == 'true'
+        with:
+          pattern: v2-part-*
+          merge-multiple: true
+
+      - name: Every class ran in exactly one part
+        if: needs.scope.outputs.code == 'true'
+        run: |
+          v2/ci/v2-shard.sh classes > want.txt
+          for f in v2-part-*.txt; do sed 's/[$ ].*//' "$f" | LC_ALL=C sort -u; done | LC_ALL=C sort > ran.txt   # a nested class counts as its outer class, once per part
+          cat v2-part-*.txt | awk '{t+=$2} END {print "part sum:", t+0, "testcases"}'
+          dup=$(uniq -d ran.txt); miss=$(LC_ALL=C comm -13 ran.txt want.txt); extra=$(LC_ALL=C comm -23 <(uniq ran.txt) want.txt)
+          echo "classes: want $(wc -l < want.txt), ran $(wc -l < ran.txt)"
+          [ -z "$dup$miss$extra" ] || { echo "duplicated: $dup"; echo "missing: $miss"; echo "unexpected: $extra"; exit 1; }
 
   # The ops/v2 host-script tests, split from the v2 job and sharded across runners (12-08 speed levers; surefire and failsafe, bash
   # and /usr/bin/python3 on the runner). ops-tests depends on no other v2 module, so building it alone tests the same code. Shards

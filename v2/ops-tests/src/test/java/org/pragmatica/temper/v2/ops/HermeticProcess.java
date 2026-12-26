@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.ops;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -75,6 +76,23 @@ public final class HermeticProcess {
     public static ProcessBuilder cleared(ProcessBuilder builder) {
         builder.environment().clear();
         return builder;
+    }
+
+    /// Starts the child. A test class that runs concurrently (`@Execution(CONCURRENT)`) writes an executable (the installed script, a fake tool) and then starts it while
+    /// another thread is starting a child: that child holds every inherited descriptor, the write one included, until its spawn helper closes them, and an exec of the file
+    /// in that window fails with ETXTBSY ("error=26, Text file busy"). Only that start failure is retried; the child never ran, so nothing the test checks has happened yet.
+    public static Process start(ProcessBuilder builder) throws IOException, InterruptedException {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return builder.start();
+            } catch (IOException e) {
+                if (attempt == 10 || e.getMessage() == null || !e.getMessage().contains("error=26,")) {
+                    throw e;
+                }
+
+                Thread.sleep(20L * attempt);
+            }
+        }
     }
 
     /// True when `name` is a host variable: an exact HOST_NAMES entry or a HOST_PREFIXES family member.
