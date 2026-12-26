@@ -20,6 +20,8 @@ public sealed interface BaselineMixins {
 
     /// temper#624: only a slot job's `accept.json` has the key.
     abstract class AcceptRecordMixin {
+        AcceptRecordMixin() {}
+
         @JsonInclude(JsonInclude.Include.NON_EMPTY)
         abstract Option<Boolean> slot();
     }
