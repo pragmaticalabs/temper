@@ -142,6 +142,15 @@ class ShowBriefTest {
         assertThat(answer.out()).isEqualTo("t10000000000 SEALED LOST(host-oom)(oom) sf 120/0/3 fs 8/0/0\n");
     }
 
+    /// The cut verdict no longer shows the cause that stood past the cut, so the cause is appended.
+    @Test
+    void aCauseCutOffTheEndOfALongVerdict_isStillShown() {
+        var verdict = "V".repeat(70) + "(oom)";
+        var answer = brief(sealed(verdict, "oom", record(0, "", 0, "")));
+
+        assertThat(answer.out()).contains("V".repeat(60) + "…(oom) sf 120/0/3");
+    }
+
     @Test
     void mutateWithNineRows_isCutToRowsThatFitWithAKCount() {
         var rows = IntStream.rangeClosed(1, 9)

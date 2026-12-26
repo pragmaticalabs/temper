@@ -1,0 +1,174 @@
+#!/usr/bin/python3 -I
+"""isolation-residue: what the retired privilege-isolation layer left on this host, and its removal (temper#325).
+
+    sudo isolation-residue            print one line per item: `present` or `absent`; nothing is written
+    sudo isolation-residue --live     remove what is present, then read again and print the result
+
+Items: /etc/sudoers.d/temper-gate, the files host-gates.rows, admins, exceptions, seed-stage and drift-baseline.json in /etc/temper,
+/etc/cron.allow, /etc/at.allow, and the system account tpc.
+
+--live is refused, with nothing removed, while the installed agent is one that still asks whether temper may use cron or at (its jar holds
+drift/EntryPoints.class): without the two allow files that agent reports a drift at every poll and accepts no work. It is refused too while the installed
+/usr/local/lib/temper-v2/install/temper-update is one that requires the two files: it would refuse every later update. The account tpc is
+removed only if /etc/temper/provisioned names it with the uid it has now, so an account somebody else made is never deleted;
+its line goes from that file with it. The two allow
+files are printed whole, so that they can be written back: with them gone cron and at answer to the distribution's own defaults again.
+
+--root DIR reads and writes below DIR (tests): no root needed, and userdel is DIR/usr/sbin/userdel.
+Exit: 0 done (a dry run always), 1 something is still there after --live, 2 usage, 3 refused.
+"""
+import argparse
+import os
+import stat
+import subprocess
+import sys
+import zipfile
+
+ALLOW = ("etc/cron.allow", "etc/at.allow")
+FILES = ("etc/sudoers.d/temper-gate", "etc/temper/host-gates.rows", "etc/temper/admins", "etc/temper/exceptions", "etc/temper/seed-stage",
+         "etc/temper/drift-baseline.json") + ALLOW
+ACCOUNT = "tpc"
+FENCE_CLASS = "org/pragmatica/temper/v2/agent/drift/EntryPoints.class"
+UPDATER = "usr/local/lib/temper-v2/install/temper-update"
+UPDATER_READY = b"An absent list is not a refusal."  # what an updater that works without the allow files says of them
+
+
+class Refuse(Exception):
+    pass
+
+
+def account(root, name):
+    """(uid, home) of the account `name`, or None"""
+    with open(os.path.join(root, "etc/passwd"), encoding="utf-8", errors="replace") as f:
+        for line in f:
+            field = line.rstrip("\n").split(":")
+            if field[0] == name and len(field) == 7:
+                return field[2], field[5]
+    return None
+
+
+def recorded(root, name, uid):
+    try:
+        with open(os.path.join(root, "etc/temper/provisioned"), encoding="utf-8") as f:
+            return [name, uid] in [line.split() for line in f]
+    except FileNotFoundError:
+        return False
+
+
+def present(root, path):
+    """a regular file is there; anything else at that path is refused, never removed"""
+    try:
+        mode = os.lstat(os.path.join(root, path)).st_mode
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(mode):
+        raise Refuse("/%s is not a regular file" % path)
+    return True
+
+
+def report(root):
+    """print one line per item; the number of items present"""
+    found = 0
+    for path in FILES:
+        there = present(root, path)
+        found += there
+        print("%-8s /%s" % ("present" if there else "absent", path))
+        if there and path in ALLOW:
+            with open(os.path.join(root, path), encoding="utf-8", errors="replace") as f:
+                print("".join("           | %s\n" % line for line in f.read().splitlines()), end="")
+    entry = account(root, ACCOUNT)
+    print("%-8s account %s%s" % (("present", ACCOUNT, " (uid %s)" % entry[0]) if entry else ("absent", ACCOUNT, "")))
+    return found + (entry is not None)
+
+
+def check_agent(root):
+    entry = account(root, "temper")
+    base = os.path.join(root, entry[1].lstrip("/"), ".temper") if entry else None
+    if base is None or not os.path.lexists(os.path.join(base, "agent")):
+        print("agent    not installed")
+        return
+    try:
+        directory = os.path.basename(os.readlink(os.path.join(base, "agent")))
+        with zipfile.ZipFile(os.path.join(base, directory, "agent.jar")) as jar:
+            fenced = FENCE_CLASS in jar.namelist()
+    except (OSError, zipfile.BadZipFile) as e:
+        raise Refuse("the installed agent's jar cannot be read: %s" % e)
+    if fenced:
+        raise Refuse("the installed agent (%s) still asks for the cron and at refusal: install a newer agent first" % directory)
+    print("agent    %s does not need the allow files" % directory)
+
+
+def check_updater(root):
+    try:
+        with open(os.path.join(root, UPDATER), "rb") as f:
+            ready = UPDATER_READY in f.read()
+    except FileNotFoundError:
+        print("updater  not installed")
+        return
+    except OSError as e:
+        raise Refuse("the installed temper-update cannot be read: %s" % e)
+    if not ready:
+        raise Refuse("the installed temper-update requires the cron and at allow files: update the host first")
+    print("updater  does not need the allow files")
+
+
+def forget(root, name, uid):
+    """drop the line `name uid` from /etc/temper/provisioned, by a rename"""
+    path = os.path.join(root, "etc/temper/provisioned")
+    with open(path, encoding="utf-8") as f:
+        kept = [line for line in f if line.split() != [name, uid]]
+    old = os.stat(path)
+    fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("".join(kept))
+        f.flush()
+        os.fchown(f.fileno(), old.st_uid, old.st_gid)
+        os.fchmod(f.fileno(), stat.S_IMODE(old.st_mode))
+        os.fsync(f.fileno())
+    os.rename(path + ".new", path)
+
+
+def remove(root):
+    check_agent(root)
+    check_updater(root)
+    entry = account(root, ACCOUNT)
+    if entry and not recorded(root, ACCOUNT, entry[0]):
+        raise Refuse("the account %s (uid %s) is not recorded in /etc/temper/provisioned" % (ACCOUNT, entry[0]))
+    for path in [p for p in FILES if present(root, p)]:
+        os.unlink(os.path.join(root, path))
+        print("removed  /%s" % path)
+    if entry:
+        done = subprocess.run([os.path.join(root, "usr/sbin/userdel"), ACCOUNT], stdin=subprocess.DEVNULL, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
+        if done.returncode != 0:
+            print("FAILED   userdel %s: exit %d" % (ACCOUNT, done.returncode))
+            return
+        print("removed  account %s" % ACCOUNT)
+        forget(root, ACCOUNT, entry[0])
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="isolation-residue", allow_abbrev=False)
+    parser.add_argument("--live", action="store_true")
+    parser.add_argument("--root", default="/")
+    args = parser.parse_args(argv)
+    if args.root == "/" and os.geteuid() != 0:
+        print("REFUSED: run it as root", file=sys.stderr)
+        return 3
+    try:
+        found = report(args.root)
+        if not args.live:
+            print("dry run: %d present, nothing removed" % found)
+            return 0
+        remove(args.root)
+        sys.stdout.flush()
+        left = report(args.root)
+    except Refuse as e:
+        sys.stdout.flush()
+        print("REFUSED: %s" % e, file=sys.stderr)
+        return 3
+    print("live run: %d left" % left)
+    return 1 if left else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

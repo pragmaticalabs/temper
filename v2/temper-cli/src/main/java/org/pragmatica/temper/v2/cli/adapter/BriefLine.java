@@ -133,8 +133,8 @@ public sealed interface BriefLine {
                                            .isPresent()
                ? id
                 + " " + state + served.verdict()
-                                      .map(v -> " " + cut(v, MAX_FIELD) + causeSuffix(v,
-                                                                                      served.cause()))
+                                      .map(v -> " " + verdictText(cut(v, MAX_FIELD),
+                                                                  served.cause()))
                                       .or("") + result(served) + windowNote(served) + booked(served)
                : id
                 + " " + state + served.lane()
@@ -154,6 +154,11 @@ public sealed interface BriefLine {
 
     private static String gib(long bytes) {
         return String.format(Locale.ROOT, "%.1f", bytes / (double)(1L << 30));
+    }
+
+    /// The verdict as printed, and the cause after it unless the printed text already shows it.
+    private static String verdictText(String shown, Option<String> cause) {
+        return shown + causeSuffix(shown, cause);
     }
 
     private static String causeSuffix(String verdict, Option<String> cause) {

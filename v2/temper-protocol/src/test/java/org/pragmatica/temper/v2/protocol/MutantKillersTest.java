@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.protocol;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.json.JsonMapper;
@@ -16,8 +17,8 @@ import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// #539: the block's `killers` is additive evidence. An older record without it still reads (empty killers), a mutant keeps at most
-/// five killers in lexicographic order, and no verdict rule reads it.
+/// #539: the block's `killers` is additive evidence. An older record without it still reads (empty killers), a mutant keeps five
+/// killers, the expected ones first and never cut, and no verdict rule reads it.
 class MutantKillersTest {
     private static final JsonMapper MAPPER = ProtocolJson.mapper();
 
@@ -32,7 +33,7 @@ class MutantKillersTest {
 
     @Test
     void aBlockWithKillers_isWrittenAndReadBack() {
-        var block = MutateBlock.mutateBlock(List.of(MutantRow.mutantRow("m1", MutantOutcome.RED, List.of("a.A#t")),
+        var block = MutateBlock.mutateBlock(List.of(MutantRow.sealedRow("m1", MutantOutcome.RED, List.of("a.A#t")),
                                                     MutantRow.mutantRow("m2", MutantOutcome.SURVIVED))).unwrap();
         var json = MAPPER.writeAsString(block).unwrap();
 
@@ -45,10 +46,27 @@ class MutantKillersTest {
     @Test
     void aMutantWithSevenFailures_keepsTheFirstFiveInLexicographicOrder() {
         var failures = IntStream.rangeClosed(1, 7).mapToObj(i -> "a.T#m" + (8 - i)).toList();
-        var row = MutantRow.mutantRow("m1", MutantOutcome.RED, failures);
+        var row = MutantRow.mutantRow("m1", MutantOutcome.RED, failures, _ -> false);
 
         assertThat(row.killers()).containsExactly("a.T#m1", "a.T#m2", "a.T#m3", "a.T#m4", "a.T#m5");
-        assertThat(MutantRow.mutantRow("m1", MutantOutcome.RED, List.of("a.T#x", "a.T#x")).killers()).containsExactly("a.T#x");
+        assertThat(MutantRow.mutantRow("m1", MutantOutcome.RED, List.of("a.T#x", "a.T#x"), _ -> false).killers()).containsExactly("a.T#x");
+    }
+
+    @Test
+    void theExpectedFailures_comeFirst_andTheOthersFillTheRest() {
+        var failures = List.of("a.T#m1", "a.T#m2", "a.T#m3", "a.T#m4", "a.T#m5", "a.T#m6", "z.T#wanted");
+        var row = MutantRow.mutantRow("m1", MutantOutcome.RED, failures, "z.T#wanted"::equals);
+
+        assertThat(row.killers()).containsExactly("z.T#wanted", "a.T#m1", "a.T#m2", "a.T#m3", "a.T#m4");
+    }
+
+    @Test
+    void moreExpectedFailuresThanTheLimit_areAllKept() {
+        var expected = IntStream.rangeClosed(1, 7).mapToObj(i -> "z.T#w" + i).toList();
+        var failures = Stream.concat(Stream.of("a.T#other"), expected.stream()).toList();
+        var row = MutantRow.mutantRow("m1", MutantOutcome.RED, failures, expected::contains);
+
+        assertThat(row.killers()).containsExactlyElementsOf(expected);
     }
 
     @Test

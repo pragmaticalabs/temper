@@ -15,15 +15,15 @@ import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import tools.jackson.databind.JsonNode;
 
 
-/// The default `temper queue` (#504): every live row as served, then the newest `keep` sealed rows by `submitted_at`. Rows are
+/// The default `temper queue` (#504): every live row as served, then the newest `keep` sealed or ingested rows by `submitted_at`. Rows are
 /// printed as the controller served them (the same objects, only fewer); a body that is not a JSON array is a protocol failure (32).
 public sealed interface QueueBound {
-    static Result<Bounded> bounded(List<String> live, String sealed, int keep) {
+    static Result<Bounded> bounded(List<String> live, List<String> sealed, int keep) {
         return rowsOf(live).flatMap(liveRows -> withSealed(liveRows, sealed, keep));
     }
 
-    private static Result<Bounded> withSealed(List<JsonNode> live, String sealed, int keep) {
-        return rowsOf(List.of(sealed)).map(sealedRows -> assemble(live, sealedRows, keep));
+    private static Result<Bounded> withSealed(List<JsonNode> live, List<String> sealed, int keep) {
+        return rowsOf(sealed).map(sealedRows -> assemble(live, sealedRows, keep));
     }
 
     private static Bounded assemble(List<JsonNode> liveReads, List<JsonNode> sealedRead, int keep) {
