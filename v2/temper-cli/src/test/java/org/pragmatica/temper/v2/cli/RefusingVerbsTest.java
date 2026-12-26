@@ -96,6 +96,7 @@ class RefusingVerbsTest {
         table.put("show", List.of("show", "t10000000000"));
         table.put("log", List.of("log", "t10000000000"));
         table.put("reports", List.of("reports", "t10000000000"));
+        table.put("fetch", List.of("fetch", "t10000000000", "fetched-nothing"));
         table.put("cancel", List.of("cancel", "t10000000000", "--lane", "lane-a"));
         table.put("queue", List.of("queue"));
         table.put("hosts", List.of("hosts"));
