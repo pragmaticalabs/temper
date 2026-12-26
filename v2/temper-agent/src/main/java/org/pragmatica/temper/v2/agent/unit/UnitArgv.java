@@ -43,8 +43,8 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
     public static final String JOBS = "jobs";
     public static final String JOB_TEMP = "tmp";
     /// The memory the mutate driver itself needs inside the unit (`D` of the cgroup tree, MU1): the driver's JVM and its stdin-held builds' launch. MARKED GUESS: 512 MiB; a measurement on a host settles it.
-    public static final long MUTATE_DRIVER_NEED = 512L << 20;
-    private static final long GIB = 1L << 30;
+    public static final long MUTATE_DRIVER_NEED = 512L<< 20;
+    private static final long GIB = 1L<< 30;
     private static final String PROGRAM = "systemd-run";
 
     /// The properties that make Maven run no test.
