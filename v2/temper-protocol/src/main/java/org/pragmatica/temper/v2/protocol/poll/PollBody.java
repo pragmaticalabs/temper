@@ -20,6 +20,7 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// kind this controller does not know never fails the read of the whole poll (`Host.runs` reads them).
 /// `mirrors` (#565) names the repositories (`owner/name`) this agent holds a usable mirror of. Absent, the agent does not know the field; an empty list says it
 /// holds none. More than `MAX_MIRRORS` names, or one that is no repository name, refuses the poll.
+/// `slot_free` (temper#624) is the room of the small slot in bytes, stated only while the answer switches the slot on; never below zero.
 public record PollBody(long epoch,
                        String agentVersion,
                        String termsSha256,
@@ -36,10 +37,13 @@ public record PollBody(long epoch,
                        List<Sealed> sealed,
                        List<String> localAlarms,
                        Option<List<String>> kinds,
-                       Option<List<String>> mirrors) {
+                       Option<List<String>> mirrors,
+                       Option<Long> slotFree) {
     public static final int MAX_MIRRORS = 64;
 
     private static final Cause NEGATIVE_RESIDUE = Causes.cause("pinned_residue is a byte count and cannot be negative");
+
+    private static final Cause NEGATIVE_SLOT = Causes.cause("slot_free is a byte count and cannot be negative");
 
     private static final Cause BAD_MIRRORS = Causes.cause("mirrors holds at most " + MAX_MIRRORS
                                                          + " names, each owner/name");
@@ -60,9 +64,11 @@ public record PollBody(long epoch,
                     List<Sealed> sealed,
                     List<String> localAlarms,
                     Option<List<String>> kinds,
-                    Option<List<String>> mirrors) {
+                    Option<List<String>> mirrors,
+                    Option<Long> slotFree) {
         Verify.ensure(pinnedResidue, Verify.Is::nonNegative, NEGATIVE_RESIDUE).unwrap();
         Verify.ensure(mirrors, PollBody::mirrorsFit, BAD_MIRRORS).unwrap();
+        Verify.ensure(slotFree, PollBody::slotFits, NEGATIVE_SLOT).unwrap();
         accepted = List.copyOf(accepted);
         held = List.copyOf(held);
         refused = List.copyOf(refused);
@@ -88,6 +94,7 @@ public record PollBody(long epoch,
         this.localAlarms = localAlarms;
         this.kinds = kinds;
         this.mirrors = mirrors;
+        this.slotFree = slotFree;
         Components.nonNull(this);
     }
 
@@ -123,6 +130,7 @@ public record PollBody(long epoch,
              sealed,
              localAlarms,
              Option.none(),
+             Option.none(),
              Option.none());
     }
 
@@ -144,7 +152,8 @@ public record PollBody(long epoch,
                             sealed,
                             localAlarms,
                             Option.some(running.stream().map(JobKind::text).toList()),
-                            mirrors);
+                            mirrors,
+                            slotFree);
     }
 
     /// This poll naming `held` as the repositories its agent holds a mirror of.
@@ -165,7 +174,35 @@ public record PollBody(long epoch,
                             sealed,
                             localAlarms,
                             kinds,
-                            Option.some(held));
+                            Option.some(held),
+                            slotFree);
+    }
+
+    /// This poll stating `room` bytes for the small slot, or, with none, stating nothing about it.
+    public PollBody withSlotFree(Option<Long> room) {
+        return new PollBody(epoch,
+                            agentVersion,
+                            termsSha256,
+                            h,
+                            free,
+                            pinnedResidue,
+                            diskFree,
+                            reserveUsed,
+                            partitions,
+                            accepted,
+                            held,
+                            refused,
+                            unknown,
+                            sealed,
+                            localAlarms,
+                            kinds,
+                            mirrors,
+                            room);
+    }
+
+    private static boolean slotFits(Option<Long> room) {
+        return room.filter(bytes -> bytes < 0)
+                   .isEmpty();
     }
 
     private static boolean mirrorsFit(Option<List<String>> mirrors) {

@@ -88,4 +88,23 @@ public sealed interface AdminError extends HttpError {
             return Option.some(Causes.cause(message));
         }
     }
+
+    record SmallSlotBelowFloor(String host, Long bytes, String message) implements AdminError {
+        static final Fn2<SmallSlotBelowFloor, String, Long> FACTORY = Causes.forTwoValues("Host %s has %s bytes for jobs: below 20 GiB",
+                                                                                          SmallSlotBelowFloor::new);
+
+        public static SmallSlotBelowFloor smallSlotBelowFloor(String host, long bytes) {
+            return FACTORY.apply(host, bytes);
+        }
+
+        @Override
+        public HttpStatus status() {
+            return HttpStatus.CONFLICT;
+        }
+
+        @Override
+        public Option<Cause> source() {
+            return Option.some(Causes.cause(message));
+        }
+    }
 }

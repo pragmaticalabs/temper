@@ -20,6 +20,8 @@ public interface Wire {
     Result<String> booking(String mode, String cause);
     /// `POST /api/v1/hosts/{h}/overbook` (O-1224): `percent` is a number with its `jobs`, or `off` without; the key must hold the admin role.
     Result<String> overbook(String host, String percent, Option<String> jobs, String cause);
+    /// `POST /api/v1/hosts/{h}/small-slot` (temper#624): `set` is `on` or `off`; the key must hold the admin role.
+    Result<String> smallSlot(String host, String set, String cause);
     /// `POST /api/v1/sources`: stores the bundle's bytes and answers the sha256 the controller names them by.
     Result<String> upload(byte[] bundle);
     /// `POST /api/v1/tickets`: the submit body (JSON) in, the controller's answer (JSON) out.

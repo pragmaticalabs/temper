@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/// The three-way presence read for a file that is not read as text (C-S2-HOSTREAD M2, lead's decision for the program `atq`):
+/// The three-way presence read for a file that is not read as text (an archive, an upload):
 /// `true` when the host answers the file's attributes, `false` on no such file or directory, `Unreadable` for every other way the
 /// question can end. Nothing is decoded (a binary is present though its text cannot be decoded) and nothing is probed (a
 /// directory that cannot be entered is `Unreadable`, never "not there").

@@ -37,7 +37,8 @@ public sealed interface TicketRows {
                    + " t.dedup_key, t.dedup_key IS NOT NULL AS dedup_key_set, t.last_seq, t.state, t.state_detail::text AS state_detail,"
                    + " t.state_detail IS NOT NULL AS state_detail_set, t.lane, t.parent, t.parent IS NOT NULL AS parent_set, t.rebook_of, t.rebook_of IS NOT NULL AS rebook_of_set, t.rebook_avoid,"
                    + " t.rebook_avoid IS NOT NULL AS rebook_avoid_set, t.rebook_hard, t.rebook_final,"
-                   + " t.sealed_hash IS NOT NULL AS sealed_hash_set";
+                   + " t.sealed_hash IS NOT NULL AS sealed_hash_set,"
+                   + " t.budget_learned, t.budget_learned IS NOT NULL AS budget_learned_set, t.slot_small, t.slot_small IS NOT NULL AS slot_small_set";
 
     String SELECT_ROWS = "SELECT " + COLUMNS + " FROM tickets t";
 
@@ -51,10 +52,10 @@ public sealed interface TicketRows {
 
     /// The `submit` row: `pin` and `dedup_key` are written through `NULLIF(?, '')` (none is the empty text, which neither a
     /// host name nor a key's JSON can be; `parent` likewise, an empty one being refused at parse; `budget_learned` through
-    /// `NULLIF(?, -1)`), so no parameter is ever a null.
+    /// `NULLIF(?, -1)`), so no parameter is ever a null. `slot_small` is always written: the answer of this submit (temper#624).
     String INSERT = "INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, pin, source, dedup_key, last_seq, state,"
-                  + " state_detail, lane, parent, budget_learned) VALUES (?, ?::jsonb, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), 0, ?, ?::jsonb, ?,"
-                  + " NULLIF(?, ''), NULLIF(?, -1))";
+                  + " state_detail, lane, parent, budget_learned, slot_small) VALUES (?, ?::jsonb, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), 0, ?,"
+                  + " ?::jsonb, ?, NULLIF(?, ''), NULLIF(?, -1), ?)";
 
     /// The V011 columns of a row as read: the original's id and the host to avoid (none for a ticket that is not a re-book), and the two flags.
     record Rebooked(Option<String> of, Option<String> avoid, boolean hard, boolean exhausted) {
@@ -72,6 +73,22 @@ public sealed interface TicketRows {
                                                                                                  host,
                                                                                                  hard,
                                                                                                  exhausted)));
+        }
+    }
+
+    /// The V017 and V013 columns a row's forecast is read from (temper#624): `slot_small` and `budget_learned`.
+    record Forecasted(Option<Boolean> small, Option<Long> learned) {
+        public static final Forecasted NONE = new Forecasted(Option.none(), Option.none());
+
+        public static Forecasted forecasted(Option<Boolean> small, Option<Long> learned) {
+            return new Forecasted(small, learned);
+        }
+
+        /// None for a row without `slot_small` (written before V017): it is offered as before. The peak is the learned booking
+        /// where one was computed, else the booked budget, and never above the budget.
+        Option<Submission.Forecast> forecast(long budget) {
+            return small.map(isSmall -> Submission.Forecast.forecast(Math.min(learned.or(budget), budget),
+                                                                     isSmall));
         }
     }
 
@@ -103,7 +120,8 @@ public sealed interface TicketRows {
                String lane,
                Option<VerifiedRecord> verified,
                Rebooked rebooked,
-               Option<String> parent) {
+               Option<String> parent,
+               Forecasted forecasted) {
         public static Raw raw(String id,
                               String spec,
                               int priority,
@@ -133,7 +151,8 @@ public sealed interface TicketRows {
                            lane,
                            verified,
                            Rebooked.NONE,
-                           Option.none());
+                           Option.none(),
+                           Forecasted.NONE);
         }
 
         /// The columns of a row read without its record (the [#SELECT_ROWS] shape).
@@ -182,7 +201,8 @@ public sealed interface TicketRows {
                            lane,
                            record,
                            rebooked,
-                           parent);
+                           parent,
+                           forecasted);
         }
 
         Raw withRebooked(Rebooked link) {
@@ -201,7 +221,8 @@ public sealed interface TicketRows {
                            lane,
                            verified,
                            link,
-                           parent);
+                           parent,
+                           forecasted);
         }
 
         Raw withParent(Option<String> asking) {
@@ -220,7 +241,28 @@ public sealed interface TicketRows {
                            lane,
                            verified,
                            rebooked,
-                           asking);
+                           asking,
+                           forecasted);
+        }
+
+        Raw withForecasted(Forecasted columns) {
+            return new Raw(id,
+                           spec,
+                           priority,
+                           submittedAt,
+                           deadline,
+                           budget,
+                           pin,
+                           source,
+                           dedupKey,
+                           lastSeq,
+                           state,
+                           stateDetail,
+                           lane,
+                           verified,
+                           rebooked,
+                           parent,
+                           columns);
         }
 
         Result<Stored> parsed() {
@@ -260,7 +302,7 @@ public sealed interface TicketRows {
                                                                      pinned,
                                                                      source,
                                                                      key,
-                                                                     link),
+                                                                     link).withForecast(forecasted.forecast(budget)),
                                                lastSeq,
                                                current,
                                                refused),
@@ -333,11 +375,12 @@ public sealed interface TicketRows {
     }
 
     /// The values of [#INSERT], in its order: the ticket as `submit` leaves it (`WAITING`, sequence 0) in `lane`, asked for by `parent`,
-    /// with the booking `learned` for it (#576), when one was.
+    /// with the booking `learned` for it (#576), when one was, and whether it is `small` enough for the slot (temper#624).
     static Result<Object[]> insertParameters(Submission submission,
                                              String lane,
                                              Option<String> parent,
-                                             Option<Long> learned) {
+                                             Option<Long> learned,
+                                             boolean small) {
         return Result.all(ProtocolJson.mapper().writeAsString(submission.spec()),
                           Parsing.optionally(submission.dedupKey(),
                                              key -> ProtocolJson.mapper().writeAsString(key)),
@@ -347,7 +390,7 @@ public sealed interface TicketRows {
                                                                                                                        .value(), submission.deadline()
                                                                                                                                            .value(), submission.budget(), submission.pin()
                                                                                                                                                                                     .map(HostName::text)
-                                                                                                                                                                                    .or(""), submission.source(), key.or(""), state.state(), state.detail(), lane, parent.or(""), learned.or(-1L)});
+                                                                                                                                                                                    .or(""), submission.source(), key.or(""), state.state(), state.detail(), lane, parent.or(""), learned.or(-1L), small});
     }
 
     private static Result<Raw> columns(RowAccessor row) {
@@ -366,7 +409,8 @@ public sealed interface TicketRows {
                           row.getString("lane"))
                      .map(Raw::columns)
                      .flatMap(raw -> rebookedOf(row).map(raw::withRebooked))
-                     .flatMap(raw -> Parsing.nullable(row, "parent", String.class).map(raw::withParent));
+                     .flatMap(raw -> Parsing.nullable(row, "parent", String.class).map(raw::withParent))
+                     .flatMap(raw -> forecastedOf(row).map(raw::withForecasted));
     }
 
     private static Result<Rebooked> rebookedOf(RowAccessor row) {
@@ -375,6 +419,12 @@ public sealed interface TicketRows {
                           row.getBoolean("rebook_hard"),
                           row.getBoolean("rebook_final"))
                      .map(Rebooked::rebooked);
+    }
+
+    private static Result<Forecasted> forecastedOf(RowAccessor row) {
+        return Result.all(Parsing.nullable(row, "slot_small", Boolean.class),
+                          Parsing.nullable(row, "budget_learned", Long.class))
+                     .map(Forecasted::forecasted);
     }
 
     private static Result<Object[]> update(Ticket row) {

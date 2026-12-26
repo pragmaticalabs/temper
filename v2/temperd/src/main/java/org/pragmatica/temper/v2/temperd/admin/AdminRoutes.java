@@ -29,6 +29,7 @@ import org.pragmatica.temper.v2.temperd.admin.Admin.BookingCommand;
 import org.pragmatica.temper.v2.temperd.admin.Admin.CancelCommand;
 import org.pragmatica.temper.v2.temperd.admin.Admin.HostCommand;
 import org.pragmatica.temper.v2.temperd.admin.Admin.OverbookCommand;
+import org.pragmatica.temper.v2.temperd.admin.Admin.SmallSlotCommand;
 import org.pragmatica.temper.v2.temperd.admin.Admin.PrioCommand;
 
 import static org.pragmatica.lang.Option.option;
@@ -44,6 +45,7 @@ import static org.pragmatica.lang.Option.option;
 /// `POST /api/v1/tickets/{id}/cancel` stays the lane's own), `POST /api/v1/lanes/{l}/prio?prio=N`.
 /// `POST /api/v1/admin/booking/{off|shadow|on}` (#576).
 /// `POST /api/v1/hosts/{h}/overbook?percent=N&jobs=N`, or `?percent=off` (O-1224; the place of the values is a MARKED GUESS).
+/// `POST /api/v1/hosts/{h}/small-slot?set=on|off` (temper#624; MARKED GUESS likewise).
 /// The core's refusals keep their own types and get their status here: a transition the host's state does not allow and a cancel of
 /// a sealed ticket are `409`, like an overbooking of a host below the floor; a pair out of its bounds is `400`. Each travels as the origin of its
 /// answer, which is what the router renders as the problem detail the CLI prints.
@@ -54,6 +56,7 @@ public record AdminRoutes() implements SliceRouterFactory<Admin> {
     static final String PRIO = "prio";
     static final String PERCENT = "percent";
     static final String JOBS = "jobs";
+    static final String SET = "set";
 
     @Override
     public Class<Admin> sliceType() {
@@ -84,7 +87,8 @@ public record AdminRoutes() implements SliceRouterFactory<Admin> {
                                                        cancelRoute(slice),
                                                        prioRoute(slice),
                                                        bookingRoute(slice),
-                                                       overbookRoute(slice)),
+                                                       overbookRoute(slice),
+                                                       smallSlotRoute(slice)),
                                errors(),
                                ProtocolJson.mapper(),
                                mountMode);
@@ -167,6 +171,20 @@ public record AdminRoutes() implements SliceRouterFactory<Admin> {
                                                                                                                                         keyOf(request),
                                                                                                                                         queryOf(request,
                                                                                                                                                 CAUSE)))))
+                                             .withSecurity(SecurityPolicy.roleRequired(ADMIN_ROLE))
+                                             .asJson());
+    }
+
+    private static Route<Acted> smallSlotRoute(Admin slice) {
+        return Route.withRequestContext(Route.<Handler<Acted>> post("/api/v1/hosts/")
+                                             .withPath(PathParameter.aString(),
+                                                       PathParameter.spacer("small-slot"))
+                                             .to((host, _) -> Promise.success(request -> slice.smallSlot(SmallSlotCommand.smallSlotCommand(host,
+                                                                                                                                           queryOf(request,
+                                                                                                                                                   SET),
+                                                                                                                                           keyOf(request),
+                                                                                                                                           queryOf(request,
+                                                                                                                                                   CAUSE)))))
                                              .withSecurity(SecurityPolicy.roleRequired(ADMIN_ROLE))
                                              .asJson());
     }

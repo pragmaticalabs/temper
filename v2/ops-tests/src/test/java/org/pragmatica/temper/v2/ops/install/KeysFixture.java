@@ -288,7 +288,7 @@ final class KeysFixture {
         Process process;
 
         try {
-            process = HermeticProcess.builder(command, Map.of("PATH", "/usr/bin:/bin", "LC_ALL", "C", "HOME", work.toString())).directory(work.toFile()).start();
+            process = HermeticProcess.start(HermeticProcess.builder(command, Map.of("PATH", "/usr/bin:/bin", "LC_ALL", "C", "HOME", work.toString())).directory(work.toFile()));
         } catch (IOException e) {
             return new Out(127, "", "cannot start " + script + ": " + e.getMessage());
         }

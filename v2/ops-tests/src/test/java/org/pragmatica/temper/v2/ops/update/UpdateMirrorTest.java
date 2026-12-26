@@ -55,6 +55,27 @@ class UpdateMirrorTest {
         assertThat(fx.root.resolve("var/lib/temper-update/temper.git/HEAD")).as("<<mirror exists>>").exists();
     }
 
+    /// A detached `git maintenance` makes and removes objects/maintenance.lock while the script walks the mirror, and a file that vanishes during the walk refuses the run.
+    @Test
+    void noGitCallOfARunStartsBackgroundMaintenance() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+        var trace = tmp.resolve("git-trace.log");
+        var git = tmp.resolve("tools/git");
+        var real = git.toRealPath();
+
+        Files.delete(git);
+        Files.writeString(git, "#!/bin/sh\nGIT_TRACE='" + trace + "' exec '" + real + "' \"$@\"\n");
+        Files.setPosixFilePermissions(git, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<traced run rc>> %s", r.out()).isZero();
+        assertThat(Files.readString(trace)).as("<<the fetch is traced, no maintenance is started>>")
+                                           .contains(" fetch --no-tags")
+                                           .doesNotContain("maintenance run")
+                                           .doesNotContain("gc --auto");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"/var/lib/temper-update/temper.git", "/var/lib/temper-update/temper.git/objects", "/var/lib/temper-update/temper.git/objects/*/*",
                             "/var/lib/temper-update/temper.git/refs/heads/main", "/var/lib/temper-update/temper.git/config", "/var/lib/temper-update"})

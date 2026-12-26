@@ -56,7 +56,6 @@ public sealed interface Drift {
         return Result.allOf(List.of(SliceReads.differences(files, terms),
                                     UnitReads.differences(files, runner, managerPid),
                                     GroupReads.differences(files, runner, self, managerPid),
-                                    EntryPoints.differences(files, runner),
                                     Rootless.differences(runner, self.uid(), dockerRoot),
                                     RootChildren.differences(files, tree))).map(Differences::flatten);
     }

@@ -44,6 +44,8 @@ public sealed interface ReportCounter {
     /// The JDK parser's property that splits a CDATA section into events (the JDK 25 parser refuses its older name `http://www.oracle.com/xml/jaxp/properties/cdataChunkSize`, run w492-2), and the size of one in characters (marked guess: 64 Ki, a few buffers of the scanner).
     String CDATA_CHUNK = "jdk.xml.cdataChunkSize";
     Integer CDATA_CHUNK_CHARS = 65_536;
+    String GENERAL_ENTITY_LIMIT = "jdk.xml.maxGeneralEntitySizeLimit";
+    String TOTAL_ENTITY_LIMIT = "jdk.xml.totalEntitySizeLimit";
 
     static Result<Tally> tally(Path root, LaunchMarker marker) {
         return reports(root, marker).flatMap(reports -> tallied(root, reports));
@@ -160,7 +162,7 @@ public sealed interface ReportCounter {
 
     /// The one open of a report file, through the host adapter: the report readers (the tally here, the reported classes) share it.
     static Result<InputStream> opened(Path report) {
-        return HostAdapters.openedNoFollow(report, thrown -> failed(report, thrown));
+        return HostAdapters.openedNoFollow(report, thrown -> failed(report, thrown)).map(BoundedAttributes::boundedAttributes);
     }
 
     private static Result<Tally> closing(InputStream stream, Result<Tally> scanned, Path report) {
@@ -186,6 +188,9 @@ public sealed interface ReportCounter {
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
         factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
         factory.setProperty(CDATA_CHUNK, CDATA_CHUNK_CHARS);
+        // JDK 24+ counts every `&lt;` or `&#10;` against these; with no DTD nothing expands, and memory is bounded without them.
+        factory.setProperty(GENERAL_ENTITY_LIMIT, 0);
+        factory.setProperty(TOTAL_ENTITY_LIMIT, 0);
 
         return factory;
     }
