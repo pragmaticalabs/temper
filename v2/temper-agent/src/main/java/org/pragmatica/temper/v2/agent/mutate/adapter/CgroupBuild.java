@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent.mutate.adapter;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.function.Supplier;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
@@ -17,6 +18,7 @@ import org.pragmatica.temper.v2.agent.mutate.CgroupTree;
 import org.pragmatica.temper.v2.agent.mutate.Held;
 import org.pragmatica.temper.v2.agent.mutate.Launcher;
 import org.pragmatica.temper.v2.agent.mutate.MutantBuild;
+import org.pragmatica.temper.v2.agent.mutate.MutantBuild.Fatal;
 import org.pragmatica.temper.v2.agent.mutate.Reports;
 import org.pragmatica.temper.v2.protocol.check.Components;
 
@@ -59,6 +61,10 @@ public record CgroupBuild(CgroupTree tree,
     public Result<BuildEnd> build(String mid, List<String> argv, Option<Bound> bound) {
         var started = clock.millis();
 
+        return guarded(() -> launched(mid, argv, bound, started));
+    }
+
+    private Result<BuildEnd> launched(String mid, List<String> argv, Option<Bound> bound, long started) {
         return reports.clear()
                       .flatMap(_ -> tree.open(mid))
                       .flatMap(_ -> tree.start(mid, argv, launcher))
@@ -70,13 +76,30 @@ public record CgroupBuild(CgroupTree tree,
         return watched(mid, held, bound, started).flatMap(exit -> ended(mid, exit, clock.millis() - started));
     }
 
+    /// The adapter's edge for an `Error` (`Result.lift` lets a virtual machine error through): it becomes a [Fatal] failure, so the
+    /// build's cgroup is still killed and the driver can seal what has no row. The frames that held the build's data are gone here.
+    private static Result<BuildEnd> guarded(Supplier<Result<BuildEnd>> run) {
+        try {
+            return run.get();
+        } catch (Error error) {
+            return Fatal.fatal(error).result();
+        }
+    }
+
+    /// What `Result.lift` caught: an `Error` it did not let through is a [Fatal] too.
+    private static Cause causeOf(Throwable thrown) {
+        return thrown instanceof Error error
+               ? Fatal.fatal(error)
+               : Causes.fromThrowable(thrown);
+    }
+
     /// The one place that owns the final kill: the sub-cgroup is killed exactly once on EVERY way out of a started build (it ended,
     /// any step of it failed, or it threw), after the run's own counters were read, and the failure is returned after the kill.
     /// BER (compensate by inverse): the kill undoes the start. A kill that fails after a run that already failed is absorbed: the
     /// run's own failure is the cause returned (the same failure either way reads as `NOT-RUN`, which carries no verdict); a kill that
     /// fails after a run that succeeded is the failure, since a daemon may still be running. Pinned by `CgroupBuildTest`.
     private Result<BuildEnd> killedAfter(String mid, ThrowingFn0<Result<BuildEnd>> run) {
-        var outcome = Result.lift(Causes::fromThrowable, run).flatMap(result -> result);
+        var outcome = guarded(() -> Result.lift(CgroupBuild::causeOf, run).flatMap(result -> result));
 
         return tree.kill(mid)
                    .fold(killFailure -> outcome.flatMap(_ -> killFailure.<BuildEnd> result()),
