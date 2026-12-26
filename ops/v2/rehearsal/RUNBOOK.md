@@ -23,13 +23,13 @@ Red = the step's own red column; any red stops the day at that step, is fixed an
 Who: LEAD runs 0.2; CTO reads. Evidence: `EV/00-registers.txt`.
 0.3 Merged first (named by subject; numbers where they exist). [unverified: merge state is read today only for #247, which is OPEN]
 - #247 `feat: temper-provision on root-io (provisioner conversion, per-host terms, ledger values)`.
-- The per-host terms files for `cloudbb-r1` (`ops/v2/provision/terms/cloudbb-r1.toml`; leaves the required-host row `terms`) and the terms/loader PRs (`feat/v2-t1-terms` family).
+- The per-host terms files for `cloudbb-r1` (`ops/v2/provision/terms/cloudbb-r1.toml`) and the terms/loader PRs (`feat/v2-t1-terms` family).
 - seed-host (S2's script; `ops/v2/provision/seed-host`, executable; the provisioner refuses a commit without it, R-P 17). GAP-1 (open work item).
 - The CLI `mutate` verb (GAP-6, C-RUNBOOK-GAPS): a precondition PR on the prod path (level B). Without it step 11 is NOT RUN.
-- oomd-dropins (`ops/v2/provision/oomd-dropins`; leaves the row `oomd-dropins`; the C7 acts refuse 83 without it).
+- oomd-dropins (`ops/v2/provision/oomd-dropins`; the C7 acts refuse 83 without it).
 - Drift.read wiring (the REQUIRED seam; with SourceWorkspace.fromSha and SourceGate.run, folded into #213 per C-REHEARSAL-GAP-LANES).
 - LOGLANE part 1 only (C-LOGLANE-SPLIT: the controller's log route and the CLI `log`; today `temper log` answers usage "the controller serves no log route yet"). Lane close/reopen moves to after cutover: `lane --close` stays refused with exit 30 (pinned), and no step of this runbook uses lane close or reopen.
-- The `<state>/out/` required-host row (F7) and the out/<id> collection (F4), the one follow-up PR of C-V213 round 2.
+- The out/<id> collection (F4), the one follow-up PR of C-V213 round 2.
 - The pre-rehearsal gate C-V210-ACCEPT: temperd logs every 5xx cause and every alarm raised to stderr: DONE by #228 (bc6999b99, `v2/temperd/src/main/java/org/pragmatica/temper/v2/temperd/fault/FaultLog.java`); the rehearsal's journal row checks it (lead correction of GAP-2).
 - The source-bundle WP (C-S5M-VERBS: `temper build` submits a bundle, never curl) and #214's routed verbs.
 Red = any of these not on `H`.
