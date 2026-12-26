@@ -5,12 +5,16 @@ import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// `temper-provision --tunnel-key FILE` (INSTALL T2, C-INSTALL-TUNNEL): the one writer of `/etc/ssh/authorized_keys/temper` and of the `Match User temper` drop-in
 /// adds the tunnel key's restricted line and the ClientAlive lines. The sshd behaviour of that line is `TunnelSshdTest`'s, against a real sshd.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionTunnelTest {
     static final String TUNNEL_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItunnelkeytunnelkeytunnelkeytunnelkey tunnel@bigboy";
     static final String LINE = "restrict,port-forwarding,permitlisten=\"127.0.0.1:8443\",command=\"/usr/sbin/nologin\" " + TUNNEL_KEY;

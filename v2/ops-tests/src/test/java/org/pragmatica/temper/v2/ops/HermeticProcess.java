@@ -1,8 +1,10 @@
 package org.pragmatica.temper.v2.ops;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.locks.ReentrantLock;
 
 /// The one place an ops test child process gets its environment. The build JVM's environment carries the build host's state
 /// (bb-submit's BB_*, a Claude session's CLAUDE*, git's GIT_*, credentials such as SSH_AUTH_SOCK); a child that inherits it can
@@ -50,6 +52,8 @@ public final class HermeticProcess {
                                                         "JDK_JAVA_OPTIONS",
                                                         "TMPDIR");
 
+    private static final ReentrantLock START = new ReentrantLock();
+
     private HermeticProcess() {}
 
     /// A builder for `command` whose environment has the host's families stripped.
@@ -75,6 +79,20 @@ public final class HermeticProcess {
     public static ProcessBuilder cleared(ProcessBuilder builder) {
         builder.environment().clear();
         return builder;
+    }
+
+    /// Starts the child, one start at a time in this JVM; every start in this module goes through here (`HermeticProcessTest`). Test classes
+    /// run concurrently, and a test writes an executable (the installed script, a fake tool) and then runs it, itself or through a script. A child
+    /// that another thread starts meanwhile holds every inherited descriptor, the write one included, until just before its own exec, and an exec
+    /// of the file in that window fails with ETXTBSY (seen as exit 126 from a shell). `ProcessBuilder.start` returns only after the child's exec,
+    /// so once this start has the lock no earlier child holds a file this test has finished writing.
+    public static Process start(ProcessBuilder builder) throws IOException {
+        START.lock();
+        try {
+            return builder.start();
+        } finally {
+            START.unlock();
+        }
     }
 
     /// True when `name` is a host variable: an exact HOST_NAMES entry or a HOST_PREFIXES family member.

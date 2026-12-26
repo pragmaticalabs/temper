@@ -9,10 +9,6 @@ public final class HostPathFlags {
         return entry.listed();
     }
 
-    public static boolean program(HostPath entry) {
-        return entry.program();
-    }
-
     public static boolean hasText(HostPath entry) {
         return entry.hasText();
     }

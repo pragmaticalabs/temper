@@ -9,6 +9,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.mutate.Edits.Original;
 import org.pragmatica.temper.v2.agent.mutate.MutantBuild.BuildEnd;
+import org.pragmatica.temper.v2.agent.mutate.MutantBuild.Fatal;
 import org.pragmatica.temper.v2.agent.mutate.MutateEnd.ControlRed;
 import org.pragmatica.temper.v2.agent.mutate.MutateEnd.Finished;
 import org.pragmatica.temper.v2.protocol.check.Components;
@@ -38,7 +39,32 @@ public record MutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes 
         return builds.build(CONTROL,
                             job.argv(),
                             Option.none())
-                     .flatMap(end -> afterControl(job, end));
+                     .fold(cause -> cause instanceof Fatal fatal
+                                    ? nothingRan(job, fatal)
+                                    : cause.result(),
+                           end -> afterControl(job, end));
+    }
+
+    /// The control itself ended in an `Error` (#622): the log says so and every mutant reads `NOT-RUN`.
+    private Result<MutateEnd> nothingRan(MutateJob job, Fatal fatal) {
+        stopped(CONTROL, fatal);
+
+        return Result.allOf(job.definitions().stream().map(definition -> notRun(definition).map(Step::row))).map(Finished::finished);
+    }
+
+    private Result<Step> notRun(MutantDef definition) {
+        var row = MutantRow.mutantRow(definition.id(), MutantOutcome.NOT_RUN);
+
+        return rows.seal(row)
+                   .map(_ -> Step.step(row, true));
+    }
+
+    /// FER (degrade forward): a line that cannot be written is dropped; the rows still say `NOT-RUN`.
+    private Result<Unit> stopped(String at, Fatal fatal) {
+        return notes.note("mutate stopped at " + at
+                         + ": " + fatal.message()
+                         + "; it and every mutant after it are NOT-RUN")
+                    .recover(_ -> Unit.unit());
     }
 
     private Result<MutateEnd> afterControl(MutateJob job, BuildEnd control) {
@@ -69,20 +95,28 @@ public record MutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes 
                    .map(_ -> ControlRed.controlRed());
     }
 
+    /// After an `Error` (`Step.stopped`) nothing more is applied or built: each later mutant is sealed `NOT-RUN`.
     private Result<MutateEnd> mutants(MutateJob job, Control control, Bound bound) {
         return job.definitions()
                   .stream()
-                  .reduce(Result.success(List.<MutantRow> of()),
-                          (done, definition) -> done.flatMap(rows -> one(job, control, bound, definition).map(row -> with(rows,
-                                                                                                                          row))),
+                  .reduce(Result.success(List.<Step> of()),
+                          (done, definition) -> done.flatMap(steps -> next(job, control, bound, definition, steps).map(step -> with(steps,
+                                                                                                                                    step))),
                           (first, _) -> first)
-                  .map(Finished::finished);
+                  .map(steps -> Finished.finished(steps.stream().map(Step::row).toList()));
     }
 
-    private static List<MutantRow> with(List<MutantRow> rows, MutantRow row) {
-        var all = new ArrayList<>(rows);
+    private Result<Step> next(MutateJob job, Control control, Bound bound, MutantDef definition, List<Step> done) {
+        return done.stream()
+                   .anyMatch(Step::stopped)
+               ? notRun(definition)
+               : one(job, control, bound, definition);
+    }
 
-        all.add(row);
+    private static List<Step> with(List<Step> steps, Step step) {
+        var all = new ArrayList<>(steps);
+
+        all.add(step);
 
         return all;
     }
@@ -90,28 +124,38 @@ public record MutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes 
     /// FER (degrade forward): a definition that does not apply becomes an `APPLY-INVALID` row, which carries no verdict, so the run
     /// ends `INCOMPLETE` and names it; nothing was edited, so nothing needs restoring. Pinned by
     /// `aDefinitionThatDoesNotApply_isApplyInvalid_andNothingIsBuilt`.
-    private Result<MutantRow> one(MutateJob job, Control control, Bound bound, MutantDef definition) {
+    private Result<Step> one(MutateJob job, Control control, Bound bound, MutantDef definition) {
         return edits.apply(definition)
                     .fold(_ -> sealed(control,
                                       MutantRow.mutantRow(definition.id(),
-                                                          MutantOutcome.APPLY_INVALID)),
+                                                          MutantOutcome.APPLY_INVALID)).map(row -> Step.step(row, false)),
                           original -> built(job, control, bound, definition, original));
     }
 
     /// The build is made before the restore and its result is read after it, so the restore runs whether the build ended or could not
     /// start. FER: a build that could not start is a `NOT-RUN` row (no verdict), pinned by
     /// `theRestoreRunsWhenTheBuildCannotStart_andTheRowCarriesNoVerdict`.
-    private Result<MutantRow> built(MutateJob job,
-                                    Control control,
-                                    Bound bound,
-                                    MutantDef definition,
-                                    Original original) {
+    private Result<Step> built(MutateJob job, Control control, Bound bound, MutantDef definition, Original original) {
         var ended = builds.build(definition.id(), job.mutantArgv(), Option.some(bound));
+        var fatal = fatalOf(ended);
+        var restored = edits.restore(original);
 
-        return edits.restore(original)
+        fatal.onPresent(cause -> stopped(definition.id(), cause));
+
+        return fatal.fold(() -> restored,
+                          _ -> Result.unitResult())
                     .map(_ -> rowOf(definition, bound, ended))
                     .flatMap(row -> sealed(control, row))
-                    .flatMap(row -> noted(definition, ended, row));
+                    .flatMap(row -> noted(definition, ended, row))
+                    .map(row -> Step.step(row,
+                                          fatal.isPresent()));
+    }
+
+    private static Option<Fatal> fatalOf(Result<BuildEnd> ended) {
+        return ended.fold(cause -> cause instanceof Fatal fatal
+                                   ? Option.some(fatal)
+                                   : Option.none(),
+                          _ -> Option.none());
     }
 
     /// FER (degrade forward): a `KILLED-ELSEWHERE` row whose failure is in the class of a method-level `expect` entry but not in its
@@ -152,5 +196,12 @@ public record MutateDriver(Edits edits, MutantBuild builds, RowSink rows, Notes 
     /// The row is sealed only as the control allows (`Control.recordable`): under a red control nothing is recorded.
     private Result<MutantRow> sealed(Control control, MutantRow row) {
         return Result.allOf(control.recordable(List.of(row)).stream().map(rows::seal)).map(_ -> row);
+    }
+
+    /// One mutant's sealed row, and whether an `Error` in it ends the building.
+    private record Step(MutantRow row, boolean stopped) {
+        static Step step(MutantRow row, boolean stopped) {
+            return new Step(row, stopped);
+        }
     }
 }

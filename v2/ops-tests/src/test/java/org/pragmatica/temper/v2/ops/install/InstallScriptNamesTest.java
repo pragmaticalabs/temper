@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -35,7 +36,7 @@ class InstallScriptNamesTest {
 
     /// the duplicate report of a script file (empty when none); the scan itself is exercised on a planted duplicate below
     static String duplicates(Path script) throws Exception {
-        var p = new ProcessBuilder("/usr/bin/python3", "-I", "-c", SCAN, script.toString()).redirectErrorStream(true).start();
+        var p = HermeticProcess.start(new ProcessBuilder("/usr/bin/python3", "-I", "-c", SCAN, script.toString()).redirectErrorStream(true));
         var out = new String(p.getInputStream().readAllBytes());
 
         assertThat(p.waitFor(60, TimeUnit.SECONDS)).isTrue();

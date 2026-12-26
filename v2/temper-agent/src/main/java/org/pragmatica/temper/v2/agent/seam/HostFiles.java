@@ -13,7 +13,7 @@ public interface HostFiles {
     /// file that cannot be seen included. No caller asks "does it exist" first: that question answers `false` for "cannot
     /// see".
     Result<Option<String>> find(String path);
-    /// The three-way presence read for a file that is not read as text (a program): `true` when the host answers its attributes,
+    /// The three-way presence read for a file that is not read as text (an archive, an upload): `true` when the host answers its attributes,
     /// `false` when it answers no such file or directory, and a failure `HostError.Unreadable` for every other way the question can
     /// end (a directory above it that cannot be entered, an I/O error). Nothing is decoded, so a binary is present, and nothing
     /// is probed, so "cannot see" is never `false`. A file that is there but not executable is present: whether it can be run is

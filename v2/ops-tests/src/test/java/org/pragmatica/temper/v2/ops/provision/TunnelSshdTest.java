@@ -66,7 +66,7 @@ class TunnelSshdTest {
         b.redirectErrorStream(true);
         b.redirectOutput(out.toFile());
 
-        var p = b.start();
+        var p = HermeticProcess.start(b);
 
         started.add(p);
 

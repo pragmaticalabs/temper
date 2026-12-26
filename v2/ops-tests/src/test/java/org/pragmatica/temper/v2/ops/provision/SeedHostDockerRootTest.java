@@ -9,6 +9,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.pragmatica.temper.v2.ops.DockerRootForms;
@@ -18,6 +20,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// D1 (CTO 2026-12-11): the rootless docker's data root is defined once, in ops/v2/provision/docker-root; the agent's drift check packs the same file. seed-host renders
 /// the unit's `--data-root` from that file (never from a literal of its own) and makes the directory, owned by uid temper, before the unit starts.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class SeedHostDockerRootTest {
     private static final Pattern DATA_ROOT = Pattern.compile("--data-root (\\S+)");
     private static final String UNIT = "etc/systemd/user/temper-docker.service";

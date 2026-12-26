@@ -310,7 +310,7 @@ class RootIoLedgerTest {
         var builder = HermeticProcess.cleared(HermeticProcess.builder(new ArrayList<>(List.of("python3", "-I", "-S", "-B", "-c", script, FORM_DIR.toString(), file.toString()))));
 
         builder.redirectErrorStream(true);
-        var process = builder.start();
+        var process = HermeticProcess.start(builder);
 
         assertThat(process.waitFor(60, TimeUnit.SECONDS)).isTrue();
         var rc = process.exitValue();

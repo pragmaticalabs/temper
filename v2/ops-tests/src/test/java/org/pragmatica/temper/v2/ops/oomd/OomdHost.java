@@ -97,7 +97,7 @@ final class OomdHost {
         env.put("OOMD_ROOT", root().toString());
         env.put("OOMD_BIN", base.resolve("bin").toString());
         builder.redirectErrorStream(true);
-        return builder.start();
+        return HermeticProcess.start(builder);
     }
 
     /// Every systemctl call so far, one per line, in order.
