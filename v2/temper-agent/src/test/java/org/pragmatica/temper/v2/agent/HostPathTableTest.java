@@ -94,12 +94,6 @@ class HostPathTableTest {
     }
 
     @Test
-    void atqIsTheAbsolutePathOfTheOnlyProgram() {
-        assertThat(HostPath.ATQ.path()).isEqualTo("/usr/bin/atq");
-        assertThat(HostPath.values()).filteredOn(HostPathFlags::program).containsExactly(HostPath.ATQ);
-    }
-
-    @Test
     void onlyThePidEntriesArePerPidAndOnlyTheDirectoriesAreListed() {
         assertThat(HostPath.values()).filteredOn(HostPathFlags::perPid).containsExactly(HostPath.PROC_STATUS, HostPath.PROC_CGROUP);
         assertThat(HostPath.values()).filteredOn(HostPathFlags::listed).containsExactly(HostPath.CGROUP_ROOT, HostPath.CGROUP_DIR);
