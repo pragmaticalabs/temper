@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -192,7 +193,7 @@ class UpdateTerraTest {
     void aPinThatTheArchiveTagDoesNotCarryFailsBeforeAnyTerraBuild() throws Exception {
         var fx = new UpdateFixture(tmp, false);
         var pin = fx.shas.get("pin");
-        var p = new ProcessBuilder("git", "--git-dir=" + fx.dir.resolve("terra.git"), "tag", "-d", "archive/temper-v2-terra-" + pin.substring(0, 12)).redirectErrorStream(true).start();
+        var p = HermeticProcess.start(new ProcessBuilder("git", "--git-dir=" + fx.dir.resolve("terra.git"), "tag", "-d", "archive/temper-v2-terra-" + pin.substring(0, 12)).redirectErrorStream(true));
 
         p.getInputStream().readAllBytes();
         assertThat(p.waitFor(30, TimeUnit.SECONDS)).isTrue();

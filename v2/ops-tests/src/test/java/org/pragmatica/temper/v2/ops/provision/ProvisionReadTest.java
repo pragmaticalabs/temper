@@ -7,6 +7,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -17,6 +19,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// S4 (fixlist-bb5-r1): every host read has three answers, present, absent and unreadable, and only "absent" may lead to an act. A read that
 /// fails, or returns something malformed, is REFUSE (rc 3, nothing written), never "absent" and never an exit 4 after the plan began.
 /// [guess: rc 3 for an unreadable read; the list says REFUSE, and 3 is the documented "nothing written".]
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionReadTest {
     @TempDir
     Path work;

@@ -45,9 +45,9 @@ class HostReadGateTest {
     private static final List<String> TEXT_READERS = List.of("SourceWorkspace.java", "HttpSourceFetch.java");
     /// A command's text is handed to the grammar (`HostText.table`) as it is: a call on `output()` in the same expression is a hand parse.
     private static final Pattern OUTPUT_CALL = Pattern.compile("\\.\\s*output\\s*\\(\\s*\\)\\s*\\.\\s*\\w+");
-    /// Hand parses of a command's text that were in main code before the gate saw them (`Commands` trims, `EntryPoints` searches the cron
-    /// refusal): named here so that they stay visible and no other file joins them; the drift guard's owner removes them.
-    private static final List<String> OUTPUT_CALL_RESIDUE = List.of("Commands.java", "EntryPoints.java");
+    /// Hand parses of a command's text that were in main code before the gate saw them (`Commands` trims):
+    /// named here so that they stay visible and no other file joins them; the drift guard's owner removes them.
+    private static final List<String> OUTPUT_CALL_RESIDUE = List.of("Commands.java");
     /// Reaching for the host's text without `HostFiles`: a raw file read (`Files.read*`, `Files.lines`, `Files.newBufferedReader`,
     /// `Files.newInputStream`, a file reader or stream, a readable channel, a URL's stream or connection, a stream's `readAllBytes`), a raw process read (`ProcessBuilder`, `Runtime
     /// exec`, a process's output stream or reader), or a host path computed from the `HostPath` table (the string a caller would

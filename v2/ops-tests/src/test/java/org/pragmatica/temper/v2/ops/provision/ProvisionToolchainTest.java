@@ -5,6 +5,8 @@ import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.pragmatica.temper.v2.ops.TarFixture;
 import org.pragmatica.temper.v2.ops.TarFixture.E;
 
@@ -13,6 +15,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// #330: every external command the job calls is installed by the provisioner, pinned, at the toolchain paths. The `toolchain` step fetches the two vendor tarballs of
 /// `ops/v2/provision/toolchain` (sha-checked by root-io) into root-owned `/usr/local/lib/temper-tools/<name>`, installs git by package name (its version is in the plan line, not pinned),
 /// and ends with a postcondition: each command resolves there, or the run FAILs naming it.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionToolchainTest {
     @TempDir
     Path work;

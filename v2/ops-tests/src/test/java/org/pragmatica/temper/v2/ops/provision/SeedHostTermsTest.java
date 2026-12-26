@@ -10,6 +10,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -19,6 +21,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// I3-I6 (Q derived from the terms, S, malformed and provisional terms) and I13 (`capped`: pinned * (1 + m) < the cap about to be written). Every refusal is rc 3 with the root byte-identical
 /// and no root-io write call.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class SeedHostTermsTest {
     @TempDir
     Path work;

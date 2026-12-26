@@ -62,9 +62,8 @@ class RowsDeriveGuardsTest {
         Files.writeString(in.resolve("host-gates.rows"), gates, StandardCharsets.UTF_8);
         Files.writeString(in.resolve("entry-points.rows"), entry, StandardCharsets.UTF_8);
 
-        var run = HermeticProcess.builder("python3", "-I", GateData.ROWS_DIR.resolve("derive.py").toString(), in.toString(), dir.resolve("out").toString())
-                                 .redirectErrorStream(true)
-                                 .start();
+        var run = HermeticProcess.start(HermeticProcess.builder("python3", "-I", GateData.ROWS_DIR.resolve("derive.py").toString(), in.toString(), dir.resolve("out").toString())
+                                 .redirectErrorStream(true));
         var log = new String(run.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 
         assertThat(run.waitFor(60, TimeUnit.SECONDS)).as(log).isTrue();

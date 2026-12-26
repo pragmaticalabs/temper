@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -52,7 +53,7 @@ class SeedHostBusctlShimTest {
         pb.environment().put("FAKE_LOG", work.resolve("log").toString());
         pb.environment().put("FAKE_RC", Integer.toString(realRc));
         pb.environment().putAll(env);
-        var p = pb.start();
+        var p = HermeticProcess.start(pb);
         var out = new String(p.getInputStream().readAllBytes());
         assertThat(p.waitFor(30, TimeUnit.SECONDS)).isTrue();
         var log = Files.exists(work.resolve("log")) ? Files.readString(work.resolve("log")) : "";
