@@ -5,11 +5,15 @@ import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-SWITCH-R4 (a): the provisioner's packages step pins docker-ce, docker-ce-cli and docker-ce-rootless-extras at ONE version (5:29.10.1-1~ubuntu.24.04~noble).
 /// Plan says SKIP only when all three are at it; every other state is DO.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionDockerPinTest {
     static final String PIN = "5:29.10.1-1~ubuntu.24.04~noble";
     static final String BASE = "uidmap\nslirp4netns\npasst\n";

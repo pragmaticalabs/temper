@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -162,7 +163,7 @@ class UpdateBuildTest {
         var p = fx.start(fx.entry(), Map.of(), fx.main());
 
         waitFor(fx.state.resolve("mvn-started"), p);
-        new ProcessBuilder("kill", "-" + signal, String.valueOf(p.pid())).start().waitFor(10, TimeUnit.SECONDS);
+        HermeticProcess.start(new ProcessBuilder("kill", "-" + signal, String.valueOf(p.pid()))).waitFor(10, TimeUnit.SECONDS);
 
         assertThat(p.waitFor(60, TimeUnit.SECONDS)).as("<<the %s run ended>>", signal).isTrue();
         assertThat(fx.buildUsers()).as("<<no build user after SIG%s>>", signal).isEmpty();

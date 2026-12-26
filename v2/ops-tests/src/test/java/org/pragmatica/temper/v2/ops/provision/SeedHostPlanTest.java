@@ -8,12 +8,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// I7 (one ledger line, last, iff something changed), I8 (a rerun makes no write call), I9 (the plan is read before the first write), I10 (a foreign file is never
 /// overwritten), I12 (the seam never reaches the real root) and I14 (the ledger precondition).
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class SeedHostPlanTest {
     private static final String SLICE = "etc/systemd/system/temper.slice";
     private static final String DOCKER_UNIT = "etc/systemd/user/temper-docker.service";

@@ -8,6 +8,8 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -17,6 +19,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// B5's conversion of `temper-provision` onto root-io (C-ROOT-IO, C-B5-KEYS-MODE, C-B5-GAPS2, C-B5-GAPS3): the install layout, the login key at a
 /// root-owned path behind an sshd drop-in, the mirror cloned AS temper, the sudoers check copy, the required `--tip`. One behaviour per test.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class ProvisionConversionTest {
     static final String MIRROR = "home/temper/.temper/mirror/pragmaticalabs/pragmatica.git";
 

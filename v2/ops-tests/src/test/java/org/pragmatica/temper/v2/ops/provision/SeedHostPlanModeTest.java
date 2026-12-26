@@ -13,6 +13,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -20,6 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `seed-host plan --tip SHA --host NAME --src DIR` (C-SWITCH-R3 3): every host read and the whole plan, zero writes, on a host that is not provisioned yet
 /// (no /etc/temper, no uid temper, no LIB). The rows and the terms come from the commit. Every refusal is collected and printed; exit 0 with none, 3 with some.
 /// root-io's `--plan` is what refuses a write (RootIoPlanTest): seed-host passes it on every call.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class SeedHostPlanModeTest {
     static final String GIT = "/usr/bin/git";
     static final String HOST = "cloudbb-15";
@@ -70,7 +74,7 @@ class SeedHostPlanModeTest {
         builder.redirectErrorStream(true);
         builder.redirectOutput(outFile.toFile());
 
-        var process = builder.start();
+        var process = HermeticProcess.start(builder);
 
         assertThat(process.waitFor(60, TimeUnit.SECONDS)).isTrue();
 

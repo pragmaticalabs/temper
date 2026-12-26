@@ -52,7 +52,7 @@ class OomdEffectiveValueTest {
 
         builder.environment().put("PATH", "/usr/bin:/bin");
         builder.redirectErrorStream(true);
-        var process = builder.start();
+        var process = HermeticProcess.start(builder);
         var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
 
         assertThat(process.waitFor(30, TimeUnit.SECONDS)).as("<<the fake show returns>>").isTrue();
@@ -151,7 +151,7 @@ class OomdEffectiveValueTest {
 
         builder.environment().put("PATH", "/usr/bin:/bin");
         builder.redirectErrorStream(true);
-        var process = builder.start();
+        var process = HermeticProcess.start(builder);
         var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
 
         assertThat(process.waitFor(30, TimeUnit.SECONDS)).as("<<the fake show returns>>").isTrue();

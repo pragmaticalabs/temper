@@ -9,12 +9,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// `unseed`: takes back the files and links of the table (never a directory), appends one `unseed` line, refuses what is not seed-host's or what is in use, and writes
 /// nothing when it refuses.
+/// Tests run side by side: each owns its @TempDir fixture, and the class shares only read-only inputs.
+@Execution(ExecutionMode.CONCURRENT)
 class SeedHostUnseedTest {
     private static final List<String> FILES = List.of("etc/systemd/system/temper.slice", "etc/systemd/system/user@1001.service.d/90-temper.conf",
                                                       "etc/systemd/user/temper-docker.service", "etc/systemd/system/user.slice.d/90-temper.conf",

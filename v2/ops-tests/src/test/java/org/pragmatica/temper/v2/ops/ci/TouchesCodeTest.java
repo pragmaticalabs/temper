@@ -75,7 +75,7 @@ class TouchesCodeTest {
         builder.directory(repo.toFile());
         builder.redirectErrorStream(true);
         builder.redirectOutput(out.toFile());
-        var p = builder.start();
+        var p = HermeticProcess.start(builder);
 
         assertThat(p.waitFor(60, TimeUnit.SECONDS)).isTrue();
         var text = Files.readString(out);

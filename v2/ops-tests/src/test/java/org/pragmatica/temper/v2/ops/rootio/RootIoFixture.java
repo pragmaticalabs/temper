@@ -240,7 +240,7 @@ final class RootIoFixture {
             if (directory != null) {
                 builder.directory(directory.toFile());
             }
-            var process = builder.start();
+            var process = HermeticProcess.start(builder);
 
             var noAnswer = false;
 
