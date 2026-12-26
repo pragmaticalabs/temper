@@ -19,9 +19,9 @@ public sealed interface BaselineMixins {
     Map<Class<?>, Class<?>> ALL = Map.of(Picked.class, PickedMixin.class, AcceptRecord.class, AcceptRecordMixin.class);
 
     /// temper#624: only a slot job's `accept.json` has the key.
-    interface AcceptRecordMixin {
+    abstract class AcceptRecordMixin {
         @JsonInclude(JsonInclude.Include.NON_EMPTY)
-        Option<Boolean> slot();
+        abstract Option<Boolean> slot();
     }
 
     abstract class PickedMixin {
