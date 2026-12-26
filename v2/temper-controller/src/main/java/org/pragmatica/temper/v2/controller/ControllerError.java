@@ -110,22 +110,24 @@ public sealed interface ControllerError extends Cause {
     }
 
     /// F14, the submit's guard: `b` above every ACTIVE, non-draining host's `H_nominal`.
-    record BudgetExceedsFleet(Long budget, String message) implements ControllerError {
-        static final Fn1<BudgetExceedsFleet, Long> FACTORY = Causes.forOneValue("Budget %d exceeds every ACTIVE host's H_nominal",
-                                                                                BudgetExceedsFleet::new);
+    record BudgetExceedsFleet(Long budget, Long largest, String message) implements ControllerError {
+        static final Fn2<BudgetExceedsFleet, Long, Long> FACTORY = Causes.forTwoValues("Budget %d exceeds every ACTIVE host's H_nominal; the largest --mem that fits is %d",
+                                                                                       BudgetExceedsFleet::new);
 
-        public static BudgetExceedsFleet budgetExceedsFleet(long budget) {
-            return FACTORY.apply(budget);
+        /// `largest` is in GiB, as `--mem` takes it, rounded down.
+        public static BudgetExceedsFleet budgetExceedsFleet(long budget, long largest) {
+            return FACTORY.apply(budget, largest);
         }
     }
 
     /// F14 for a pinned ticket: `b` above the pinned host's `H_nominal`.
-    record BudgetExceedsHost(HostName host, Long budget, String message) implements ControllerError {
-        static final Fn2<BudgetExceedsHost, HostName, Long> FACTORY = Causes.forTwoValues("Budget on %s exceeds its H_nominal: %d",
-                                                                                          BudgetExceedsHost::new);
+    record BudgetExceedsHost(HostName host, Long budget, Long largest, String message) implements ControllerError {
+        static final Fn3<BudgetExceedsHost, HostName, Long, Long> FACTORY = Causes.forThreeValues("Budget on %s exceeds its H_nominal: %d; the largest --mem that fits is %d",
+                                                                                                  BudgetExceedsHost::new);
 
-        public static BudgetExceedsHost budgetExceedsHost(HostName host, long budget) {
-            return FACTORY.apply(host, budget);
+        /// `largest` is in GiB, as `--mem` takes it, rounded down.
+        public static BudgetExceedsHost budgetExceedsHost(HostName host, long budget, long largest) {
+            return FACTORY.apply(host, budget, largest);
         }
     }
 

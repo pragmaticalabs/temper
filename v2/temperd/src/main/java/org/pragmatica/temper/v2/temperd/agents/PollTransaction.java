@@ -13,6 +13,7 @@ import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.controller.Admission;
 import org.pragmatica.temper.v2.controller.ControllerError.LocalAlarmsOutOfBound;
 import org.pragmatica.temper.v2.controller.Fleet;
 import org.pragmatica.temper.v2.controller.Host;
@@ -23,6 +24,7 @@ import org.pragmatica.temper.v2.controller.PollRound;
 import org.pragmatica.temper.v2.controller.PollRound.Answered;
 import org.pragmatica.temper.v2.controller.PollRound.Gone;
 import org.pragmatica.temper.v2.controller.ReadClock;
+import org.pragmatica.temper.v2.controller.Report;
 import org.pragmatica.temper.v2.controller.Statement.Revocation;
 import org.pragmatica.temper.v2.controller.Ticket;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
@@ -48,7 +50,8 @@ import org.pragmatica.temper.v2.temperd.rows.RowRead;
 ///    may lapse; their number is bounded by the hosts' capacity, not by the queue;
 /// 3. the candidates for an offer, read WITHOUT a lock: the first `SCAN_CAP` `WAITING` rows in the walk's order (the reservation is the first
 ///    ticket that fits no host, so the head is read as it is) and the first `SCAN_CAP` that the polling host can take (not pinned elsewhere,
-///    `budget <= free`: a ticket past the head's cap is not starved behind wider ones);
+///    `budget <= free`: a ticket past the head's cap is not starved behind wider ones), and `SCAN_CAP` for the kept reservations (temper#598): the tickets a host is
+///    held for, then the oldest of those that have waited longer than `Admission.AGED`, wherever they stand in the order. A ticket not read here would lose its host;
 /// 4. the rows the round changed out of those candidates (an offer, an expiry) are claimed `FOR UPDATE SKIP LOCKED` and must read as the round read them;
 ///    a claim that finds one held or changed (another poll took it, a cancel sealed it) re-reads the candidates without it, so two polls offering
 ///    concurrently take different tickets, the oldest ticket nobody holds is granted first, and no poll waits for a lock on a ticket.
@@ -60,9 +63,9 @@ import org.pragmatica.temper.v2.temperd.rows.RowRead;
 /// time. A `WAITING` ticket past its deadline seals `EXPIRED` when a poll reads it among the candidates; deeper in the queue it reads as expired
 /// (`Ticket.lapsed` on every read) and is sealed when it reaches the head.
 sealed interface PollTransaction {
-    /// The scan cap K of one poll's candidate read (each of the two sets). It is a knob; what governs it: the longest run of tickets at the head of
+    /// The scan cap K of one poll's candidate read (each of the three sets). It is a knob; what governs it: the longest run of tickets at the head of
     /// the order that the fleet may hold back (a head wider than any host's free reserves a host; the tickets behind it that fit stay candidates through
-    /// the second set), against what a poll reads and parses under its host's lock (K rows twice, no lock on them). Raise it when a reservation's
+    /// the second set), against what a poll reads and parses under its host's lock (K rows three times, no lock on them). Raise it when a reservation's
     /// walk needs more of the head; lower it when the poll's own cost shows in the slot-fill measure of SlotFillIndependentOfQueueLengthHttpTest.
     int SCAN_CAP = 64;
     /// Re-reads after a lost claim before a poll answers with no new offer: each re-read follows another transaction's commit of a candidate, so
@@ -92,6 +95,11 @@ sealed interface PollTransaction {
     String HEAD = " WHERE t.state = 'WAITING'" + NOT_LOST + ORDER;
     String FITTING = " WHERE t.state = 'WAITING' AND (t.pin IS NULL OR t.pin = ?) AND t.budget <= ?" + NOT_LOST + ORDER;
 
+    /// No index serves it: it sorts the waiting rows, some tens to hundreds, and keeps the first `SCAN_CAP`.
+    String KEPT = " WHERE t.state = 'WAITING' AND (t.id = ANY (string_to_array(?, ',')) OR t.submitted_at < now() - interval '" + Admission.AGED.toSeconds()
+                + " seconds')" + NOT_LOST
+                + " ORDER BY (t.id = ANY (string_to_array(?, ','))) DESC, t.submitted_at, t.id LIMIT " + SCAN_CAP;
+
     String CLAIM = " WHERE t.id = ANY (string_to_array(?, ',')) AND t.state = 'WAITING' ORDER BY t.id FOR UPDATE SKIP LOCKED";
 
     /// The problem detail of a refused poll whose cause may quote the body: the status text, nothing of the body.
@@ -116,6 +124,17 @@ sealed interface PollTransaction {
         long offerableFree() {
             return Math.max(0,
                             parsed.poll().free() - withheld);
+        }
+
+        /// The tickets the hosts are held for, as their reports keep them.
+        String heldFor() {
+            return hosts.stream()
+                        .flatMap(stored -> stored.host()
+                                                 .report()
+                                                 .flatMap(Report::hold)
+                                                 .stream())
+                        .map(TicketId::text)
+                        .collect(Collectors.joining(","));
         }
 
         Set<String> ids() {
@@ -344,7 +363,18 @@ sealed interface PollTransaction {
                     skipped -> new Object[]{held.parsed()
                                                 .host()
                                                 .text(), held.offerableFree(), skipped},
-                    lost).map(fitting -> unheld(held, head, fitting));
+                    lost).flatMap(fitting -> keptBehind(tx, held, distinct(head, fitting), lost));
+    }
+
+    private static Promise<List<Ticket>> keptBehind(SqlConnector tx,
+                                                    Held held,
+                                                    List<Ticket> ordered,
+                                                    Set<String> lost) {
+        var heldFor = held.heldFor();
+
+        return page(tx, KEPT, skipped -> new Object[]{heldFor, skipped, heldFor}, lost).map(kept -> unheld(held,
+                                                                                                           ordered,
+                                                                                                           kept));
     }
 
     /// The decodable rows of one candidate page. `SCAN_CAP` counts rows read, so a full page that holds unreadable rows is read again without
@@ -371,10 +401,10 @@ sealed interface PollTransaction {
                : Promise.success(decoded(reads));
     }
 
-    private static List<Ticket> unheld(Held held, List<Ticket> head, List<Ticket> fitting) {
+    private static List<Ticket> unheld(Held held, List<Ticket> ordered, List<Ticket> kept) {
         var heldIds = held.ids();
 
-        return distinct(head, fitting).stream()
+        return distinct(ordered, kept).stream()
                        .filter(row -> !heldIds.contains(row.id().text()))
                        .toList();
     }

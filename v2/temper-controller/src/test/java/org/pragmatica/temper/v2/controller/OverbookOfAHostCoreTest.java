@@ -73,7 +73,7 @@ class OverbookOfAHostCoreTest {
         var active = host(HostState.ACTIVE, 25 * GIB).withOverbook(Option.some(PAIR));
         var draining = active.drained().unwrap();
         var retired = draining.retired().unwrap();
-        List<UnaryOperator<Host>> copies = List.of(host -> host.reserved(NOW),
+        List<UnaryOperator<Host>> copies = List.of(host -> host.reserved(Fixtures.id("head00000000"), NOW),
                                                    host -> host.unreserved(NOW),
                                                    host -> host.withTunnel(TunnelEvent.starting(NOW)),
                                                    host -> host.asPolled(Fixtures.emptyPoll(3, 25 * GIB, GIB)),

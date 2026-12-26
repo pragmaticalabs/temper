@@ -46,7 +46,7 @@ class StaleHostGetsNoOfferCoreTest {
         var polling = active("small", 4, 1, 100, 4, 1);
         var admission = Admission.offers(List.of(waiting("head00000000", 0, 10)), Fleet.fleet(List.of(staleBig, polling)), polling.name(), clock(0, 120));
 
-        assertThat(admission.reservation()).isEqualTo(Option.none());
+        assertThat(admission.reservations()).isEmpty();
         assertThat(admission.offers()).isEmpty();
     }
 
@@ -56,6 +56,6 @@ class StaleHostGetsNoOfferCoreTest {
         var polling = active("small", 4, 1, 100, 4, 1);
         var admission = Admission.offers(List.of(waiting("head00000000", 0, 10)), Fleet.fleet(List.of(liveBig, polling)), polling.name(), clock(0, 120));
 
-        assertThat(admission.reservation()).isEqualTo(Option.some(Admission.Reservation.reservation(id("head00000000"), host("big"))));
+        assertThat(admission.reservations()).isEqualTo(List.of(Admission.Reservation.reservation(id("head00000000"), host("big"))));
     }
 }

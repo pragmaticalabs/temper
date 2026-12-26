@@ -70,6 +70,17 @@ class AdmissionOrderCoreTest {
         assertThat(offers(List.of(exclusive), idle).offers()).hasSize(1);
     }
 
+    /// The agent would take it and give the job the 10 the host has.
+    @Test
+    void anExclusiveTicketLargerThanTheHost_isNotOfferedThere_howeverEmpty() {
+        var exclusive = Ticket.waiting(Fixtures.submission("x00000000000", spec(1, true), 0, 11, 0, 3600, Option.none()));
+        var small = active("h1", 10, 3, 0, 10, 10);
+        var fitting = active("h1", 11, 3, 0, 11, 11);
+
+        assertThat(offers(List.of(exclusive), small).offers()).isEmpty();
+        assertThat(offers(List.of(exclusive), fitting).offers()).hasSize(1);
+    }
+
     @Test
     void anExclusiveOffer_closesTheHostForTheTicketsBehindIt() {
         var exclusive = Ticket.waiting(Fixtures.submission("x00000000000", spec(1, true), 5, 1, 0, 3600, Option.none()));

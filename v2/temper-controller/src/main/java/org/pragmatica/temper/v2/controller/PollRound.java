@@ -116,12 +116,10 @@ public sealed interface PollRound {
     /// A poll of `host` in which a reservation holds it: the report keeps the time; the first poll after that finds it lifted and keeps its own time instead,
     /// so tickets behind the reservation are eligible from the poll that observes the lift (C-V277-R2).
     private static Host reserving(Host host, Admission admission, ReadClock clock) {
-        return admission.reservation()
-                        .filter(held -> held.host()
-                                            .equals(host.name()))
-                        .isPresent()
-               ? host.reserved(clock.now())
-               : host.unreserved(clock.now());
+        return admission.reservationOn(host.name())
+                        .map(held -> host.reserved(held.head(),
+                                                   clock.now()))
+                        .or(() -> host.unreserved(clock.now()));
     }
 
     /// `seen` is the fleet as this poll leaves the polling host (with the agent version the poll names): a refusal is judged against the versions the hosts run now (C-352b).

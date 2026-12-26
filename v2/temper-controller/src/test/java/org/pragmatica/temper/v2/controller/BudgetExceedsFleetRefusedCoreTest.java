@@ -49,4 +49,14 @@ class BudgetExceedsFleetRefusedCoreTest {
         assertThat(Admission.admissible(of(9, Option.some(host("h2"))), fleet).isSuccess()).isTrue();
         assertThat(failureOf(Admission.admissible(of(1, Option.some(host("nope"))), fleet))).isInstanceOf(PinnedHostUnknown.class);
     }
+
+    /// temper#598: the refusal names the size that would have been taken, in the GiB of `--mem`, rounded down.
+    @Test
+    void theRefusal_namesTheLargestMemThatFits() {
+        var large = active("h2", 25 * GIB + GIB / 2, 1, 0);
+        var sized = Fleet.fleet(List.of(active("h1", 11 * GIB, 1, 0), large, inState(active("h3", 57 * GIB, 1, 0), HostState.DRAINING)));
+
+        assertThat(failureOf(Admission.admissible(of(26 * GIB, Option.none()), sized)).message()).endsWith("the largest --mem that fits is 25");
+        assertThat(failureOf(Admission.admissible(of(12 * GIB, Option.some(host("h1"))), sized)).message()).endsWith("the largest --mem that fits is 11");
+    }
 }

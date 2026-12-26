@@ -81,7 +81,7 @@ class FixedPortsCoreTest {
         var wide = row("forge0000002", FORGE, 60, 5, Waiting.waiting());
         var walk = walk(50, job("h1", FORGE), wide, queued("node00000001", NODE));
 
-        assertThat(walk.reservation()).isEqualTo(Option.none());
+        assertThat(walk.reservations()).isEmpty();
         assertThat(walk.offers()).extracting(offer -> offer.id().text()).containsExactly("node00000001");
     }
 
@@ -138,7 +138,7 @@ class FixedPortsCoreTest {
     }
 
     private static Option<String> reserved(Admission walk) {
-        return walk.reservation().map(reservation -> reservation.head().text() + "@" + reservation.host().text());
+        return Option.from(walk.reservations().stream().findFirst()).map(reservation -> reservation.head().text() + "@" + reservation.host().text());
     }
 
     private static Ticket wide() {
@@ -270,7 +270,7 @@ class FixedPortsCoreTest {
 
         var walk = walk(40, node, wide, queued("forge0000003", FORGE), queued("node00000001", NODE));
 
-        assertThat(walk.reservation().map(reservation -> reservation.head().text())).isEqualTo(Option.some("forge0000002"));
+        assertThat(walk.reservations()).extracting(reservation -> reservation.head().text()).isEqualTo(List.of("forge0000002"));
         assertThat(walk.offers()).extracting(offer -> offer.id().text()).containsExactly("node00000001");
     }
 

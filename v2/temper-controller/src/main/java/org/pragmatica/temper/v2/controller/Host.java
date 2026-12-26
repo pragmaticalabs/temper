@@ -7,6 +7,7 @@ import org.pragmatica.temper.v2.controller.ControllerError.OverbookBelowFloor;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 
@@ -122,10 +123,11 @@ public record Host(HostName name,
                      .isPresent();
     }
 
-    /// Whether the host is overbooked and its latest poll was held by a reservation.
-    public boolean reservingOverbooked() {
-        return overbook.isPresent() && report.filter(Report::reserving)
-                                             .isPresent();
+    /// Whether a reservation holds the host for `ticket` (temper#598).
+    public boolean heldFor(TicketId ticket) {
+        return report.flatMap(Report::hold)
+                     .filter(ticket::equals)
+                     .isPresent();
     }
 
     /// The agent version of the host's latest poll; none for a host that never polled or whose report was stored before the version was kept (#352).
@@ -173,15 +175,15 @@ public record Host(HostName name,
                : hNominal;
     }
 
-    /// This poll found a reservation that holds the host: the report keeps `at` as `reservedAt`.
-    public Host reserved(UtcInstant at) {
+    /// This poll found the host reserved for `ticket`: the report keeps the hold, and `at` as `reservedAt`.
+    public Host reserved(TicketId ticket, UtcInstant at) {
         return new Host(name,
                         state,
                         hNominal,
                         epoch,
                         lastPoll,
                         tunnel,
-                        report.map(last -> last.reservedAt(at)),
+                        report.map(last -> last.reservedAt(ticket, at)),
                         overbook);
     }
 
