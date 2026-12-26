@@ -146,6 +146,7 @@ jobs:
         with:
           name: v2-part-${{ matrix.part }}
           path: v2-part-${{ matrix.part }}.txt
+          overwrite: true   # a re-run of a failed job replaces its list
 
       - name: Test reports
         if: needs.scope.outputs.code == 'true' && failure()
@@ -282,6 +283,7 @@ jobs:
         with:
           name: ops-shard-${{ matrix.shard }}
           path: ops-shard-${{ matrix.shard }}.txt
+          overwrite: true   # a re-run of a failed job replaces its list
 
       - name: Test reports
         if: failure()
@@ -415,6 +417,7 @@ jobs:
         with:
           name: ops-heavy-shard-${{ matrix.shard }}
           path: ops-heavy-shard-${{ matrix.shard }}.txt
+          overwrite: true   # a re-run of a failed job replaces its list
 
       - name: Test reports
         if: failure()
