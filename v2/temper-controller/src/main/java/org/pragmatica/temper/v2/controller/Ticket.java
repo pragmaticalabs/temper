@@ -111,16 +111,25 @@ public record Ticket(Submission submission,
 
     /// `WAITING -> OFFERED(h, epoch, seq)`, `seq` the next of this ticket.
     public Ticket offeredTo(HostName host, long epoch, UtcInstant at) {
+        return offeredTo(host, epoch, at, false);
+    }
+
+    /// [#offeredTo] for the host's small slot when `slot` (temper#624); the mark stays with the row while it is offered and running.
+    public Ticket offeredTo(HostName host, long epoch, UtcInstant at, boolean slot) {
         return state instanceof Waiting
-               ? new Ticket(submission, lastSeq + 1, Offered.offered(host, epoch, lastSeq + 1, at), refusals, stated)
+               ? new Ticket(submission,
+                            lastSeq + 1,
+                            Offered.offered(host, epoch, lastSeq + 1, at, slot),
+                            refusals,
+                            stated)
                : this;
     }
 
     /// IB1 step 2, the CAS `OFFERED(h, epoch, seq) -> RUNNING(h, epoch)`: all three must match the row. Any other row is
     /// returned unchanged; the answer then states the id from that row (`Statement`).
     public Ticket accepted(HostName host, long epoch, long seq, UtcInstant at) {
-        return state instanceof Offered(var offeredHost, var offeredEpoch, var offeredSeq, _, _) && offeredHost.equals(host) && offeredEpoch == epoch && offeredSeq == seq
-               ? withState(Running.running(host, epoch, false, Option.some(at)))
+        return state instanceof Offered(var offeredHost, var offeredEpoch, var offeredSeq, _, var slot) && offeredHost.equals(host) && offeredEpoch == epoch && offeredSeq == seq
+               ? withState(Running.running(host, epoch, false, Option.some(at), slot))
                : this;
     }
 
@@ -129,7 +138,7 @@ public record Ticket(Submission submission,
     public Ticket firstSeenOn(HostName host, long epoch, UtcInstant at) {
         return state instanceof Running running && isRunningOn(host, epoch) && running.since()
                                                                                       .isEmpty()
-               ? withState(Running.running(host, epoch, running.cancelRequested(), Option.some(at)))
+               ? withState(Running.running(host, epoch, running.cancelRequested(), Option.some(at), running.slot()))
                : this;
     }
 
@@ -272,7 +281,8 @@ public record Ticket(Submission submission,
             case Running running -> Result.success(withState(Running.running(running.host(),
                                                                              running.epoch(),
                                                                              true,
-                                                                             running.since())));
+                                                                             running.since(),
+                                                                             running.slot())));
             case Sealed _, Ingested _ -> TicketAlreadySealed.ticketAlreadySealed(id()).result();
         };
     }

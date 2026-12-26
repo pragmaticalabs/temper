@@ -89,7 +89,8 @@ public record Host(HostName name,
                                                            at,
                                                            poll.agentVersion())).withKinds(poll.kinds())
                                             .withIdleSince(idleAfter(poll, at))
-                                            .withMirrors(poll.mirrors())),
+                                            .withMirrors(poll.mirrors())
+                                            .withSlotFree(poll.slotFree())),
                         overbook,
                         smallSlot);
     }
