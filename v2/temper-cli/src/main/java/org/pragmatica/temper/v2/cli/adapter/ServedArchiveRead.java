@@ -10,7 +10,15 @@ import org.pragmatica.temper.v2.protocol.record.ArchiveRef;
 
 /// The part of a served ticket the report verbs read; every other member is ignored.
 record ServedArchiveRead(String id, Option<String> original, Option<Beside> record) {
-    record Beside(Option<ArchiveRef> archive) {}
+    static ServedArchiveRead servedArchiveRead(String id, Option<String> original, Option<Beside> record) {
+        return new ServedArchiveRead(id, original, record);
+    }
+
+    record Beside(Option<ArchiveRef> archive) {
+        static Beside beside(Option<ArchiveRef> archive) {
+            return new Beside(archive);
+        }
+    }
 
     static Result<ServedArchive> servedArchive(String body) {
         return ProtocolJson.mapper()

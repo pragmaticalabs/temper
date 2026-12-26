@@ -9,6 +9,7 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.cli.ReportFiles;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.cli.Env;
 import org.pragmatica.temper.v2.cli.Refusal;
@@ -35,6 +36,15 @@ class WiringTest {
 
     private Refusal refusalOf(Map<String, String> variables) {
         return refusalOf(Wiring.environment(variables::get));
+    }
+
+    @Test
+    void environment_writesReportFilesToDisk() {
+        var files = Wiring.environment(ControllerFiles.environment(home, "http://localhost:1", KEY)::get)
+                          .map(env -> env.files())
+                          .or(ReportFiles.NONE);
+
+        assertThat(files).isEqualTo(DiskReportFiles.DISK);
     }
 
     @Test

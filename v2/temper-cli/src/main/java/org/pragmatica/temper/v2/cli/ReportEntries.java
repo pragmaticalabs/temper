@@ -41,7 +41,8 @@ sealed interface ReportEntries {
                      : document;
 
         return opened.endsWith(ROOT_CLOSED)
-               ? opened.substring(0, opened.length() - ROOT_CLOSED.length())
+               ? opened.substring(0,
+                                  opened.length() - ROOT_CLOSED.length())
                : opened;
     }
 
@@ -60,8 +61,7 @@ sealed interface ReportEntries {
                                       ? Math.max(opening.end(),
                                                  chunk.length() - CLOSED.length())
                                       : chunk.length());
-        var whole = closed && opening.group(2) == null && content.stripTrailing()
-                                                                 .endsWith(SUITE_CLOSED);
+        var whole = closed && opening.group(2) == null && content.stripTrailing().endsWith(SUITE_CLOSED);
 
         return Entry.entry(Option.some(unescaped(opening.group(1))),
                            content,

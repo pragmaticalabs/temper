@@ -1,13 +1,8 @@
 package org.pragmatica.temper.v2.cli;
 
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Set;
 
-import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.protocol.record.ArchiveRef;
@@ -40,12 +35,16 @@ public sealed interface ReportsVerbs {
         return Flags.parse(args,
                            Set.of("--out"),
                            Set.of())
-                    .flatMap(flags -> flags.positional()
-                                           .size() == 1
-                                      ? read(flags.positional().getFirst(), env).flatMap(served -> delivered(served,
-                                                                                                             flags.value("--out")))
-                                      : Refusal.usage(USAGE).<Cli.Answer> result())
+                    .flatMap(flags -> named(flags, env))
                     .fold(Cli::failed, answer -> answer);
+    }
+
+    private static Result<Cli.Answer> named(Flags flags, Env env) {
+        return flags.positional()
+                    .size() == 1
+               ? read(flags.positional().getFirst(),
+                      env).flatMap(served -> delivered(served, flags.value("--out"), env.files()))
+               : Refusal.usage(USAGE).result();
     }
 
     /// The reports of ticket `id`, or of the re-book served in its place.
@@ -60,23 +59,29 @@ public sealed interface ReportsVerbs {
 
     private static Served beside(ServedArchive ticket, String document) {
         var rebooked = ticket.original()
-                             .map(original -> original + " was re-booked as " + ticket.id() + ": these are the reports of "
-                                             + ticket.id() + "\n")
+                             .map(original -> original
+                                             + " was re-booked as " + ticket.id()
+                                             + ": these are the reports of " + ticket.id()
+                                             + "\n")
                              .or("");
 
         return ticket.archive()
                      .fold(() -> Served.served(document,
-                                               rebooked + "cannot tell whether the seal cut " + ArchiveRef.REPORTS
+                                               rebooked
+                                              + "cannot tell whether the seal cut " + ArchiveRef.REPORTS
                                               + ": the ticket's answer names no archive\n",
                                                false),
-                           archive -> measured(rebooked, document, missing(archive)));
+                           archive -> measured(rebooked,
+                                               document,
+                                               missing(archive)));
     }
 
     private static Served measured(String rebooked, String document, long missing) {
         return missing == 0
                ? Served.served(document, rebooked, true)
                : Served.served(document,
-                               rebooked + ArchiveRef.REPORTS + " was cut at the seal: " + missing
+                               rebooked + ArchiveRef.REPORTS
+                              + " was cut at the seal: " + missing
                               + " bytes are missing; do not count it as whole\n",
                                false);
     }
@@ -90,20 +95,13 @@ public sealed interface ReportsVerbs {
                       .or(0L);
     }
 
-    private static Result<Cli.Answer> delivered(Served served, Option<String> out) {
+    private static Result<Cli.Answer> delivered(Served served, Option<String> out, ReportFiles disk) {
         return out.fold(() -> Result.success(Cli.Answer.answer(served.code(), served.document(), served.note())),
-                        file -> written(file,
-                                        served.document()).map(_ -> Cli.Answer.answer(served.code(),
-                                                                                      "",
-                                                                                      served.note())));
-    }
-
-    private static Result<Path> written(String file, String document) {
-        return Result.lift(cause -> Refusal.usage("reports: cannot write " + file + ", which must not exist: " + cause),
-                           (ThrowingFn0<Path>)() -> Files.writeString(Path.of(file),
-                                                                      document,
-                                                                      StandardCharsets.UTF_8,
-                                                                      StandardOpenOption.CREATE_NEW));
+                        file -> disk.writeNew(file,
+                                              served.document())
+                                    .map(_ -> Cli.Answer.answer(served.code(),
+                                                                "",
+                                                                served.note())));
     }
 
     record unused() implements ReportsVerbs {}

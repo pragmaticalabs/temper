@@ -6,9 +6,11 @@ import java.util.List;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.cli.adapter.DiskReportFiles;
 import org.pragmatica.temper.v2.cli.adapter.ProtocolSubmitCodec;
 import org.pragmatica.temper.v2.cli.wait.Reads;
 import org.pragmatica.temper.v2.cli.wait.TicketReading;
+
 
 /// A controller that serves one ticket body and one reports document, and records what it was asked.
 final class ReportsEnv {
@@ -17,7 +19,9 @@ final class ReportsEnv {
     /// A sealed ticket's body; `cuts` is the text added to its archive pointer.
     static String ticket(String cuts) {
         return "{\"id\":\"t10000000000\",\"state\":\"SEALED\",\"record\":{\"other\":1,\"archive\":{\"sha256\":\""
-               + "a".repeat(64) + "\",\"size\":10" + cuts + "}}}";
+             + "a".repeat(64)
+             + "\",\"size\":10" + cuts
+             + "}}}";
     }
 
     static Env env(String ticket, String document, List<String> asked) {
@@ -40,7 +44,8 @@ final class ReportsEnv {
                        (_, _) -> {
                            throw new AssertionError("reports bundle nothing");
                        },
-                       ProtocolSubmitCodec.PROTOCOL);
+                       ProtocolSubmitCodec.PROTOCOL)
+                  .withFiles(DiskReportFiles.DISK);
     }
 
     private record Serving(String ticket, String document, List<String> asked) implements Wire {
