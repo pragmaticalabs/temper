@@ -218,11 +218,7 @@ public record SurefireReports(Path workspace) implements Reports {
                          Deque<Open> open,
                          AtomicInteger seen) {
         static Tally tally() {
-            return new Tally(new HashMap<>(),
-                             new TreeMap<>(),
-                             new ArrayDeque<>(),
-                             new AtomicInteger(),
-                             new AtomicBoolean());
+            return new Tally(new HashMap<>(), new TreeMap<>(), new ArrayDeque<>(), new AtomicInteger());
         }
 
         /// A `failure` or `error` fails the testcase it is a DIRECT child of.

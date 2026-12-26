@@ -62,15 +62,14 @@ public final class BoundedAttributes extends FilterInputStream {
         while (readyAt == readyEnd) {
             readyAt = 0;
             readyEnd = 0;
-            var next = source();
-
-            if (next < 0) {
-                flush();
-                if (readyEnd == 0) {
+            if (readAt == readEnd) {
+                readAt = 0;
+                readEnd = Math.max(0, in.read(read));
+                if (readEnd == 0 && !flush()) {
                     return -1;
                 }
             } else {
-                accept(next);
+                accept(read[readAt++] & 0xFF);
             }
         }
 
