@@ -93,7 +93,7 @@ class SmallSlotSubmitHttpTest extends SubmitTestBase {
 
         harness.executeInSchema("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state,"
                                 + " state_detail, shape_key, run_seconds, run_use, run_ended_at) VALUES ('" + id + "', '{}'::jsonb, 5, now(), now(),"
-                                + " 1, 'source', 0, 'PAST', '{}'::jsonb, '" + shape + "', " + seconds + ", now() - interval '" + minutesAgo
+                                + " 1, 'source', 0, 'PAST', '{}'::jsonb, '" + shape + "', " + seconds + ", 1, now() - interval '" + minutesAgo
                                 + " minutes')");
     }
 
