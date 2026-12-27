@@ -1,0 +1,43 @@
+#!/usr/bin/python3 -I
+"""pack <agent-bundle.tar> <tip> <terra-pin> <terra-url> <terra-tar> <out>: writes setup-builder, the one file a new builder needs (builder.py says what it does).
+It is a zip python3 runs: builder.py and, under payload/, temper's own files from the bundle and from this checkout, each from its one place."""
+import hashlib
+import os
+import sys
+import tarfile
+import zipfile
+
+OPS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FILES = {
+    "toolchain": "provision/toolchain",
+    "docker-root": "provision/docker-root",
+    "dockerd-narrow": "lib/dockerd-narrow",
+    "busctl": "lib/busctl-shim/busctl",
+    "temper-agent.service": "agent/temper-agent.service",
+}
+
+
+def read(path):
+    with open(path, "rb") as file:
+        return file.read()
+
+
+def entry(archive, name, raw):
+    archive.writestr(zipfile.ZipInfo(name), raw, zipfile.ZIP_DEFLATED)  # ZipInfo's fixed date: the same input gives the same file
+
+
+def main(bundle, tip, pin, terra_url, terra_tar, out):
+    terra = hashlib.sha256(read(terra_tar)).hexdigest()
+    with zipfile.ZipFile(out, "x") as archive, tarfile.open(bundle) as agent:
+        entry(archive, "__main__.py", read(os.path.join(OPS, "setup/builder.py")))
+        entry(archive, "payload/release", ("tip %s\npin %s\nterra-url %s\nterra-sha256 %s\n" % (tip, pin, terra_url, terra)).encode())
+        for name, path in FILES.items():
+            entry(archive, "payload/" + name, read(os.path.join(OPS, path)))
+        for name in ("agent.jar", "job.sh", "temper-terms"):
+            entry(archive, "payload/" + name, agent.extractfile(name).read())
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 7:
+        sys.exit("usage: " + __doc__.split(":", 1)[0])
+    main(*sys.argv[1:])

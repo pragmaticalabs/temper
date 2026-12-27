@@ -39,6 +39,10 @@ class UsageRefusedTest {
                          Arguments.of(List.of("live", "total", "free")),
                          Arguments.of(List.of("check", "now")),
                          Arguments.of(List.of("schema", "1")),
+                         Arguments.of(List.of("measure")),
+                         Arguments.of(List.of("measure", "Host_1")),
+                         Arguments.of(List.of("measure", "a\"b")),
+                         Arguments.of(List.of("measure", "h", "extra")),
                          Arguments.of(List.of("--help")),
                          Arguments.of(List.of("get", "L", "--bogus", "x")));
     }

@@ -24,6 +24,7 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Repo;
 
@@ -231,7 +232,7 @@ public final class MirrorFetch {
     private static Result<Unit> ended(CommandOutput output) {
         return output.exit() == 0
                ? success(unit())
-               : Causes.cause("git exit " + output.exit() + ": " + output.output()).result();
+               : Causes.cause("git exit " + output.exit() + ": " + HostText.squeezed(output.output())).result();
     }
 
     private static Result<Unit> placed(Path made, Path mirror) {

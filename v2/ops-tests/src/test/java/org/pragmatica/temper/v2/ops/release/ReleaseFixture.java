@@ -52,6 +52,10 @@ final class ReleaseFixture {
         copy(OPS.resolve("release/terra-names"), "ops/v2/release/terra-names");
         copy(OPS.resolve("release/smoke-terms.toml"), "ops/v2/release/smoke-terms.toml");
         copy(OPS.resolve("lib/root-io"), "ops/v2/lib/root-io");
+        for (var file : List.of("setup/pack", "setup/builder.py", "provision/toolchain", "provision/docker-root", "lib/dockerd-narrow", "lib/busctl-shim/busctl",
+                                "agent/temper-agent.service")) {
+            copy(OPS.resolve(file), "ops/v2/" + file);
+        }
         copy(TERMS, "v2/temper-terms/src/main/python/temper-terms");
         copy(PIN, "v2/ci/terra-pin");
         Files.writeString(src.resolve(".gitignore"), "target/\n");

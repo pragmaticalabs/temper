@@ -52,6 +52,7 @@ class SeamAtRootTest {
 
         Asserts.refused(TermsProgram.runWith(AS_EUID_0, withScript(List.of("live", "total", "--meminfo-file", meminfo.toString()))), 83, "test-seam-at-root", "--meminfo-file");
         Asserts.refused(TermsProgram.runWith(AS_EUID_0, withScript(List.of("get", "L", "--terms-file", terms.toString()))), 83, "test-seam-at-root", "--terms-file");
+        Asserts.refused(TermsProgram.runWith(AS_EUID_0, withScript(List.of("measure", "h", "--root", dir.toString()))), 83, "test-seam-at-root", "--root");
     }
 
     @Test
