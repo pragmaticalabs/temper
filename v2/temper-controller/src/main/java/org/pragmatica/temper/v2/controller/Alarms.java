@@ -29,7 +29,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// | `slot-unfilled(<h>)` | h is ACTIVE with a free slot, the rule that grants (`Admission.offers`, run now for h over its last report) would offer it a ticket, and more than 30 s have passed since `max(the host's latest slot release (`Report.releasedAt`), its latest poll held by a reservation (`Report.reservedAt`), the earliest `eligible_since` of the tickets it would offer)`: a free slot and an eligible waiter the polls did not join, however often h polls (C-QUEUE-CONVOY, G-S4) |
 /// | `host-idle(<h>)` | h is ACTIVE and not `STALE`, its polls have held no job for more than 10 minutes (`Report.idleSince`), and a `WAITING` ticket it could take by its `H_nominal`, its kinds and the ticket's pin has been eligible as long. It asks what the host is for, not what it reports free: a host at `H=0` offers nothing and opens no `slot-unfilled` |
 /// | `host-closed(<h>)` | h is `DRAINING` and not `STALE`, its polls have held no job for more than 60 minutes, and a `WAITING` ticket it could take has been eligible as long: a host someone forgot to open |
-/// | `fixed-ports-taken(<id>)` | a `WAITING` ticket has been eligible for more than 2 hours, and on every ACTIVE host that could take it a job with the same fixed ports runs or is offered (temper#604) |
+/// | `fixed-ports-taken(<id>)` | a `WAITING` ticket has been eligible for more than 2 hours, and on every ACTIVE host (the pinned one, when pinned) that could take it a job with the same fixed ports runs or is offered (temper#604) |
 /// | `side-by-side-overdue` | `now - cutover_started_at > 24 h` and a host of the terms list has not moved (no epoch, or `v1-present`) |
 ///
 /// `owner-gate-open` is local to the Mac and printed by the CLI, not here. MARKED GUESS: a local alarm carries its host as
@@ -309,7 +309,7 @@ public sealed interface Alarms {
     private static boolean portsTakenEverywhere(Ticket ticket, List<Ticket> tickets, Fleet fleet, ReadClock clock) {
         var hosts = fleet.hosts()
                          .stream()
-                         .filter(host -> host.state() == HostState.ACTIVE)
+                         .filter(ticket::waitsFor)
                          .filter(host -> !HostSilence.stale(host, clock))
                          .filter(host -> couldTake(host, ticket))
                          .toList();

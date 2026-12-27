@@ -21,7 +21,7 @@ import secrets
 import shutil
 import time
 
-from machine import LIB, Refused, check_machine, ended, fetched, install, installed, land, link, payload, read, run, say, status_of, tool, unpacked, until
+from machine import LIB, Refused, check_machine, ended, fetched, finish_broken_off, install, installed, land, link, payload, read, run, say, status_of, tool, unpacked, until
 
 USER = "temper"
 AGENT_ENV = "/etc/temper/agent.env"
@@ -62,7 +62,7 @@ def check_name(host):
 
 def check_disk(floor):
     """the agent takes no job while less than the floor is free where jobs write, and says so nowhere else; a first setup itself writes there too"""
-    if not os.path.exists("/home/%s/.config/systemd/user/%s" % (USER, UNIT)):  # the last thing a setup writes
+    if not os.path.exists(AGENT_ENV):  # once the code is used, a run after a broken-off one has part of it on the disk already
         floor += SETUP_DISK
     for path in ("/home", payload("docker-root").decode().strip()):
         while not os.path.isdir(path):
@@ -131,10 +131,16 @@ def offer(url, pin, code, key_sha256):
 # ---- packages, tools, the Terra repository -------------------------------------------------------------------------------------------------
 
 def packages():
+    # Before the look at what is installed: a Docker of the machine's own whose upgrade was broken off is finished, not taken for none and replaced.
+    finish_broken_off()
     version = installed("docker-ce")
     wanted = [p for p in PACKAGES if not installed(p)] + ["%s=%s" % (p, version or DOCKER_VERSION) for p in DOCKER_PACKAGES if not installed(p)]
     if not wanted:
         return
+    # A setup masks before it installs, so what is there in part and not masked is the machine's own; dpkg cannot finish one that broke off while it unpacked.
+    if not version and run("dpkg-query", "--show", "--showformat=${db:Status-Abbrev}", "docker-ce", ok=(0, 1))[1:2] not in ("", "n", "c") \
+            and run("systemctl", "show", "-p", "LoadState", "--value", "docker.service").strip() != "masked":
+        raise Refused("the machine's own docker-ce is half installed; repair it (apt-get install --reinstall docker-ce) or remove it, then run this again")
     if not version:  # masked before the package comes, so its first start does not happen: only temper's rootless daemon runs here
         run("systemctl", "mask", "docker.service", "docker.socket")
     if any(p.startswith("docker") for p in wanted) and not docker_source():

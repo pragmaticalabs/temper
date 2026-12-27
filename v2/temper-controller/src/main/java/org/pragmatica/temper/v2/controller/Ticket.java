@@ -153,9 +153,9 @@ public record Ticket(Submission submission,
                : this;
     }
 
-    /// `WAITING` ticket, as the walk left it: when every ACTIVE host that is not pinned elsewhere has a refusal that stands at
+    /// `WAITING` ticket, as the walk left it: when every host it waits for ([#waitsFor]) has a refusal that stands at
     /// that host's current agent version in `fleet`, it seals `REFUSED(<reason>)`; the verdict's text names every distinct standing refusal as `reason@host/version` (C-352c, [VersionRefusal#detailOf]); its
-    /// `reason` is the first in that order. A DRAINING host is never offered the ticket, so it can never refuse; counting it would hold the ticket silent until the drain ends (C-352d), so it does not block
+    /// `reason` is the first in that order. A DRAINING host is never offered a ticket that is not pinned to it, so it can never refuse; counting it would hold the ticket silent until the drain ends (C-352d), so it does not block
     /// the seal and its refusal, if any, is not named. RETIRED and NEW hosts, and a host whose agent does not run the ticket's kind (#550) or hold its repository (#565), are not asked either, and no ACTIVE host at all never seals. Any other row, and a ticket with a host that has not refused at its current version, is returned unchanged.
     public Ticket sealedWhenRefusedByAll(Fleet fleet, UtcInstant at) {
         return isWaiting() && !refusals.isEmpty()
@@ -169,6 +169,14 @@ public record Ticket(Submission submission,
     public boolean refusedAt(Host host) {
         return refusals.stream()
                        .anyMatch(refusal -> refusal.standsAt(host));
+    }
+
+    /// A host this ticket waits for: every ACTIVE one, or the pinned one alone, also while it is `DRAINING`. A drained host takes no work of the queue's own choice, but a build
+    /// that names it is how a new or repaired one is checked before it is opened.
+    public boolean waitsFor(Host host) {
+        return ! submission.pinnedElsewhere(host.name())
+               && (host.state() == HostState.ACTIVE || host.state() == HostState.DRAINING && submission.pin()
+                                                                                                       .isPresent());
     }
 
     /// Whether the offer walk may place this ticket on `host`: its agent runs the ticket's kind (#550) and holds its repository (#565), and no refusal of the ticket stands there. The one question every
@@ -187,8 +195,7 @@ public record Ticket(Submission submission,
     private Option<List<VersionRefusal>> refusedByAll(Fleet fleet) {
         var askable = fleet.hosts()
                            .stream()
-                           .filter(host -> host.state() == HostState.ACTIVE)
-                           .filter(host -> !submission.pinnedElsewhere(host.name()))
+                           .filter(this::waitsFor)
                            .filter(host -> host.builds(submission.spec()))
                            .toList();
 
