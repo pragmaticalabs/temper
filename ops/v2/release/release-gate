@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# release-gate OWNER/NAME SHA: exits 0 only when CI proved exactly SHA on main. The newest ci.yml run of a push to main at SHA must have completed, with its
+# jobs ci-ok and heavy-ok each present once and successful. ci-ok needs every ordinary test job, heavy-ok every heavy one (ci.yml), and a skipped job is not
+# a success. No other commit's run is looked at. Needs gh (GH_TOKEN with actions: read) and jq. Exit: 0 green, 3 REFUSE.
+set -u
+refuse() { echo "release-gate: REFUSE: $1" >&2; exit 3; }
+[ $# -eq 2 ] && [[ "$2" =~ ^[0-9a-f]{40}$ ]] || refuse "usage: release-gate OWNER/NAME <40 hex SHA>"
+runs=$(gh run list -R "$1" --workflow ci.yml --commit "$2" --event push --branch main --limit 20 --json databaseId,headSha,event,headBranch,status) || refuse "cannot list the CI runs"
+run=$(jq -r --arg sha "$2" '[.[] | select(.headSha == $sha and .event == "push" and .headBranch == "main")] | max_by(.databaseId) // empty | "\(.databaseId) \(.status)"' <<< "$runs") || refuse "unreadable list of CI runs"
+[ -n "$run" ] || refuse "no CI run of a push to main at $2"
+[ "${run#* }" = completed ] || refuse "CI run ${run% *} at $2 is ${run#* }, not completed"
+jobs=$(gh run view "${run% *}" -R "$1" --json jobs) || refuse "cannot read CI run ${run% *}"
+for job in ci-ok heavy-ok; do
+  got=$(jq -r --arg job "$job" '[.jobs[] | select(.name == $job) | .conclusion] | join(",")' <<< "$jobs") || refuse "unreadable CI run ${run% *}"
+  [ "$got" = success ] || refuse "$job of CI run ${run% *} is '$got', not one success"
+done
+echo "release-gate: CI run ${run% *} is green at $2"
