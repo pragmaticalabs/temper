@@ -64,7 +64,18 @@ public sealed interface SubmitVerbs {
                               Option<Duration> waitLimit,
                               Fn2<Result<List<String>>, Sources, String> selection,
                               Fn2<RawSpec, String, List<String>> spec) {
-            return new Ask(src, base, repo, lane, pin, definitions, script, fullReason, memNote, waitLimit, selection, spec);
+            return new Ask(src,
+                           base,
+                           repo,
+                           lane,
+                           pin,
+                           definitions,
+                           script,
+                           fullReason,
+                           memNote,
+                           waitLimit,
+                           selection,
+                           spec);
         }
     }
 
