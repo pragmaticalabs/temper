@@ -34,7 +34,7 @@ the same parse, validation, memtotal-drop (live from <host_root>/proc/meminfo; a
 it raises Refusal and prints nothing.
 
 Refusals: 84 terms-optional-absent (`get overlap` on a file with no [terms.overlap] block: the file is valid, the term is not measured; a
-PRESENT block that is malformed is 83 terms-schema, never 84); 83 terms-parse | terms-schema | measure-parse (a file `measure` reads is absent or unreadable) | terms-m | terms-absent (no terms file, or an absent term) | terms-negative | terms-too-small (a derive written as a limit, below 1 MiB) | meminfo-parse | usage | internal |
+PRESENT block that is malformed is 83 terms-schema, never 84); 83 terms-parse | terms-schema | measure-parse (a file `measure` reads is absent or unreadable) | terms-m | terms-absent (no terms file, or an absent term) | terms-negative | terms-too-small (a derive written as a limit, below 1 MiB) | meminfo-parse | measure-zfs (`measure` only: ZFS's cache has no limit) | usage | internal |
 test-seam-at-root | terms-q-small | terms-s-min | terms-bounds (check and check_candidate only); terms-schema also covers a memtotal that is not a multiple of 256 MiB (C-SWITCH-R8: a floor, not a measurement); 82 memtotal-drop (live total below the file's memtotal, on every derive and on check).
 """
 import hashlib

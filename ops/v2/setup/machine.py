@@ -100,12 +100,12 @@ def check_machine():
 
 def installed(package):
     said = run("dpkg-query", "--show", "--showformat=${db:Status-Abbrev} ${Version}", package, ok=(0, 1)).split()
-    return said[1] if len(said) == 2 and said[0] == "ii" else None
+    return said[1] if len(said) == 2 and said[0] in ("ii", "hi") else None  # hi: installed, and held at its version
 
 
 def install(wanted):
-    """packages from apt. A new server runs its own apt for some minutes after its first start: 10 minutes for its lock."""
-    run("dpkg", "--configure", "-a")  # what an interrupted run left half installed
+    """packages from apt. A new server runs its own apt for some minutes after its first start: 10 minutes for its lock, which dpkg does not wait for itself."""
+    until("what an interrupted run left half installed cannot be finished", 60, 10, lambda: run("dpkg", "--configure", "-a"))
     until("the package lists cannot be read", 60, 10, lambda: run("apt-get", "update", "--error-on=any"))
     run("apt-get", "-o", "DPkg::Lock::Timeout=600", "install", "-y", "--no-install-recommends", *wanted)
 

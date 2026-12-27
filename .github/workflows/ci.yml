@@ -285,7 +285,7 @@ jobs:
           esac
 
   # A controller and its builder are set up for real: the runner is a fresh Ubuntu 24.04 machine with systemd, so ops/v2/setup's program runs on it as the owner runs it on
-  # a new server (ops/v2/setup/rehearse). The Terra repository is the real one, taken from a file instead of the release.
+  # a new server, and a build, an update and the way back run there (ops/v2/setup/rehearse). The Terra repository is the real one, taken from a file instead of the release.
   setup:
     needs: [scope]
     runs-on: ubuntu-24.04

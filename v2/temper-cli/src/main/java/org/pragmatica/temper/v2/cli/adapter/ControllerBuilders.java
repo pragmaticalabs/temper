@@ -15,9 +15,15 @@ record ControllerBuilders(ControllerLink link, ControllerClient client) implemen
     @Override
     public Result<String> address() {
         return link.pin()
+                   .filter(_ -> !onlyHere(link.url().getHost()))
                    .map(pin -> link.url() + " " + pin.sha256())
                    .toResult(Refusal.usage("builder add: the controller file names " + link.url()
                                           + ", which only this machine reaches; a builder needs the https address and its pin"));
+    }
+
+    /// A pinned https address can be this machine's own too (a tunnel's end): a new server would knock at itself there.
+    private static boolean onlyHere(String host) {
+        return "localhost".equalsIgnoreCase(host) || "[::1]".equals(host) || host.startsWith("127.");
     }
 
     @Override
