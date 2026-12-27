@@ -63,6 +63,20 @@ public interface Admin {
         }
     }
 
+    /// The command of a host's memory limit: the host, whole GiB or `off` as text, the key, the cause.
+    record MemoryLimitCommand(String host, String gib, String key, String cause) {
+        public static MemoryLimitCommand memoryLimitCommand(String host, String gib, String key, String cause) {
+            return new MemoryLimitCommand(host, gib, key, cause);
+        }
+    }
+
+    /// The command of a listed repository: its name, the address a host fetches it from (a removal reads none), the key, the cause.
+    record RepoCommand(String name, String url, String key, String cause) {
+        public static RepoCommand repoCommand(String name, String url, String key, String cause) {
+            return new RepoCommand(name, url, key, cause);
+        }
+    }
+
     /// The answer of an accepted call: the row written to `admin_acts` and the outcome of the effect (the host's new state, the
     /// ticket's new state, the lane's new priority).
     record Acted(String at, String verb, String target, String key, String cause, String outcome) {
@@ -96,6 +110,12 @@ public interface Admin {
     /// Sets how far a host's bookings may pass its memory and how many jobs it then takes, or ends it (O-1224).
     Promise<Acted> overbook(OverbookCommand command);
     Promise<Acted> smallSlot(SmallSlotCommand command);
+    /// Sets the most memory the jobs of a host may book together, or ends the limit.
+    Promise<Acted> memoryLimit(MemoryLimitCommand command);
+    /// Lists a repository for every host to fetch, or gives a listed one a new address.
+    Promise<Acted> addRepo(RepoCommand command);
+    /// Ends the listing of a repository.
+    Promise<Acted> removeRepo(RepoCommand command);
 
     /// The slice over Postgres: every operation is one transaction.
     record admin(SqlConnector connector) implements Admin {
@@ -147,6 +167,21 @@ public interface Admin {
         @Override
         public Promise<Acted> smallSlot(SmallSlotCommand command) {
             return SmallSlotAct.smallSlot(connector, command);
+        }
+
+        @Override
+        public Promise<Acted> memoryLimit(MemoryLimitCommand command) {
+            return MemoryLimitAct.memoryLimit(connector, command);
+        }
+
+        @Override
+        public Promise<Acted> addRepo(RepoCommand command) {
+            return RepoAct.add(connector, command);
+        }
+
+        @Override
+        public Promise<Acted> removeRepo(RepoCommand command) {
+            return RepoAct.remove(connector, command);
         }
     }
 

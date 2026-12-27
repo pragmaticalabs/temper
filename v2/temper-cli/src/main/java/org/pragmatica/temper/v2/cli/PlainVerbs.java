@@ -149,8 +149,8 @@ public sealed interface PlainVerbs {
                     .fold(Cli::failed, PlainVerbs::served);
     }
 
-    /// `admin booking <off|shadow|on>` (#576) and `admin overbook <host> <percent> <jobs>` or `... <host> off` (O-1224) and `admin small-slot <host> <on|off>` (temper#624), each with
-    /// `[--cause ours|product|service]`: the controller judges the values, the cause and the key. MARKED GUESS: the cause every admin act needs is
+    /// `admin booking <off|shadow|on>` (#576) and `admin overbook <host> <percent> <jobs>` or `... <host> off` (O-1224) and `admin small-slot <host> <on|off>` (temper#624), `admin memory-limit <host> <GiB|off>` and
+    /// `admin repo [add <owner/name> [address] | remove <owner/name>]`, each with `[--cause ours|product|service]`: the controller judges the values, the cause and the key. MARKED GUESS: the cause every admin act needs is
     /// `ours` unless it is given.
     static Cli.Answer admin(List<String> args, Env env) {
         return Flags.parse(args,
@@ -171,6 +171,10 @@ public sealed interface PlainVerbs {
             case "overbook/3" -> overbookOff(words.get(1), words.get(2), cause, wire);
             case "overbook/4" -> overbookPair(words, cause, wire);
             case "small-slot/3" -> smallSlot(words.get(1), words.get(2), cause, wire);
+            case "memory-limit/3" -> wire.memoryLimit(words.get(1), words.get(2), cause);
+            case "repo/1" -> wire.repos();
+            case "repo/3" -> repo(words.get(1), words.get(2), cause, wire);
+            case "repo/4" -> repoAt(words, cause, wire);
             default -> adminUsage();
         };
     }
@@ -187,6 +191,21 @@ public sealed interface PlainVerbs {
                : adminUsage();
     }
 
+    /// Without an address the repository is GitHub's of that name.
+    private static Result<String> repo(String verb, String name, String cause, Wire wire) {
+        return switch (verb) {
+            case "add" -> wire.addRepo(name, "https://github.com/" + name + ".git", cause);
+            case "remove" -> wire.removeRepo(name, cause);
+            default -> adminUsage();
+        };
+    }
+
+    private static Result<String> repoAt(List<String> words, String cause, Wire wire) {
+        return "add".equals(words.get(1))
+               ? wire.addRepo(words.get(2), words.get(3), cause)
+               : adminUsage();
+    }
+
     /// `off` takes no job limit: with one it is not known which of the two was meant.
     private static Result<String> overbookPair(List<String> words, String cause, Wire wire) {
         return "off".equals(words.get(2))
@@ -198,7 +217,7 @@ public sealed interface PlainVerbs {
     }
 
     private static Result<String> adminUsage() {
-        return Refusal.usage("admin needs: booking <off|shadow|on> | overbook <host> <percent> <jobs> | overbook <host> off | small-slot <host> <on|off>, each with [--cause <ours|product|service>]").result();
+        return Refusal.usage("admin needs: booking <off|shadow|on> | overbook <host> <percent> <jobs> | overbook <host> off | small-slot <host> <on|off> | memory-limit <host> <GiB|off> | repo | repo add <owner/name> [https address] | repo remove <owner/name>, each with [--cause <ours|product|service>]").result();
     }
 
     private static Result<String> one(Flags flags, String missing) {

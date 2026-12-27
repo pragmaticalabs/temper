@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.agent.EntryFixtures.ID;
 import static org.pragmatica.temper.v2.agent.ProductionWiringFixture.stating;
 
-/// WP9 F1 (C-WP9-UNWIRED): the answer's statements the agent does not carry out yet (`acks[]`, `H_ctl_override`, `desired_agent`,
+/// WP9 F1 (C-WP9-UNWIRED): the answer's statements the agent does not carry out yet (`desired_agent`,
 /// `alarms`) are stand-ins that fail closed: they succeed when the answer states nothing, and fail naming the statement when it
 /// states one. Never yes: an answer that the agent would drop quietly fails the poll, and the controller states it again.
 class AnswerStatementsFailClosedTest {
@@ -40,8 +40,8 @@ class AnswerStatementsFailClosedTest {
     }
 
     @Test
-    void hCtlOverride_failsPending(@TempDir Path dir) {
-        assertThat(failure(dir, stating(List.of(), List.of(), Option.some(0L), Option.none(), List.of()))).contains("pending", "H_ctl_override");
+    void hCtlOverride_isCarriedOut_andThePollSucceeds(@TempDir Path dir) {
+        assertThat(failure(dir, stating(List.of(), List.of(), Option.some(1L << 30), Option.none(), List.of()))).isEmpty();
     }
 
     @Test

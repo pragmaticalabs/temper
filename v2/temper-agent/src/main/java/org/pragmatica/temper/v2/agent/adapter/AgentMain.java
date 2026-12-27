@@ -50,7 +50,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// The agent's entry point (design 5.1): read the environment, refuse to start without a key or on an unprotected link
 /// to the controller, wire the loop and run it. `assemble` is the whole of it but the run, so the refusals are tested without a process.
 /// The poll source and the job book's decisions are the host's (`HostPollSource`, `HostBook`: the guards, `H`, the `b` bound, the drift
-/// guard read at every poll: `HostDrift`); what is still pending is the answer's extras (window, `H_ctl_override`, acks, self-update:
+/// guard read at every poll: `HostDrift`); what is still pending is the answer's extras (self-update:
 /// `HostExtras` fails on one it is given). The seal chain is wired (S-START-b): a sweep per poll reads each started unit through the job uid's
 /// manager and seals an ended one (`SealSweep`, `Sealer`, `DiskRecordWriter`, `RecordEncoding`), `sealed[]` lists the durable records with their
 /// hashes, `held[]` and `unknown[]` are the book's. The job book's starting writes (`accept.json`, `grant.json`, the unit start, the discard of older
@@ -361,6 +361,13 @@ public sealed interface AgentMain {
                                                                          worker("temper-agent-gc"),
                                                                          HostClock.system(),
                                                                          alarms),
+                                                       MirrorFetch.mirrorFetch(onHost(host, dir),
+                                                                               seams.gitRunner(gitMax,
+                                                                                               argv.manager().uid()),
+                                                                               worker("temper-agent-mirrors"),
+                                                                               HostClock.system(),
+                                                                               alarms,
+                                                                               failures::clear),
                                                        alarms),
                                  FileEpochStore.fileEpochStore(dir),
                                  hooks);

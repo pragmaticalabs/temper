@@ -20,8 +20,8 @@ import static org.pragmatica.temper.v2.agent.book.Refusal.OVER_SCORE_BOUND;
 /// The rules are pure; reading `MemTotal`, `H` and the book is `Admission`'s.
 public sealed interface AdmissionRule {
     static Decision decide(Offer offer, Option<Long> hCtlOverride, long memTotal, Standing standing) {
-        var budget = budget(offer, memTotal, standing);
         var h = bound(standing.h(), hCtlOverride);
+        var budget = budget(offer, h, memTotal, standing);
 
         return offer.slot()
                     .or(false)
@@ -77,10 +77,15 @@ public sealed interface AdmissionRule {
                                                                                                     budget)));
     }
 
-    private static long budget(Offer offer, long memTotal, Standing standing) {
+    /// A job that runs alone books all a host may book: under a memory limit that is the limit. A closed host (`h` is 0) sizes it by its own
+    /// `H`, so the refusal says there is no headroom.
+    private static long budget(Offer offer, long h, long memTotal, Standing standing) {
         return offer.spec()
                     .exclusive()
-               ? Math.min(standing.h(), scoreBound(memTotal))
+               ? Math.min(h > 0
+                          ? h
+                          : standing.h(),
+                          scoreBound(memTotal))
                : offer.budget();
     }
 

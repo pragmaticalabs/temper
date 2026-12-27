@@ -220,6 +220,26 @@ class RefusingVerbsTest {
         }
 
         @Override
+        public Result<String> memoryLimit(String host, String gib, String cause) {
+            return said("memory-limit");
+        }
+
+        @Override
+        public Result<String> repos() {
+            return said("repos");
+        }
+
+        @Override
+        public Result<String> addRepo(String name, String url, String cause) {
+            return said("repo-add");
+        }
+
+        @Override
+        public Result<String> removeRepo(String name, String cause) {
+            return said("repo-remove");
+        }
+
+        @Override
         public Result<String> overbook(String host, String percent, Option<String> jobs, String cause) {
             return said("overbook");
         }

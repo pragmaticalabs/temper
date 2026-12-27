@@ -357,7 +357,7 @@ final class ProductionWiringFixture {
         return stating(List.of(id), List.of(), Option.none(), Option.none(), List.of());
     }
 
-    /// An answer that states only the extras the poll does not carry out yet (`acks[]`, `H_ctl_override`, `desired_agent`, `alarms`),
+    /// An answer that states only the extras of a poll (`acks[]`, `H_ctl_override`, `desired_agent`, `alarms`),
     /// or `cancels[]` (a revoke).
     static PollReply stating(List<TicketId> cancels,
                              List<TicketId> acks,

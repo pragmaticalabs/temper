@@ -25,16 +25,18 @@ import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.controller.TunnelEvent;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Repo;
 import org.pragmatica.temper.v2.temperd.fault.FaultLog;
 import org.pragmatica.temper.v2.temperd.rows.BookingModes;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
+import org.pragmatica.temper.v2.temperd.rows.RepoRows;
 import org.pragmatica.temper.v2.temperd.rows.RowRead;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 import org.pragmatica.temper.v2.temperd.rows.UnreadableRows;
 
 
-/// The read half of the Fleet slice (design 11.1: `GET /api/v1/hosts`, `GET /api/v1/alarms`). A slice reads rows and calls the
+/// The read half of the Fleet slice (design 11.1: `GET /api/v1/hosts`, `GET /api/v1/alarms`, and `GET /api/v1/repos`). A slice reads rows and calls the
 /// core: silence is `HostSilence`'s derivation (IB5) and the alarm list is `Alarms.list`, both computed on this read from the
 /// rows and never stored. The host writes (tunnel, drain, retire, readmit) and the lane reads are other lanes' slices.
 /// MARKED GUESSES: the slice is named `FleetReads` because the core's `Fleet` is the rows record; `side-by-side-overdue` reads
@@ -57,7 +59,8 @@ public interface FleetReads {
                       Option<Integer> overbookPercent,
                       Option<Integer> overbookJobs,
                       Option<Boolean> smallSlot,
-                      Option<List<SlotJob>> slotJobs) {
+                      Option<List<SlotJob>> slotJobs,
+                      Option<Long> memoryLimit) {
         public static HostServed hostServed(String name,
                                             String state,
                                             Option<Long> epoch,
@@ -70,7 +73,8 @@ public interface FleetReads {
                                             Option<Integer> overbookPercent,
                                             Option<Integer> overbookJobs,
                                             Option<Boolean> smallSlot,
-                                            Option<List<SlotJob>> slotJobs) {
+                                            Option<List<SlotJob>> slotJobs,
+                                            Option<Long> memoryLimit) {
             return new HostServed(name,
                                   state,
                                   epoch,
@@ -83,7 +87,8 @@ public interface FleetReads {
                                   overbookPercent,
                                   overbookJobs,
                                   smallSlot,
-                                  slotJobs.map(List::copyOf));
+                                  slotJobs.map(List::copyOf),
+                                  memoryLimit);
         }
 
         static HostServed served(Host host, ReadClock clock, List<Ticket> slotRunning) {
@@ -99,7 +104,8 @@ public interface FleetReads {
                               host.overbook().map(Overbook::percent),
                               host.overbook().map(Overbook::jobs),
                               switched(host),
-                              jobsOn(host, clock, slotRunning));
+                              jobsOn(host, clock, slotRunning),
+                              host.memoryLimit());
         }
 
         private static Option<Boolean> switched(Host host) {
@@ -169,6 +175,8 @@ public interface FleetReads {
 
     Promise<List<HostServed>> hosts();
     Promise<List<AlarmServed>> alarms();
+    /// The repositories a build may name.
+    Promise<List<Repo>> repos();
 
     static FleetReads fleetReads(@Sql SqlConnector connector) {
         return new fleetReads(connector);
@@ -230,6 +238,11 @@ public interface FleetReads {
                                                    row -> row.getString("id")
                                                              .flatMap(TicketId::ticketId)))
                           .flatMap(this::alarmsServed);
+        }
+
+        @Override
+        public Promise<List<Repo>> repos() {
+            return RepoRows.list(connector);
         }
 
         /// An unreadable row is left out of the slot jobs; reading it raised its alarm.

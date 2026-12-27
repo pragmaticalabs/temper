@@ -330,7 +330,7 @@ public sealed interface Alarms {
                && !ticket.submission()
                          .pinnedElsewhere(host.name())
                && ticket.submission()
-                        .budget() <= host.hNominal();
+                        .budget() <= host.capacity();
     }
 
     private static List<Alarm> local(Fleet fleet) {

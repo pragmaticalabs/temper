@@ -333,12 +333,12 @@ public record HostPollSource(HostFiles files,
                : String.valueOf(flat.toCharArray(), 0, Failures.WIDTH);
     }
 
-    private static long reportedH(GuardReading guards, DriftReading drifted, Capacity capacity) {
+    private long reportedH(GuardReading guards, DriftReading drifted, Capacity capacity) {
         return switch (capacity) {
             case Capacity.Known known -> guards.headroomZero() || drifted.headroomZero()
                                          ? 0
                                          : Math.max(0,
-                                                    known.standing().h());
+                                                    overbooking.limited(known.standing().h()));
             case Capacity.Unknown _ -> 0;
         };
     }

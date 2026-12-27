@@ -87,8 +87,9 @@ public record PollLoop(PollSource source,
 
     private Result<Unit> applyAnswer(long epoch, AnswerBody answer) {
         return switches(answer.overbookPercent(),
-                        answer.smallSlot()).flatMap(done -> sequence(answer.offers(),
-                                                                     this::accept))
+                        answer.smallSlot()).map(done -> book.memoryLimit(answer.hCtlOverride()))
+                       .flatMap(done -> sequence(answer.offers(),
+                                                 this::accept))
                        .flatMap(done -> sequence(answer.running(),
                                                  id -> start(epoch,
                                                              answer.answerSeq(),
@@ -101,7 +102,8 @@ public record PollLoop(PollSource source,
     }
 
     /// Stated before the offers of the same answer are judged. An answer that is not applied (of another epoch, or a `410`) ends overbooking
-    /// and the small slot, whatever it states: the host then books up to `H`, which is always allowed (MARKED GUESS).
+    /// and the small slot, whatever it states: the host then books up to `H`, which is always allowed (MARKED GUESS). It leaves the memory limit
+    /// as it was: the limit only lowers what the host books.
     private Result<Unit> switches(Option<Integer> percent, Option<Boolean> slot) {
         return success(book.overbook(percent)).map(_ -> book.smallSlot(slot));
     }

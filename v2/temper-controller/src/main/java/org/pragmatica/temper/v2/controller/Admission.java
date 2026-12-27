@@ -90,7 +90,7 @@ public record Admission(List<Ticket> changed,
                    .map(Overbook::jobs)
                    .map(Integer::longValue)
                    .or(Math.max(JOBS_PER_HOST,
-                                host.hNominal() / MEMORY_PER_JOB));
+                                host.capacity() / MEMORY_PER_JOB));
     }
 
     /// The one end-time function (C-AD4-1 amendment 3), for running rows and candidates alike: the controller's backstop bound from the accept
@@ -158,7 +158,7 @@ public record Admission(List<Ticket> changed,
         return (fitting.isEmpty()
                 ? asked
                 : fitting).stream()
-                          .noneMatch(host -> host.hNominal() >= ticket.submission()
+                          .noneMatch(host -> host.capacity() >= ticket.submission()
                                                                       .budget());
     }
 
@@ -212,7 +212,7 @@ public record Admission(List<Ticket> changed,
                             _ -> !pinned(pin, fleet).lacks(submission.spec().repo()))
                     .filter(BudgetExceedsHost.budgetExceedsHost(pin,
                                                                 submission.budget()),
-                            host -> host.hNominal() >= submission.budget())
+                            host -> host.capacity() >= submission.budget())
                     .map(_ -> submission);
     }
 
@@ -443,7 +443,7 @@ public record Admission(List<Ticket> changed,
         private static boolean holds(Host host, Ticket ticket) {
             var budget = ticket.submission().budget();
 
-            return host.hNominal() >= budget && (host.overbook()
+            return host.capacity() >= budget && (host.overbook()
                                                      .isEmpty() || reportedH(host) >= budget);
         }
 

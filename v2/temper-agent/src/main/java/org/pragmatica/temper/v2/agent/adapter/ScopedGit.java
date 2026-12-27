@@ -36,6 +36,7 @@ public record ScopedGit(CommandRunner runner, long limit, String uid) implements
 
     private static final long MIB = 1024 * 1024;
     private static final String FETCH = "fetch";
+    private static final String CLONE = "clone";
     private static final int FETCH_SHARES = 2;
     /// `128 + signal`: what a caller reads for a child that a signal ended. MARKED GUESS: 137 is read as the memory limit, though a kill by hand or by the host's own shortage looks the same.
     private static final int KILLED = 137;
@@ -91,7 +92,7 @@ public record ScopedGit(CommandRunner runner, long limit, String uid) implements
     }
 
     private long limitOf(String step) {
-        return FETCH.equals(step)
+        return FETCH.equals(step) || CLONE.equals(step)
                ? FETCH_SHARES * limit
                : limit;
     }

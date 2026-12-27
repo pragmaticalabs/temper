@@ -24,7 +24,8 @@ public record Host(HostName name,
                    Option<TunnelEvent> tunnel,
                    Option<Report> report,
                    Option<Overbook> overbook,
-                   boolean smallSlot) {
+                   boolean smallSlot,
+                   Option<Long> memoryLimit) {
     /// A host that is not overbooked, which is what every host is until an operator says otherwise.
     public static Host host(HostName name,
                             HostState state,
@@ -33,7 +34,7 @@ public record Host(HostName name,
                             Option<UtcInstant> lastPoll,
                             Option<TunnelEvent> tunnel,
                             Option<Report> report) {
-        return new Host(name, state, hNominal, epoch, lastPoll, tunnel, report, Option.none(), false);
+        return new Host(name, state, hNominal, epoch, lastPoll, tunnel, report, Option.none(), false, Option.none());
     }
 
     /// A host the fleet knows and that has never polled.
@@ -46,7 +47,8 @@ public record Host(HostName name,
                         Option.none(),
                         Option.none(),
                         Option.none(),
-                        false);
+                        false,
+                        Option.none());
     }
 
     /// The host side of a poll: `RETIRED` answers `410`; `NEW` turns `DRAINING` with the next epoch, so a host gets
@@ -92,7 +94,8 @@ public record Host(HostName name,
                                             .withMirrors(poll.mirrors())
                                             .withSlotFree(poll.slotFree())),
                         overbook,
-                        smallSlot);
+                        smallSlot,
+                        memoryLimit);
     }
 
     /// The free of an overbooked host rises with its really free memory, no job ended: such a rise is no release, or it would mute `slot-unfilled` at every poll (O-1224).
@@ -168,7 +171,8 @@ public record Host(HostName name,
                                                .withKinds(poll.kinds())
                                                .withMirrors(poll.mirrors())),
                         overbook,
-                        smallSlot);
+                        smallSlot,
+                        memoryLimit);
     }
 
     private long nominalAfter(PollBody poll) {
@@ -188,7 +192,8 @@ public record Host(HostName name,
                         tunnel,
                         report.map(last -> last.reservedAt(at)),
                         overbook,
-                        smallSlot);
+                        smallSlot,
+                        memoryLimit);
     }
 
     /// This poll found no reservation holding the host: if the poll before was held, `at` is when the lift is observed.
@@ -201,22 +206,42 @@ public record Host(HostName name,
                         tunnel,
                         report.map(last -> last.unreserved(at)),
                         overbook,
-                        smallSlot);
+                        smallSlot,
+                        memoryLimit);
     }
 
     /// `POST /api/v1/hosts/{h}/tunnel`.
     public Host withTunnel(TunnelEvent event) {
-        return new Host(name, state, hNominal, epoch, lastPoll, Option.some(event), report, overbook, smallSlot);
+        return new Host(name,
+                        state,
+                        hNominal,
+                        epoch,
+                        lastPoll,
+                        Option.some(event),
+                        report,
+                        overbook,
+                        smallSlot,
+                        memoryLimit);
     }
 
     /// O-1224: this host with the pair as its row holds it; the bounds and the floor were judged when it was set.
     public Host withOverbook(Option<Overbook> pair) {
-        return new Host(name, state, hNominal, epoch, lastPoll, tunnel, report, pair, smallSlot);
+        return new Host(name, state, hNominal, epoch, lastPoll, tunnel, report, pair, smallSlot, memoryLimit);
     }
 
     /// temper#624: the operator's switch for the one extra slot for a small job; off until it is turned on.
     public Host withSmallSlot(boolean on) {
-        return new Host(name, state, hNominal, epoch, lastPoll, tunnel, report, overbook, on);
+        return new Host(name, state, hNominal, epoch, lastPoll, tunnel, report, overbook, on, memoryLimit);
+    }
+
+    /// The most memory, in bytes, the jobs of this host may book together, as the operator set it; none: `H` alone decides.
+    public Host withMemoryLimit(Option<Long> bytes) {
+        return new Host(name, state, hNominal, epoch, lastPoll, tunnel, report, overbook, smallSlot, bytes);
+    }
+
+    /// The largest job this host can take when it is empty.
+    public long capacity() {
+        return Math.min(hNominal, memoryLimit.or(Long.MAX_VALUE));
     }
 
     /// `temper admin overbook h percent jobs`: refused below the floor, and for a host whose memory is not known yet (`hNominal` 0).
@@ -265,7 +290,8 @@ public record Host(HostName name,
                                                    tunnel,
                                                    report,
                                                    overbook,
-                                                   smallSlot),
+                                                   smallSlot,
+                                                   memoryLimit),
                                           Option.some(next));
     }
 
@@ -285,6 +311,7 @@ public record Host(HostName name,
                         tunnel,
                         report.map(last -> last.withIdleSince(Option.none())),
                         overbook,
-                        smallSlot);
+                        smallSlot,
+                        memoryLimit);
     }
 }

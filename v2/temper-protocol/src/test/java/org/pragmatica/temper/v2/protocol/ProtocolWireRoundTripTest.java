@@ -155,6 +155,7 @@ class ProtocolWireRoundTripTest {
         samples.put(PollBody.Sealed.class, List.of(PollBody.Sealed.sealed(ID, "sha256:rec")));
         samples.put(AnswerBody.class, List.of(answer()));
         samples.put(AnswerBody.Offer.class, List.of(AnswerBody.Offer.offer(ID, 6, spec(), 600, at, "sha256:src")));
+        samples.put(AnswerBody.Repo.class, List.of(AnswerBody.Repo.repo("acme/tool", "https://github.com/acme/tool.git")));
         samples.put(AnswerBody.DesiredAgent.class, List.of(AnswerBody.DesiredAgent.desiredAgent(Raw.SHA, "sha256:agent")));
         return samples;
     }
