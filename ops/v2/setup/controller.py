@@ -11,7 +11,7 @@ may change the tables and there is no way back from that but the dump. A dump is
 short, ON THIS MACHINE, in /var/backups/temper: they undo a mistake, they do not survive the loss of the server. Nobody is told of a night without one:
 `systemctl status temper-backup`.
 To put one back: `sudo /usr/local/lib/temper-setup/temper-restore <dump>`, which stops the controller and replaces the whole database, so all that came after
-the dump is lost. Then start this release again (`sudo systemctl start temperd`), or run the older release's setup-controller to go back to that.
+the dump is lost. Then start this release again (`sudo systemctl enable --now temperd`), or run the older release's setup-controller to go back to that.
 
 The firewall lets in ssh, on the ports it listens on now, and the controller on 8443; it adds nothing else. No key is printed; the CLI's file is /etc/temper/client.
 Exit: 0 done, 1 refused or failed (the reason is the last line).
@@ -218,7 +218,7 @@ def start(target, java, pin):
             run("systemctl", "start", "temper-backup.service")
         except Refused:
             if ran:  # a stopped one may stand before a database put back from a dump, whose tables it would change again
-                run("systemctl", "start", UNIT)
+                run("systemctl", "enable", "--now", UNIT)
             raise Refused("the change of the release needs a dump and none could be written; the old controller %s. The dump's log ends with:\n"
                           % ("runs again" if ran else "stays stopped") + run("journalctl", "-n", "10", "--no-pager", "-o", "cat", "-u", "temper-backup.service"))
     new = land(UNITS + UNIT, unit(java))
