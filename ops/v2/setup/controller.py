@@ -80,6 +80,7 @@ pg pg_restore --exit-on-error --dbname temper_restored < "$1"
 systemctl stop temperd.service temper-backup.service
 pg dropdb --if-exists temper_replaced
 pg psql -qv ON_ERROR_STOP=1 --single-transaction -c "ALTER DATABASE temper RENAME TO temper_replaced" -c "ALTER DATABASE temper_restored RENAME TO temper" postgres
+systemctl --quiet disable temperd.service  # a reboot must not start the present release on it; the setup enables what it starts
 pg dropdb temper_replaced
 echo "the database is the dump's now; the controller is stopped"
 """ % CREATED
