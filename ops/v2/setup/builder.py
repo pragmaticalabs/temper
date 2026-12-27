@@ -37,6 +37,7 @@ LIB = "/usr/local/lib/temper-setup"
 SEEDS = "/srv/temper"
 UNIT = "temper-agent.service"
 BLOCK = 65536
+SETUP_DISK = 10 << 30  # GUESS, on the high side: what the packages, Java, Maven, the Terra repository and the images jobs need take
 PORTS = "/etc/sysctl.d/90-temper-ports.conf"
 DOCKER_PACKAGES = ("docker-ce", "docker-ce-cli", "docker-ce-rootless-extras")
 # The one Docker version of every builder that had none; a machine that has Docker gets the missing packages at ITS version.
@@ -129,25 +130,32 @@ def check_machine():
         raise Refused("a builder is Ubuntu 24.04 on x86_64, this is %s %s on %s" % system)
     if not os.path.exists("/sys/fs/cgroup/cgroup.controllers"):
         raise Refused("the machine does not use cgroup v2")
-    if shutil.which("dockerd") and not installed("docker-ce"):
+    dockerd = shutil.which("dockerd")  # asked of the file, not of the package's state: an interrupted install or a held package is Docker's own too
+    if dockerd and not run("dpkg-query", "--search", os.path.realpath(dockerd), ok=(0, 1)).startswith("docker-ce:"):
         raise Refused("the machine has a Docker that is not Docker's own package docker-ce; temper does not replace it: remove it, or replace it by docker-ce")
 
 
 def check_name(host):
     """a machine is one builder for its life: a code for another name would leave the running agent with the other's key and its own limits"""
-    for line in (read(AGENT_ENV) or "").splitlines():
-        if line.startswith("TEMPER_AGENT_HOST=") and line != "TEMPER_AGENT_HOST=" + host:
-            raise Refused("this machine is the builder %s already; the code is for %s and was not used" % (line.split("=", 1)[1], host))
+    held = read(AGENT_ENV)
+    if held is None:
+        return
+    # the old installer wrote the key without the name; the terms name the machine there
+    named = re.findall(r"^TEMPER_AGENT_HOST=(.*)$", held, re.M) or re.findall(r'^host = "(.*)"$', read(TERMS) or "", re.M)
+    if named and named[0] != host:
+        raise Refused("this machine is the builder %s already; the code is for %s and was not used" % (named[0], host))
 
 
 def check_disk(floor):
-    """the agent takes no job while less than the floor is free where jobs write, and says so nowhere else"""
+    """the agent takes no job while less than the floor is free where jobs write, and says so nowhere else; a first setup itself writes there too"""
+    if not os.path.exists("/home/%s/.config/systemd/user/%s" % (USER, UNIT)):  # the last thing a setup writes
+        floor += SETUP_DISK
     for path in ("/home", payload("docker-root").decode().strip()):
         while not os.path.isdir(path):
             path = os.path.dirname(path)
         free = shutil.disk_usage(path).free
         if free < floor:
-            raise Refused("%d GiB are free on the disk of %s, a builder takes no job below %d" % (free >> 30, path, floor >> 30))
+            raise Refused("%d GiB are free on the disk of %s, a builder needs %d here" % (free >> 30, path, floor >> 30))
 
 
 def builder_user():
@@ -225,7 +233,7 @@ def offer(url, pin, code, key_sha256):
 
 def installed(package):
     said = run("dpkg-query", "--show", "--showformat=${db:Status-Abbrev} ${Version}", package, ok=(0, 1)).split()
-    return said[1] if len(said) == 2 and said[0] == "ii" else None
+    return said[1] if len(said) == 2 and said[0] in ("ii", "hi") else None  # hi: installed, and held at its version
 
 
 def packages():
@@ -240,8 +248,8 @@ def packages():
         land("/etc/apt/keyrings/temper-docker.asc", key)
         land("/etc/apt/sources.list.d/temper-docker.list",
              "deb [arch=amd64 signed-by=/etc/apt/keyrings/temper-docker.asc] https://download.docker.com/linux/ubuntu noble stable\n")
-    run("dpkg", "--configure", "-a")  # what an interrupted run left half installed
-    # A new server runs its own apt for some minutes after its first start: 10 minutes for its lock.
+    # A new server runs its own apt for some minutes after its first start: 10 minutes for its lock, which dpkg does not wait for itself.
+    until("what an interrupted run left half installed cannot be finished", 60, 10, lambda: run("dpkg", "--configure", "-a"))
     until("the package lists cannot be read", 60, 10, lambda: run("apt-get", "update", "--error-on=any"))
     run("apt-get", "-o", "DPkg::Lock::Timeout=600", "install", "-y", "--no-install-recommends", *wanted)
 
