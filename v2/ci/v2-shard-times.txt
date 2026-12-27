@@ -26,6 +26,8 @@
 33 org.pragmatica.temper.v2.controller.BackfillNeverDelaysTheHeadCoreTest
 8 org.pragmatica.temper.v2.controller.HostWithoutPairOffersAsBeforeCoreTest
 28 org.pragmatica.temper.v2.controller.OverbookedHeadStartsCoreTest
+73 org.pragmatica.temper.v2.e2e.CheckRowsCopyTest
+197 org.pragmatica.temper.v2.e2e.CheckRowsEndToEndTest
 46 org.pragmatica.temper.v2.e2e.CliMutateEndToEndTest
 6 org.pragmatica.temper.v2.e2e.CliWaitEndToEndTest
 4 org.pragmatica.temper.v2.protocol.VerdictRulesDigestTest
