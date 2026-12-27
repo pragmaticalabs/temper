@@ -31,7 +31,7 @@ import static org.pragmatica.lang.Result.success;
 /// once fewer than [#LIMIT] starts remain in the window, that is [#WINDOW] after the start that made the [#LIMIT]th-latest. A loop that dies BEFORE
 /// its first poll sends nothing; that is `host-stale` (60 s of silence), not this alarm.
 /// MARKED GUESS: [#LIMIT] = 5 and [#WINDOW] = 5 min. The incident (#378) restarted every ~9 s (5 s `RestartSec` and a few seconds of run), so the
-/// alarm opens at its fifth start, about 40 s in; a stable agent never meets it (`temper-update` restarts it once). Starts spaced wider than 75 s
+/// alarm opens at its fifth start, about 40 s in; a stable agent never meets it (an operator's restart is one). Starts spaced wider than 75 s
 /// apart on average never reach 5 in 5 min: that is a slow loop, and `host-stale` and the ticket backstop still see it.
 /// FER (degrade forward) at the log: a log that cannot be read (the starts before are then unknown) or written (this start is then unrecorded for the
 /// next one) lists `restart-log-failed: <cause>` for this process's life and the agent runs on; the alarm says the monitor is blind. The guarantee:

@@ -1,5 +1,6 @@
-package org.pragmatica.temper.v2.ops.install;
+package org.pragmatica.temper.v2.ops.release;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -9,6 +10,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -41,15 +43,26 @@ class ReleaseShaTest {
         tip = git("rev-parse", "HEAD").out().trim();
     }
 
-    private InstallFixture.Out git(String... args) throws Exception {
+    private ReleaseFixture.Out git(String... args) throws Exception {
         var command = new ArrayList<String>(List.of("git", "-C", tmp.resolve("repo").toString()));
 
         command.addAll(List.of(args));
-        return InstallFixture.exec(command);
+        return exec(command);
     }
 
-    private InstallFixture.Out script() throws Exception {
-        return InstallFixture.exec(List.of("/bin/sh", repo.resolve("release-sha256.sh").toString(), target.toString(), out.toString()));
+    private static ReleaseFixture.Out exec(List<String> command) throws Exception {
+        var builder = HermeticProcess.cleared(HermeticProcess.builder(command)).redirectErrorStream(true);
+
+        builder.environment().put("PATH", "/usr/bin:/bin:/usr/local/bin");
+
+        var process = HermeticProcess.start(builder);
+        var said = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+
+        return new ReleaseFixture.Out(process.waitFor(), said);
+    }
+
+    private ReleaseFixture.Out script() throws Exception {
+        return exec(List.of("/bin/sh", repo.resolve("release-sha256.sh").toString(), target.toString(), out.toString()));
     }
 
     @Test
@@ -62,7 +75,7 @@ class ReleaseShaTest {
 
         assertThat(run.rc()).as(run.out()).isEqualTo(0);
         assertThat(out.resolve("temperd-terra.zip")).as("<<the archive the install is given>>").hasBinaryContent(bytes);
-        assertThat(out.resolve("RELEASE-" + tip + ".sha256")).hasContent(InstallFixture.sha(bytes) + "  temperd-terra.zip\n");
+        assertThat(out.resolve("RELEASE-" + tip + ".sha256")).hasContent(ReleaseFixture.sha256(bytes) + "  temperd-terra.zip\n");
     }
 
     @Test
@@ -83,7 +96,7 @@ class ReleaseShaTest {
         Files.copy(SCRIPT, lone.resolve("release-sha256.sh"));
         Files.write(target.resolve("a-terra.zip"), new byte[] {1});
 
-        var run = InstallFixture.exec(List.of("/bin/sh", lone.resolve("release-sha256.sh").toString(), target.toString(), out.toString()));
+        var run = exec(List.of("/bin/sh", lone.resolve("release-sha256.sh").toString(), target.toString(), out.toString()));
 
         assertThat(run.rc()).as("<<no commit: no release file>> " + run.out()).isNotEqualTo(0);
         assertThat(out).doesNotExist();

@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// #512: runc's DetectUID reads OwnerUID from `busctl --user status`; with user@T under temper.slice systemd prints none and runc falls back to the system bus, which polkit refuses.
 /// The shim (LIB code ops/v2/lib/busctl-shim/busctl, first on temper-docker's PATH through the dockerd.conf drop-in) adds the rootless parent's uid when the real output lacks it.
 /// The shim names /usr/bin/busctl; the tests run a copy of it with that one path pointed at a fake busctl (the pinned path is asserted first).
-class SeedHostBusctlShimTest {
+class BusctlShimTest {
     static final Path SHIM = Path.of("..", "..", "ops", "v2", "lib", "busctl-shim", "busctl").toAbsolutePath().normalize();
 
     @TempDir

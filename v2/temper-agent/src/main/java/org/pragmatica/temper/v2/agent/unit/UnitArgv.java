@@ -31,7 +31,7 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 ///   (no walker over the tree meets it) and the disk guard measures it (`WriteRoots`). No unit carries `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` or `_JAVA_OPTIONS` (#496, C-T496): a JVM prints "Picked up <variable>: ..." on stderr for each, which breaks product tests that read a forked JVM's merged output;
 ///   JVM temp files therefore go to the shared `/tmp` again (accepted cost). `HOME` and `user.home` are not touched;
 /// - `JAVA_HOME` and `PATH` from the one toolchain definition (`Toolchain`, #330) in every unit: the Maven and the JDK the provisioner installed, never whatever the user manager's PATH holds;
-/// - no `--slice` and no `Slice=`: the unit lands where the user manager is, `temper.slice` (placement is `seed-host`'s).
+/// - no `--slice` and no `Slice=`: the unit lands where the user manager is, `temper.slice` (placement is `setup-builder`'s).
 ///
 /// MARKED GUESSES: a budget of whole GiB is written `<n>G` as the design does, any other in exact bytes; `RuntimeMaxSec` is the
 /// spec's run deadline in whole seconds; `MAVEN_ARGS` carries the spec's Maven arguments for every kind (the design shows no

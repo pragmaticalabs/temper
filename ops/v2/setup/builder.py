@@ -290,10 +290,8 @@ def agent(temper, tip, java, figure):
 
 
 def unit(java):
-    """the agent's unit on this machine's Java; the key check of the old installer has no key files to check here"""
-    lines = payload(UNIT).decode().splitlines(True)
-    kept = [line.replace("ExecStart=/usr/bin/java ", "ExecStart=%s " % java) for line in lines if not line.endswith("/temper-keys check agent\n")]
-    return "".join(kept)
+    """the agent's unit on this machine's Java"""
+    return payload(UNIT).decode().replace("ExecStart=/usr/bin/java ", "ExecStart=%s " % java)
 
 
 def main(argv):

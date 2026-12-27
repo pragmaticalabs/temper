@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// #330: the toolchain definition marks every command with its class, and job.sh's preflight list is that list: a command added to one and not the other is red.
-/// PROVISIONED commands (mvn, java, git, below) are installed by temper-provision; ESSENTIAL ones belong to a Debian essential package (coreutils, grep, sed, findutils, ...),
+/// PROVISIONED commands (mvn, java, git, below) are installed by setup-builder; ESSENTIAL ones belong to a Debian essential package (coreutils, grep, sed, findutils, ...),
 /// which the provisioner installs nothing for. docker is provisioned too but is reached through DOCKER_HOST (a socket), job.sh never executes it: not a command of the list [guess].
 class ToolchainPinTest {
     private static final Pattern PREFLIGHT = Pattern.compile("for c in ([a-z ]+); do command -v");

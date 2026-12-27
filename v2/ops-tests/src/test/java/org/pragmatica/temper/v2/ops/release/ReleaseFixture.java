@@ -49,9 +49,7 @@ final class ReleaseFixture {
         trace = Files.writeString(work.resolve("trace"), "");
         copy(OPS.resolve("release/release-build"), "ops/v2/release/release-build");
         copy(OPS.resolve("release/release-gate"), "ops/v2/release/release-gate");
-        copy(OPS.resolve("release/terra-names"), "ops/v2/release/terra-names");
         copy(OPS.resolve("release/smoke-terms.toml"), "ops/v2/release/smoke-terms.toml");
-        copy(OPS.resolve("lib/root-io"), "ops/v2/lib/root-io");
         for (var file : List.of("setup/pack", "setup/builder.py", "setup/controller.py", "setup/machine.py", "provision/toolchain", "provision/docker-root", "lib/dockerd-narrow", "lib/busctl-shim/busctl",
                                 "agent/temper-agent.service")) {
             copy(OPS.resolve(file), "ops/v2/" + file);

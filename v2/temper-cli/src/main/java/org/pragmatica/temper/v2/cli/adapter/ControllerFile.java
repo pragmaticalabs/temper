@@ -97,7 +97,7 @@ public record ControllerFile(ControllerLink link, String key) {
     }
 
     /// v302 F1: a key goes into the X-API-Key header, whose builder throws an exception quoting the value for a control
-    /// character. A key is printable ASCII without spaces (every temper-keys key is), refused here without the value.
+    /// character. A key is printable ASCII without spaces (every controller key is), refused here without the value.
     private static Result<String> headerSafe(String key, Path path) {
         return key.chars()
                   .allMatch(ControllerFile::printableAscii)

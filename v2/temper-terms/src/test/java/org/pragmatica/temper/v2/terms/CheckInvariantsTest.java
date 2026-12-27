@@ -5,8 +5,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 
-/// #501 F2: `check` holds the invariant seed-host's check_terms refuses live (Q >= Q_min 8 GiB, S >= S_min), so a file that passes `check` is not refused later on a
-/// live host (the #488 class). Failure input: v501a's mutant m3, a memtotal below the file's own budgets, passed `check` because check returned before computing Q.
+/// #501 F2: `check` refuses a file with Q below Q_min (8 GiB) or S below S_min: setup-builder runs it before it uses the limits (the #488 class). Failure input: v501a's mutant m3, a memtotal below the file's own budgets, passed `check` because check returned before computing Q.
 /// Fixture budgets arc_cap + L + S + reserve + watermark = 20635975680, so 109 x 256 MiB (29259464704) leaves Q 8623489024 >= Q_min and 108 x 256 MiB
 /// (28991029248) leaves Q 8355053568 < Q_min: the boundary sits within one 256 MiB step (memtotal is a 256 MiB floor, C-SWITCH-R8).
 class CheckInvariantsTest {

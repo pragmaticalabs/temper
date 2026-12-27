@@ -8,8 +8,8 @@ was removed from `main` and is archived on the branch `v1-archive`.
 | Path | What it holds |
 |---|---|
 | `v2/` | The v2 reactor (`v2/pom.xml`, groupId `org.pragmatica.temper.v2`): protocol, controller, agent, CLI, `temperd`, tests, `v2/ci` build scripts |
-| `ops/v2/` | Host scripts and data: install, provisioning, gate, release, rehearsal runbook |
-| `.github/workflows/ci.yml` | CI: the `v2` and `v2-ops` jobs, and `ci-ok`, the one required check |
+| `ops/v2/` | What a machine needs: `setup` (one file each for a controller and a builder), the release scripts and their data |
+| `.github/workflows/ci.yml` | CI: the `v2`, `v2-ops` and `setup` jobs, and `ci-ok`, the check that needs them all |
 
 ## Build
 

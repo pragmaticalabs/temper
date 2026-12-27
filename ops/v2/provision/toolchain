@@ -1,7 +1,7 @@
-# The job toolchain, defined ONCE (#330). temper-provision installs each tarball below under `root` (root-owned, versioned, outside LIB); the agent
+# The job toolchain, defined ONCE (#330). setup-builder installs each tarball below under `root` (root-owned, versioned, outside LIB); the agent
 # packs this file as a resource and builds the job unit's PATH and JAVA_HOME from it. One line per tool: KIND NAME URL ALGO:DIGEST. NAME is the
 # directory the tarball unpacks to (its single top directory) and the directory below `root` it lives in. git is not here: apt, by package name.
-# The commands the job calls (job.sh's preflight list is this list, pinned by a test), each of ONE class: `provisioned` (installed by temper-provision: mvn, java from the tarballs below,
+# The commands the job calls (job.sh's preflight list is this list, pinned by a test), each of ONE class: `provisioned` (installed by setup-builder: mvn, java from the tarballs below,
 # git by apt package name) or `essential` (a Debian essential package: coreutils, grep, sed, findutils, ...; the provisioner installs nothing for them, its postcondition only resolves them).
 # docker is provisioned (docker-ce) too, but job.sh never executes it (Testcontainers reach the daemon through DOCKER_HOST, a socket), so it is not a command of this list.
 # maven 3.9.12: the v1 baseline (~aether/tools/maven) that built green; digest from archive.apache.org/dist/maven/maven-3/3.9.12/binaries/*.sha512.

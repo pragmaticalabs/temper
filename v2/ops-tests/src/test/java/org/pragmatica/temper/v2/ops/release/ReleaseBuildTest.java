@@ -38,9 +38,7 @@ class ReleaseBuildTest {
                                                            Map.entry("zip-test", mode("zip-crc", "fails unzip -t")),
                                                            Map.entry("zip-entries", mode("zip-missing", "temperd-terra.zip lacks")),
                                                            Map.entry("zip-sums", mode("zip-sums", "SHA256SUMS of temperd-terra.zip")),
-                                                           Map.entry("zip-stamp", mode("zip-stamp", "temperd jar in temperd-terra.zip says version")),
-                                                           Map.entry("terra-names", new Guard(f -> Files.writeString(f.terra.resolve(ReleaseFixture.JAR + "+bad"), "x\n"),
-                                                                                              "the terra tar would hold a member named")));
+                                                           Map.entry("zip-stamp", mode("zip-stamp", "temperd jar in temperd-terra.zip says version")));
 
     static List<String> guards() {
         return GUARDS.keySet().stream().sorted().toList();
@@ -72,7 +70,7 @@ class ReleaseBuildTest {
         for (var name : List.of("agent-" + f.sha + ".tar", "temperd-terra.zip", f.terraTar, "setup-builder", "setup-controller")) {
             assertThat(record).contains("artifact " + ReleaseFixture.sha256(Files.readAllBytes(f.out.resolve(name))) + "  " + name);
         }
-        assertThat(record.lines().filter(l -> l.startsWith("sha "))).as("<<the one line seed-host reads the commit from>>").containsExactly("sha " + f.sha);
+        assertThat(record.lines().filter(l -> l.startsWith("sha "))).as("<<the one line setup-builder reads the commit from>>").containsExactly("sha " + f.sha);
         assertThat(record).contains("checkout head " + f.sha + " clean")
                           .contains("smoke version " + f.sha)
                           .contains("smoke zip temperd jar version " + f.sha)

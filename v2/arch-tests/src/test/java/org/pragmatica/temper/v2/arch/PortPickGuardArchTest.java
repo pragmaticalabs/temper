@@ -17,7 +17,7 @@ class PortPickGuardArchTest {
     void noTestSourcePicksAPortByBindingZeroOutsideTheHelper() throws IOException {
         var offenders = PortPickGuard.violationsUnder(repo());
 
-        assertThat(offenders).as("test sources that bind port 0 themselves (use PortAcquisition in ops-tests or UnlistenedPort in temper-cli): %s", offenders).isEmpty();
+        assertThat(offenders).as("test sources that bind port 0 themselves (use UnlistenedPort): %s", offenders).isEmpty();
     }
 
     /// Instrument check: the scan reaches the sites #432 named, and the allowed files still exist. A moved directory would make the rule above vacuously green.
@@ -25,8 +25,7 @@ class PortPickGuardArchTest {
     void theScan_reachesTheNamedSitesAndTheAllowedFiles() throws IOException {
         var seen = PortPickGuard.testSources(repo()).stream().map(f -> repo().relativize(f).toString()).toList();
 
-        assertThat(seen).anyMatch(f -> f.endsWith("provision/TunnelSshdTest.java"))
-                        .anyMatch(f -> f.endsWith("adapter/ControllerClientTest.java"))
+        assertThat(seen).anyMatch(f -> f.endsWith("adapter/ControllerClientTest.java"))
                         .containsAll(PortPickGuard.ALLOWED);
     }
 }

@@ -73,7 +73,7 @@ class PortPickGuardTest {
 
     @Test
     void aKnownPort_aHelperCall_aServerThatBindsItself_areNotRed() {
-        assertThat(redCount("new ServerSocket(port, 5, InetAddress.getLoopbackAddress()); PortAcquisition.listener(); UnlistenedPort.hold();")).isZero();
+        assertThat(redCount("new ServerSocket(port, 5, InetAddress.getLoopbackAddress()); UnlistenedPort.hold();")).isZero();
         assertThat(redCount("HttpServer.create(new InetSocketAddress(\"127.0.0.1\", 0), 0);")).isZero();
     }
 
@@ -172,12 +172,12 @@ class PortPickGuardTest {
 
     @Test
     void theHelperAtItsOwnPath_isAllowed_aCopyAtAnotherPath_isNot() throws IOException {
-        var spelling = "class PortAcquisition { Object o() throws Exception { return new java.net.ServerSocket(0); } }";
+        var spelling = "class UnlistenedPort { Object o() throws Exception { return new java.net.ServerSocket(0); } }";
 
-        plant("v2/ops-tests/src/test/java/org/pragmatica/temper/v2/ops/PortAcquisition.java", spelling);
+        plant("v2/temper-cli/src/test/java/org/pragmatica/temper/v2/cli/adapter/UnlistenedPort.java", spelling);
         assertThat(PortPickGuard.violationsUnder(repo)).isEmpty();
 
-        plant("v2/other/src/test/java/PortAcquisition.java", spelling);
+        plant("v2/other/src/test/java/UnlistenedPort.java", spelling);
         assertThat(PortPickGuard.violationsUnder(repo)).hasSize(1);
     }
 

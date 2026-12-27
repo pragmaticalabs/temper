@@ -53,7 +53,7 @@ class IsolationResidueTest {
                                             "#!/bin/sh\ngrep -v \"^$1:\" '" + root + "/etc/passwd' > '" + root + "/p' && mv '" + root + "/p' '" + root + "/etc/passwd'\n"),
                                       PosixFilePermissions.fromString("rwxr-xr-x"));
         agent("org/pragmatica/temper/v2/agent/drift/Drift.class");
-        write(UPDATER, Files.readString(SCRIPT.resolveSibling("../install/temper-update")));
+        write(UPDATER, "# An absent list is not a refusal.\n");
     }
 
     @Test
