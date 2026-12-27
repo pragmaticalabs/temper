@@ -105,6 +105,7 @@ def installed(package):
 
 def install(wanted):
     """packages from apt. A new server runs its own apt for some minutes after its first start: 10 minutes for its lock."""
+    run("dpkg", "--configure", "-a")  # what an interrupted run left half installed
     until("the package lists cannot be read", 60, 10, lambda: run("apt-get", "update", "--error-on=any"))
     run("apt-get", "-o", "DPkg::Lock::Timeout=600", "install", "-y", "--no-install-recommends", *wanted)
 

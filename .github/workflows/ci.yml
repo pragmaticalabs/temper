@@ -320,7 +320,7 @@ jobs:
           tar -cf "$RUNNER_TEMP/terra.tar" -C "$RUNNER_TEMP/terra-repo" .
           ops/v2/setup/pack builder "v2/temper-agent/target/agent-$tip.tar" "$tip" "$(tr -d '[:space:]' < v2/ci/terra-pin)" "file://$RUNNER_TEMP/terra.tar" \
             "$RUNNER_TEMP/terra.tar" "$RUNNER_TEMP/setup-builder"
-          zip=v2/temperd/target/release/temperd-terra.zip
+          zip=$(ls v2/temperd/target/*-terra.zip)
           ops/v2/setup/pack controller "$zip" "$tip" "$RUNNER_TEMP/setup-controller"
           ops/v2/setup/pack controller "$zip" "$(printf '%040d' 1)" "$RUNNER_TEMP/setup-controller-newer"
 

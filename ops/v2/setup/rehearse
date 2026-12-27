@@ -6,6 +6,7 @@ Not shown here: that the firewall stops a stranger (only its rules are read), an
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -35,11 +36,12 @@ def needed(what, holds, shown=""):
         sys.exit(1)
 
 
-def setup(program, *words):
+def setup(program, *words, refusal=None):
+    """True when the setup ended well, or with `refusal` when it was refused with that text"""
     started = time.time()
-    rc = subprocess.run(["sudo", "python3", program, *words]).returncode
-    print("-- %s ended %d after %d s" % (os.path.basename(program), rc, time.time() - started), flush=True)
-    return rc
+    done = subprocess.run(["sudo", "python3", program, *words], stderr=subprocess.PIPE, text=True)
+    print("%s-- %s ended %d after %d s" % (done.stderr, os.path.basename(program), done.returncode, time.time() - started), flush=True)
+    return done.returncode == 0 if refusal is None else done.returncode == 1 and refusal in done.stderr
 
 
 def temper(*words, quiet=False):
@@ -68,14 +70,26 @@ def polled():
     return False
 
 
+if os.environ.get("CI") != "true":
+    sys.exit("rehearse removes Docker and sets this machine up as a builder: only for a machine to throw away, with CI=true")
 controller, newer, builder, cli, work = [os.path.abspath(word) for word in sys.argv[1:6]]
 address = out("hostname", "-I").split()[0]
 
 # GitHub's image names its own user's directories (XDG_RUNTIME_DIR, XDG_CONFIG_HOME) there for every account; a new server has Ubuntu's file: the PATH alone
 subprocess.run(["sudo", "tee", "/etc/environment"], check=True, stdout=subprocess.DEVNULL, text=True,
                input='PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin"\n')
+# its Azure guest agent runs in a slice of its own at the root of the cgroup tree, which a builder rightly reports; a new server has none
+subprocess.run(["sudo", "systemctl", "stop", "walinuxagent.service"], check=False)
+# and it has Docker, which a new server has not: without it the setup takes the way of a new server
+held = out("dpkg-query", "--show", "--showformat=${Package}\n").split()
+subprocess.run(["sudo", "apt-get", "purge", "-y", "-qq", *[p for p in held if re.match(r"docker|containerd|moby", p)]], check=True, stdout=subprocess.DEVNULL)
+subprocess.run("sudo rm -f /etc/apt/sources.list.d/docker*", shell=True, check=True)
+if shutil.disk_usage("/").free < 70 << 30:  # its big toolchains leave less than a builder's least free disk
+    subprocess.run("sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift", shell=True, check=True)
+print("free disk: %d GiB" % (shutil.disk_usage("/").free >> 30))
+
 # the controller
-needed("the controller's setup ends well", setup(controller, address) == 0)
+needed("the controller's setup ends well", setup(controller, address))
 secret = out("sudo", "cat", SERVER_ENV)
 check("its keys are root's alone", out("sudo", "stat", "-c", "%U %a", SERVER_ENV, CLIENT).split() == ["root", "600"] * 2)
 check("the database listens on this machine only", not re.search(r"(0\.0\.0\.0|\*|\[::\]):5432\b", out("ss", "-Hltn")), out("ss", "-Hltn"))
@@ -93,11 +107,12 @@ command = temper("builder", "add", HOST, quiet=True)
 words = command.stdout.split()[-3:]
 needed("the CLI prints a builder's setup command", command.returncode == 0 and words[0] == "https://%s:8443" % address, command.stderr)
 url, pin, code = words
-check("another certificate than the given one is refused", setup(builder, url, "0" * 64, code) == 1)
-needed("the builder's setup ends well", setup(builder, url, pin, code) == 0)
+check("another certificate than the given one is refused", setup(builder, url, "0" * 64, code, refusal="shows the certificate"))
+needed("the builder's setup ends well", setup(builder, url, pin, code))
 env = out("sudo", "cat", AGENT_ENV)
 check("the key file is root's, readable by temper only", out("sudo", "stat", "-c", "%U:%G %a", AGENT_ENV).strip() == "root:temper 640")
 needed("the builder polls the controller", polled())
+check("the system-wide Docker stays off", out("systemctl", "show", "-p", "ActiveState", "--value", "docker.service").strip() == "inactive")
 print(out("cat", "/etc/temper/terms"))
 print(out("systemctl", "show", "-p", "MemoryMax", "temper.slice", "user.slice", "system.slice"))
 name = as_temper("docker", "run", "-d", "--memory", "256m", "-e", "POSTGRES_PASSWORD=x", "postgres:16-alpine").strip()
@@ -117,12 +132,13 @@ check("a build on the builder passes and opens it", opened.returncode == 0 and p
 
 # again, and an update
 terms = out("cat", "/etc/temper/terms")
-check("the builder's setup runs a second time", setup(builder, url, pin, code) == 0)
+check("the builder's setup runs a second time", setup(builder, url, pin, code))
 check("it left the key and the measured limits alone", out("sudo", "cat", AGENT_ENV) == env and out("cat", "/etc/temper/terms") == terms)
-check("a refused code ends the setup", setup(builder, url, pin, HOST + "." + "b" * 64) == 1)
+check("a refused code ends the setup", setup(builder, url, pin, HOST + "." + "b" * 64, refusal="refuses the code"))
+check("a code for another builder is refused before it is used", setup(builder, url, pin, "rehearsal-2." + "c" * 64, refusal="is the builder " + HOST))
 check("and leaves the working key", out("sudo", "cat", AGENT_ENV) == env)
 before = out("readlink", "-f", "/srv/temper/controller")
-check("another release's setup updates the controller", setup(newer, address) == 0 and out("readlink", "-f", "/srv/temper/controller") != before)
+check("another release's setup updates the controller", setup(newer, address) and out("readlink", "-f", "/srv/temper/controller") != before)
 check("it keeps the keys", out("sudo", "cat", SERVER_ENV) == secret)
 check("the builder polls the updated controller", polled())
 dumps = out("sudo", "sh", "-c", "ls /var/backups/temper/temper-*.dump").split()

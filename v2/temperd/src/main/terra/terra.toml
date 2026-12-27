@@ -22,6 +22,7 @@ authorization_role = "VIEWER"
 roles = ["submit"]
 authorization_role = "VIEWER"
 
+# The operator reads and submits with the same key it administers with: every read route asks for the role `submit`.
 [api_keys.admin]
-roles = ["admin"]
+roles = ["admin", "submit"]
 authorization_role = "ADMIN"
