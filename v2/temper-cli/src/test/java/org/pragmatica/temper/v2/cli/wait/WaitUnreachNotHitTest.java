@@ -40,9 +40,9 @@ class WaitUnreachNotHitTest {
     @Test
     void aSuccess_resetsTheCount_soScatteredFailuresNeverEndTheWait() {
         var time = new FakeTime();
-        // elapsed seconds: 0 fail, 60 fail, 120 ok(running), 180 fail, 240 fail, 300 ok(passed): four failures, never three in a row
+        // elapsed seconds: 0 fail, 60 fail, 120 to 177 ok(running), 180 fail, 240 fail, 300 ok(passed): four failures, never three in a row
         var reads = new ScriptedReads(time).ticket("a",
-                                                   at -> at.toSeconds() == 120
+                                                   at -> at.toSeconds() >= 120 && at.toSeconds() < 180
                                                          ? served(Verdict.Running.running("c"))
                                                          : at.toSeconds() >= 300
                                                            ? served(Verdict.Passed.passed())
