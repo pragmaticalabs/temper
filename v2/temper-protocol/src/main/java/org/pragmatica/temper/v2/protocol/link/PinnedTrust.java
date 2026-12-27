@@ -10,6 +10,8 @@ import javax.net.ssl.X509ExtendedTrustManager;
 /// Trusts the server that proves it holds the pinned certificate, and no other. The pin is the whole identity: the certificate's name, dates
 /// and issuer are not looked at, so a controller needs no domain name and no certificate authority, and a new certificate needs a new pin.
 /// The EXTENDED type matters: for a plain `X509TrustManager` the JDK adds its own check of the certificate's name.
+/// The JDK fixes the shape: `void` methods that refuse by throwing, over arrays that may be null.
+@SuppressWarnings({"JBCT-EX-01", "JBCT-RET-01", "JBCT-RET-06"})
 final class PinnedTrust extends X509ExtendedTrustManager {
     private final CertificatePin pin;
 

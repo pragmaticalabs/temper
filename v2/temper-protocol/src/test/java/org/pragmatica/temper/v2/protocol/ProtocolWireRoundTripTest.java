@@ -58,7 +58,10 @@ class ProtocolWireRoundTripTest {
     private static final TicketId ID = TicketId.ticketId("t00000000001").unwrap();
 
     /// Top-level types that never cross the wire, with the reason. Nested types follow their top-level owner.
-    static final Map<String, String> NOT_WIRE = Map.ofEntries(Map.entry("SpecError", "a refusal's in-process cause; the wire carries RefusalReason"),
+    static final Map<String, String> NOT_WIRE = Map.ofEntries(Map.entry("CertificatePin", "how a client reaches the controller; it is configuration and never sent"),
+                                                                  Map.entry("ControllerLink", "how a client reaches the controller; it is configuration and never sent"),
+                                                                  Map.entry("PinnedTrust", "the TLS check of a client; no value"),
+                                                                  Map.entry("SpecError", "a refusal's in-process cause; the wire carries RefusalReason"),
                                                                       Map.entry("NoRuleMatches", "an in-process failure of the verdict rules"),
                                                                       Map.entry("DedupKey", "an in-process map key (VR8)"),
                                                                       Map.entry("Selection", "an in-process rendering of Spec's selection"),

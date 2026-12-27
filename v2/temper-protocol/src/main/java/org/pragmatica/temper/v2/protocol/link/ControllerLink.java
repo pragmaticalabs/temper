@@ -26,14 +26,15 @@ public record ControllerLink(URI url, Option<CertificatePin> pin) {
     }
 
     public static Result<ControllerLink> controllerLink(String url, Option<String> pin) {
-        return Result.all(location(url), pinned(pin)).flatMap(ControllerLink::allowed);
+        return location(url).flatMap(address -> pinned(pin).flatMap(certificate -> allowed(address, certificate)));
     }
 
-    /// A client for this link. It follows no redirect (the JDK's default), so the key goes to this address only.
+    /// A client for this link. It follows no redirect (the JDK's default) and uses no proxy, whatever the JVM's settings say, so the key goes to
+    /// this address only.
     public HttpClient client(Duration connectTimeout) {
-        var builder = HttpClient.newBuilder().connectTimeout(connectTimeout);
+        var builder = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).connectTimeout(connectTimeout);
 
-        return pin.map(ControllerLink::context)
+        return pin.map(certificate -> context(certificate))
                   .fold(() -> builder,
                         builder::sslContext)
                   .build();
@@ -68,6 +69,7 @@ public record ControllerLink(URI url, Option<CertificatePin> pin) {
     }
 
     /// `TLSv1.3` is a protocol every Java 25 platform has, so a failure here is a broken runtime and not an answer to handle.
+    @SuppressWarnings("JBCT-EX-01")
     private static SSLContext context(CertificatePin pin) {
         try {
             var context = SSLContext.getInstance("TLSv1.3");

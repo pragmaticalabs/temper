@@ -22,6 +22,8 @@ import org.pragmatica.temper.v2.protocol.spec.DedupKey;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.spec.Selection;
+import org.pragmatica.temper.v2.protocol.link.CertificatePin;
+import org.pragmatica.temper.v2.protocol.link.ControllerLink;
 import org.pragmatica.temper.v2.protocol.spec.ScriptFile;
 import org.pragmatica.temper.v2.protocol.spec.SpecError;
 import org.pragmatica.temper.v2.protocol.verdict.CauseTable;
@@ -39,6 +41,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ComponentsNonNullTest {
     private static final JsonMapper MAPPER = ProtocolJson.mapper();
     private static final TicketId ID = TicketId.ticketId("t00000000001").unwrap();
+
+    private static final CertificatePin PIN = CertificatePin.certificatePin("a".repeat(64)).unwrap();
 
     /// Records exempt from the invariant, with the reason; the only one is the raw input that `Spec.parse` validates.
     private static final Map<Class<?>, String> EXEMPT = Map.of(RawSpec.class, "the unvalidated input form: Spec.parse refuses a missing part as Malformed");
@@ -59,6 +63,8 @@ class ComponentsNonNullTest {
         samples.put(Arguments.class, List.of(Arguments.arguments(List.of("clean", "-Dx=1", "verify"))));
         samples.put(Arguments.Applied.class, List.of(Arguments.Applied.applied(Arguments.MavenOption.PROJECTS, Option.some("m"), 2)));
         samples.put(Arguments.Definition.class, List.of(Arguments.Definition.definition("x")));
+        samples.put(CertificatePin.class, List.of(PIN));
+        samples.put(ControllerLink.class, List.of(ControllerLink.controllerLink("https://10.0.0.1:8443", Option.some(PIN.sha256())).unwrap()));
         samples.put(CauseTable.Row.class, List.of(new CauseTable.Row(1, (ticket, verdict) -> Option.none())));
         return samples;
     }
