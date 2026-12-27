@@ -2,9 +2,13 @@
 """temper-terms: the ONE program that turns terms bytes or MemTotal into numbers, and the ONE live /proc/meminfo reader.
 
 Contract (A-G4 r4 section 0, claims 1 and 4): exit 0 means stdout is exactly one integer ("^[0-9]+\\n$"), or empty for
-`check`, or (C-WP9-TERMS, `sha256` only) exactly 64 lowercase hex characters and a newline ("^[0-9a-f]{64}\\n$"). Every
+`check`, or (C-WP9-TERMS, `sha256` only) exactly 64 lowercase hex characters and a newline ("^[0-9a-f]{64}\\n$"), or (`measure` only) a whole
+terms file. Every
 other outcome is a refusal: exit 82 or 83 (84 for the one absent optional term, below), a reason on stderr, nothing on stdout, never a partial or default value. The single
 place that writes a number is emit(); it rejects anything that is not a non-negative int64.
+
+  measure <host>  prints the terms file of the machine it runs on: one formula for every builder, from what the machine reports now (`measured_terms`).
+               It is refused like `check` when the machine is too small, so what it prints passes `check` here.
 
   get <term>   memtotal L t_L S S_min C P A m_ppm arc_cap reserve watermark disk_floor min_free_kbytes watermark_scale_factor provisional_count overlap
                (overlap, C17: the one OPTIONAL term, the ARC bytes held in slab caches flagged reclaimable; absent from the file it exits 84
@@ -21,15 +25,16 @@ ops/v2/provision/profiles/<type>.toml), never both. A profile is a builder's (co
 measurement holds a fresh server of the type to: watermark_max, nproc_min (>= 1), zfs (a bool), disk_free_min; a host file carries no bounds.
 `check` also refuses (terms-bounds) bounds looser than the file's own booking: watermark_max above terms.watermark, disk_free_min below terms.disk_floor.
 
-The terms file is /etc/temper/terms. Two seams exist for tests and are refused (83 test-seam-at-root) at euid 0, so only a
-non-root caller can use them: --terms-file <path> (get, derive, check, sha256) and --meminfo-file <path> (derive, check, live).
+The terms file is /etc/temper/terms. Three seams exist for tests and are refused (83 test-seam-at-root) at euid 0, so only a
+non-root caller can use them: --terms-file <path> (get, derive, check, sha256), --meminfo-file <path> (derive, check, live) and
+--root <directory> (measure: /proc and /sys are read below it).
 --terms-file is not a mode: every derive and check still reads live.
 check_candidate(raw, where, host_root) is the in-process form of `check` for a caller that holds terms BYTES not yet written (temper-provision, #501 F1):
 the same parse, validation, memtotal-drop (live from <host_root>/proc/meminfo; a fake root holds its own) and invariants, no seam, so it serves a root caller;
 it raises Refusal and prints nothing.
 
 Refusals: 84 terms-optional-absent (`get overlap` on a file with no [terms.overlap] block: the file is valid, the term is not measured; a
-PRESENT block that is malformed is 83 terms-schema, never 84); 83 terms-parse | terms-schema | terms-m | terms-absent (no terms file, or an absent term) | terms-negative | terms-too-small (a derive written as a limit, below 1 MiB) | meminfo-parse | usage | internal |
+PRESENT block that is malformed is 83 terms-schema, never 84); 83 terms-parse | terms-schema | measure-parse (a file `measure` reads is absent or unreadable) | terms-m | terms-absent (no terms file, or an absent term) | terms-negative | terms-too-small (a derive written as a limit, below 1 MiB) | meminfo-parse | usage | internal |
 test-seam-at-root | terms-q-small | terms-s-min | terms-bounds (check and check_candidate only); terms-schema also covers a memtotal that is not a multiple of 256 MiB (C-SWITCH-R8: a floor, not a measurement); 82 memtotal-drop (live total below the file's memtotal, on every derive and on check).
 """
 import hashlib
@@ -67,7 +72,8 @@ GET_TERMS = ("memtotal", "L", "t_L", "S", "S_min", "C", "P", "A", "m_ppm", "arc_
 DERIVE_SIMPLE = ("q", "bmax", "h_nominal", "headroom_base")
 DERIVE_GROUPS = {"agent": ("memory_max", "xmx", "non_heap", "git_max"), "temperd": ("memory_max", "memory_min", "xmx")}
 LIVE_FIELDS = {"total": "MemTotal", "free": "MemFree", "kreclaimable": "KReclaimable"}
-OPTION_USERS = {"--terms-file": ("get", "derive", "check", "sha256"), "--meminfo-file": ("derive", "check", "live")}
+OPTION_USERS = {"--terms-file": ("get", "derive", "check", "sha256"), "--meminfo-file": ("derive", "check", "live"), "--root": ("measure",)}
+HOST_FORM = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 M_TOKEN = re.compile(r"(?<![A-Za-z0-9_])m=([^\s,;)]+)")
 NUMBER = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?|nan|inf)")
 # At most 18 digits: a longer number is no MemTotal (and int() of thousands of digits raises, 3.11+); 18 digits of kB is above any host.
@@ -146,6 +152,7 @@ def check_command(words, options):
                or command == "derive" and len(rest) == 1 and rest[0] in DERIVE_SIMPLE
                or command == "derive" and len(rest) == 2 and rest[1] in DERIVE_GROUPS.get(rest[0], ())
                or command == "live" and len(rest) == 1 and rest[0] in LIVE_FIELDS
+               or command == "measure" and len(rest) == 1 and HOST_FORM.fullmatch(rest[0])
                or command in ("check", "schema", "sha256") and not rest)
     if not allowed:
         usage("not a command of the set: %s" % " ".join(words))
@@ -370,6 +377,112 @@ def refuse_on_drop(terms, options):
         refuse(82, "memtotal-drop", "live MemTotal %d is below the file's memtotal %d" % (total, terms["memtotal"]))
 
 
+# ---- measure ----
+
+GIB = 1 << 30
+MARGIN = 0.25
+# The agent and its git together: the peak of the agent's tests x1.5. It does not depend on the machine.
+AGENT_BYTES = 1610625081
+# GUESSES, the same on every machine: the least the three shares may be (the first two builders' use, rounded up), the login share of the job user, and
+# the free disk space below which the builder takes no job.
+LEAST_USERS = 3 * GIB // 2
+LEAST_SYSTEM = GIB
+LEAST_RESERVE = GIB
+LOGIN = GIB
+DISK_FLOOR = 50 * GIB
+# zoneinfo's zone line is `high <pages>`; the per-CPU line `high: <pages>` is another figure.
+ZONE_HIGH = re.compile(r"\s+high\s+([0-9]{1,18})")
+
+
+def read_optional(root, path):
+    """The file's text, or None when it does not exist."""
+    where = os.path.join(root, path.lstrip("/"))
+    try:
+        with open(where, "rb") as handle:
+            return handle.read().decode("utf-8")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as error:
+        refuse(83, "measure-parse", "%s: %s" % (where, error))
+
+
+def read_needed(root, path):
+    text = read_optional(root, path)
+    if text is None:
+        refuse(83, "measure-parse", "%s does not exist" % os.path.join(root, path.lstrip("/")))
+    return text
+
+
+def count_of(text, what):
+    if not re.fullmatch(r"[0-9]{1,18}", text.strip()):
+        refuse(83, "measure-parse", "%s is not a count: %r" % (what, text[:60]))
+    return int(text)
+
+
+def column(text, name, index, what):
+    """The count in column `index` of the one line whose first column is `name`."""
+    rows = [line.split() for line in text.splitlines() if line.split()[:1] == [name]]
+    if len(rows) != 1 or len(rows[0]) <= index:
+        refuse(83, "measure-parse", "%s has %d lines of %s with a value" % (what, len(rows), name))
+    return count_of(rows[0][index], "%s %s" % (what, name))
+
+
+def pinned(root, slice_name):
+    """What the slice holds that the kernel cannot give back at once: its memory less the clean page cache and the reclaimable slab. A slice that
+    does not exist holds nothing."""
+    base = "/sys/fs/cgroup/%s/" % slice_name
+    current = read_optional(root, base + "memory.current")
+    if current is None:
+        return 0
+    stat = read_needed(root, base + "memory.stat")
+    held = {name: column(stat, name, 1, base + "memory.stat")
+            for name in ("active_file", "inactive_file", "file_dirty", "file_writeback", "slab_reclaimable")}
+    clean = max(0, held["active_file"] + held["inactive_file"] - held["file_dirty"] - held["file_writeback"])
+    return max(0, count_of(current, base + "memory.current") - clean - held["slab_reclaimable"])
+
+
+def share(used, least):
+    """What is in use now plus the margin, in whole GiB, and never below the least."""
+    return max(least, -(-used * 5 // 4 // GIB) * GIB)
+
+
+def measured_terms(root):
+    """The terms of this machine, name to (value, basis). A margined term's basis names the margin (check_margin_basis)."""
+    arcstats = read_optional(root, "/proc/spl/kstat/zfs/arcstats")
+    zones = [ZONE_HIGH.fullmatch(line) for line in read_needed(root, "/proc/zoneinfo").splitlines()]
+    pages = [int(match.group(1)) for match in zones if match]
+    if not pages:
+        refuse(83, "measure-parse", "/proc/zoneinfo has no zone line `high`")
+    users, system = pinned(root, "user.slice"), pinned(root, "system.slice")
+    unreclaimable = column(read_needed(root, "/proc/meminfo"), "SUnreclaim:", 1, "/proc/meminfo") * 1024
+    terms = {"arc_cap": (column(arcstats, "c_max", 2, "arcstats") if arcstats is not None else 0, "ZFS c_max, 0 without ZFS"),
+             "L": (share(users, LEAST_USERS), "user.slice held %d; m=%s" % (users, MARGIN)),
+             "t_L": (LOGIN, "guess"),
+             "S": (share(system, LEAST_SYSTEM), "system.slice held %d; m=%s" % (system, MARGIN)),
+             "S_min": (LEAST_SYSTEM, "guess"),
+             "reserve": (share(unreclaimable, LEAST_RESERVE), "SUnreclaim %d; m=%s" % (unreclaimable, MARGIN)),
+             "watermark": (sum(pages) * os.sysconf("SC_PAGE_SIZE"), "zoneinfo high, all zones"),
+             "A": (AGENT_BYTES, "peak of the agent's tests, +50%"),
+             "disk_floor": (DISK_FLOOR, "guess")}
+    if arcstats is None:
+        terms["overlap"] = (0, "no ZFS")
+    return terms
+
+
+def measure(host, root):
+    drift = {name: count_of(read_needed(root, "/proc/sys/vm/" + name), name) for name in DRIFT_KEYS}
+    total = read_live(os.path.join(root, MEMINFO_PATH.lstrip("/")))["MemTotal"]
+    lines = ["# Written by `temper-terms measure`; a new measurement replaces it.",
+             "schema = %d" % SCHEMA, 'host = "%s"' % host, "controller = false", "memtotal = %d" % (total // MEMTOTAL_STEP * MEMTOTAL_STEP), "",
+             "[m]", "value = %s" % MARGIN, "provisional = true", 'basis = "guess"', ""]
+    for name, (value, basis) in measured_terms(root).items():
+        lines += ["[terms.%s]" % name, "value = %d" % value, "provisional = true", 'measured_in = "none"', 'basis = "%s"' % basis, ""]
+    lines += ["[drift]"] + ["%s = %d" % item for item in drift.items()]
+    text = "\n".join(lines) + "\n"
+    check_invariants(terms_of(parse_document(text, "the measured terms")))
+    return text
+
+
 # ---- commands ----
 
 def floor_mib(size):
@@ -518,6 +631,8 @@ def run(argv):
         return emit(SCHEMA)
     if command == "live":
         return emit(live_value(options, words[1]))
+    if command == "measure":
+        return measure(words[1], options.get("--root", "/"))
     if command == "sha256":
         return terms_sha256(options.get("--terms-file", TERMS_PATH))
     terms = load_terms(options.get("--terms-file", TERMS_PATH))
