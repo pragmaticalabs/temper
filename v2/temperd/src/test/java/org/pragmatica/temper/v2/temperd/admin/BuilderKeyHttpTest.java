@@ -2,10 +2,13 @@ package org.pragmatica.temper.v2.temperd.admin;
 
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.sql.DriverManager;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.temperd.LockWaits;
 import org.pragmatica.temper.v2.temperd.rows.TestHostKey;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -111,6 +114,25 @@ class BuilderKeyHttpTest extends AdminTestBase {
         assertThat(enrol(code(), KEY).statusCode()).isEqualTo(204);
         assertThat(source(KEY).statusCode()).isEqualTo(404);
         assertThat(admin(CODES, OPS_KEY).statusCode()).as("it holds a key now").isEqualTo(409);
+    }
+
+    /// The enrolment has written its key and not yet committed when the second code is asked for: the check waits for it and sees the key.
+    @Test
+    void aNewCodeForAHostInUse_waitsForTheEnrolmentUnderWay_andLeavesItsKey() throws Exception {
+        insertHost(HOST, "ACTIVE", 1);
+        code();
+
+        try (var enrolment = DriverManager.getConnection(jdbcUrl()); var statement = enrolment.createStatement()) {
+            enrolment.setAutoCommit(false);
+            statement.executeUpdate("UPDATE host_keys SET key_sha256 = '" + TestHostKey.sha256(KEY) + "', code_sha256 = NULL, code_expires_at = NULL"
+                                    + " WHERE host = '" + HOST + "'");
+            var second = adminLater(CODES, OPS_KEY);
+
+            LockWaits.awaitBlockedBy(jdbcUrl(), LockWaits.backendOf(enrolment));
+            enrolment.commit();
+            assertThat(second.get(30, TimeUnit.SECONDS).statusCode()).isEqualTo(409);
+        }
+        assertThat(source(KEY).statusCode()).as("the enrolled key still works").isEqualTo(404);
     }
 
     @Test
