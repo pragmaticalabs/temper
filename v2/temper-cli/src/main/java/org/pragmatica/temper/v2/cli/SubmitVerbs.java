@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.Fn2;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -106,6 +107,17 @@ public sealed interface SubmitVerbs {
         return submit("build", args, env);
     }
 
+    /// `build` for a caller that acts on the result: without a `--wait` the flags' own reader found, `unawaited` is the answer and nothing is sent.
+    static Cli.Answer awaitedBuild(List<String> args, Refusal unawaited, Env env) {
+        return submit("build",
+                      args,
+                      ask -> Verify.ensure(ask,
+                                           asked -> asked.waitLimit()
+                                                         .isPresent(),
+                                           unawaited),
+                      env);
+    }
+
     static Cli.Answer exec(List<String> args, Env env) {
         return submit("exec", args, env);
     }
@@ -154,6 +166,10 @@ public sealed interface SubmitVerbs {
     }
 
     private static Cli.Answer submit(String kind, List<String> args, Env env) {
+        return submit(kind, args, Result::success, env);
+    }
+
+    private static Cli.Answer submit(String kind, List<String> args, Fn1<Result<Ask>, Ask> allowed, Env env) {
         var flagArgs = before(args);
         var command = after(args);
 
@@ -161,6 +177,7 @@ public sealed interface SubmitVerbs {
                            valued(kind),
                            Set.of("--exclusive", "--fresh"))
                     .flatMap(flags -> sourced(kind, flags, command))
+                    .flatMap(allowed)
                     .flatMap(ask -> submitted(ask, env).map(answer -> followed(ask, answer, env)))
                     .fold(Cli::failed, answer -> answer);
     }
