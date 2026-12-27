@@ -6,7 +6,7 @@
 #  2. The built bytes are checked, never the sources: both .sha256 files; the agent bundle holds exactly agent.jar, job.sh, temper-terms; its agent.jar
 #     answers SHA to `--version`; its temper-terms derives `agent xmx` from smoke-terms.toml; temperd-terra.zip passes unzip -t, holds the archive's
 #     entries, its SHA256SUMS matches lib/ and temperd's jar in it says SHA; terra-<pin12>.tar holds the pin's jars, each with its listed hash.
-#  3. The five files and RELEASE-RECORD appear in OUT in one rename, only after every check passed; an existing OUT is refused.
+#  3. The six files (setup-builder, made here by ops/v2/setup/pack, is the sixth) and RELEASE-RECORD appear in OUT in one rename, only after every check passed; an existing OUT is refused.
 # Exit: 0 written, 3 REFUSE.
 set -u
 umask 022
@@ -147,15 +147,21 @@ terra_name=terra-${pin:0:12}.tar
 terra_py make "$pin" "$tail" "$in/$terra_name" > "$in/terra.out" 2>&1 || fail "the Terra repository $tail cannot be tarred: $(head -3 "$in/terra.out")"
 terra_say=$(terra_py check "$pin" "$in/$terra_name" 2>&1) || fail "$terra_name does not hold the pin's repository: $terra_say"
 
+# setup-builder: the one file a new builder needs; it carries this bundle and downloads the Terra tar of this same release (ops/v2/setup/pack).
+release_url=https://github.com/pragmaticalabs/temper/releases/download/build-${sha:0:12}
+"$wd/ops/v2/setup/pack" "$bundle" "$sha" "$pin" "$release_url/$terra_name" "$in/$terra_name" "$in/setup-builder" || fail "cannot pack setup-builder"
+setup_say=$(python3 -I "$in/setup-builder" 2>&1)
+[[ "$setup_say" == *"usage: sudo python3 setup-builder"* ]] || fail "the built setup-builder does not run: $setup_say"
+
 # ---- 3. the output: one rename ---------------------------------------------------------------------------------------------------------------
 part=$rel.part
 mkdir "$part" || fail "cannot stage $part"
-cp "$bundle" "$bundle.sha256" "$release_dir/RELEASE-$sha.sha256" "$zip" "$in/$terra_name" "$part/" || fail "cannot stage the files"
+cp "$bundle" "$bundle.sha256" "$release_dir/RELEASE-$sha.sha256" "$zip" "$in/$terra_name" "$in/setup-builder" "$part/" || fail "cannot stage the files"
 {
   echo "sha $sha"
   echo "built-at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "checkout head $sha clean"
-  (cd "$part" && sum256 "agent-$sha.tar" temperd-terra.zip "$terra_name") | sed 's/^/artifact /'
+  (cd "$part" && sum256 "agent-$sha.tar" temperd-terra.zip "$terra_name" setup-builder) | sed 's/^/artifact /'
   echo "smoke version $version"
   echo "smoke zip temperd-terra.zip unzip -t ok"
   echo "smoke zip ${zipcheck#*, }"
