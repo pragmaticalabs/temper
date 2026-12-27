@@ -184,9 +184,9 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
         return keyed(request,
                      key -> slice.source(SourceRequest.sourceRequest(key.host().text(),
                                                                      key.sha256(),
-                                                                     sha)))
-                    .flatMap(blob -> blob.fold(() -> Refused.refused(HttpStatus.NOT_FOUND, "No source " + sha).<byte[]> promise(),
-                                               found -> Promise.success(found.content())));
+                                                                     sha))).flatMap(blob -> blob.fold(() -> Refused.refused(HttpStatus.NOT_FOUND,
+                                                                                                                            "No source " + sha).<byte[]> promise(),
+                                                                                                      found -> Promise.success(found.content())));
     }
 
     private static Promise<String> upload(Agents slice, String id, RequestContext request) {
@@ -194,9 +194,7 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
                      key -> slice.upload(RecordRequest.recordRequest(key.host().text(),
                                                                      key.sha256(),
                                                                      id,
-                                                                     new String(request.body(),
-                                                                                StandardCharsets.UTF_8))))
-                    .flatMap(AgentsRoutes::stored);
+                                                                     new String(request.body(), StandardCharsets.UTF_8)))).flatMap(AgentsRoutes::stored);
     }
 
     private static Promise<String> stored(RecordReply reply) {
@@ -226,9 +224,7 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
         return keyed(request,
                      key -> slice.poll(PollRequest.pollRequest(key.host().text(),
                                                                key.sha256(),
-                                                               new String(request.body(),
-                                                                          StandardCharsets.UTF_8))))
-                    .flatMap(AgentsRoutes::answered);
+                                                               new String(request.body(), StandardCharsets.UTF_8)))).flatMap(AgentsRoutes::answered);
     }
 
     /// The builder's key of the request, by the header every Terra key travels in, reduced to the host it claims and its hash.

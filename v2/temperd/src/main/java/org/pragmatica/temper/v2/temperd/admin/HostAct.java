@@ -121,7 +121,9 @@ sealed interface HostAct {
 
     /// The machine that was retired does not come back on its old key: a readmitted host enrols again.
     private static Promise<UtcInstant> keyForgotten(SqlConnector transaction, Host next) {
-        return HostKeys.forget(transaction, next.name()).flatMap(_ -> AdminLog.now());
+        return HostKeys.forget(transaction,
+                               next.name())
+                       .flatMap(_ -> AdminLog.now());
     }
 
     private static Promise<UtcInstant> sealRunning(SqlConnector transaction, Host next) {
