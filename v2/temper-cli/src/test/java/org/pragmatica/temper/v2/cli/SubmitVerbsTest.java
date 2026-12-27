@@ -72,6 +72,14 @@ class SubmitVerbsTest {
         assertThat(answer.err()).doesNotContain("run time");
     }
 
+    /// A job's words describe a build; whether anybody waits for it is not one of them.
+    @Test
+    void theWordsOfAJob_doNotTakeWait() {
+        var words = List.of("--mem", "4", "--deadline", "30", "--wait", "5", "--", "test", "-pl", "lib");
+
+        assertThat(SubmitVerbs.buildSpec(words, "acme/tool", "a".repeat(40)).fold(cause -> cause.message(), spec -> "taken: " + spec)).contains("unknown flag --wait");
+    }
+
     @Test
     void withWait_aRefusedSubmitWaitsForNothing() {
         submitAnswer = Refusal.usage("no such repository").result();
