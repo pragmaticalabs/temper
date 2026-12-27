@@ -179,7 +179,7 @@ jobs:
             v2/**/target/failsafe-reports*/
           if-no-files-found: ignore
 
-  # The sum of the parts, under the name ci-ok and temper-release require: every v2 test class (v2-shard.sh classes) ran in exactly one part.
+  # The sum of the parts, under the name ci-ok requires: every v2 test class (v2-shard.sh classes) ran in exactly one part.
   v2:
     needs: [scope, v2-part]
     runs-on: ubuntu-24.04

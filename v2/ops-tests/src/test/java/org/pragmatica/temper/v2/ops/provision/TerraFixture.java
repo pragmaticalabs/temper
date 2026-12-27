@@ -6,7 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 
-/// A fabricated terra-<pin12>.tar (a plain ustar tar of a maven repository root plus SHA256SUMS and SOURCE-SHA, the shape terra-build.sh and release-remote make) and its RELEASE record.
+/// A fabricated terra-<pin12>.tar (a plain ustar tar of a maven repository root plus SHA256SUMS and SOURCE-SHA, the shape terra-build.sh and release-build make) and its RELEASE record.
 public final class TerraFixture {
     public static final String PIN = "96f7df9ae661" + "0".repeat(28);
     public static final String OTHER_PIN = "5555aaaa6666" + "1".repeat(28);

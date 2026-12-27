@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-RELEASE-R1 (b), #301 B3: the published Terra archive carries the TIP it was built for, inside: temperd's own jar in the archive's lib/ has
-/// `Implementation-Version` = `-Dtemper.tip` ("dev" by default), which temper-release's smoke compares with the gated SHA. This module builds
+/// `Implementation-Version` = `-Dtemper.tip` ("dev" by default), which release-build compares with the gated SHA. This module builds
 /// after temperd (it depends on it), so temperd's `package` output is on disk here under any test selector.
 class ReleaseStampTest {
     static final Path TEMPERD_TARGET = Path.of("..", "temperd", "target");

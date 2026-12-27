@@ -46,11 +46,6 @@
 183 ProvisionTrustTest
 102 ProvisionTunnelTest
 281 ProvisionUpdateSudoersTest
-5 ReleaseGateTest
-0 ReleaseJobsTest
-16 ReleaseMutantTest
-7 ReleasePackageTest
-16 ReleaseRemoteTest
 0 ReleaseShaTest
 4 RootIoArchiveReplaceTest
 13 RootIoArchiveTest

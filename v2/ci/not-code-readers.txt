@@ -30,7 +30,7 @@ ops/v2/provision/* RootIoGateTest
 - InstallFixture walks temp work, root and --src trees
 - AgentInstallFixture walks the temp home
 - UpdateFixture lists its temp work directory
-- ReleaseFixture walks the temp remote's work/release
+- ReleaseFixture lists its own temp output directory
 - OomdHost walks the temp host root
 - ScopeTest names docs/ and .md paths as strings of a made change list; it opens no file
 - PlanTest names .md paths as strings of a made change list; it opens no file
