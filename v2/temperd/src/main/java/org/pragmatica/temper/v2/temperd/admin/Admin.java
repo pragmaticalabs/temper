@@ -7,7 +7,7 @@ import org.pragmatica.lang.Promise;
 import org.pragmatica.temper.v2.protocol.admin.AdminAct;
 
 
-/// The Admin slice (design 11.1, role `admin`): the admin verbs over hosts (`drain`, `undrain`, `retire`, `readmit`), the admin
+/// The Admin slice (design 11.1, role `admin`): the admin verbs over hosts (`drain`, `undrain`, `retire`, `readmit`), the enrolment code of a new builder, the admin
 /// `cancel` of a ticket and the priority class of a lane (`prio`). Every call carries the Terra key's name and a `cause`
 /// (`ours`, `product`, `service`); a call without a valid one is refused before any write, and a call that is accepted commits its
 /// effect and exactly one `admin_acts` row in ONE transaction, so an effect never commits without its row (A1, L5). The
@@ -83,8 +83,10 @@ public interface Admin {
     /// `ACTIVE`/`DRAINING -> RETIRED`: the epoch is revoked, the host's `RUNNING` tickets seal `LOST(host-retired)`, its next poll
     /// answers `410`.
     Promise<Acted> retire(HostCommand command);
-    /// `RETIRED -> NEW`: the host's next poll issues a new epoch.
+    /// `RETIRED -> NEW`: the host's key is deleted, so it needs a new code; its first poll after that issues a new epoch.
     Promise<Acted> readmit(HostCommand command);
+    /// A one-time code, answered as the outcome, with which a machine becomes this host; only for a host with no epoch in use.
+    Promise<Acted> enrolCode(HostCommand command);
     /// The cancel of a ticket by an admin key: the core's `Ticket#cancelledByRole`.
     Promise<Acted> cancel(CancelCommand command);
     /// Sets the priority class of a lane.
@@ -115,6 +117,11 @@ public interface Admin {
         @Override
         public Promise<Acted> readmit(HostCommand command) {
             return HostAct.readmit(connector, command);
+        }
+
+        @Override
+        public Promise<Acted> enrolCode(HostCommand command) {
+            return EnrolCodeAct.enrolCode(connector, command);
         }
 
         @Override

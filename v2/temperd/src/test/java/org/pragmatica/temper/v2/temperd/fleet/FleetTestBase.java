@@ -27,6 +27,7 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
 import org.pragmatica.temper.v2.temperd.rows.StateCodec;
+import org.pragmatica.temper.v2.temperd.rows.TestHostKey;
 import org.pragmatica.terra.http.TerraHttpServer;
 import org.pragmatica.terra.launcher.TerraLaunchPlan;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -47,8 +48,6 @@ abstract class FleetTestBase {
     static final String HOST_A = "host-a";
     static final String HOST_B = "host-b";
     static final String SUBMIT_KEY = "test-submit-key-0123456789abcdef0123";
-    private static final String KEY_A = "test-agent-a-key-0123456789abcdef0123";
-    private static final String KEY_B = "test-agent-b-key-0123456789abcdef0123";
 
     @Container
     private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
@@ -73,24 +72,15 @@ abstract class FleetTestBase {
                 port = 0
                 security_mode = "api-key"
 
-                [api_keys.%s]
-                key = "%s"
-                roles = ["agent"]
-                authorization_role = "VIEWER"
-
-                [api_keys.%s]
-                key = "%s"
-                roles = ["agent"]
-                authorization_role = "VIEWER"
-
                 [api_keys.submitter]
                 key = "%s"
                 roles = ["submit"]
                 authorization_role = "VIEWER"
-                """.formatted(HOST_A, KEY_A, HOST_B, KEY_B, SUBMIT_KEY));
+                """.formatted(SUBMIT_KEY));
         Files.writeString(directory.resolve("resources.toml"), "[database]\njdbc_url = \"" + jdbcUrl + "\"\n");
         server = TerraLaunchPlan.load(directory).await(timeSpan(15).seconds()).unwrap()
                                 .start().await(timeSpan(60).seconds()).unwrap();
+        TestHostKey.insert(jdbcUrl, HOST_A, HOST_B);
     }
 
     @AfterEach
@@ -108,9 +98,7 @@ abstract class FleetTestBase {
     }
 
     static String keyOf(String host) {
-        return HOST_A.equals(host)
-               ? KEY_A
-               : KEY_B;
+        return TestHostKey.key(host);
     }
 
     HttpResponse<String> get(String path, String key) throws Exception {

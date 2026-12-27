@@ -57,7 +57,7 @@ class HostSilentDerivedTest extends FleetTestBase {
 
     @Test
     void theHostsRead_isRefusedToAKeyWithoutTheSubmitRole() throws Exception {
-        assertThat(get("/api/v1/hosts", keyOf(HOST_A)).statusCode()).isEqualTo(403);
-        assertThat(get("/api/v1/alarms", keyOf(HOST_A)).statusCode()).isEqualTo(403);
+        assertThat(get("/api/v1/hosts", keyOf(HOST_A)).statusCode()).isEqualTo(401);
+        assertThat(get("/api/v1/alarms", keyOf(HOST_A)).statusCode()).isEqualTo(401);
     }
 }

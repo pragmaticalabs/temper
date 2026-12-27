@@ -63,12 +63,12 @@ class TicketRouteTest {
     }
 
     @Test
-    void get_keyWithoutTheSubmitRole_isRefusedWith403() throws Exception {
+    void get_aBuilderKey_isRefusedWith401() throws Exception {
         harness.insertTicket("t20000000000", "lane-a", Instant.now().minus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.SECONDS), Waiting.waiting());
 
         var response = harness.get("/api/v1/tickets/t20000000000", AGENT_KEY);
 
-        assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(response.statusCode()).isEqualTo(401);
         assertThat(response.body()).as("no row data in a refusal").doesNotContain("\"state\"", "\"source\"");
     }
 

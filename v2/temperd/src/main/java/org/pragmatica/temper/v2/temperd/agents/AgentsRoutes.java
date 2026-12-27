@@ -1,10 +1,8 @@
 package org.pragmatica.temper.v2.temperd.agents;
 
 import java.nio.charset.StandardCharsets;
-import java.util.Set;
 
 import org.pragmatica.aether.http.adapter.ErrorMapper;
-import org.pragmatica.aether.http.adapter.RequestSecurity;
 import org.pragmatica.aether.http.adapter.SliceRouter;
 import org.pragmatica.aether.http.adapter.SliceRouterFactory;
 import org.pragmatica.aether.http.handler.security.SecurityPolicy;
@@ -21,10 +19,14 @@ import org.pragmatica.http.routing.RouteSource;
 import org.pragmatica.http.routing.SuccessSpec;
 import org.pragmatica.json.JsonMapper;
 import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
+import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.temperd.fault.FaultLog;
+import org.pragmatica.temper.v2.temperd.agents.AgentError.UnknownKey;
+import org.pragmatica.temper.v2.temperd.agents.Agents.EnrolRequest;
 import org.pragmatica.temper.v2.temperd.agents.Agents.PollReply;
 import org.pragmatica.temper.v2.temperd.agents.Agents.PollRequest;
 import org.pragmatica.temper.v2.temperd.agents.Agents.RecordFetch;
@@ -32,17 +34,15 @@ import org.pragmatica.temper.v2.temperd.agents.Agents.RecordReply;
 import org.pragmatica.temper.v2.temperd.agents.Agents.RecordRequest;
 import org.pragmatica.temper.v2.temperd.agents.Agents.SourceRequest;
 import org.pragmatica.temper.v2.temperd.agents.Agents.StoreRequest;
+import org.pragmatica.temper.v2.temperd.rows.HostCredential;
 
 
-/// The hand-written routes of the Agents slice, role `agent`. The body is read as raw bytes and parsed by the protocol's codecs
+/// The hand-written routes of the Agents slice. The `/agent/v1/` routes are public to Terra, whose keys are fixed at launch: a builder's key is a
+/// row, so [HostAccess] checks it in the slice, and an agent route that does not go through [#keyed] is open to anyone. The body is read as raw bytes and parsed by the protocol's codecs
 /// inside the slice (a generated route cannot carry the protocol's types); the answer is the slice's JSON text, sent as it is.
 public record AgentsRoutes() implements SliceRouterFactory<Agents> {
-    static final String AGENT_ROLE = "agent";
     static final String SUBMIT_ROLE = "submit";
-    static final String KEY_PREFIX = "api-key:";
-    /// The built-in key names: none of them is a host's key, whatever its roles (CTO 2026-12-10).
-    static final Set<String> RESERVED_KEY_NAMES = Set.of("agent", "tunnel", "submit", "admin");
-    static final String NOT_A_HOST = "the key names no host: a poll needs the host's own agent key";
+    static final String KEY_HEADER = "X-API-Key";
     /// The answer is the protocol's JSON, already written: a BINARY content type sends the text as it is.
     static final ContentType JSON_TEXT = ContentType.contentType("application/json", ContentCategory.BINARY);
     /// A blob is sent as it is stored.
@@ -112,7 +112,8 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
 
     @Override
     public SliceRouter create(Agents slice, JsonMapper jsonMapper, RouteMountMode mountMode) {
-        return FaultLog.router(RouteSource.routeSource(pollRoute(slice),
+        return FaultLog.router(RouteSource.routeSource(enrolRoute(slice),
+                                                       pollRoute(slice),
                                                        recordRoute(slice),
                                                        ingestRoute(slice),
                                                        sourceRoute(slice),
@@ -122,10 +123,18 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
                                mountMode);
     }
 
+    private static Route<Unit> enrolRoute(Agents slice) {
+        return Route.<Unit> post("/agent/v1/enrol")
+                    .to(request -> slice.enrol(EnrolRequest.enrolRequest(new String(request.body(),
+                                                                                    StandardCharsets.UTF_8))))
+                    .withSecurity(SecurityPolicy.publicRoute())
+                    .asJson();
+    }
+
     private static Route<String> pollRoute(Agents slice) {
         return Route.<String> post("/agent/v1/poll")
                     .to(request -> poll(slice, request))
-                    .withSecurity(SecurityPolicy.roleRequired(AGENT_ROLE))
+                    .withSecurity(SecurityPolicy.publicRoute())
                     .as(JSON_TEXT);
     }
 
@@ -135,7 +144,7 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
         return Route.withRequestContext(Route.<Handler<String>> put("/agent/v1/records/")
                                              .withPath(PathParameter.aString())
                                              .to(id -> Promise.success(request -> upload(slice, id, request)))
-                                             .withSecurity(SecurityPolicy.roleRequired(AGENT_ROLE))
+                                             .withSecurity(SecurityPolicy.publicRoute())
                                              .as(JSON_TEXT)).withSuccess(SuccessSpec.successSpec(RecordReply.STORED));
     }
 
@@ -164,26 +173,30 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
     }
 
     private static Route<byte[]> sourceRoute(Agents slice) {
-        return Route.<byte[]> get("/agent/v1/sources/")
-                    .withPath(PathParameter.aString())
-                    .to(sha -> source(slice, sha))
-                    .withSecurity(SecurityPolicy.roleRequired(AGENT_ROLE))
-                    .as(OCTETS);
+        return Route.withRequestContext(Route.<Handler<byte[]>> get("/agent/v1/sources/")
+                                             .withPath(PathParameter.aString())
+                                             .to(sha -> Promise.success(request -> source(slice, sha, request)))
+                                             .withSecurity(SecurityPolicy.publicRoute())
+                                             .as(OCTETS));
     }
 
-    private static Promise<byte[]> source(Agents slice, String sha) {
-        return slice.source(SourceRequest.sourceRequest(sha))
+    private static Promise<byte[]> source(Agents slice, String sha, RequestContext request) {
+        return keyed(request,
+                     key -> slice.source(SourceRequest.sourceRequest(key.host().text(),
+                                                                     key.sha256(),
+                                                                     sha)))
                     .flatMap(blob -> blob.fold(() -> Refused.refused(HttpStatus.NOT_FOUND, "No source " + sha).<byte[]> promise(),
                                                found -> Promise.success(found.content())));
     }
 
     private static Promise<String> upload(Agents slice, String id, RequestContext request) {
-        return hostOf(request).fold(() -> Refused.refused(HttpStatus.FORBIDDEN, NOT_A_HOST).<String> promise(),
-                                    host -> slice.upload(RecordRequest.recordRequest(host,
-                                                                                     id,
-                                                                                     new String(request.body(),
-                                                                                                StandardCharsets.UTF_8)))
-                                                 .flatMap(AgentsRoutes::stored));
+        return keyed(request,
+                     key -> slice.upload(RecordRequest.recordRequest(key.host().text(),
+                                                                     key.sha256(),
+                                                                     id,
+                                                                     new String(request.body(),
+                                                                                StandardCharsets.UTF_8))))
+                    .flatMap(AgentsRoutes::stored);
     }
 
     private static Promise<String> stored(RecordReply reply) {
@@ -210,22 +223,23 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
     }
 
     private static Promise<String> poll(Agents slice, RequestContext request) {
-        return hostOf(request).fold(() -> PollRefused.pollRefused(HttpStatus.FORBIDDEN, NOT_A_HOST).promise(),
-                                    host -> slice.poll(PollRequest.pollRequest(host,
-                                                                               new String(request.body(),
-                                                                                          StandardCharsets.UTF_8)))
-                                                 .flatMap(AgentsRoutes::answered));
+        return keyed(request,
+                     key -> slice.poll(PollRequest.pollRequest(key.host().text(),
+                                                               key.sha256(),
+                                                               new String(request.body(),
+                                                                          StandardCharsets.UTF_8))))
+                    .flatMap(AgentsRoutes::answered);
     }
 
-    /// The host is the agent key's name (CTO 2026-12-10, per-host keys minted by `temper-keys host`): the key name is the
-    /// environment-safe form of the host id, `_` for `-` (TERRA_API_KEYS__CLOUDBB_14__KEY names `cloudbb-14`; a host id has no
-    /// `_`, so the mapping is one-to-one). A built-in key name (the retired shared `agent`, `tunnel`, `submit`, `admin`) names no host.
-    private static Option<String> hostOf(RequestContext request) {
-        return Option.option(RequestSecurity.securityOf(request).principal().value())
-                     .filter(principal -> principal.startsWith(KEY_PREFIX))
-                     .map(principal -> principal.substring(KEY_PREFIX.length()))
-                     .filter(name -> !RESERVED_KEY_NAMES.contains(name))
-                     .map(name -> name.replace('_', '-'));
+    /// The builder's key of the request, by the header every Terra key travels in, reduced to the host it claims and its hash.
+    private static <T> Promise<T> keyed(RequestContext request, Fn1<Promise<T>, HostCredential> operation) {
+        return request.headers()
+                      .get(KEY_HEADER)
+                      .toResult(UnknownKey.unknownKey())
+                      .flatMap(HostCredential::hostCredential)
+                      .mapError(_ -> UnknownKey.unknownKey())
+                      .async()
+                      .flatMap(operation);
     }
 
     private static Promise<String> answered(PollReply reply) {

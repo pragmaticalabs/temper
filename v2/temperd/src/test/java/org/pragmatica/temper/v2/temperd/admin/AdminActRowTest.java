@@ -128,7 +128,7 @@ class AdminActRowTest extends AdminTestBase {
         var before = tables();
 
         assertThat(admin("/api/v1/hosts/" + HOST_A + "/retire?cause=ours", SUBMIT_KEY).statusCode()).isEqualTo(403);
-        assertThat(admin("/api/v1/hosts/" + HOST_A + "/retire?cause=ours", keyOf(HOST_A)).statusCode()).isEqualTo(403);
+        assertThat(admin("/api/v1/hosts/" + HOST_A + "/retire?cause=ours", keyOf(HOST_A)).statusCode()).isEqualTo(401);
         assertThat(admin("/api/v1/hosts/" + HOST_A + "/retire?cause=ours", "not-a-configured-key-0123456789abcdef").statusCode()).isEqualTo(401);
         assertThat(tables()).isEqualTo(before);
         assertThat(actCount()).isEqualTo("0");

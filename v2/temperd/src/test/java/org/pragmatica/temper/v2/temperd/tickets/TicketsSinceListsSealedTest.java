@@ -104,10 +104,10 @@ class TicketsSinceListsSealedTest {
     }
 
     @Test
-    void list_keyWithoutTheSubmitRole_isRefusedWith403() throws Exception {
+    void list_aBuilderKey_isRefusedWith401() throws Exception {
         var response = harness.get("/api/v1/tickets?since=" + ago(400), AGENT_KEY);
 
-        assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(response.statusCode()).isEqualTo(401);
         assertThat(response.body()).doesNotContain("tsealed00000");
     }
 

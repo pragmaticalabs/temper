@@ -19,7 +19,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,6 +34,8 @@ import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.spec.SpecError;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.temperd.rows.Sha256;
+import org.pragmatica.temper.v2.temperd.rows.TestHostKey;
 import org.pragmatica.terra.http.TerraHttpServer;
 import org.pragmatica.terra.launcher.TerraLaunchPlan;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -55,8 +56,6 @@ abstract class AgentsTestBase {
     static final String LOG = TestArchive.LOG;
     static final String REPORT = TestArchive.REPORT;
     static final String SUBMIT_KEY = "test-submit-key-0123456789abcdef0123";
-    private static final String KEY_A = "test-agent-a-key-0123456789abcdef0123";
-    private static final String KEY_B = "test-agent-b-key-0123456789abcdef0123";
 
     @Container
     private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
@@ -83,24 +82,16 @@ abstract class AgentsTestBase {
                 security_mode = "api-key"
                 max_content_length = %s
 
-                [api_keys.%s]
-                key = "%s"
-                roles = ["agent"]
-                authorization_role = "VIEWER"
-
-                [api_keys.%s]
-                key = "%s"
-                roles = ["agent"]
-                authorization_role = "VIEWER"
-
                 [api_keys.submitter]
                 key = "%s"
                 roles = ["submit"]
                 authorization_role = "VIEWER"
-                """.formatted(shippedBodyCap(), HOST_A, KEY_A, HOST_B, KEY_B, SUBMIT_KEY) + extraHostKeys() + moreKeys());
+                """.formatted(shippedBodyCap(), SUBMIT_KEY));
         Files.writeString(directory.resolve("resources.toml"), "[database]\njdbc_url = \"" + jdbcUrl + "\"\n");
         server = TerraLaunchPlan.load(directory).await(timeSpan(15).seconds()).unwrap()
                                 .start().await(timeSpan(60).seconds()).unwrap();
+        TestHostKey.insert(jdbcUrl, HOST_A, HOST_B);
+        TestHostKey.insert(jdbcUrl, IntStream.range(0, EXTRA_HOSTS).mapToObj(AgentsTestBase::extraHost).toArray(String[]::new));
     }
 
     @AfterEach
@@ -121,39 +112,14 @@ abstract class AgentsTestBase {
     }
 
     static String keyOf(String host) {
-        return HOST_A.equals(host)
-               ? KEY_A
-               : HOST_B.equals(host)
-                 ? KEY_B
-                 : "test-agent-" + host + "-key-0123456789abcdef0123";
+        return TestHostKey.key(host);
     }
 
-    /// The `agent` keys of `host-c0`..`host-c(EXTRA_HOSTS-1)`, the polling contenders of a many-host test (the key's name is the host's name).
+    /// `host-c0`..`host-c(EXTRA_HOSTS-1)`, the polling contenders of a many-host test, each with its key.
     static final int EXTRA_HOSTS = 12;
 
     static String extraHost(int index) {
         return "host-c" + index;
-    }
-
-    private static String extraHostKeys() {
-        return IntStream.range(0, EXTRA_HOSTS)
-                        .mapToObj(index -> "\n[api_keys." + extraHost(index) + "]\nkey = \"" + keyOf(extraHost(index))
-                                           + "\"\nroles = [\"agent\"]\nauthorization_role = \"VIEWER\"\n")
-                        .collect(Collectors.joining());
-    }
-
-    /// Further `[api_keys.*]` sections of a test's own (none here): a key named as a test needs it, its value [keyOf] the name.
-    String moreKeys() {
-        return "";
-    }
-
-    /// One `[api_keys.<name>]` section whose key is [keyOf] `name`, with `roles` as given (empty: no `roles` line, Terra's default).
-    static String keySection(String name, String roles) {
-        return "\n[api_keys." + name + "]\nkey = \"" + keyOf(name) + "\"\n"
-               + (roles.isEmpty()
-                  ? ""
-                  : "roles = [\"" + roles + "\"]\n")
-               + "authorization_role = \"VIEWER\"\n";
     }
 
     /// A plain `build` spec, as the controller core's fixtures make one.

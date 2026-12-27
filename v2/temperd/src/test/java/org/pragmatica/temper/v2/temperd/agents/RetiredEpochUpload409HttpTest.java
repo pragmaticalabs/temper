@@ -76,11 +76,11 @@ class RetiredEpochUpload409HttpTest extends AgentsTestBase {
     }
 
     @Test
-    void upload_withTheSubmitKey_isRefusedByRole() throws Exception {
+    void upload_withTheSubmitKey_isRefused() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
 
-        assertThat(uploadRecord(SUBMIT_KEY, "held00000000", recordJson("held00000000", HOST_A, 1, "agent-1")).statusCode()).isEqualTo(403);
+        assertThat(uploadRecord(SUBMIT_KEY, "held00000000", recordJson("held00000000", HOST_A, 1, "agent-1")).statusCode()).isEqualTo(401);
         assertThat(query("SELECT state FROM tickets WHERE id = 'held00000000'")).isEqualTo("RUNNING");
     }
 }

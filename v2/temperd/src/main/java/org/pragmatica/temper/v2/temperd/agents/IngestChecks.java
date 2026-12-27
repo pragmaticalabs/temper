@@ -5,6 +5,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.temperd.rows.Sha256;
 import org.pragmatica.temper.v2.temperd.rows.VerifiedRecord.ArchiveRef;
 
 

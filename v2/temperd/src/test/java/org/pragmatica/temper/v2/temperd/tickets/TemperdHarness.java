@@ -38,16 +38,17 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import org.pragmatica.temper.v2.temperd.rows.StateCodec;
+import org.pragmatica.temper.v2.temperd.rows.TestHostKey;
 
 import static org.pragmatica.lang.io.TimeSpan.timeSpan;
 
 /// One launched `temperd` over a real PostgreSQL for a test: the shipped `src/main/terra` (blueprint, schema) started through
-/// `TerraLaunchPlan` in a schema of its own, two keys (`submit`, `agent`), plus the helpers every test of the slice uses: HTTP
+/// `TerraLaunchPlan` in a schema of its own, a `submit` key and the builder key of `agent-host`, plus the helpers every test of the slice uses: HTTP
 /// calls with a key, and rows written by JDBC through the same codecs the slice reads with ([StateCodec], [ProtocolJson]).
 /// The container is one per JVM (a Testcontainers `postgres:16-alpine`, started by the first test that launches).
 final class TemperdHarness implements AutoCloseable {
     static final String SUBMIT_KEY = "test-submit-key-0123456789abcdef0123";
-    static final String AGENT_KEY = "test-agent-key-0123456789abcdef01234";
+    static final String AGENT_KEY = TestHostKey.key("agent-host");
     static final String SHA = "0123456789abcdef0123456789abcdef01234567";
     private static final PostgreSQLContainer<?> POSTGRES = started();
 
@@ -79,16 +80,13 @@ final class TemperdHarness implements AutoCloseable {
                 key = "%s"
                 roles = ["submit"]
                 authorization_role = "VIEWER"
-
-                [api_keys.agent-host]
-                key = "%s"
-                roles = ["agent"]
-                authorization_role = "VIEWER"
-                """.formatted(SUBMIT_KEY, AGENT_KEY));
+                """.formatted(SUBMIT_KEY));
         Files.writeString(directory.resolve("resources.toml"), "[database]\njdbc_url = \"" + url + "\"\n");
 
         var server = TerraLaunchPlan.load(directory).await(timeSpan(15).seconds()).unwrap()
                                     .start().await(timeSpan(60).seconds()).unwrap();
+
+        TestHostKey.insert(url, "agent-host");
 
         return new TemperdHarness(base, schema, url, server);
     }

@@ -20,6 +20,7 @@ import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Partitions;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
+import org.pragmatica.temper.v2.temperd.rows.TestHostKey;
 import org.pragmatica.terra.http.TerraHttpServer;
 import org.pragmatica.terra.launcher.TerraLaunchPlan;
 
@@ -45,7 +46,7 @@ abstract class TunnelTestBase {
     static final String TUNNEL_KEY = "test-tunnel-key-0123456789abcdef0123";
     static final String ADMIN_KEY = "test-admin-key-0123456789abcdef01234";
     static final String SUBMIT_KEY = "test-submit-key-0123456789abcdef0123";
-    static final String AGENT_KEY = "test-agent-a-key-0123456789abcdef0123";
+    static final String AGENT_KEY = TestHostKey.key(HOST_A);
 
     @Container
     private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
@@ -84,15 +85,11 @@ abstract class TunnelTestBase {
                 key = "%s"
                 roles = ["submit"]
                 authorization_role = "VIEWER"
-
-                [api_keys.%s]
-                key = "%s"
-                roles = ["agent"]
-                authorization_role = "VIEWER"
-                """.formatted(TUNNEL_KEY, ADMIN_KEY, SUBMIT_KEY, HOST_A, AGENT_KEY));
+                """.formatted(TUNNEL_KEY, ADMIN_KEY, SUBMIT_KEY));
         Files.writeString(directory.resolve("resources.toml"), "[database]\njdbc_url = \"" + jdbcUrl + "\"\n");
         server = TerraLaunchPlan.load(directory).await(timeSpan(15).seconds()).unwrap()
                                 .start().await(timeSpan(60).seconds()).unwrap();
+        TestHostKey.insert(jdbcUrl, HOST_A);
     }
 
     @AfterEach

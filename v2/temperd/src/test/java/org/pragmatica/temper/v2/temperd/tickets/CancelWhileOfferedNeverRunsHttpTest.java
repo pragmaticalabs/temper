@@ -112,12 +112,12 @@ class CancelWhileOfferedNeverRunsHttpTest {
     }
 
     @Test
-    void cancel_keyWithoutTheSubmitRole_isRefusedWith403_andTheOfferStays() throws Exception {
+    void cancel_aBuilderKey_isRefusedWith401_andTheOfferStays() throws Exception {
         harness.insertTicket("tguarded0000", "lane-a", NOW.minusSeconds(5), offered(Instant.now()));
 
         var response = harness.post("/api/v1/tickets/tguarded0000/cancel?lane=lane-a", AGENT_KEY);
 
-        assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(response.statusCode()).isEqualTo(401);
         assertThat(stored("tguarded0000")).isInstanceOf(Offered.class);
     }
 

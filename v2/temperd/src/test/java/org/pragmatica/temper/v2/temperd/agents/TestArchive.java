@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.pragmatica.temper.v2.temperd.rows.Sha256;
 
 
 /// The archive of a record in the tests (delta-log-laneclose 1.1): an uncompressed ustar tar of `log` and the report XML, built here the
