@@ -5,6 +5,7 @@ import org.pragmatica.aether.resource.db.SqlConnector;
 import org.pragmatica.aether.slice.annotation.Slice;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
+import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.protocol.record.ConflictReason;
 
 
@@ -13,10 +14,18 @@ import org.pragmatica.temper.v2.protocol.record.ConflictReason;
 /// through the slice boundary: the routes ([AgentsRoutes]) cannot hand a generated codec the protocol's types.
 @Slice
 public interface Agents {
-    /// The poll of host `host` (the name of the agent key, MARKED GUESS) with the raw JSON `body`.
-    record PollRequest(String host, String body) {
-        public static PollRequest pollRequest(String host, String body) {
-            return new PollRequest(host, body);
+    /// The enrolment of a new builder with the raw JSON `body` ([HostAccess.EnrolBody]): a one-time code and the hash of the builder's own key.
+    record EnrolRequest(String body) {
+        public static EnrolRequest enrolRequest(String body) {
+            return new EnrolRequest(body);
+        }
+    }
+
+    /// The poll with the raw JSON `body`. `host` is the name the presented key claims and `key` the SHA-256 of that key, here and in the two
+    /// requests below; the slice believes the name only when the `host_keys` row says so ([HostAccess]).
+    record PollRequest(String host, String key, String body) {
+        public static PollRequest pollRequest(String host, String key, String body) {
+            return new PollRequest(host, key, body);
         }
     }
 
@@ -44,10 +53,10 @@ public interface Agents {
         }
     }
 
-    /// The upload of the record `id` by host `host` (the name of the agent key, MARKED GUESS), the upload body ([UploadBody], JSON) as `body`.
-    record RecordRequest(String host, String id, String body) {
-        public static RecordRequest recordRequest(String host, String id, String body) {
-            return new RecordRequest(host, id, body);
+    /// The upload of the record `id` by host `host`, the upload body ([UploadBody], JSON) as `body`.
+    record RecordRequest(String host, String key, String id, String body) {
+        public static RecordRequest recordRequest(String host, String key, String id, String body) {
+            return new RecordRequest(host, key, id, body);
         }
     }
 
@@ -121,9 +130,9 @@ public interface Agents {
     }
 
     /// The blob `sha256` (lower-case hex) to fetch.
-    record SourceRequest(String sha256) {
-        public static SourceRequest sourceRequest(String sha256) {
-            return new SourceRequest(sha256);
+    record SourceRequest(String host, String key, String sha256) {
+        public static SourceRequest sourceRequest(String host, String key, String sha256) {
+            return new SourceRequest(host, key, sha256);
         }
     }
 
@@ -149,6 +158,8 @@ public interface Agents {
         }
     }
 
+    /// Spends the code and stores the hash of the key: from here on the key is the host's. The same call twice is one enrolment.
+    Promise<Unit> enrol(EnrolRequest request);
     Promise<PollReply> poll(PollRequest request);
     Promise<RecordReply> upload(RecordRequest request);
     /// Stores the blob (the same bytes twice are one row) and answers its `sha256`.
@@ -161,13 +172,25 @@ public interface Agents {
     /// The slice over Postgres: every operation is one transaction or one statement of its own class.
     record agents(SqlConnector connector) implements Agents {
         @Override
+        public Promise<Unit> enrol(EnrolRequest request) {
+            return HostAccess.enrol(connector, request);
+        }
+
+        @Override
         public Promise<PollReply> poll(PollRequest request) {
-            return PollTransaction.poll(connector, request).flatMap(reply -> Retention.atPoll(connector).map(_ -> reply));
+            return HostAccess.checked(connector,
+                                      request.host(),
+                                      request.key(),
+                                      () -> PollTransaction.poll(connector, request))
+                             .flatMap(reply -> Retention.atPoll(connector).map(_ -> reply));
         }
 
         @Override
         public Promise<RecordReply> upload(RecordRequest request) {
-            return RecordTransaction.upload(connector, request);
+            return HostAccess.checked(connector,
+                                      request.host(),
+                                      request.key(),
+                                      () -> RecordTransaction.upload(connector, request));
         }
 
         @Override
@@ -177,7 +200,10 @@ public interface Agents {
 
         @Override
         public Promise<Option<Source>> source(SourceRequest request) {
-            return BlobStore.source(connector, request);
+            return HostAccess.checked(connector,
+                                      request.host(),
+                                      request.key(),
+                                      () -> BlobStore.source(connector, request));
         }
 
         @Override

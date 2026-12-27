@@ -61,7 +61,6 @@
 3 org.pragmatica.temper.v2.temperd.agents.OfferExpiresAtAnyPollHttpTest
 3 org.pragmatica.temper.v2.temperd.agents.OverbookInTheAnswerHttpTest
 4 org.pragmatica.temper.v2.temperd.agents.OverdueRowHttpTest
-3 org.pragmatica.temper.v2.temperd.agents.PerHostAgentKeyHttpTest
 5 org.pragmatica.temper.v2.temperd.agents.PollLocksStayBoundedHttpTest
 2 org.pragmatica.temper.v2.temperd.agents.PollWorkIndependentOfQueueLengthHttpTest
 3 org.pragmatica.temper.v2.temperd.agents.PortsOfOtherHostsHttpTest

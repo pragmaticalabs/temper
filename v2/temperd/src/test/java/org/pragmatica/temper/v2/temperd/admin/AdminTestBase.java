@@ -32,6 +32,7 @@ import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.spec.SpecError;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.temperd.rows.TestHostKey;
 import org.pragmatica.terra.http.TerraHttpServer;
 import org.pragmatica.terra.launcher.TerraLaunchPlan;
 
@@ -60,8 +61,6 @@ abstract class AdminTestBase {
     static final String OPS_KEY = "test-admin-ops-key-0123456789abcdef01";
     static final String GATE_KEY = "test-admin-gate-key-0123456789abcdef0";
     static final String SUBMIT_KEY = "test-submit-key-0123456789abcdef0123";
-    private static final String KEY_A = "test-agent-a-key-0123456789abcdef0123";
-    private static final String KEY_B = "test-agent-b-key-0123456789abcdef0123";
 
     @Container
     private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
@@ -97,21 +96,11 @@ abstract class AdminTestBase {
                 roles = ["admin"]
                 authorization_role = "ADMIN"
 
-                [api_keys.%s]
-                key = "%s"
-                roles = ["agent"]
-                authorization_role = "VIEWER"
-
-                [api_keys.%s]
-                key = "%s"
-                roles = ["agent"]
-                authorization_role = "VIEWER"
-
                 [api_keys.submitter]
                 key = "%s"
                 roles = ["submit"]
                 authorization_role = "VIEWER"
-                """.formatted(OPS, OPS_KEY, GATE, GATE_KEY, HOST_A, KEY_A, HOST_B, KEY_B, SUBMIT_KEY));
+                """.formatted(OPS, OPS_KEY, GATE, GATE_KEY, SUBMIT_KEY));
         Files.writeString(directory.resolve("resources.toml"), "[database]\njdbc_url = \"" + jdbcUrl + "\"\n");
         start();
     }
@@ -129,6 +118,7 @@ abstract class AdminTestBase {
                                 .start()
                                 .await(timeSpan(60).seconds())
                                 .unwrap();
+        TestHostKey.insert(jdbcUrl, HOST_A, HOST_B);
     }
 
     void close() {
@@ -144,9 +134,7 @@ abstract class AdminTestBase {
     }
 
     static String keyOf(String host) {
-        return HOST_A.equals(host)
-               ? KEY_A
-               : KEY_B;
+        return TestHostKey.key(host);
     }
 
     /// A plain `build` spec.
@@ -229,7 +217,11 @@ abstract class AdminTestBase {
 
     /// `POST /agent/v1/poll` from `host`'s key.
     HttpResponse<String> poll(String host, PollBody body) throws Exception {
-        return send(authorized(keyOf(host),
+        return pollWithKey(keyOf(host), body);
+    }
+
+    HttpResponse<String> pollWithKey(String key, PollBody body) throws Exception {
+        return send(authorized(key,
                                "/agent/v1/poll").header("Content-Type", "application/json")
                               .POST(HttpRequest.BodyPublishers.ofString(ProtocolJson.mapper()
                                                                                     .writeAsString(body)
@@ -338,11 +330,16 @@ abstract class AdminTestBase {
         return send(authorized(key, path).POST(HttpRequest.BodyPublishers.noBody()));
     }
 
-    private HttpRequest.Builder authorized(String key, String path) {
-        return HttpRequest.newBuilder(URI.create("http://localhost:" + server.port() + path)).header("X-API-Key", key);
+    HttpRequest.Builder authorized(String key, String path) {
+        return request(path).header("X-API-Key", key);
     }
 
-    private static HttpResponse<String> send(HttpRequest.Builder request) throws Exception {
+    /// A request with no key.
+    HttpRequest.Builder request(String path) {
+        return HttpRequest.newBuilder(URI.create("http://localhost:" + server.port() + path));
+    }
+
+    static HttpResponse<String> send(HttpRequest.Builder request) throws Exception {
         try (var client = HttpClient.newHttpClient()) {
             return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
         }

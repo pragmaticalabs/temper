@@ -41,7 +41,7 @@ import static org.pragmatica.lang.Option.option;
 /// as empty and is refused by the slice, before any write). The key is the name of the Terra key used, read from the principal
 /// (`api-key:<name>`, MARKED GUESS as the agent's host name is). Routes (verbs of design 11.1; the admin cancel and the lane priority's
 /// `prio` query parameter are MARKED GUESSES):
-/// `POST /api/v1/hosts/{h}/{drain|undrain|retire|readmit}`, `POST /api/v1/admin/tickets/{id}/cancel` (the submit role's
+/// `POST /api/v1/hosts/{h}/{drain|undrain|retire|readmit|enrol-code}`, `POST /api/v1/admin/tickets/{id}/cancel` (the submit role's
 /// `POST /api/v1/tickets/{id}/cancel` stays the lane's own), `POST /api/v1/lanes/{l}/prio?prio=N`.
 /// `POST /api/v1/admin/booking/{off|shadow|on}` (#576).
 /// `POST /api/v1/hosts/{h}/overbook?percent=N&jobs=N`, or `?percent=off` (O-1224; the place of the values is a MARKED GUESS).
@@ -84,6 +84,7 @@ public record AdminRoutes() implements SliceRouterFactory<Admin> {
                                                        hostRoute("undrain", slice::undrain),
                                                        hostRoute("retire", slice::retire),
                                                        hostRoute("readmit", slice::readmit),
+                                                       hostRoute("enrol-code", slice::enrolCode),
                                                        cancelRoute(slice),
                                                        prioRoute(slice),
                                                        bookingRoute(slice),

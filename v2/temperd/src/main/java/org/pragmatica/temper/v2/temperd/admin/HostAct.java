@@ -17,6 +17,7 @@ import org.pragmatica.temper.v2.temperd.admin.Admin.HostCommand;
 import org.pragmatica.temper.v2.temperd.admin.AdminError.BadRequest;
 import org.pragmatica.temper.v2.temperd.admin.AdminError.NoSuchHost;
 import org.pragmatica.temper.v2.temperd.admin.AdminError.UnreadableTicket;
+import org.pragmatica.temper.v2.temperd.rows.HostKeys;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
 import org.pragmatica.temper.v2.temperd.rows.RowRead;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
@@ -62,7 +63,7 @@ sealed interface HostAct {
     }
 
     static Promise<Acted> readmit(SqlConnector connector, HostCommand command) {
-        return perform(connector, "readmit", command, Host::readmitted, HostAct::nothing);
+        return perform(connector, "readmit", command, Host::readmitted, HostAct::keyForgotten);
     }
 
     private static Promise<Acted> perform(SqlConnector connector,
@@ -116,6 +117,13 @@ sealed interface HostAct {
 
     private static Promise<UtcInstant> nothing(SqlConnector transaction, Host next) {
         return AdminLog.now();
+    }
+
+    /// The machine that was retired does not come back on its old key: a readmitted host enrols again.
+    private static Promise<UtcInstant> keyForgotten(SqlConnector transaction, Host next) {
+        return HostKeys.forget(transaction,
+                               next.name())
+                       .flatMap(_ -> AdminLog.now());
     }
 
     private static Promise<UtcInstant> sealRunning(SqlConnector transaction, Host next) {

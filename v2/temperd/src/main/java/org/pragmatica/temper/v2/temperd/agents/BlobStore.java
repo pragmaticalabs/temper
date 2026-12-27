@@ -7,6 +7,7 @@ import org.pragmatica.temper.v2.temperd.agents.Agents.Source;
 import org.pragmatica.temper.v2.temperd.agents.Agents.SourceRequest;
 import org.pragmatica.temper.v2.temperd.agents.Agents.StoreRequest;
 import org.pragmatica.temper.v2.temperd.rows.Blobs;
+import org.pragmatica.temper.v2.temperd.rows.Sha256;
 
 
 /// The bundle routes of the agents slice over [Blobs] (which holds every SQL over `blobs`). The controller names a bundle by the SHA-256

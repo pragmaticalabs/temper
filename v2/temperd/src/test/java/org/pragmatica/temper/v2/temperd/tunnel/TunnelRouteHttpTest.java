@@ -68,10 +68,12 @@ class TunnelRouteHttpTest extends TunnelTestBase {
         insertHost(HOST_A, 120);
         var rows = hostRows();
 
-        for (var key : List.of(AGENT_KEY, SUBMIT_KEY, ADMIN_KEY)) {
+        for (var key : List.of(SUBMIT_KEY, ADMIN_KEY)) {
             assertThat(tunnel(HOST_A, key, "starting").statusCode()).as("key %s", key).isEqualTo(403);
             assertThat(hostRows()).isEqualTo(rows);
         }
+        assertThat(tunnel(HOST_A, AGENT_KEY, "starting").statusCode()).as("a builder key").isEqualTo(401);
+        assertThat(hostRows()).isEqualTo(rows);
     }
 
     @Test

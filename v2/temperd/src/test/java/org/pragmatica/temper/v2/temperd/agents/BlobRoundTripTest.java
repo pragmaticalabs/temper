@@ -7,8 +7,8 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// S3 TK2 and the blob store: a 64 MiB bundle goes in through `POST /api/v1/sources` (role `submit`, the controller names it by its
-/// SHA-256) and comes out of `GET /agent/v1/sources/{sha256}` (role `agent`) byte for byte; 64 MiB + 1 is refused and stores
-/// nothing (the cap is the SHIPPED `terra.toml`'s, see [AgentsTestBase]); a wrong role is refused on both routes; an unknown
+/// SHA-256) and comes out of `GET /agent/v1/sources/{sha256}` (a builder key) byte for byte; 64 MiB + 1 is refused and stores
+/// nothing (the cap is the SHIPPED `terra.toml`'s, see [AgentsTestBase]); a wrong key is refused on both routes; an unknown
 /// name is `404`.
 class BlobRoundTripTest extends AgentsTestBase {
     private static final int LIMIT = 64 << 20;
@@ -48,14 +48,14 @@ class BlobRoundTripTest extends AgentsTestBase {
     }
 
     @Test
-    void wrongRole_isRefusedOnBothRoutes() throws Exception {
+    void wrongKey_isRefusedOnBothRoutes() throws Exception {
         var content = bytes(1024, 5);
         var sha = sha256(content);
 
-        assertThat(ingest(keyOf(HOST_A), content).statusCode()).as("an agent key may not ingest").isEqualTo(403);
+        assertThat(ingest(keyOf(HOST_A), content).statusCode()).as("a builder key may not ingest").isEqualTo(401);
         assertThat(query("SELECT count(*) FROM blobs")).isEqualTo("0");
         assertThat(ingest(SUBMIT_KEY, content).statusCode()).isEqualTo(200);
-        assertThat(fetchSource(SUBMIT_KEY, sha).statusCode()).as("a submit key may not fetch").isEqualTo(403);
+        assertThat(fetchSource(SUBMIT_KEY, sha).statusCode()).as("a submit key may not fetch").isEqualTo(401);
     }
 
     @Test

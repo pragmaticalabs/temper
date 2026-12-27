@@ -72,6 +72,6 @@ class RecordRoundTripHttpTest extends AgentsTestBase {
 
         assertThat(get(SUBMIT_KEY, "/api/v1/records/held00000000").statusCode()).as("running, nothing stored").isEqualTo(404);
         assertThat(get(SUBMIT_KEY, "/api/v1/records/nobody").statusCode()).isEqualTo(404);
-        assertThat(get(keyOf(HOST_A), "/api/v1/records/held00000000").statusCode()).as("the agent role does not read records").isEqualTo(403);
+        assertThat(get(keyOf(HOST_A), "/api/v1/records/held00000000").statusCode()).as("a builder key does not read records").isEqualTo(401);
     }
 }

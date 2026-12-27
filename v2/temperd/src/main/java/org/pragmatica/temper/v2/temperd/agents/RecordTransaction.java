@@ -34,6 +34,7 @@ import org.pragmatica.temper.v2.temperd.agents.IngestChecks.Candidate;
 import org.pragmatica.temper.v2.temperd.rows.Archives;
 import org.pragmatica.temper.v2.temperd.rows.BookingModes;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
+import org.pragmatica.temper.v2.temperd.rows.Sha256;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 
 

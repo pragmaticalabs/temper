@@ -25,6 +25,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import org.pragmatica.temper.v2.temperd.rows.TestHostKey;
 
 import static org.pragmatica.lang.io.TimeSpan.timeSpan;
 
@@ -37,7 +38,7 @@ abstract class GateTestBase {
     static final String TUNNEL_KEY = "test-tunnel-key-0123456789abcdef0123";
     static final String ADMIN_KEY = "test-admin-key-0123456789abcdef01234";
     static final String SUBMIT_KEY = "test-submit-key-0123456789abcdef0123";
-    static final String AGENT_KEY = "test-agent-a-key-0123456789abcdef0123";
+    static final String AGENT_KEY = TestHostKey.key("host-a");
 
     @Container
     private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
@@ -76,15 +77,11 @@ abstract class GateTestBase {
                 key = "%s"
                 roles = ["submit"]
                 authorization_role = "VIEWER"
-
-                [api_keys.%s]
-                key = "%s"
-                roles = ["agent"]
-                authorization_role = "VIEWER"
-                """.formatted(TUNNEL_KEY, ADMIN_KEY, SUBMIT_KEY, "host-a", AGENT_KEY));
+                """.formatted(TUNNEL_KEY, ADMIN_KEY, SUBMIT_KEY));
         Files.writeString(directory.resolve("resources.toml"), "[database]\njdbc_url = \"" + jdbcUrl + "\"\n");
         server = TerraLaunchPlan.load(directory).await(timeSpan(15).seconds()).unwrap()
                                 .start().await(timeSpan(60).seconds()).unwrap();
+        TestHostKey.insert(jdbcUrl, "host-a");
     }
 
     @AfterEach

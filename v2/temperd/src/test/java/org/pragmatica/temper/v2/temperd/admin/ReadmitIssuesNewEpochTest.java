@@ -4,14 +4,15 @@ import java.util.List;
 
 import org.pragmatica.lang.Option;
 
+import org.pragmatica.temper.v2.temperd.rows.TestHostKey;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// S3 Invariant B, "Retire stops a live host's work" and design 3.2 `RETIRED -> NEW`, breaking input "a poll that races a readmit": the
-/// admin readmit is a state change only (`NEW`, the old epoch number stays in the row so it is never reused); the host's NEXT poll
-/// issues epoch 2 and gets no offer; it gets offers once an operator undrains it (temper#603). An upload of a record stamped with the old epoch 1 is refused `409` (the retire sealed that
+/// admin readmit is a state change only (`NEW`, the old epoch number stays in the row so it is never reused); the old key is
+/// forgotten, and the first poll with a new key issues epoch 2 and gets no offer; it gets offers once an operator undrains it (temper#603). An upload of a record stamped with the old epoch 1 is refused `409` (the retire sealed that
 /// ticket, and a ticket the new epoch runs is not epoch 1's), the new epoch's upload is stored `201`.
 class ReadmitIssuesNewEpochTest extends AdminTestBase {
     @Test
@@ -27,6 +28,8 @@ class ReadmitIssuesNewEpochTest extends AdminTestBase {
         assertThat(admin("/api/v1/hosts/" + HOST_A + "/readmit?cause=ours", OPS_KEY).statusCode()).isEqualTo(200);
         assertThat(query("SELECT state || '/' || epoch FROM hosts WHERE name = '" + HOST_A + "'")).as("a state change only")
                   .isEqualTo("NEW/1");
+        assertThat(poll(HOST_A, poll(1, List.of())).statusCode()).as("the readmit revoked the old key").isEqualTo(401);
+        TestHostKey.insert(jdbcUrl(), HOST_A);
         var first = poll(HOST_A, poll(1, List.of()));
 
         assertThat(first.statusCode()).isEqualTo(200);

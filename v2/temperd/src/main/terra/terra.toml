@@ -2,10 +2,8 @@
 # placeholder either. Each comes from the environment (TERRA_API_KEYS__<NAME>__KEY); the launcher refuses to start a plan whose key is
 # unset or blank, so the controller never serves a request with a placeholder or empty credential, and --check lists the three as
 # unsupplied inputs. authorization_role is Terra's management role, not the controller's role.
-# Agent keys are per host (CTO 2026-12-10) and are NOT declared here: each is an environment-only entry of temperd.env minted by
-# `temper-keys host DIR NAME`, TERRA_API_KEYS__<NAME with - as _>__KEY plus __ROLES=agent; the key's name is the host. There is no
-# shared `agent` key: a leftover TERRA_API_KEYS__AGENT__KEY gets Terra's default role and the poll refuses the name `agent` too.
-# A new host's key is read at launch only: temperd restarts after its temperd.env is placed.
+# Builder keys are NOT here and not in the environment: they are rows of host_keys, checked by the controller on every agent request, so a
+# builder is added (a one-time code, POST /agent/v1/enrol) or revoked (retire) without a restart. An agent key in the environment opens nothing.
 # Loopback is NOT set here: the frozen Terra reads no bind-address key and refuses any other http.* key. The 127.0.0.1 bound is enforced by
 # temperd.service's kernel IP filter (C-S3A-BIND); this file carries the port only (C-S3A-PLAN Q1).
 [http]
