@@ -187,7 +187,8 @@ check("the dump is put back", subprocess.run(["sudo", restore, dumps()[0]]).retu
 check("it holds the build and nothing of the update", tickets != "0" and psql("temper", count) == tickets and psql("temper", "SELECT to_regclass('of_the_update')") == "")
 out("sudo", "mkdir", "-p", BACKUPS + "/.part/in-the-way")
 check("without room for a dump the way back is refused", setup(controller, address, refusal="stays stopped"))
-check("and no release starts on the restored database", out("systemctl", "show", "-p", "ActiveState", "--value", "temperd").strip() == "inactive")
+state = out("systemctl", "show", "-p", "ActiveState", "--value", "temperd").strip()  # Java stopped by a signal may read as failed
+check("and no release starts on the restored database", state in ("inactive", "failed"), state)
 out("sudo", "rm", "-r", BACKUPS + "/.part")
 check("the old release's setup goes back to it", setup(controller, address) and running() == before)
 check("the builder polls it", polled())
