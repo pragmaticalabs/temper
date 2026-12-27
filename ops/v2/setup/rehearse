@@ -61,6 +61,10 @@ def as_temper(*argv):
     return out("sudo", "-u", "temper", "env", "XDG_RUNTIME_DIR=/run/user/" + uid, "DOCKER_HOST=unix:///run/user/%s/docker.sock" % uid, *argv)
 
 
+def docker_state():
+    return out("dpkg-query", "--show", "--showformat=${db:Status-Abbrev}", "docker-ce").strip()
+
+
 def fresh_poll():
     """a poll that arrives from now on, or None after 60 s"""
     before = len(seen["polls"])
@@ -125,12 +129,23 @@ check("a container of temper's Docker is under temper's memory limit", group.sta
 as_temper("docker", "rm", "-f", name)
 
 terms = out("cat", "/etc/temper/terms")
+# as a setup that broke off inside apt leaves it: docker-ce unpacked, not configured
+version = out("dpkg-query", "--show", "--showformat=${Version}", "docker-ce")
+subprocess.run(["apt-get", "download", "-qq", "docker-ce=" + version], check=True, cwd=work)
+subprocess.run("sudo dpkg --unpack docker-ce_*.deb", shell=True, check=True, cwd=work)
+check("docker-ce is half installed now", docker_state() == "iU", docker_state())
 check("a second run with the same code ends well", setup(url, pin, CODE))
+check("it finished Docker's install", docker_state() == "ii", docker_state())
 check("it offered the same key", seen["offers"][-1] == seen["offers"][-2], seen["offers"])
 check("it left the measured limits alone", out("cat", "/etc/temper/terms") == terms)
-check("a refused code ends the setup", setup(url, pin, SPENT, "refuses the code"))
+subprocess.run(["sudo", "apt-mark", "hold", "docker-ce"], check=True)
+check("a refused code ends the setup, and a held docker-ce does not", setup(url, pin, SPENT, "refuses the code"))
 offers = len(seen["offers"])
 check("a code for another builder is refused before it is used", setup(url, pin, OTHER, "is the builder " + HOST) and len(seen["offers"]) == offers)
+subprocess.run(["sudo", "sed", "-i", "/^TEMPER_AGENT_HOST=/d", AGENT_ENV], check=True)  # as the old installer wrote it
+check("also on a machine the old installer made", setup(url, pin, OTHER, "is the builder " + HOST) and len(seen["offers"]) == offers)
+subprocess.run(["sudo", "tee", AGENT_ENV], check=True, stdout=subprocess.DEVNULL, text=True, input=env)
+check("and leaves the measured limits", out("cat", "/etc/temper/terms") == terms)
 check("and leaves the working key", out("sudo", "cat", AGENT_ENV) == env)
 poll = fresh_poll()
 check("the agent still polls with its key", poll is not None and poll[0] == key)
