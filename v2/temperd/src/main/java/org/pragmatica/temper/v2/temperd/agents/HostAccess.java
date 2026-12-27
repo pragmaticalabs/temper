@@ -22,6 +22,8 @@ import org.pragmatica.temper.v2.temperd.rows.HostKeys;
 /// anything else is read or written, so a revoked key is refused from the next request on, with no restart. The read is not repeated under the
 /// host's row lock: a poll checked just before a retire AND a readmit both commit can still register that one poll; the next is refused.
 sealed interface HostAccess {
+    /// The enrol route takes no key, so its body is bounded here before it is parsed; a real one is under 300 characters.
+    int MAX_ENROLMENT = 1024;
     Pattern SHA256 = Pattern.compile("^[0-9a-f]{64}$");
 
     /// The wire body of an enrolment. The builder makes its key and sends only the hash, so the key never travels in an enrolment.
@@ -65,16 +67,24 @@ sealed interface HostAccess {
     }
 
     private static Result<Enrolment> parsed(EnrolRequest request) {
-        return Wire.MAPPER.readString(request.body(), EnrolBody.class)
-                          .flatMap(body -> Result.all(HostCredential.hostCredential(body.code()),
-                                                      hash(body.keySha256()))
-                                                 .map(Enrolment::enrolment))
-                          .mapError(_ -> BadEnrolment.badEnrolment());
+        return Verify.ensure(request.body(),
+                             body -> body.length() <= MAX_ENROLMENT,
+                             BadEnrolment.badEnrolment())
+                     .flatMap(text -> Wire.MAPPER.readString(text, EnrolBody.class))
+                     .flatMap(body -> Result.all(HostCredential.hostCredential(body.code()),
+                                                 hash(body.keySha256()))
+                                            .map(Enrolment::enrolment))
+                     .mapError(_ -> BadEnrolment.badEnrolment());
     }
 
     private static Result<String> hash(String raw) {
-        return Verify.ensure(raw, Verify.Is::present, BadEnrolment.badEnrolment())
-                     .flatMap(text -> Verify.ensure(text, Verify.Is::matches, SHA256, BadEnrolment.badEnrolment()));
+        return Verify.ensure(raw,
+                             Verify.Is::present,
+                             BadEnrolment.badEnrolment())
+                     .flatMap(text -> Verify.ensure(text,
+                                                    Verify.Is::matches,
+                                                    SHA256,
+                                                    BadEnrolment.badEnrolment()));
     }
 
     record unused() implements HostAccess {}

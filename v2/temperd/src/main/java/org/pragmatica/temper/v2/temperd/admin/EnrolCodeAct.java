@@ -19,8 +19,9 @@ import org.pragmatica.temper.v2.temperd.rows.HostRows.Stored;
 
 
 /// `POST /api/v1/hosts/{h}/enrol-code`: a one-time code with which a machine becomes the builder `h`. The outcome of the answer is the
-/// code, the only time it is shown; its hash is stored and the `admin_acts` row does not hold it. Allowed for a name with no `hosts` row and for a
-/// `NEW` host (after a readmit); any other host is `409`, because the code replaces the host's key and would cut off a working builder.
+/// code, the only time it is shown; its hash is stored and the `admin_acts` row does not hold it. Refused with `409` for a `RETIRED` host (readmit it
+/// first) and for a registered host that holds a key, because the code replaces the key and would cut off a working builder. A registered host
+/// WITHOUT a key can be given one: that is also the way back when a first poll registers the host while a second code replaces its key.
 sealed interface EnrolCodeAct {
     String VERB = "enrol-code";
 
@@ -50,15 +51,23 @@ sealed interface EnrolCodeAct {
         return transaction.queryOptional(HostAct.LOCKED,
                                          HostRows::stored,
                                          parsed.host().text())
-                          .flatMap(found -> enrollable(parsed.host(),
-                                                       found).async())
+                          .flatMap(found -> HostKeys.held(transaction,
+                                                          parsed.host())
+                                                    .flatMap(held -> enrollable(parsed.host(),
+                                                                                found,
+                                                                                held).async()))
                           .flatMap(_ -> issued(transaction, parsed));
     }
 
-    private static Result<Unit> enrollable(HostName host, Option<Stored> found) {
-        return found.filter(stored -> stored.host().state() != HostState.NEW)
+    private static Result<Unit> enrollable(HostName host, Option<Stored> found, boolean keyHeld) {
+        return found.filter(stored -> refused(stored.host().state(),
+                                              keyHeld))
                     .fold(Result::unitResult,
                           _ -> HostTransitionRefused.hostTransitionRefused(host, VERB).result());
+    }
+
+    private static boolean refused(HostState state, boolean keyHeld) {
+        return state == HostState.RETIRED || keyHeld && state != HostState.NEW;
     }
 
     private static Promise<Acted> issued(SqlConnector transaction, Parsed parsed) {

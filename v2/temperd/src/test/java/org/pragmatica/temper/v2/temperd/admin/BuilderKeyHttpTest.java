@@ -24,7 +24,7 @@ class BuilderKeyHttpTest extends AdminTestBase {
         assertThat(pollWithKey(KEY, poll(0, List.of())).statusCode()).as("before the enrolment").isEqualTo(401);
         assertThat(query("SELECT count(*) FROM hosts")).as("a refused poll registers no host").isEqualTo("0");
 
-        assertThat(enrol(code(), KEY).statusCode()).isEqualTo(200);
+        assertThat(enrol(code(), KEY).statusCode()).isEqualTo(204);
 
         assertThat(pollWithKey(KEY, poll(0, List.of())).statusCode()).isEqualTo(200);
         assertThat(query("SELECT string_agg(name || '/' || state, ',') FROM hosts")).isEqualTo(HOST + "/DRAINING");
@@ -34,8 +34,8 @@ class BuilderKeyHttpTest extends AdminTestBase {
     void aCode_worksOnce_andTheRetryOfTheSameEnrolmentIsAnsweredTheSame() throws Exception {
         var code = code();
 
-        assertThat(enrol(code, KEY).statusCode()).isEqualTo(200);
-        assertThat(enrol(code, KEY).statusCode()).as("the retry after a lost answer").isEqualTo(200);
+        assertThat(enrol(code, KEY).statusCode()).isEqualTo(204);
+        assertThat(enrol(code, KEY).statusCode()).as("the retry after a lost answer").isEqualTo(204);
         assertThat(enrol(code, OTHER_KEY).statusCode()).as("a second machine with the same code").isEqualTo(403);
         assertThat(pollWithKey(OTHER_KEY, poll(0, List.of())).statusCode()).isEqualTo(401);
         assertThat(pollWithKey(KEY, poll(0, List.of())).statusCode()).isEqualTo(200);
@@ -59,9 +59,11 @@ class BuilderKeyHttpTest extends AdminTestBase {
 
         assertThat(enrolBody("{not json").statusCode()).isEqualTo(400);
         assertThat(enrolBody("{}").statusCode()).isEqualTo(400);
+        assertThat(enrolBody("{\"code\":\"" + code + "\",\"key_sha256\":\"" + TestHostKey.sha256(KEY) + "\"}" + " ".repeat(1024)).statusCode())
+            .as("a valid body over the size limit").isEqualTo(400);
         assertThat(enrolBody("{\"code\":\"" + code + "\",\"key_sha256\":\"short\"}").statusCode()).isEqualTo(400);
         assertThat(enrolBody("{\"code\":\"no-code\",\"key_sha256\":\"" + TestHostKey.sha256(KEY) + "\"}").statusCode()).isEqualTo(400);
-        assertThat(enrol(code, KEY).statusCode()).as("the refused bodies did not spend the code").isEqualTo(200);
+        assertThat(enrol(code, KEY).statusCode()).as("the refused bodies did not spend the code").isEqualTo(204);
     }
 
     @Test
@@ -90,6 +92,28 @@ class BuilderKeyHttpTest extends AdminTestBase {
     }
 
     @Test
+    void aNewCode_endsTheKeyOfAHostNotYetInUse() throws Exception {
+        enrol(code(), KEY);
+        assertThat(source(KEY).statusCode()).as("the key works").isEqualTo(404);
+
+        var second = code();
+
+        assertThat(source(KEY).statusCode()).as("the key a newer code replaced").isEqualTo(401);
+        assertThat(enrol(second, OTHER_KEY).statusCode()).isEqualTo(204);
+        assertThat(source(OTHER_KEY).statusCode()).isEqualTo(404);
+    }
+
+    /// The state a first poll leaves when it commits between a second code's check and its write.
+    @Test
+    void aRegisteredHostWithoutAKey_isGivenOneByANewCode_withoutARetire() throws Exception {
+        insertHost(HOST, "ACTIVE", 1);
+
+        assertThat(enrol(code(), KEY).statusCode()).isEqualTo(204);
+        assertThat(source(KEY).statusCode()).isEqualTo(404);
+        assertThat(admin(CODES, OPS_KEY).statusCode()).as("it holds a key now").isEqualTo(409);
+    }
+
+    @Test
     void aRetire_endsEveryUseOfTheKeyAtOnce_andAReadmittedHostNeedsANewCode() throws Exception {
         enrol(code(), KEY);
         pollWithKey(KEY, poll(0, List.of()));
@@ -102,7 +126,7 @@ class BuilderKeyHttpTest extends AdminTestBase {
 
         assertThat(admin("/api/v1/hosts/" + HOST + "/readmit?cause=ours", OPS_KEY).statusCode()).isEqualTo(200);
         assertThat(pollWithKey(KEY, poll(1, List.of())).statusCode()).as("the old key after the readmit").isEqualTo(401);
-        assertThat(enrol(code(), OTHER_KEY).statusCode()).isEqualTo(200);
+        assertThat(enrol(code(), OTHER_KEY).statusCode()).isEqualTo(204);
         assertThat(pollWithKey(OTHER_KEY, poll(0, List.of())).statusCode()).isEqualTo(200);
         assertThat(pollWithKey(KEY, poll(0, List.of())).statusCode()).isEqualTo(401);
     }
