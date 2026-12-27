@@ -15,7 +15,7 @@
 
     <properties>
         <!-- The cutover tip the bundle is named for (agent-<TIP>.tar). The release build passes -Dtemper.tip=<40 hex>; any other build makes
-             agent-dev.tar, which setup-builder refuses by name, so a dev bundle can never be installed by mistake. -->
+             agent-dev.tar, a name no release carries. -->
         <temper.tip>dev</temper.tip>
     </properties>
 

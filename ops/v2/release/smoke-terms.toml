@@ -1,5 +1,5 @@
 # The release smoke's terms: a non-production target named release-smoke, never installed on a host. release-build runs the
-# built bundle's temper-terms on it: `derive agent xmx --terms-file <this> --meminfo-file <MemTotal = memtotal>`, the derive setup-builder makes. Values copied from provision/terms/cloudbb-14.toml (2026-12-09).
+# built bundle's temper-terms on it: `derive agent xmx --terms-file <this> --meminfo-file <MemTotal = memtotal>`. Values of a former builder of 32 GB (2026-12-09).
 schema = 1
 host = "release-smoke"
 controller = false
