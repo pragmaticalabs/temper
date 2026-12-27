@@ -1,46 +1,26 @@
 #!/usr/bin/python3 -I
-"""rehearse <setup-builder> <work-dir>: runs setup-builder for real on THIS machine, against a stand-in controller on 127.0.0.1, and checks what came of it.
-For a throwaway Ubuntu 24.04 machine (CI's runner): it changes the machine for good. Needs passwordless sudo and openssl. Exit 0 all checks hold, 1 not."""
-import hashlib
-import http.server
+"""rehearse <setup-controller> <setup-controller of another tip> <setup-builder> <temper-cli.jar> <work-dir>: makes THIS machine a controller and its one builder the
+way a person does it, runs a build there, updates the controller, puts a database dump back, and checks what came of each step.
+For a throwaway Ubuntu 24.04 machine (CI's runner): it changes the machine for good. Needs passwordless sudo, git and Java. Exit 0 all checks hold, 1 not.
+Not shown here: that the firewall stops a stranger (only its rules are read), and a controller and a builder on two machines."""
 import json
 import os
 import re
 import shutil
-import ssl
 import subprocess
 import sys
-import threading
 import time
 
 HOST = "rehearsal-1"
-CODE, SPENT, OTHER = HOST + "." + "a" * 64, HOST + "." + "b" * 64, "rehearsal-2." + "c" * 64
-AGENT_ENV = "/etc/temper/agent.env"
-seen = {"offers": [], "polls": []}
+REPO = "pragmaticalabs/temper"
+REPO_URL = "https://github.com/pragmaticalabs/temper"
+AGENT_ENV, SERVER_ENV, CLIENT = "/etc/temper/agent.env", "/etc/temper/temperd.env", "/etc/temper/client"
+BACKUPS = "/var/backups/temper"
+failed = []
 
 
-class Controller(http.server.BaseHTTPRequestHandler):
-    def do_POST(self):
-        body = self.rfile.read(int(self.headers["Content-Length"]))
-        if self.path == "/agent/v1/enrol":
-            offer = json.loads(body)
-            seen["offers"].append(offer)
-            return self.answer(204 if offer["code"] == CODE else 403)
-        if self.path == "/agent/v1/poll":
-            seen["polls"].append((self.headers["X-API-Key"], json.loads(body)))
-        return self.answer(503)  # no poll is answered: this shows that the agent starts, reaches the controller with its key and finds the machine in order
-
-    def answer(self, status):
-        self.send_response(status)
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-
-    def log_message(self, *_):
-        pass
-
-
-def out(*argv):
-    return subprocess.run(argv, check=True, stdout=subprocess.PIPE, text=True).stdout
+def out(*argv, stdin=None):
+    return subprocess.run(argv, check=True, stdout=subprocess.PIPE, text=True, input=stdin).stdout
 
 
 def check(what, holds, shown=""):
@@ -48,12 +28,28 @@ def check(what, holds, shown=""):
     failed.append(what) if not holds else None
 
 
-def setup(url, pin, code, refusal=None):
+def needed(what, holds, shown=""):
+    """a check without which the rest says nothing"""
+    check(what, holds, shown)
+    if not holds:
+        print(subprocess.run(["sudo", "journalctl", "-n", "60", "--no-pager", "-o", "cat", "-u", "temperd.service", "-u", "temper-agent.service"],
+                             stdout=subprocess.PIPE, text=True).stdout)
+        sys.exit(1)
+
+
+def setup(program, *words, refusal=None):
     """True when the setup ended well, or with `refusal` when it was refused with that text"""
     started = time.time()
-    done = subprocess.run(["sudo", "python3", program, url, pin, code], stderr=subprocess.PIPE, text=True)
-    print("%s-- setup-builder ended %d after %d s" % (done.stderr, done.returncode, time.time() - started), flush=True)
+    done = subprocess.run(["sudo", "python3", program, *words], stderr=subprocess.PIPE, text=True)
+    print("%s-- %s ended %d after %d s" % (done.stderr, os.path.basename(program), done.returncode, time.time() - started), flush=True)
     return done.returncode == 0 if refusal is None else done.returncode == 1 and refusal in done.stderr
+
+
+def temper(*words, quiet=False):
+    done = subprocess.run(["java", "-jar", cli, *words], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if not quiet:  # a setup command carries a one-time code, which is not shown
+        print("-- temper %s ended %d\n%s%s" % (" ".join(words), done.returncode, done.stdout[-3000:], done.stderr[-3000:]), flush=True)
+    return done
 
 
 def as_temper(*argv):
@@ -65,18 +61,33 @@ def docker_state():
     return out("dpkg-query", "--show", "--showformat=${db:Status-Abbrev}", "docker-ce").strip()
 
 
-def fresh_poll():
-    """a poll that arrives from now on, or None after 60 s"""
-    before = len(seen["polls"])
+def psql(database, sql):
+    return out("sudo", "-u", "postgres", "psql", "-tA", "-d", database, "-c", sql, stdin="").strip()
+
+
+def running():
+    return out("readlink", "-f", "/srv/temper/controller")
+
+
+def dumps():
+    return out("sudo", "sh", "-c", "ls %s/temper-*.dump 2>/dev/null || true" % BACKUPS).split()
+
+
+def polled():
+    """the builder polls the controller from now on; within 60 s"""
+    before = psql("temper", "SELECT now()")
     for _ in range(60):
-        if len(seen["polls"]) > before:
-            return seen["polls"][-1]
+        if psql("temper", "SELECT count(*) FROM hosts WHERE name = '%s' AND last_poll > '%s'" % (HOST, before)) == "1":
+            return True
         time.sleep(1)
-    return None
+    return False
 
 
 if os.environ.get("CI") != "true":
     sys.exit("rehearse removes Docker and sets this machine up as a builder: only for a machine to throw away, with CI=true")
+controller, newer, builder, cli, work = [os.path.abspath(word) for word in sys.argv[1:6]]
+address = out("hostname", "-I").split()[0]
+
 # GitHub's image names its own user's directories (XDG_RUNTIME_DIR, XDG_CONFIG_HOME) there for every account; a new server has Ubuntu's file: the PATH alone
 subprocess.run(["sudo", "tee", "/etc/environment"], check=True, stdout=subprocess.DEVNULL, text=True,
                input='PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin"\n')
@@ -89,37 +100,31 @@ subprocess.run("sudo rm -f /etc/apt/sources.list.d/docker*", shell=True, check=T
 if shutil.disk_usage("/").free < 70 << 30:  # its big toolchains leave less than a builder's least free disk
     subprocess.run("sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift", shell=True, check=True)
 print("free disk: %d GiB" % (shutil.disk_usage("/").free >> 30))
-program, work = os.path.abspath(sys.argv[1]), sys.argv[2]
-failed = []
-certificate, private = work + "/cert.pem", work + "/key.pem"
-subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=rehearsal", "-keyout", private, "-out", certificate],
-               check=True, stderr=subprocess.DEVNULL)
-with open(certificate) as file:
-    pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(file.read())).hexdigest()
-server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Controller)
-trust = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-trust.load_cert_chain(certificate, private)
-server.socket = trust.wrap_socket(server.socket, server_side=True)
-threading.Thread(target=server.serve_forever, daemon=True).start()
-url = "https://127.0.0.1:%d" % server.server_address[1]
 
-check("another certificate than the given one is refused", setup(url, "0" * 64, CODE, "shows the certificate") and not seen["offers"], seen["offers"])
-check("the setup ends well", setup(url, pin, CODE))
-if failed:
-    sys.exit(1)
+# the controller
+needed("the controller's setup ends well", setup(controller, address))
+secret = out("sudo", "cat", SERVER_ENV)
+check("its keys are root's alone", out("sudo", "stat", "-c", "%U %a", SERVER_ENV, CLIENT).split() == ["root", "600"] * 2)
+check("the database listens on this machine only", not re.search(r"(0\.0\.0\.0|\*|\[::\]):5432\b", out("ss", "-Hltn")), out("ss", "-Hltn"))
+rules = out("sudo", "ufw", "status")
+check("the firewall lets in ssh and the controller only", set(re.findall(r"^(\S+)(?: \(v6\))? +ALLOW", rules, re.M)) == {"22/tcp", "8443/tcp"} and "Status: active" in rules, rules)
+mine = os.path.expanduser("~/.config/temper")
+os.makedirs(mine, exist_ok=True)
+with open(os.open(mine + "/controller", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as file:
+    file.write(out("sudo", "cat", CLIENT))
+needed("the CLI reaches it", temper("hosts").returncode == 0)
+needed("a repository is added", temper("admin", "repo", "add", REPO, REPO_URL).returncode == 0)
 
+# its builder
+command = temper("builder", "add", HOST, quiet=True)
+words = command.stdout.split()[-3:]
+needed("the CLI prints a builder's setup command", command.returncode == 0 and words[0] == "https://%s:8443" % address, command.stderr)
+url, pin, code = words
+check("another certificate than the given one is refused", setup(builder, url, "0" * 64, code, refusal="shows the certificate"))
+needed("the builder's setup ends well", setup(builder, url, pin, code))
 env = out("sudo", "cat", AGENT_ENV)
-key = re.search(r"^TEMPER_AGENT_KEY=(.*)$", env, re.M).group(1)
-check("the controller got the hash of the machine's key", seen["offers"][-1]["key_sha256"] == hashlib.sha256(key.encode()).hexdigest())
 check("the key file is root's, readable by temper only", out("sudo", "stat", "-c", "%U:%G %a", AGENT_ENV).strip() == "root:temper 640")
-poll = fresh_poll()
-check("the agent polls with its key", poll is not None and poll[0] == key)
-check("the agent finds nothing wrong with the machine", poll is not None and poll[1]["local_alarms"] == [], poll and poll[1]["local_alarms"])
-for _ in range(60):  # it offers no memory until it has pulled the images jobs need
-    if poll is None or poll[1]["H"] > 0:
-        break
-    poll = fresh_poll()
-check("the agent offers memory for jobs", poll is not None and poll[1]["H"] > 0, poll and poll[1])
+needed("the builder polls the controller", polled())
 check("the system-wide Docker stays off", out("systemctl", "show", "-p", "ActiveState", "--value", "docker.service").strip() == "inactive")
 print(out("cat", "/etc/temper/terms"))
 print(out("systemctl", "show", "-p", "MemoryMax", "temper.slice", "user.slice", "system.slice"))
@@ -127,27 +132,66 @@ name = as_temper("docker", "run", "-d", "--memory", "256m", "-e", "POSTGRES_PASS
 group = out("sudo", "cat", "/proc/%s/cgroup" % as_temper("docker", "inspect", "-f", "{{.State.Pid}}", name).strip()).strip()
 check("a container of temper's Docker is under temper's memory limit", group.startswith("0::/temper.slice/"), group)
 as_temper("docker", "rm", "-f", name)
+alarms = temper("alarms")
+check("nothing is wrong with the builder", alarms.returncode == 0 and json.loads(alarms.stdout) == [], alarms.stdout)
 
+# a build on it
+source = work + "/source"
+out("git", "clone", "-q", REPO_URL, source)
+out("git", "-C", source, "-c", "user.name=rehearsal", "-c", "user.email=rehearsal@localhost", "commit", "-q", "--allow-empty", "-m", "test: rehearsal")
+opened = temper("builder", "open", HOST, "--wait", "20", "--src", source, "--repo", REPO, "--lane", "rehearsal", "--mem", "4", "--deadline", "15",
+                "--", "-f", "v2/pom.xml", "test", "-pl", "temper-protocol", "-am")
+check("a build on the builder passes and opens it", opened.returncode == 0 and psql("temper", "SELECT state FROM hosts WHERE name = '%s'" % HOST) == "ACTIVE", opened.returncode)
+
+# again, and an update
 terms = out("cat", "/etc/temper/terms")
 # as a setup that broke off inside apt leaves it: docker-ce unpacked, not configured
 version = out("dpkg-query", "--show", "--showformat=${Version}", "docker-ce")
 subprocess.run(["apt-get", "download", "-qq", "docker-ce=" + version], check=True, cwd=work)
 subprocess.run("sudo dpkg --unpack docker-ce_*.deb", shell=True, check=True, cwd=work)
 check("docker-ce is half installed now", docker_state() == "iU", docker_state())
-check("a second run with the same code ends well", setup(url, pin, CODE))
+check("the builder's setup runs a second time", setup(builder, url, pin, code))
 check("it finished Docker's install", docker_state() == "ii", docker_state())
-check("it offered the same key", seen["offers"][-1] == seen["offers"][-2], seen["offers"])
-check("it left the measured limits alone", out("cat", "/etc/temper/terms") == terms)
+check("it left the key and the measured limits alone", out("sudo", "cat", AGENT_ENV) == env and out("cat", "/etc/temper/terms") == terms)
 subprocess.run(["sudo", "apt-mark", "hold", "docker-ce"], check=True)
-check("a held docker-ce is no hindrance", setup(url, pin, CODE) and docker_state() == "hi", docker_state())
-check("a refused code ends the setup", setup(url, pin, SPENT, "refuses the code"))
-offers = len(seen["offers"])
-check("a code for another builder is refused before it is used", setup(url, pin, OTHER, "is the builder " + HOST) and len(seen["offers"]) == offers)
+check("a held docker-ce is no hindrance", setup(builder, url, pin, code) and docker_state() == "hi", docker_state())
+check("a refused code ends the setup", setup(builder, url, pin, HOST + "." + "b" * 64, refusal="refuses the code"))
+check("a code for another builder is refused before it is used", setup(builder, url, pin, "rehearsal-2." + "c" * 64, refusal="is the builder " + HOST))
 subprocess.run(["sudo", "sed", "-i", "/^TEMPER_AGENT_HOST=/d", AGENT_ENV], check=True)  # as the old installer wrote it
-check("also on a machine the old installer made", setup(url, pin, OTHER, "is the builder " + HOST) and len(seen["offers"]) == offers)
+check("also on a machine the old installer made", setup(builder, url, pin, "rehearsal-2." + "c" * 64, refusal="is the builder " + HOST))
 subprocess.run(["sudo", "tee", AGENT_ENV], check=True, stdout=subprocess.DEVNULL, text=True, input=env)
 check("and leaves the measured limits", out("cat", "/etc/temper/terms") == terms)
 check("and leaves the working key", out("sudo", "cat", AGENT_ENV) == env)
-poll = fresh_poll()
-check("the agent still polls with its key", poll is not None and poll[0] == key)
+
+# the controller again, an update that fails, and one that does not
+before = running()
+check("the controller's setup runs a second time", setup(controller, address) and running() == before and out("sudo", "cat", SERVER_ENV) == secret and not dumps())
+out("sudo", "mkdir", "-p", BACKUPS + "/.part/in-the-way")  # no dump can be written now
+check("an update that cannot write its dump is refused", setup(newer, address, refusal="the old controller runs again"))
+check("and leaves the old controller running", running() == before and polled())
+out("sudo", "rm", "-r", BACKUPS + "/.part")
+check("the same update then runs", setup(newer, address) and running() != before)
+check("it keeps the keys", out("sudo", "cat", SERVER_ENV) == secret)
+check("the builder polls the updated controller", polled())
+check("the update wrote a dump first", len(dumps()) == 1, dumps())
+
+# the way back: the dump, then the old release. The newer release has the same tables here, so a table stands in for one that an update adds.
+count = "SELECT count(*) FROM tickets"
+tickets = psql("temper", count)
+psql("temper", "CREATE TABLE of_the_update ()")
+restore = "/usr/local/lib/temper-setup/temper-restore"
+out("sudo", "sh", "-c", "head -c $(($(stat -c %%s %s) * 9 / 10)) %s > %s/broken" % (dumps()[0], dumps()[0], work))
+check("a broken dump is refused", subprocess.run(["sudo", restore, work + "/broken"]).returncode != 0)
+check("and leaves the database", psql("temper", "SELECT to_regclass('of_the_update')") == "of_the_update" and psql("temper", count) == tickets)
+check("and nothing of itself", psql("postgres", "SELECT count(*) FROM pg_database WHERE datname = 'temper_restored'") == "0")
+check("the dump is put back", subprocess.run(["sudo", restore, dumps()[0]]).returncode == 0)
+check("it holds the build and nothing of the update", tickets != "0" and psql("temper", count) == tickets and psql("temper", "SELECT to_regclass('of_the_update')") == "")
+out("sudo", "mkdir", "-p", BACKUPS + "/.part/in-the-way")
+check("without room for a dump the way back is refused", setup(controller, address, refusal="stays stopped"))
+state = out("systemctl", "show", "-p", "ActiveState", "--value", "temperd").strip()  # Java stopped by a signal may read as failed
+check("and no release starts on the restored database", state in ("inactive", "failed"), state)
+check("nor at a reboot", subprocess.run(["systemctl", "is-enabled", "--quiet", "temperd"]).returncode != 0)
+out("sudo", "rm", "-r", BACKUPS + "/.part")
+check("the old release's setup goes back to it", setup(controller, address) and running() == before)
+check("the builder polls it", polled())
 sys.exit(1 if failed else 0)

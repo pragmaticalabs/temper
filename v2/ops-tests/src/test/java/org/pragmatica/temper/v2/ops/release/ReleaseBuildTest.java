@@ -65,11 +65,11 @@ class ReleaseBuildTest {
 
         assertThat(r.rc()).as(r.out()).isZero();
         assertThat(f.written()).containsExactlyInAnyOrder("RELEASE-" + f.sha + ".sha256", "RELEASE-RECORD", "agent-" + f.sha + ".tar", "agent-" + f.sha + ".tar.sha256",
-                                                          "temperd-terra.zip", f.terraTar, "setup-builder");
+                                                          "temperd-terra.zip", f.terraTar, "setup-builder", "setup-controller");
 
         var record = Files.readString(f.out.resolve("RELEASE-RECORD"));
 
-        for (var name : List.of("agent-" + f.sha + ".tar", "temperd-terra.zip", f.terraTar, "setup-builder")) {
+        for (var name : List.of("agent-" + f.sha + ".tar", "temperd-terra.zip", f.terraTar, "setup-builder", "setup-controller")) {
             assertThat(record).contains("artifact " + ReleaseFixture.sha256(Files.readAllBytes(f.out.resolve(name))) + "  " + name);
         }
         assertThat(record.lines().filter(l -> l.startsWith("sha "))).as("<<the one line seed-host reads the commit from>>").containsExactly("sha " + f.sha);
