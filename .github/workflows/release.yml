@@ -1,0 +1,99 @@
+# Builds the release of one commit of main and publishes it as the GitHub release build-<first 12 of the commit>. Started by hand:
+#   gh workflow run release.yml -f sha=<40 hex>
+# The commit must have a green CI run on main. release-gate judges it from main's own copy, before the commit is checked out, so a commit never brings its own
+# gate. The build job runs the repository's code with a read-only token; only the publish job may write, and it runs nothing from the checkout. An existing tag
+# is refused, so a published release is never replaced and a leftover tag never names another commit's files. Any green commit of main may be released, not only
+# the newest.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full commit of main
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.sha }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SHA: ${{ inputs.sha }}
+    steps:
+      - name: Started from main, for a full commit
+        run: '[[ "$GITHUB_REF" = refs/heads/main && "$SHA" =~ ^[0-9a-f]{40}$ ]]'
+
+      # main's own copy, for the gate only
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: CI is green at this commit of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ops/v2/release/release-gate "$GITHUB_REPOSITORY" "$SHA"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      # Restored only, from what CI saved on main: this job writes no cache.
+      - uses: actions/cache/restore@v6
+        id: terra-cache
+        with:
+          path: ${{ runner.temp }}/terra-repo
+          key: terra-${{ runner.os }}-${{ hashFiles('v2/ci/terra-pin', 'v2/ci/terra-build.sh') }}
+
+      - name: Build Terra at the pin
+        if: steps.terra-cache.outputs.cache-hit != 'true'
+        run: v2/ci/terra-build.sh v2/ci/terra-pin "$RUNNER_TEMP/terra-repo"
+
+      - name: Build and check the release
+        run: ops/v2/release/release-build "$SHA" "$RUNNER_TEMP/terra-repo" "$RUNNER_TEMP/release"
+
+      - run: cat "$RUNNER_TEMP/release/RELEASE-RECORD"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: release
+          path: release
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          (cd release && sed -n 's/^artifact //p' RELEASE-RECORD | sha256sum -c --strict)
+          tag=build-${SHA:0:12}
+          taken=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq length)
+          [ "$taken" = 0 ] || { echo "the tag $tag exists already"; exit 1; }
+          gh release create "$tag" release/* -R "$GITHUB_REPOSITORY" --target "$SHA" --title "Build ${SHA:0:12}" --notes "Built from $SHA. RELEASE-RECORD lists the files with their SHA-256."

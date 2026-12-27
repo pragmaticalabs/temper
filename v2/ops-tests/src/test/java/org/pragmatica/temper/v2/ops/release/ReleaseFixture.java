@@ -1,119 +1,103 @@
 package org.pragmatica.temper.v2.ops.release;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import org.pragmatica.temper.v2.ops.HermeticProcess;
 
-/// `ops/v2/release/temper-release` (C-RELEASE-R1) against fakes: never the network. The script runs from a fixture git checkout `src` that holds
-/// copies of the real release scripts, the real temper-terms, the committed smoke terms and the Terra pin (so the bundle the script ships is a real
-/// git bundle of a real commit). `gh` answers from files under `gh/` (`list.json` or `list.<n>.json`, `view-<id>.json` or `view-<id>.<n>.json`: the
-/// n-th call; the highest n repeats). `ssh` drops its options and host and runs the command with bash in `remote/` as HOME (what a real
-/// remote shell does). `mvn` is a fake at the path the remote script runs (`remote/tools/maven/bin/mvn`) that lays out the release outputs the real
-/// build makes, shaped by `FAKE_MVN_MODE`; `java -jar X --version` prints the `version` line of the fake jar X. Every fake appends its argv to `trace`.
+/// `ops/v2/release/release-build` and `release-gate` against fakes: never the network. The scripts run from a fixture git checkout `src` that holds copies of
+/// the real scripts, the real temper-terms, the committed smoke terms and the Terra pin. `gh` prints `gh/list.json` for `run list` and `gh/view-<id>.json`
+/// for `run view`. `mvn` lays out the files the real build makes, shaped by `mvnMode`; `java -jar X --version` prints the `version` line of the fake jar X.
+/// Every fake appends its arguments to `trace`.
 final class ReleaseFixture {
     static final Path OPS = Path.of("..", "..", "ops", "v2").toAbsolutePath().normalize();
     static final Path TERMS = Path.of("..", "temper-terms", "src", "main", "python", "temper-terms").toAbsolutePath().normalize();
     static final Path PIN = Path.of("..", "ci", "terra-pin").toAbsolutePath().normalize();
-    static final Path RESOURCES = Path.of("src", "test", "resources", "release").toAbsolutePath().normalize();
-    static final String REPO = "pragmaticalabs/temper";
-    static final String OTHER = "1111111111111111111111111111111111111111";
-    static final List<String> SHARDS = List.of("v2-ops (1/5)", "v2-ops (2/5)", "v2-ops (3/5)", "v2-ops (4/5)", "v2-ops (5/5)");
-    static final List<String> REQUIRED = Stream.concat(Stream.concat(Stream.of("v2"), SHARDS.stream()), Stream.of("v2-ops-sum", "ci-ok")).toList();
+    static final String JAR = "org/pragmatica-lite/core/1.0/core-1.0.jar";
 
     record Out(int rc, String out) {}
 
-    final Path work;
     final Path src;
     final Path gh;
-    final Path remote;
-    final Path bin;
-    final Path trace;
+    final Path terra;
+    final Path out;
     final String sha;
+    final String terraTar;
     String mvnMode = "good";
 
-    ReleaseFixture(Path work) throws Exception {
-        this(work, List.of());
-    }
+    private final Path bin;
+    private final Path trace;
 
-    /// The fixture with the guards named in `mutants` disabled in its copies of the release scripts: the guard's one line (tagged `# guard:<id>` in
-    /// bash, `# pyguard:<id>` in an embedded python block) becomes a no-op. ReleaseMutantTest runs each guard's attack on such a copy.
-    ReleaseFixture(Path work, List<String> mutants) throws Exception {
-        this.work = work;
-        this.src = Files.createDirectories(work.resolve("src"));
-        this.gh = Files.createDirectories(work.resolve("gh"));
-        this.remote = Files.createDirectories(work.resolve("remote"));
-        this.bin = Files.createDirectories(work.resolve("bin"));
-        this.trace = work.resolve("trace");
-        Files.writeString(trace, "");
-        copy(OPS.resolve("release/temper-release"), "ops/v2/release/temper-release");
-        copy(OPS.resolve("release/release-remote"), "ops/v2/release/release-remote");
-        for (var id : mutants) {
-            mutate(id);
-        }
-        copy(OPS.resolve("lib/root-io"), "ops/v2/lib/root-io");
+    /// `mutant`: the guard to disable in the fixture's copy of release-build (its one line, tagged `# guard:<id>` in bash or `# pyguard:<id>` in the
+    /// embedded python, becomes a no-op), or empty for the script as committed.
+    ReleaseFixture(Path work, String mutant) throws Exception {
+        src = Files.createDirectories(work.resolve("src"));
+        gh = Files.createDirectories(work.resolve("gh"));
+        bin = Files.createDirectories(work.resolve("bin"));
+        terra = Files.createDirectories(work.resolve("terra"));
+        out = work.resolve("release");
+        trace = Files.writeString(work.resolve("trace"), "");
+        copy(OPS.resolve("release/release-build"), "ops/v2/release/release-build");
+        copy(OPS.resolve("release/release-gate"), "ops/v2/release/release-gate");
         copy(OPS.resolve("release/terra-names"), "ops/v2/release/terra-names");
         copy(OPS.resolve("release/smoke-terms.toml"), "ops/v2/release/smoke-terms.toml");
+        copy(OPS.resolve("lib/root-io"), "ops/v2/lib/root-io");
         copy(TERMS, "v2/temper-terms/src/main/python/temper-terms");
         copy(PIN, "v2/ci/terra-pin");
-        Files.createDirectories(src.resolve("v2/ci"));
-        tool(src.resolve("v2/ci/terra-build.sh"), TERRA_BUILD);
+        Files.writeString(src.resolve(".gitignore"), "target/\n");
+        if (!mutant.isEmpty()) {
+            disable(mutant);
+        }
         git("init", "-q", "-b", "main");
         git("config", "gc.auto", "0");
         git("config", "maintenance.auto", "false");
         git("config", "gc.autoDetach", "false");
         git("add", "-A");
-        git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "fixture");
-        this.sha = git("rev-parse", "HEAD").out().trim();
-        var pin = Files.readString(PIN).trim();
-        var tail = Files.createDirectories(remote.resolve("work/terra-" + pin.substring(0, 12)));
+        commit("fixture");
+        sha = git("rev-parse", "HEAD").out().trim();
 
-        Files.createDirectories(tail.resolve("org/pragmatica-lite/core/1.0"));
-        Files.writeString(tail.resolve("org/pragmatica-lite/core/1.0/core-1.0.jar"), "JAR-BYTES\n");
-        Files.writeString(tail.resolve("SHA256SUMS"), java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest("JAR-BYTES\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
-                                                 + "  org/pragmatica-lite/core/1.0/core-1.0.jar\n");
-        Files.writeString(tail.resolve("SOURCE-SHA"), pin + "\n");
-        tool(remote.resolve("tools/maven/bin/mvn"), MVN);
-        tool(remote.resolve("tools/mkzip.py"), MKZIP);
-        tool(bin.resolve("gh"), GH);
-        tool(bin.resolve("ssh"), SSH);
-        tool(bin.resolve("java"), JAVA);
+        var pin = Files.readString(PIN).trim();
+
+        terraTar = "terra-" + pin.substring(0, 12) + ".tar";
+        Files.createDirectories(terra.resolve(JAR).getParent());
+        Files.writeString(terra.resolve(JAR), "JAR-BYTES\n");
+        Files.writeString(terra.resolve("SHA256SUMS"), sha256("JAR-BYTES\n".getBytes(StandardCharsets.UTF_8)) + "  " + JAR + "\n");
+        Files.writeString(terra.resolve("SOURCE-SHA"), pin + "\n");
+        tool("mvn", MVN);
+        tool("gh", GH);
+        tool("java", JAVA);
+        Files.writeString(bin.resolve("mkzip.py"), MKZIP);
     }
 
-    /// Disables the one guard line tagged `id` across both scripts; exactly one such line must exist.
-    private void mutate(String id) throws IOException {
+    private void disable(String guard) throws IOException {
+        var file = src.resolve("ops/v2/release/release-build");
+        var lines = new ArrayList<String>();
         var hits = 0;
 
-        for (var name : List.of("ops/v2/release/temper-release", "ops/v2/release/release-remote")) {
-            var file = src.resolve(name);
-            var lines = new ArrayList<String>();
+        for (var line : Files.readAllLines(file)) {
+            var indent = line.substring(0, line.length() - line.stripLeading().length());
 
-            for (var line : Files.readAllLines(file)) {
-                var indent = line.substring(0, line.length() - line.stripLeading().length());
-
-                if (line.endsWith("# guard:" + id)) {
-                    lines.add(indent + ": # mutant " + id);
-                    hits++;
-                } else if (line.endsWith("# pyguard:" + id)) {
-                    lines.add(indent + "pass  # mutant " + id);
-                    hits++;
-                } else {
-                    lines.add(line);
-                }
+            if (line.endsWith("# guard:" + guard) || line.endsWith("# pyguard:" + guard)) {
+                lines.add(indent + (line.endsWith("# guard:" + guard) ? ":" : "pass"));
+                hits++;
+            } else {
+                lines.add(line);
             }
-            Files.write(file, lines);
         }
         if (hits != 1) {
-            throw new AssertionError("guard " + id + " tags " + hits + " lines, not exactly one");
+            throw new AssertionError("guard " + guard + " tags " + hits + " lines, not exactly one");
         }
+        Files.write(file, lines);
     }
 
     private void copy(Path from, String to) throws IOException {
@@ -124,145 +108,37 @@ final class ReleaseFixture {
         Files.setPosixFilePermissions(target, PosixFilePermissions.fromString(Files.isExecutable(from) ? "rwxr-xr-x" : "rw-r--r--"));
     }
 
-    private static void tool(Path path, String body) throws IOException {
-        Files.createDirectories(path.getParent());
-        Files.writeString(path, body);
-        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwxr-xr-x"));
+    private void tool(String name, String body) throws IOException {
+        Files.setPosixFilePermissions(Files.writeString(bin.resolve(name), body), PosixFilePermissions.fromString("rwxr-xr-x"));
     }
 
     Out git(String... args) throws Exception {
         var command = new ArrayList<>(List.of("git", "-C", src.toString()));
 
         command.addAll(List.of(args));
-        return exec(command, Map.of());
+        return exec(command);
     }
 
-    /// A new commit on the fixture's main: the TIP moved.
-    String moveTip() throws Exception {
-        Files.writeString(src.resolve("moved.txt"), "moved\n");
-        git("add", "moved.txt");
-        git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "moved");
-        return git("rev-parse", "HEAD").out().trim();
+    void commit(String message) throws Exception {
+        git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", message);
     }
 
-    // ---- gh answers ------------------------------------------------------------------------------------------------------------------------
-
-    static String run(long id, String sha, String event, String branch, String status, String conclusion) {
-        return "{\"attempt\":1,\"conclusion\":\"" + conclusion + "\",\"databaseId\":" + id + ",\"event\":\"" + event + "\",\"headBranch\":\"" + branch
-               + "\",\"headSha\":\"" + sha + "\",\"status\":\"" + status + "\"}";
+    Out build() throws Exception {
+        return exec(List.of(src.resolve("ops/v2/release/release-build").toString(), sha, terra.toString(), out.toString()));
     }
 
-    static String job(String name, String status, String conclusion, int steps) {
-        var step = "{\"conclusion\":\"" + conclusion + "\",\"name\":\"Run\",\"number\":1,\"status\":\"" + status + "\"}";
-
-        return "{\"conclusion\":\"" + conclusion + "\",\"databaseId\":1,\"name\":\"" + name + "\",\"status\":\"" + status + "\",\"steps\":["
-               + String.join(",", java.util.Collections.nCopies(steps, step)) + "]}";
+    Out gate() throws Exception {
+        return exec(List.of(src.resolve("ops/v2/release/release-gate").toString(), "owner/name", sha));
     }
 
-    static String green(String name) {
-        return job(name, "completed", "success", 3);
-    }
-
-    /// A run view: the run's own fields and the given jobs.
-    static String view(long id, String sha, String event, String branch, String status, String conclusion, List<String> jobs) {
-        var head = run(id, sha, event, branch, status, conclusion);
-
-        return head.substring(0, head.length() - 1) + ",\"jobs\":[" + String.join(",", jobs) + "]}";
-    }
-
-    /// Every required job green, with the given replacements by name.
-    static List<String> jobs(Map<String, String> replaced) {
-        return REQUIRED.stream().map(name -> replaced.getOrDefault(name, green(name))).toList();
-    }
-
-    void list(String... runs) throws IOException {
-        Files.writeString(gh.resolve("list.json"), "[" + String.join(",", runs) + "]");
-    }
-
-    void listAt(int call, String... runs) throws IOException {
-        Files.writeString(gh.resolve("list." + call + ".json"), "[" + String.join(",", runs) + "]");
-    }
-
-    void view(long id, String body) throws IOException {
-        Files.writeString(gh.resolve("view-" + id + ".json"), body);
-    }
-
-    void viewAt(long id, int call, String body) throws IOException {
-        Files.writeString(gh.resolve("view-" + id + "." + call + ".json"), body);
-    }
-
-    /// The green push run at this fixture's commit, as id 7; main's TIP is that commit.
-    void greenAtSha() throws IOException {
-        list(run(7, sha, "push", "main", "completed", "success"));
-        view(7, view(7, sha, "push", "main", "completed", "success", jobs(Map.of())));
-        tip(sha);
-    }
-
-    /// What `gh api repos/<repo>/branches/main` answers: main's TIP.
-    void tip(String at) throws IOException {
-        Files.writeString(gh.resolve("branch.json"), "{\"name\":\"main\",\"commit\":{\"sha\":\"" + at + "\",\"commit\":{}},\"protected\":true}");
-    }
-
-    /// Runs release-remote directly, as temper-release's second ssh would, on a shipment whose bundle's rel-tip is at `bundled` (not SHA).
-    Out remoteDirect(String bundled) throws Exception {
-        var in = Files.createDirectories(remote.resolve("work/rel-" + sha + ".in"));
-
-        git("branch", "-f", "rel-tip", bundled);
-        git("bundle", "create", "-q", in.resolve("rel.bundle").toString(), "rel-tip");
-        Files.writeString(in.resolve("gate.txt"), "sha " + sha + "\n");
-        return exec(List.of("bash", src.resolve("ops/v2/release/release-remote").toString(), sha),
-                    Map.of("HOME", remote.toString(), "FAKE_TRACE", trace.toString(), "FAKE_MVN_MODE", mvnMode, "RELEASE_SMOKE_TIMEOUT", "3",
-                           "PATH", bin + ":/usr/bin:/bin"));
-    }
-
-    /// A script `gh/on-view` runs (once, before answering) at the first `gh run view`.
-    void onView(String script) throws IOException {
-        tool(gh.resolve("on-view"), "#!/bin/bash\n" + script + "\n");
-    }
-
-    // ---- runs ------------------------------------------------------------------------------------------------------------------------------
-
-    Out release(String... args) throws Exception {
-        var command = new ArrayList<>(List.of(src.resolve("ops/v2/release/temper-release").toString()));
-
-        command.addAll(List.of(args));
-        return exec(command, Map.of("FAKE_GH", gh.toString(), "FAKE_REMOTE", remote.toString(), "FAKE_TRACE", trace.toString(), "FAKE_MVN_MODE", mvnMode,
-                                    "RELEASE_SMOKE_TIMEOUT", "3", "PATH", bin + ":/usr/bin:/bin"));
-    }
-
-    /// The frozen Terra repository of the build host (what terra-build.sh made): the one jar of the fixture, to be altered by an attack
-    Path terraTail() throws IOException {
-        return remote.resolve("work/terra-" + Files.readString(PIN).trim().substring(0, 12));
-    }
-
-    /// A second release: a new commit on main, gated green (run `runId`), then released. The pin file is unchanged unless the caller changed it before.
-    Out releaseNext(long runId) throws Exception {
-        var next = moveTip();
-
-        list(run(runId, next, "push", "main", "completed", "success"));
-        view(runId, view(runId, next, "push", "main", "completed", "success", jobs(Map.of())));
-        tip(next);
-        lastSha = next;
-        return release("--sha", next, "--wait", "0", "--poll", "0");
-    }
-
-    String lastSha;
-
-    Out releaseSha(String... more) throws Exception {
-        var args = new ArrayList<>(List.of("--sha", sha, "--wait", "0", "--poll", "0"));
-
-        args.addAll(List.of(more));
-        return release(args.toArray(String[]::new));
-    }
-
-    static Out exec(List<String> command, Map<String, String> env) throws Exception {
+    private Out exec(List<String> command) throws Exception {
         var builder = HermeticProcess.cleared(HermeticProcess.builder(command));
-        var out = Files.createTempFile("release-out", ".txt");
+        var log = Files.createTempFile("release-out", ".txt");
 
-        builder.environment().put("PATH", "/usr/bin:/bin");
-        builder.environment().putAll(env);
+        builder.environment().putAll(Map.of("PATH", bin + ":/usr/bin:/bin", "FAKE_GH", gh.toString(), "FAKE_TRACE", trace.toString(), "FAKE_MVN_MODE", mvnMode,
+                                            "FAKE_MKZIP", bin.resolve("mkzip.py").toString(), "RELEASE_SMOKE_TIMEOUT", "3"));
         builder.redirectErrorStream(true);
-        builder.redirectOutput(out.toFile());
+        builder.redirectOutput(log.toFile());
 
         var process = HermeticProcess.start(builder);
 
@@ -271,34 +147,28 @@ final class ReleaseFixture {
             throw new AssertionError("timed out: " + command);
         }
 
-        var text = Files.readString(out);
+        var text = Files.readString(log);
 
-        Files.delete(out);
+        Files.delete(log);
         return new Out(process.exitValue(), text);
     }
 
-    String traceText() throws IOException {
+    String trace() throws IOException {
         return Files.readString(trace);
     }
 
-    long ghViews() throws IOException {
-        return traceText().lines().filter(line -> line.startsWith("gh run view")).count();
-    }
-
-    Path released(String at) {
-        return remote.resolve("work/release/" + at);
-    }
-
-    /// Everything under remote/work/release, as relative paths: what was published.
-    List<String> published() throws IOException {
-        var root = remote.resolve("work/release");
-
-        if (!Files.exists(root)) {
+    /// The names of the files written to the output directory; empty when it does not exist.
+    List<String> written() throws IOException {
+        if (!Files.exists(out)) {
             return List.of();
         }
-        try (var all = Files.walk(root)) {
-            return all.filter(p -> !p.equals(root)).map(p -> root.relativize(p).toString()).sorted().collect(Collectors.toList());
+        try (var all = Files.list(out)) {
+            return all.map(p -> p.getFileName().toString()).collect(Collectors.toList());
         }
+    }
+
+    static String sha256(byte[] bytes) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
     }
 
     // ---- the fakes -------------------------------------------------------------------------------------------------------------------------
@@ -306,28 +176,11 @@ final class ReleaseFixture {
     static final String GH = """
         #!/bin/bash
         echo "gh $*" >> "$FAKE_TRACE"
-        next() { # $1 stem: the n-th call answers <stem>.<k>.json for the highest k <= n, else <stem>.json
-          local n k; n=$(( $(cat "$FAKE_GH/$1.count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE_GH/$1.count"
-          for (( k = n; k > 0; k-- )); do [ -f "$FAKE_GH/$1.$k.json" ] && { cat "$FAKE_GH/$1.$k.json"; return; }; done
-          [ -f "$FAKE_GH/$1.json" ] || { echo "fake gh: no answer for $1" >&2; exit 1; }
-          cat "$FAKE_GH/$1.json"
-        }
         case "$1 $2" in
-          "api "*) next branch;;
-          "run list") next list;;
-          "run view")
-            if [ -x "$FAKE_GH/on-view" ] && [ ! -e "$FAKE_GH/on-view.done" ]; then touch "$FAKE_GH/on-view.done"; "$FAKE_GH/on-view" >/dev/null 2>&1; fi
-            next "view-$3";;
+          "run list") cat "$FAKE_GH/list.json";;
+          "run view") cat "$FAKE_GH/view-$3.json";;
           *) echo "fake gh: unexpected $*" >&2; exit 1;;
         esac
-        """;
-
-    static final String SSH = """
-        #!/bin/bash
-        echo "ssh $*" >> "$FAKE_TRACE"
-        while [ $# -gt 0 ]; do case "$1" in -o|-p|-i|-l) shift 2;; -*) shift;; *) break;; esac; done
-        shift
-        cd "$FAKE_REMOTE" && HOME="$FAKE_REMOTE" exec bash -c "$*"
         """;
 
     /// `java -jar X --version` prints the `version` line of the fake jar X, after sleeping the seconds of its `sleep` line when it has one.
@@ -347,17 +200,6 @@ final class ReleaseFixture {
     /// names it by the checkout's commit). Modes: good; fail (the build is red); other-version (the jar answers another SHA); broken-jar (the jar
     /// is not runnable); slow-jar (the jar takes 8 s to answer); broken-terms (the bundle's temper-terms fails); move-head (the build commits);
     /// touch-tracked (the build edits a tracked file); two-releases (a second RELEASE-*.sha256 beside the right one); zip-* (mkzip.py's modes).
-    /// The committed v2/ci/terra-build.sh, stood in for (the real one fetches the pragmatica repository): writes a repository dir at the given output, or fails when ~/terra-build.fail exists.
-    static final String TERRA_BUILD = """
-        #!/bin/bash
-        echo "terra-build $*" >> "$FAKE_TRACE"
-        [ -e "$HOME/terra-build.fail" ] && { echo "terra-build: boom" >&2; exit 1; }
-        out=$2; mkdir -p "$out/org/pragmatica-lite/core/1.0"
-        printf 'JAR-BYTES\\n' > "$out/org/pragmatica-lite/core/1.0/core-1.0.jar"
-        (cd "$out" && sha256sum org/pragmatica-lite/core/1.0/core-1.0.jar > SHA256SUMS)
-        head -n 1 "$1" | tr -d '[:space:]' > "$out/SOURCE-SHA"; echo >> "$out/SOURCE-SHA"
-        """;
-
     static final String MVN = """
         #!/bin/bash
         echo "mvn $*" >> "$FAKE_TRACE"
@@ -376,7 +218,7 @@ final class ReleaseFixture {
         tar -c -f "$a/agent-$tip.tar" -C "$a/b" agent.jar job.sh temper-terms
         (cd "$a" && sha256sum "agent-$tip.tar" > "agent-$tip.tar.sha256")
         r=v2/temperd/target/release; mkdir -p "$r"
-        python3 -I "$HOME/tools/mkzip.py" "$r/temperd-terra.zip" "$tip" "$mode" || exit 1
+        python3 -I "$FAKE_MKZIP" "$r/temperd-terra.zip" "$tip" "$mode" || exit 1
         (cd "$r" && sha256sum temperd-terra.zip > "RELEASE-$(git rev-parse HEAD).sha256")
         [ "$mode" = two-releases ] && cp "$r/RELEASE-$(git rev-parse HEAD).sha256" "$r/RELEASE-3333333333333333333333333333333333333333.sha256"
         [ "$mode" = touch-tracked ] && printf '# edited by the build\\n' >> ops/v2/release/smoke-terms.toml
@@ -413,8 +255,4 @@ final class ReleaseFixture {
             data[data.find(b"core-jar-bytes") + 3] ^= 0x20
             open(out, "wb").write(bytes(data))
         """;
-
-    static String resource(String name) throws IOException {
-        return Files.readString(RESOURCES.resolve(name));
-    }
 }
