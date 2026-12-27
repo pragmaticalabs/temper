@@ -148,7 +148,7 @@ class AgentRefusalsTest {
         assertThat(AgentMain.assemble(env("HOME", home.toString(), "TEMPER_AGENT_UID", null), MountFixture.clean(home), AgentSeams.production()).isFailure()).isTrue();
     }
 
-    /// temper#567: the limit of git's scope is agent-install's figure, never one of the agent's own.
+    /// temper#567: the limit of git's scope is setup-builder's figure, never one of the agent's own.
     @Test
     void assemble_refusesWithoutTheGitFigure_namingTheVariable(@TempDir Path home) {
         for (var figure : new String[] {null, "0", "-1", "512M"}) {

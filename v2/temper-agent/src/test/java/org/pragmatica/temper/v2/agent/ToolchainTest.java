@@ -24,7 +24,7 @@ class ToolchainTest {
 
     @Test
     void theAgentReadsTheDefinitionTheProvisionerInstallsFrom() throws Exception {
-        assertThat(ToolchainFile.ENVIRONMENT).as("<<the packed resource is the file temper-provision reads>>")
+        assertThat(ToolchainFile.ENVIRONMENT).as("<<the packed resource is the file setup-builder reads>>")
                                              .isEqualTo(Toolchain.parse(Files.readString(DEFINITION)).unwrap());
     }
 

@@ -13,11 +13,11 @@ place that writes a number is emit(); it rejects anything that is not a non-nega
   get <term>   memtotal L t_L S S_min C P A m_ppm arc_cap reserve watermark disk_floor min_free_kbytes watermark_scale_factor provisional_count overlap
                (overlap, C17: the one OPTIONAL term, the ARC bytes held in slab caches flagged reclaimable; absent from the file it exits 84
                terms-optional-absent, never a default, so a caller reads "not measured yet" by the code alone and keeps the upper bound)
-               (provisional_count: how many of m and the terms are provisional; seed-host refuses a move while it is above 0)
+               (provisional_count: how many of m and the terms are provisional)
   sha256       prints the sha-256 of the terms file (its bytes as they are on disk, not parsed): the ONLY agent-side terms hasher
   derive q | bmax | h_nominal | headroom_base | agent memory_max|xmx|non_heap|git_max | temperd memory_max|memory_min|xmx
   live total | free | kreclaimable
-  check        prints nothing; refuses a file whose Q (derive q) is below Q_min or whose S is below S_min (#501 F2: seed-host's live invariant, read here too)
+  check        prints nothing; refuses a file whose Q (derive q) is below Q_min or whose S is below S_min (#501 F2)
   schema       prints the one schema version this program parses
 
 A terms file names one `host` (a pet: bigboy and today's cloud builders) or one `profile` (cattle design 2.2: a server type, the file
@@ -29,7 +29,7 @@ The terms file is /etc/temper/terms. Three seams exist for tests and are refused
 non-root caller can use them: --terms-file <path> (get, derive, check, sha256), --meminfo-file <path> (derive, check, live) and
 --root <directory> (measure: /proc and /sys are read below it).
 --terms-file is not a mode: every derive and check still reads live.
-check_candidate(raw, where, host_root) is the in-process form of `check` for a caller that holds terms BYTES not yet written (temper-provision, #501 F1):
+check_candidate(raw, where, host_root) is the in-process form of `check` for a caller that holds terms BYTES not yet written:
 the same parse, validation, memtotal-drop (live from <host_root>/proc/meminfo; a fake root holds its own) and invariants, no seam, so it serves a root caller;
 it raises Refusal and prints nothing.
 
@@ -51,7 +51,7 @@ INT64_MAX = 2**63 - 1
 MIB = 1 << 20
 # C-SWITCH-R8: the file's memtotal is a floor (a multiple of 256 MiB), never a byte-exact measurement.
 MEMTOTAL_STEP = 256 * MIB
-# #501 F2: the least Q a host may book, the same floor seed-host's check_terms holds (ops/v2/provision/seed-host Q_MIN); check refuses below it.
+# #501 F2: the least Q a host may book; check refuses below it.
 Q_MIN = 8 << 30
 
 TERM_NAMES = ("arc_cap", "L", "t_L", "S", "S_min", "C", "P", "reserve", "watermark", "A", "disk_floor")
@@ -497,8 +497,7 @@ def closed_sum(terms):
 
 
 def check_invariants(terms):
-    """#501 F2: the file books a lawful host, the invariant seed-host's check_terms refuses live (Q >= Q_min, S >= S_min), so a file that
-    passes `check` passes it too (the #488 class: merged green, refused only on a live host)."""
+    """#501 F2: the file books a lawful host, Q >= Q_min and S >= S_min."""
     q = closed_sum(terms)
     if q < Q_MIN:
         refuse(83, "terms-q-small", "Q %d (memtotal - arc_cap - L - S - reserve - watermark) is below Q_min %d" % (q, Q_MIN))
@@ -606,7 +605,7 @@ def derive_value(terms, words):
     if owner == "agent":
         return agent_value(term_value(terms, "A"), field)
     # temperd still sizes its heap at 75 % of MemoryMax: it is NOT under the C-439 invariant, because its non-heap peak needs Terra and
-    # Postgres to measure, which a v2-direct test cannot start (#440). Refusing here would stop temper-install on every host, so it waits.
+    # Postgres to measure, which a v2-direct test cannot start (#440). Refusing here would stop the setup of every host, so it waits.
     base = term_value(terms, "C")
     return bound(floor_mib(base) if field == "xmx" else base)
 

@@ -60,11 +60,11 @@ class ServiceUnitTest {
     }
 
     @Test
-    void unit_carriesNoKey_andNamesTheHost() throws Exception {
+    void unit_carriesNoKey_andReadsItFromRootsFile() throws Exception {
         var lines = unit();
 
         assertThat(lines).noneMatch(line -> line.contains("TEMPER_AGENT_KEY"));
-        assertThat(lines).contains("EnvironmentFile=/etc/temper/agent.env", "Environment=TEMPER_AGENT_HOST=%H");
+        assertThat(lines).contains("EnvironmentFile=/etc/temper/agent.env");
     }
 
     @Test

@@ -1,4 +1,4 @@
-package org.pragmatica.temper.v2.ops.install;
+package org.pragmatica.temper.v2.ops.release;
 
 import java.nio.file.Files;
 import java.nio.file.Path;

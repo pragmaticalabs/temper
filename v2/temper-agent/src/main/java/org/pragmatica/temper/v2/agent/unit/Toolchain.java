@@ -9,7 +9,7 @@ import org.pragmatica.temper.v2.agent.seam.HostTable;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 
 
-/// The job unit's toolchain (#330), parsed from the ONE definition `ops/v2/provision/toolchain`, which `temper-provision` installs from and this
+/// The job unit's toolchain (#330), parsed from the ONE definition `ops/v2/provision/toolchain`, which `setup-builder` installs from and this
 /// module packs as the resource `toolchain` (read by `adapter.ToolchainFile`): the provisioner and the unit cannot name two Mavens or two Javas. The unit gets
 /// `JAVA_HOME` and a `PATH` that lists the JDK's and Maven's `bin` first, then the standard locations (git, and the coreutils `job.sh` calls, are the host's).
 /// A definition without its `root`, `maven` or `java` line, is a failure, never a guessed path.

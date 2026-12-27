@@ -14,7 +14,7 @@ All of it belongs to `temper`, nothing needs root:
 
 Read-only here is protection against a mistake, not against a job: jobs run as the same user.
 
-This directory stands outside `ops/v2/provision` on purpose: what runs there runs as root and writes only through `root-io`; `make.py` is run as `temper`, never as root.
+`make.py` is run as `temper`, never as root.
 
 ## What may be in it
 - Every release that a green build downloaded from Central, checked against Central's checksum.

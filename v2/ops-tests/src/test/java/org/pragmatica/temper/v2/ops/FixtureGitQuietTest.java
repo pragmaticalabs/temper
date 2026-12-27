@@ -1,12 +1,11 @@
-package org.pragmatica.temper.v2.ops.provision;
+package org.pragmatica.temper.v2.ops;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
+import java.util.ArrayList;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -14,26 +13,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// files under `.git` (objects/maintenance.lock) while a test walks the tree (NoSuchFileException). The invariant is that no background
 /// git process runs in any fixture repo, so every fixture repo is configured quiet when it is created.
 class FixtureGitQuietTest {
-    static final List<String[]> QUIET = List.of(new String[] {"gc.auto", "0"}, new String[] {"maintenance.auto", "false"}, new String[] {"gc.autoDetach", "false"});
-
-    @TempDir
-    Path work;
-
-    @Test
-    void theProvisionFixtureRepoRunsNoBackgroundGit() throws Exception {
-        var f = new ProvisionFixture(work);
-
-        for (var q : QUIET) {
-            assertThat(f.srcGit("config", "--get", q[0]).out().trim()).as("<<provision src " + q[0] + ">>").isEqualTo(q[1]);
-        }
-    }
-
     /// A fixture repo anywhere in the reactor: any test source that runs `git init` (a `"init"` argument) must name the quiet settings.
     /// A new fixture helper without them goes red here.
     @Test
     void everyFixtureGitHelperInTheReactorNamesTheQuietSettings() throws IOException {
         var reactor = Path.of("..").toAbsolutePath().normalize();
-        var offenders = new java.util.ArrayList<String>();
+        var offenders = new ArrayList<String>();
 
         try (var modules = Files.list(reactor)) {
             for (var module : (Iterable<Path>) modules.filter(m -> Files.isDirectory(m.resolve("src/test/java")))::iterator) {

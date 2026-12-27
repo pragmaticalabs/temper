@@ -12,7 +12,7 @@ public sealed interface ConfigError extends Cause {
         MISSING_STATE_DIR("No state directory: set TEMPER_AGENT_DIR or HOME"),
         MISSING_UID("The job uid is missing: set TEMPER_AGENT_UID to the numeric uid the agent and its jobs run as"),
         MISSING_JOB_SCRIPT("The job script is missing: set TEMPER_AGENT_JOB_SCRIPT to the absolute path of job.sh"),
-        MISSING_GIT_MAX("The git limit is missing or no positive byte count: set TEMPER_AGENT_GIT_MAX to the figure agent-install writes into agent-limits.env");
+        MISSING_GIT_MAX("The git limit is missing or no positive byte count: set TEMPER_AGENT_GIT_MAX to the figure setup-builder writes into agent-limits.env");
         private final String message;
         General(String message) {
             this.message = message;

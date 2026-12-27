@@ -114,7 +114,7 @@ class WiringTest {
     }
 
     /// v302 F1: HttpRequest.Builder.header throws `invalid header value: "<the key>"` for a control character, uncaught, so the
-    /// stack trace would print the key. A key is printable ASCII without spaces (every temper-keys key is 64 such characters).
+    /// stack trace would print the key. A key is printable ASCII without spaces (every controller key is 64 such characters).
     @Test
     void aKeyOutsidePrintableAscii_isRefusedAsAuth_andTheMessageNeverHoldsIt() {
         for (var bad : List.of(KEY + "\u0001", "s3cret\u007Fkey", "s3cret\tkey", "s3cret key", "s3cret\u00e9key")) {

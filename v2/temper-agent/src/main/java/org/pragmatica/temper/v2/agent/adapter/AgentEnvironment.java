@@ -24,7 +24,7 @@ import static org.pragmatica.lang.Result.success;
 /// | Variable | Meaning |
 /// |---|---|
 /// | `TEMPER_AGENT_KEY` | the agent's Terra API key (required) |
-/// | `TEMPER_AGENT_HOST` | the host's name (required; the unit sets it from `%H`) |
+/// | `TEMPER_AGENT_HOST` | the host's name (required; the name the controller gave it) |
 /// | `TEMPER_AGENT_CONTROLLER_URL` | the controller, default `http://127.0.0.1:8443` |
 /// | `TEMPER_AGENT_CONTROLLER_PIN` | the SHA-256 of the controller's certificate; required with an https URL, which any other machine needs |
 /// | `TEMPER_AGENT_FAULT` | a fault point's name, for the S3A kill matrix |
@@ -61,7 +61,7 @@ public sealed interface AgentEnvironment {
                      .map(plain -> plain.withToolchain(ToolchainFile.ENVIRONMENT));
     }
 
-    /// The memory limit of `git` in bytes: agent-install's figure (temper-terms `derive agent git_max`), with no default, so an agent without it does not start.
+    /// The memory limit of `git` in bytes: setup-builder's figure (temper-terms `derive agent git_max`), with no default, so an agent without it does not start.
     static Result<Long> gitMax(Map<String, String> env) {
         return present(env, GIT_MAX).toResult(ConfigError.General.MISSING_GIT_MAX)
                       .flatMap(text -> HostText.count(GIT_MAX, text).mapError(_ -> ConfigError.General.MISSING_GIT_MAX))

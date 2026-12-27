@@ -6,7 +6,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/// The command list of the ONE toolchain definition (`ops/v2/provision/toolchain`, #330): the line `provisioned C...` (installed by temper-provision) and the line `essential C...` (a
+/// The command list of the ONE toolchain definition (`ops/v2/provision/toolchain`, #330): the line `provisioned C...` (installed by setup-builder) and the line `essential C...` (a
 /// Debian essential package: the provisioner installs nothing for them). The tests drive job.sh's preflight from these lists, never from a list of their own.
 final class ToolchainCommands {
     static final Path DEFINITION = Path.of("..", "..", "ops", "v2", "provision", "toolchain");

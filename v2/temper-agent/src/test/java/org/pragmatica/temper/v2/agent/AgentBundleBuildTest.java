@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// INSTALL A1 (C-INSTALL-PLAN, GAP-4): the agent bundle `agent-<TIP>.tar` is a build output of this module, next to the jar: exactly the three
-/// files the agent runs from `~temper/.temper/agent/` (`agent.jar`, `job.sh`, `temper-terms`), plus its `.sha256`, which `agent-install` checks
+/// files the agent runs from `~temper/.temper/agent/` (`agent.jar`, `job.sh`, `temper-terms`), plus its `.sha256`, which `setup-builder` checks
 /// before it unpacks anything. The shade jar alone lacks `job.sh` and `temper-terms` (design 1005). Runs in `integration-test`, after `package`, as
 /// AgentJarBuildTest does. The tar is read here by its own 512-byte headers, so the test needs no tar program and no archive library.
 class AgentBundleBuildTest {
@@ -92,7 +92,7 @@ class AgentBundleBuildTest {
         var files = byName(bundle());
 
         assertThat(files.get("job.sh").mode() & 0111).as("job.sh runs as the unit's script").isEqualTo(0111);
-        assertThat(files.get("temper-terms").mode() & 0111).as("temper-terms is run by agent-install and by the agent").isEqualTo(0111);
+        assertThat(files.get("temper-terms").mode() & 0111).as("temper-terms is run by setup-builder and by the agent").isEqualTo(0111);
         assertThat(files.get("agent.jar").mode() & 0111).isZero();
     }
 

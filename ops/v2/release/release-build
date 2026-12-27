@@ -61,9 +61,9 @@ printf 'MemTotal: %s kB\nMemFree: %s kB\nKReclaimable: 0 kB\n' $((memtotal / 102
 xmx=$(timeout 120 python3 -I "$smoke/temper-terms" derive agent xmx --terms-file "$terms" --meminfo-file "$smoke/meminfo" 2>"$in/terms.err") \
   || fail "the built temper-terms failed the smoke derive: $(head -3 "$in/terms.err")"
 [[ "$xmx" =~ ^[0-9]+$ ]] || fail "the built temper-terms derived '$xmx', not a count"
-# The Terra archive (#301 B3): it is what temper-install controller unpacks, so its bytes are smoked too, not only its checksum. unzip -t (every
+# The Terra archive (#301 B3): it is what setup-controller unpacks, so its bytes are smoked too, not only its checksum. unzip -t (every
 # CRC); the entries the archive layout has (read from the 6545c85c8 release); SHA256SUMS states exactly lib/'s files with their hashes (what
-# temper-install checks); temperd's own jar in lib/ says Implementation-Version = SHA (v2/temperd/pom.xml stamps -Dtemper.tip).
+# setup-controller unpacks); temperd's own jar in lib/ says Implementation-Version = SHA (v2/temperd/pom.xml stamps -Dtemper.tip).
 zip=$release_dir/temperd-terra.zip
 unzip -tq "$zip" > "$in/unzip.out" 2>&1 || fail "temperd-terra.zip fails unzip -t: $(head -3 "$in/unzip.out")"  # guard:zip-test
 zipcheck=$(python3 -I - "$zip" "$sha" 2>&1 <<'PY'
@@ -93,16 +93,11 @@ PY
 # terra-<pin12>.tar: the Terra repository, tarred in a fixed order with fixed owner and time. Its jars are rebuilt when GitHub's cache of the pin is
 # gone, so two releases at one pin may differ in jar bytes; the record names the tar's own hash.
 terra_py() {
-  TERRA_NAMES="$wd/ops/v2/release/terra-names" python3 -B -I -S - "$@" <<'PY'
+  python3 -B -I -S - "$@" <<'PY'
 import hashlib, os, re, sys, tarfile
 mode, pin, where = sys.argv[1], sys.argv[2], sys.argv[3]
 def fail(why):
     print(why); sys.exit(1)
-# THE terra path rule (C-383d): ops/v2/release/terra-names of this checkout judges every member name with the predicate install-terra applies on the host (one predicate, imported there, never copied)
-def names_ok(names):
-    import subprocess
-    r = subprocess.run([sys.executable, "-B", "-I", "-S", os.environ["TERRA_NAMES"]], input="\0".join(names).encode("utf-8", "surrogateescape"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if r.returncode != 0: fail(r.stdout.decode("utf-8", "replace").strip() or "terra-names failed")  # pyguard:terra-names
 def check(files):
     """files: {relative path: bytes}; SOURCE-SHA is the pin and SHA256SUMS lists exactly the jars, each with its hash"""
     if files.get("SOURCE-SHA") != (pin + "\n").encode(): fail("SOURCE-SHA is not the pin %s" % pin)
@@ -126,7 +121,6 @@ if mode == "make":  # make TAIL OUT: check the tree, write the fixed-order tar
             if os.path.islink(path): fail("%s is a link" % path)
             files[os.path.relpath(path, where)] = open(path, "rb").read()
     n = check(files)
-    names_ok(sorted(dirs | set(files)))
     with tarfile.open(sys.argv[4], "w", format=tarfile.GNU_FORMAT) as t:
         for name in sorted(dirs | set(files)):
             ti = tarfile.TarInfo(name); ti.uid = ti.gid = 0; ti.uname = ti.gname = ""; ti.mtime = 0
@@ -138,7 +132,6 @@ if mode == "make":  # make TAIL OUT: check the tree, write the fixed-order tar
 else:  # check TAR: the tar's own bytes
     t = tarfile.open(where, "r:")
     files = {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isreg()}
-    names_ok([m.name for m in t.getmembers()])
     n = check(files)
 print("%d jars match SHA256SUMS at pin %s" % (n, pin[:12]))
 PY

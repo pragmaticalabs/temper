@@ -239,7 +239,7 @@
                             </target>
                         </configuration>
                     </execution>
-                    <!-- INSTALL C1: the release file RELEASE-<TIP>.sha256 over the terra archive (target/release/), which `temper-install controller` checks. -->
+                    <!-- INSTALL C1: the release file RELEASE-<TIP>.sha256 over the terra archive (target/release/), which `setup-controller` checks. -->
                     <execution>
                         <id>release-sha256</id>
                         <phase>verify</phase>
