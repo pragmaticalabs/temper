@@ -26,7 +26,10 @@ import static org.pragmatica.lang.Option.some;
 /// key 31, a missing route 30), every ticket terminal, or the deadline (24 when a ticket is then host-silent, else 20). The end
 /// always yields a `WaitResult`, through the protocol's own factory: the result file is the contract of every exit (F3).
 public sealed interface Waiter {
-    Duration POLL = Duration.ofSeconds(60);
+    /// How late a wait may notice an end. One read of one ticket is one small request.
+    Duration POLL = Duration.ofSeconds(3);
+    /// The pause while a read of a subject fails: `unreachLimit` failures in a row must outlast a restart of the controller.
+    Duration RETRY = Duration.ofSeconds(60);
 
     static Result<WaitResult> run(WaitSpec spec,
                                   InstantSource clock,
@@ -72,10 +75,19 @@ public sealed interface Waiter {
                     return finish(WaitEnd.DEADLINE, subjects);
                 }
 
-                sleeper.sleep(remaining.compareTo(POLL) < 0
+                var pause = pause(subjects);
+
+                sleeper.sleep(remaining.compareTo(pause) < 0
                               ? remaining
-                              : POLL);
+                              : pause);
             }
+        }
+
+        private static Duration pause(List<SubjectState> subjects) {
+            return subjects.stream()
+                           .anyMatch(subject -> !subject.terminal() && subject.failures() > 0)
+                   ? RETRY
+                   : POLL;
         }
 
         private Round poll(List<SubjectState> subjects) {

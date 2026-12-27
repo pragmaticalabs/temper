@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.cli;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -13,9 +14,12 @@ import org.pragmatica.lang.Unit;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.cli.adapter.GitSources;
 import org.pragmatica.temper.v2.cli.adapter.ProtocolSubmitCodec;
+import org.pragmatica.temper.v2.cli.wait.Parent;
 import org.pragmatica.temper.v2.cli.wait.Reads;
 import org.pragmatica.temper.v2.cli.wait.TicketReading;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.verdict.FailureKind;
+import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -26,18 +30,54 @@ class SubmitVerbsTest {
     private static final String HEAD = "0123456789abcdef0123456789abcdef01234567";
     private static final String BLOB = "b".repeat(64);
     private static final int CAP = 64 << 20;
+    private static final Instant T0 = Instant.parse("2026-12-05T10:00:00Z");
 
     @TempDir
     Path directory;
 
     private Sources realSources;
     private final List<String> calls = new ArrayList<>();
+    private final List<Option<Verdict>> readings = new ArrayList<>();
+    private Instant now = T0;
     private final List<String> bundled = new ArrayList<>();
     private final List<String> submitted = new ArrayList<>();
     private final List<String> held = new ArrayList<>();
     private Result<Sources.Bundle> bundle = Result.success(Sources.Bundle.bundle(HEAD, new byte[]{1, 2, 3}));
     private Result<String> uploadAnswer = Result.success(BLOB);
     private Result<String> submitAnswer = Result.success("{\"id\":\"t-9\",\"dedup\":false,\"text\":\"ticket t-9\"}");
+
+    @Test
+    void withWait_theAnswerIsTheTicketAndItsResult_withinSecondsOfTheEnd() {
+        readings.addAll(List.of(Option.none(), Option.none(), Option.some(Verdict.Failed.failed(FailureKind.TESTS))));
+
+        var answer = waiting("30");
+
+        assertThat(answer.code()).isEqualTo(10);
+        assertThat(answer.out()).startsWith("ticket t-9\n").contains("(exit 10)").contains("t-9 failed tests");
+        assertThat(calls).containsExactly("upload 3", "submit", "read t-9@0", "read t-9@3", "read t-9@6");
+    }
+
+    @Test
+    void withWait_aPassedBuildExits0_andOneStillRunningAtTheLimitExits20() {
+        readings.add(Option.some(Verdict.Passed.passed()));
+        assertThat(waiting("30").code()).isZero();
+
+        readings.set(0, Option.none());
+        assertThat(waiting("2").code()).isEqualTo(20);
+        assertThat(Duration.between(T0, now)).isEqualTo(Duration.ofMinutes(2));
+    }
+
+    @Test
+    void aWrongWait_isRefusedBeforeAnythingIsSent() {
+        assertThat(waiting("soon").code()).isEqualTo(30);
+        assertThat(waiting("0").code()).isEqualTo(30);
+        assertThat(calls).isEmpty();
+    }
+
+    private Cli.Answer waiting(String minutes) {
+        return run("build", "--src", "work", "--repo", "pragmaticalabs/temper", "--lane", "lane-a", "--mem", "8", "--mem-reason", "needs 8",
+                   "--tests", "FooTest", "--deadline", "15", "--wait", minutes, "--", "test", "-pl", "v2", "-am");
+    }
 
     @Test
     void build_bundlesUploadsThenSubmitsASpecNamingTheHeadAndTheBlob() {
@@ -612,17 +652,26 @@ class SubmitVerbsTest {
                        new Reads() {
                            @Override
                            public Result<TicketReading> ticket(String ticketId) {
-                               throw new AssertionError("a submit never polls");
+                               assertThat(readings).as("a submit without --wait never polls").isNotEmpty();
+                               calls.add("read " + ticketId + "@" + Duration.between(T0, now).toSeconds());
+
+                               return Result.success(TicketReading.ticketReading(readings.size() == 1 ? readings.getFirst() : readings.removeFirst(),
+                                                                                 Option.none(),
+                                                                                 Option.none()));
                            }
 
                            @Override
                            public Result<List<String>> alarms() {
-                               throw new AssertionError("a submit never polls");
+                               return Result.success(List.of());
                            }
                        },
-                       () -> Instant.parse("2026-12-05T10:00:00Z"),
-                       _ -> Unit.unit(),
-                       Option::none,
+                       () -> now,
+                       pause -> {
+                           now = now.plus(pause);
+
+                           return Unit.unit();
+                       },
+                       () -> Option.some(Parent.parent(4242, T0)),
                        (_, _) -> Result.success(Unit.unit()),
                        new Sources() {
                            @Override

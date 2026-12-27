@@ -157,6 +157,18 @@ public sealed interface WaitVerb {
                                            .map(_ -> result));
     }
 
+    /// The wait of a submit with `--wait`: the same engine on the ticket just made, and no result file.
+    static Cli.Answer follow(String ticketId, Duration deadline, Env env) {
+        return Waiter.run(WaitSpec.waitSpec(List.of(ticketId),
+                                            deadline,
+                                            WaitSpec.DEFAULT_UNREACH),
+                          env.clock(),
+                          env.sleeper(),
+                          env.parents(),
+                          env.reads())
+                     .fold(Cli::failed, WaitVerb::answer);
+    }
+
     private static Cli.Answer answer(WaitResult result) {
         return Cli.Answer.answer(result.code(),
                                  "wait " + result.outcome()
