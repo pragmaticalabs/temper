@@ -40,11 +40,12 @@ public sealed interface HostSilence {
                    .live() && silence(host, clock).isPresent();
     }
 
-    /// Reservation and offers: an ACTIVE host that is not `STALE`, has a live epoch, does not report an unreadable OOM window
+    /// Reservation and offers: an ACTIVE host, or a DRAINING one (the walk gives it only the tickets pinned to it, [Ticket#waitsFor]), that is not `STALE`, has a live epoch, does not report an unreadable OOM window
     /// (C-S2-ALARM-INTEG: the admission refusal that goes with the `window-unreadable(h)` alarm) and does not report an unknown headroom
     /// (the same refusal for `headroom-unknown(h)`: an `--exclusive` ticket needs no `free`, and it must not land on a host whose capacity is unread).
     static boolean offerable(Host host, ReadClock clock) {
-        return host.state() == HostState.ACTIVE
+        return host.state()
+                   .live()
                && host.liveEpoch()
                       .isPresent()
                && silence(host, clock).isEmpty()

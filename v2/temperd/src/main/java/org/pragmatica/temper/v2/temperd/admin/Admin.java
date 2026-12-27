@@ -90,7 +90,7 @@ public interface Admin {
         }
     }
 
-    /// `ACTIVE -> DRAINING`: no offers.
+    /// `ACTIVE -> DRAINING`: no offers but of tickets pinned to it.
     Promise<Acted> drain(HostCommand command);
     /// `DRAINING -> ACTIVE`.
     Promise<Acted> undrain(HostCommand command);

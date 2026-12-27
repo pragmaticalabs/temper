@@ -41,17 +41,22 @@ ADDRESS = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?")
 
 BACKUP = """#!/bin/sh
 # one dump of the controller's database; the last 14 are kept. PostgreSQL writes to the same disk and must not run out of it: a dump is made only where twice
-# the database's size is free (the dump is about as large as the database at most), and older dumps go first, all but the newest.
+# the database's size is free (the dump is about as large as the database at most), and older dumps go first, all but the newest,
+# but only when that makes the room.
 set -eu
 umask 077
 cd %s
+rm -f .part
 trap 'rm -f .part' EXIT
 need=$(( $(psql -tAc "SELECT pg_database_size('temper')" temper) * 2 ))
-enough() { [ "$(df --output=avail -B1 . | tail -n 1)" -ge "$need" ]; }
-for old in $(ls -1 | grep '^temper-.*[.]dump$' | sort | head -n -1); do
-    enough || rm -- "$old"
+older=$(ls -1 | grep '^temper-.*[.]dump$' | sort | head -n -1)
+spare=$(for old in $older; do stat -c %%s "$old"; done | awk '{ sum += $1 } END { printf "%%.0f", sum }')
+enough() { [ $(( $(df --output=avail -B1 . | tail -n 1) + $1 )) -ge "$need" ]; }
+enough "$spare" || { echo "no dump: less than $need bytes are free, also without the older dumps" >&2; exit 1; }
+for old in $older; do
+    enough 0 || rm -- "$old"
 done
-enough || { echo "no dump: less than $need bytes are free" >&2; exit 1; }
+enough 0 || { echo "no dump: less than $need bytes are free" >&2; exit 1; }
 pg_dump --format=custom --file=.part temper
 mv .part "temper-$(date -u +%%Y%%m%%dT%%H%%M%%SZ).dump"
 ls -1 temper-*.dump | sort -r | tail -n +15 | xargs -r rm --
@@ -61,11 +66,15 @@ CREATED = "--owner temper --template template0 --encoding UTF8 --locale C.UTF-8"
 
 RESTORE = """#!/bin/sh
 # temper-restore <dump>: the controller's database becomes what the dump holds; all that came after it is lost. The controller stays stopped.
-# The dump is read into a database of its own first, so a broken one changes nothing.
+# The dump is read into a database of its own first, so a broken one changes nothing. That one
+# lies beside the present database: twice the present size must be free for it. MARKED GUESS: a dump's own size does not tell how large it becomes.
 set -eu
 [ $# = 1 ] && [ -f "$1" ] || { echo "usage: temper-restore <dump>" >&2; exit 1; }
 pg() { ( cd / && exec setpriv --reuid postgres --regid postgres --init-groups "$@" ); }
 pg dropdb --if-exists temper_restored
+need=$(( $(pg psql -tAc "SELECT pg_database_size('temper')" temper) * 2 ))
+[ "$(df --output=avail -B1 /var/lib/postgresql | tail -n 1)" -ge "$need" ] || { echo "nothing was changed: less than $need bytes are free" >&2; exit 1; }
+trap 'pg dropdb --if-exists temper_restored 2>/dev/null' EXIT
 pg createdb %s temper_restored
 pg pg_restore --exit-on-error --dbname temper_restored < "$1"
 systemctl stop temperd.service temper-backup.service
@@ -202,13 +211,15 @@ def start(target, java, pin):
     before = os.path.realpath(CURRENT) if os.path.islink(CURRENT) else None
     if before not in (None, target):
         say("a dump of the database before the update")
+        ran = run("systemctl", "show", "-p", "ActiveState", "--value", UNIT).strip() in ("active", "activating")
         run("systemctl", "stop", UNIT)
         try:
             run("systemctl", "start", "temper-backup.service")
         except Refused:
-            run("systemctl", "start", UNIT)
-            raise Refused("the update needs a dump and none could be written; the old controller runs again. The dump's log ends with:\n"
-                          + run("journalctl", "-n", "10", "--no-pager", "-o", "cat", "-u", "temper-backup.service"))
+            if ran:  # a stopped one may stand before a database put back from a dump, whose tables it would change again
+                run("systemctl", "start", UNIT)
+            raise Refused("the change of the release needs a dump and none could be written; the old controller %s. The dump's log ends with:\n"
+                          % ("runs again" if ran else "stays stopped") + run("journalctl", "-n", "10", "--no-pager", "-o", "cat", "-u", "temper-backup.service"))
     new = land(UNITS + UNIT, unit(java))
     link(CURRENT, target)
     run("systemctl", "daemon-reload")

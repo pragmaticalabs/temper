@@ -103,9 +103,15 @@ def installed(package):
     return said[1] if len(said) == 2 and said[0] in ("ii", "hi") else None  # hi: installed, and held at its version
 
 
-def install(wanted):
-    """packages from apt. A new server runs its own apt for some minutes after its first start: 10 minutes for its lock, which dpkg does not wait for itself."""
+def finish_broken_off():
+    """what an interrupted run of apt left unpacked. A new server runs its own apt for some minutes after its first start: 10 minutes for its lock, which dpkg does
+    not wait for itself."""
     until("what an interrupted run left half installed cannot be finished", 60, 10, lambda: run("dpkg", "--configure", "-a"))
+
+
+def install(wanted):
+    """packages from apt"""
+    finish_broken_off()
     until("the package lists cannot be read", 60, 10, lambda: run("apt-get", "update", "--error-on=any"))
     run("apt-get", "-o", "DPkg::Lock::Timeout=600", "install", "-y", "--no-install-recommends", *wanted)
 
