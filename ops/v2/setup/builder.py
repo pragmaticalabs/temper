@@ -148,7 +148,7 @@ def check_name(host):
 
 def check_disk(floor):
     """the agent takes no job while less than the floor is free where jobs write, and says so nowhere else; a first setup itself writes there too"""
-    if not os.path.exists("/home/%s/.config/systemd/user/%s" % (USER, UNIT)):  # the last thing a setup writes
+    if not os.path.exists(AGENT_ENV):  # once the code is used, a run after a broken-off one has part of it on the disk already
         floor += SETUP_DISK
     for path in ("/home", payload("docker-root").decode().strip()):
         while not os.path.isdir(path):
@@ -237,6 +237,9 @@ def installed(package):
 
 
 def packages():
+    # Before the look at what is installed: a Docker of the machine's own whose upgrade was broken off is finished, not taken for none and replaced.
+    # A new server runs its own apt for some minutes after its first start: 10 minutes for its lock, which dpkg does not wait for itself.
+    until("what an interrupted run left half installed cannot be finished", 60, 10, lambda: run("dpkg", "--configure", "-a"))
     version = installed("docker-ce")
     wanted = [p for p in PACKAGES if not installed(p)] + ["%s=%s" % (p, version or DOCKER_VERSION) for p in DOCKER_PACKAGES if not installed(p)]
     if not wanted:
@@ -248,8 +251,6 @@ def packages():
         land("/etc/apt/keyrings/temper-docker.asc", key)
         land("/etc/apt/sources.list.d/temper-docker.list",
              "deb [arch=amd64 signed-by=/etc/apt/keyrings/temper-docker.asc] https://download.docker.com/linux/ubuntu noble stable\n")
-    # A new server runs its own apt for some minutes after its first start: 10 minutes for its lock, which dpkg does not wait for itself.
-    until("what an interrupted run left half installed cannot be finished", 60, 10, lambda: run("dpkg", "--configure", "-a"))
     until("the package lists cannot be read", 60, 10, lambda: run("apt-get", "update", "--error-on=any"))
     run("apt-get", "-o", "DPkg::Lock::Timeout=600", "install", "-y", "--no-install-recommends", *wanted)
 
