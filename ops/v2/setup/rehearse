@@ -69,6 +69,9 @@ def fresh_poll():
     return None
 
 
+# GitHub's image names its own user's directories (XDG_RUNTIME_DIR, XDG_CONFIG_HOME) there for every account; a new server has Ubuntu's file: the PATH alone
+subprocess.run(["sudo", "tee", "/etc/environment"], check=True, stdout=subprocess.DEVNULL, text=True,
+               input='PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin"\n')
 program, work = os.path.abspath(sys.argv[1]), sys.argv[2]
 failed = []
 certificate, private = work + "/cert.pem", work + "/key.pem"
