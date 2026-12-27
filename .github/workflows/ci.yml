@@ -516,7 +516,7 @@ jobs:
   # or cancelled is not green: no job it needs has an `if`, so a skip can only mean something upstream went wrong. The heavy jobs are not needed here.
   # A builder is set up for real: the runner is a fresh Ubuntu 24.04 machine with systemd, so ops/v2/setup's program runs on it as the owner runs it on
   # a new server, against a stand-in controller (ops/v2/setup/rehearse). The Terra repository is the real one, taken from a file instead of the release.
-  setup-builder:
+  setup:
     needs: [scope]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -541,23 +541,29 @@ jobs:
         if: needs.scope.outputs.code == 'true' && steps.terra-cache.outputs.cache-hit != 'true'
         run: v2/ci/terra-build.sh v2/ci/terra-pin "$RUNNER_TEMP/terra-repo"
 
-      - name: Pack setup-builder
+      - name: Pack setup-builder and setup-controller
         if: needs.scope.outputs.code == 'true'
         run: |
           tip=$(git rev-parse HEAD)
-          mvn -B -ntp -Dmaven.repo.local=.m2-local -f v2/pom.xml package -pl temper-agent -am -DskipTests -Djbct.skip=true -Dtemper.tip="$tip" \
+          mvn -B -ntp -Dmaven.repo.local=.m2-local -f v2/pom.xml package -pl temper-agent,temperd,temper-cli -am -DskipTests -Djbct.skip=true -Dtemper.tip="$tip" \
             -Dmaven.repo.local.tail="$RUNNER_TEMP/terra-repo"
           tar -cf "$RUNNER_TEMP/terra.tar" -C "$RUNNER_TEMP/terra-repo" .
-          ops/v2/setup/pack "v2/temper-agent/target/agent-$tip.tar" "$tip" "$(tr -d '[:space:]' < v2/ci/terra-pin)" "file://$RUNNER_TEMP/terra.tar" \
+          ops/v2/setup/pack builder "v2/temper-agent/target/agent-$tip.tar" "$tip" "$(tr -d '[:space:]' < v2/ci/terra-pin)" "file://$RUNNER_TEMP/terra.tar" \
             "$RUNNER_TEMP/terra.tar" "$RUNNER_TEMP/setup-builder"
+          zip=v2/temperd/target/release/temperd-terra.zip
+          ops/v2/setup/pack controller "$zip" "$tip" "$RUNNER_TEMP/setup-controller"
+          ops/v2/setup/pack controller "$zip" "$(printf '%040d' 1)" "$RUNNER_TEMP/setup-controller-newer"
 
-      - name: Set this machine up as a builder
+      - name: Make this machine a controller and its builder
         if: needs.scope.outputs.code == 'true'
-        run: mkdir "$RUNNER_TEMP/rehearsal" && ops/v2/setup/rehearse "$RUNNER_TEMP/setup-builder" "$RUNNER_TEMP/rehearsal"
+        run: |
+          mkdir "$RUNNER_TEMP/rehearsal"
+          ops/v2/setup/rehearse "$RUNNER_TEMP/setup-controller" "$RUNNER_TEMP/setup-controller-newer" "$RUNNER_TEMP/setup-builder" \
+            v2/temper-cli/target/temper-cli.jar "$RUNNER_TEMP/rehearsal"
 
   ci-ok:
     if: always()
-    needs: [v2, v2-ops, v2-ops-sum, setup-builder]
+    needs: [v2, v2-ops, v2-ops-sum, setup]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

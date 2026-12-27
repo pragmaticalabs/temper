@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// The images a new builder pulls (`IMAGES` in ops/v2/setup/builder.py) are a copy of the agent's `PinnedImage`: a builder without one of them fails its check
-/// jobs, and one with another digest has the wrong image. What the program does with them is shown by CI's job `setup-builder`.
+/// jobs, and one with another digest has the wrong image. What the program does with them is shown by CI's job `setup`.
 class SetupImagesTest {
     private static final Pattern DIGEST = Pattern.compile("sha256:[0-9a-f]{64}");
     private static final Path ROOT = Path.of("..", "..").toAbsolutePath().normalize();

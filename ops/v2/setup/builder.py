@@ -12,27 +12,18 @@ Builders are replaced, not updated: there is no upgrade path here. To have a mac
 Exit: 0 done, 1 refused or failed (the reason is the last line).
 """
 import hashlib
-import http.client
 import json
 import os
-import platform
 import pwd
 import re
 import secrets
-import shutil
-import ssl
-import subprocess
-import sys
-import tarfile
 import time
-import urllib.parse
-import urllib.request
-import zipfile
+
+from machine import LIB, Refused, check_machine, ended, fetched, install, installed, land, link, payload, read, run, say, status_of, tool, unpacked, until
 
 USER = "temper"
 AGENT_ENV = "/etc/temper/agent.env"
 TERMS = "/etc/temper/terms"
-LIB = "/usr/local/lib/temper-setup"
 SEEDS = "/srv/temper"
 UNIT = "temper-agent.service"
 BLOCK = 65536
@@ -50,87 +41,9 @@ CODE = re.compile(r"([a-z0-9][a-z0-9-]{0,62})\.[0-9a-f]{64}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
-class Refused(Exception):
-    pass
-
-
-def say(text):
-    print("setup-builder: " + text, flush=True)
-
-
-def payload(name):
-    with zipfile.ZipFile(os.path.dirname(os.path.abspath(__file__))) as archive:
-        return archive.read("payload/" + name)
-
-
-def run(*argv, stdin=None, ok=(0,)):
-    """the command's stdout; a command that fails is the end of the setup"""
-    done = subprocess.run(argv, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive"}, cwd="/")
-    if done.returncode not in ok:
-        said = (done.stderr or done.stdout).decode("utf-8", "replace").strip()[-800:]
-        raise Refused("`%s` failed (%d): %s" % (" ".join(argv), done.returncode, said))
-    return done.stdout.decode("utf-8", "replace")
-
-
-def until(what, attempts, pause, action):
-    """the action's answer; tried again while it is refused, because apt's lists, a registry or a starting daemon may not be ready yet"""
-    for left in range(attempts - 1, -1, -1):
-        try:
-            return action()
-        except (Refused, OSError) as failure:
-            if not left:
-                raise Refused("%s: %s" % (what, failure))
-            time.sleep(pause)
-
-
-def read(path):
-    try:
-        with open(path, encoding="utf-8") as file:
-            return file.read()
-    except FileNotFoundError:
-        return None
-
-
-def land(path, text, mode=0o644, gid=0):
-    """writes a root-owned file under a new name and renames it; True when the bytes are new"""
-    raw = text if isinstance(text, bytes) else text.encode()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    try:
-        with open(path, "rb") as file:
-            same = file.read() == raw
-    except FileNotFoundError:
-        same = False
-    part = path + ".part"
-    if os.path.lexists(part):
-        os.unlink(part)
-    with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
-        file.write(raw)
-        os.fchown(file.fileno(), 0, gid)
-        os.fchmod(file.fileno(), mode)
-        file.flush()
-        os.fsync(file.fileno())
-    os.replace(part, path)
-    return not same
-
-
-def link(path, target):
-    part = path + ".part"
-    if os.path.lexists(part):
-        os.unlink(part)
-    os.symlink(target, part)
-    os.replace(part, path)
-
-
 # ---- the machine ---------------------------------------------------------------------------------------------------------------------------
 
-def check_machine():
-    if os.geteuid() != 0:
-        raise Refused("run it as root (sudo)")
-    release = dict(line.split("=", 1) for line in (read("/etc/os-release") or "").splitlines() if "=" in line)
-    system = (release.get("ID", "").strip('"'), release.get("VERSION_ID", "").strip('"'), platform.machine())
-    if system != ("ubuntu", "24.04", "x86_64"):
-        raise Refused("a builder is Ubuntu 24.04 on x86_64, this is %s %s on %s" % system)
+def check_cgroups():
     if not os.path.exists("/sys/fs/cgroup/cgroup.controllers"):
         raise Refused("the machine does not use cgroup v2")
 
@@ -183,22 +96,7 @@ def enrol(url, pin, code, gid):
 
 
 def offer(url, pin, code, key_sha256):
-    address = urllib.parse.urlsplit(url)
-    trust = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    trust.check_hostname = False
-    trust.verify_mode = ssl.CERT_NONE  # the certificate is compared with the pin below, before anything is sent
-    link_up = http.client.HTTPSConnection(address.hostname, address.port or 443, timeout=20, context=trust)
-    try:
-        link_up.connect()
-        shown = hashlib.sha256(link_up.sock.getpeercert(binary_form=True)).hexdigest()
-        if shown != pin:
-            raise SystemExit("setup-builder: REFUSED: the controller at %s shows the certificate %s, not the given one; nothing was sent" % (url, shown))
-        link_up.request("POST", "/agent/v1/enrol", json.dumps({"code": code, "key_sha256": key_sha256}), {"Content-Type": "application/json"})
-        status = link_up.getresponse().status
-    except (ssl.SSLError, http.client.HTTPException) as failure:
-        raise Refused(str(failure))
-    finally:
-        link_up.close()
+    status = status_of(url, pin, "POST", "/agent/v1/enrol", json.dumps({"code": code, "key_sha256": key_sha256}))
     if status in (400, 403):
         os.unlink(AGENT_ENV + ".new")
         raise SystemExit("setup-builder: REFUSED: the controller refuses the code (%d): it is used, expired or replaced; make a new one" % status)
@@ -207,11 +105,6 @@ def offer(url, pin, code, key_sha256):
 
 
 # ---- packages, tools, the Terra repository -------------------------------------------------------------------------------------------------
-
-def installed(package):
-    said = run("dpkg-query", "--show", "--showformat=${db:Status-Abbrev} ${Version}", package, ok=(0, 1)).split()
-    return said[1] if len(said) == 2 and said[0] == "ii" else None
-
 
 def packages():
     version = installed("docker-ce")
@@ -225,9 +118,7 @@ def packages():
         land("/etc/apt/keyrings/temper-docker.asc", key)
         land("/etc/apt/sources.list.d/temper-docker.list",
              "deb [arch=amd64 signed-by=/etc/apt/keyrings/temper-docker.asc] https://download.docker.com/linux/ubuntu noble stable\n")
-    # A new server runs its own apt for some minutes after its first start: 10 minutes for its lock.
-    until("the package lists cannot be read", 60, 10, lambda: run("apt-get", "update", "--error-on=any"))
-    run("apt-get", "-o", "DPkg::Lock::Timeout=600", "install", "-y", "--no-install-recommends", *wanted)
+    install(wanted)
 
 
 def docker_source():
@@ -236,52 +127,10 @@ def docker_source():
     return any("download.docker.com" in line for text in texts if text for line in text.splitlines() if not line.lstrip().startswith("#"))
 
 
-def fetched(url, algorithm=None, digest=None, to=None):
-    """the bytes at the url, or with `to` a file of them; with a digest they are used only when they match it"""
-    def once():
-        summed = hashlib.new(algorithm or "sha256")
-        with urllib.request.urlopen(url, timeout=60) as answer:
-            if to is None:
-                return answer.read()
-            with open(to, "wb") as file:
-                while chunk := answer.read(1 << 20):
-                    summed.update(chunk)
-                    file.write(chunk)
-        if summed.hexdigest() != digest:
-            raise Refused("its %s is %s, not %s" % (algorithm, summed.hexdigest(), digest))
-        return None
-    return until("cannot download " + url, 3, 5, once)
-
-
-def unpacked(url, algorithm, digest, target, single):
-    """the tar at the url as the directory `target`, which appears whole or not at all. `single`: the tar's one top directory is that directory."""
-    if os.path.isdir(target):
-        return
-    say("downloading " + url.rsplit("/", 1)[1])
-    stage = os.path.join(os.path.dirname(target), ".setup-" + os.path.basename(target))
-    shutil.rmtree(stage, ignore_errors=True)
-    os.makedirs(stage + "/tree")
-    fetched(url, algorithm, digest, stage + "/tar")
-    with tarfile.open(stage + "/tar") as archive:
-        archive.extractall(stage + "/tree", filter="data")
-    if single and os.listdir(stage + "/tree") != [os.path.basename(target)]:
-        raise Refused("%s does not hold the one directory %s" % (url, os.path.basename(target)))
-    os.chmod(stage + "/tree", 0o755)
-    os.rename(stage + "/tree" + ("/" + os.path.basename(target) if single else ""), target)
-    shutil.rmtree(stage)
-
-
 def tools():
     """Maven and Java as ops/v2/provision/toolchain names them; returns the java the agent runs on"""
-    rows = [line.split() for line in payload("toolchain").decode().splitlines() if line and not line.startswith("#")]
-    root = next(row[1] for row in rows if row[0] == "root")
-    named = {row[0]: row[1:] for row in rows if row[0] in ("maven", "java")}
-    os.makedirs(root, exist_ok=True)
-    for name, url, digest in named.values():
-        unpacked(url, *digest.split(":"), os.path.join(root, name), True)
-    java = os.path.join(root, named["java"][0], "bin/java")
-    run(java, "-version")
-    run("env", "JAVA_HOME=" + os.path.dirname(os.path.dirname(java)), os.path.join(root, named["maven"][0], "bin/mvn"), "-v")
+    java = tool("java", "bin/java")
+    run("env", "JAVA_HOME=" + os.path.dirname(os.path.dirname(java)), tool("maven", "bin/mvn"), "-v")
     return java
 
 
@@ -429,6 +278,7 @@ def main(argv):
     host = CODE.fullmatch(code).group(1)
     release = dict(line.split(" ", 1) for line in payload("release").decode().splitlines())
     check_machine()
+    check_cgroups()
     account = builder_user()
     say("1/6 asking the controller to take this machine as " + host)
     enrol(url, pin, code, account.pw_gid)
@@ -452,8 +302,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    try:
-        main(sys.argv[1:])
-    except (Refused, OSError) as failure:
-        print("setup-builder: REFUSED: %s" % failure, file=sys.stderr)
-        sys.exit(1)
+    ended(main)
