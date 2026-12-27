@@ -18,6 +18,7 @@ import org.pragmatica.temper.v2.cli.wait.Parent;
 import org.pragmatica.temper.v2.cli.wait.Reads;
 import org.pragmatica.temper.v2.cli.wait.TicketReading;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.record.LostReason;
 import org.pragmatica.temper.v2.protocol.verdict.FailureKind;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
@@ -39,6 +40,7 @@ class SubmitVerbsTest {
     private final List<String> calls = new ArrayList<>();
     private final List<Option<Verdict>> readings = new ArrayList<>();
     private Instant now = T0;
+    private Result<String> undrained = Result.success("ACTIVE");
     private final List<String> bundled = new ArrayList<>();
     private final List<String> submitted = new ArrayList<>();
     private final List<String> held = new ArrayList<>();
@@ -93,7 +95,7 @@ class SubmitVerbsTest {
         var answer = opening("--wait", "2");
 
         assertThat(answer.code()).isEqualTo(20);
-        assertThat(answer.err()).endsWith("builder-1 stays as it was: its check did not pass\n");
+        assertThat(answer.err()).endsWith("builder-1 stays as it was: no build is known to have passed on it\n");
         assertThat(calls).noneMatch(call -> call.startsWith("undrain"));
     }
 
@@ -101,6 +103,41 @@ class SubmitVerbsTest {
     void openingABuilder_withoutWaiting_isRefused_andNothingIsSent() {
         assertThat(opening().code()).isEqualTo(30);
         assertThat(calls).isEmpty();
+    }
+
+    /// Only a pass opens: every other end of the check keeps the builder closed, whatever its exit code is.
+    @Test
+    void aBuilder_whoseCheckEndedOtherwise_staysClosed() {
+        for (var verdict : List.of(Verdict.Failed.failed(FailureKind.TESTS), Verdict.Cancelled.cancelled(), Verdict.Expired.expired(), Verdict.Empty.empty(),
+                                   Verdict.Undecided.undecided(), Verdict.Lost.lost(LostReason.values()[0]))) {
+            calls.clear();
+            readings.clear();
+            readings.add(Option.some(verdict));
+
+            var answer = opening("--wait", "30");
+
+            assertThat(answer.code()).as(verdict.toString()).isNotZero();
+            assertThat(calls).as(verdict.toString()).anyMatch(call -> call.startsWith("read")).noneMatch(call -> call.startsWith("undrain"));
+        }
+    }
+
+    /// `--wait` that is another flag's value waits for nothing: the submit's own 0 must not open the builder.
+    @Test
+    void openingABuilder_withWaitAsAnotherFlagsValue_isRefused_andNothingIsSent() {
+        assertThat(opening("--mem-reason", "--wait").code()).isEqualTo(30);
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void aBuilder_thatPassedButCouldNotBeOpened_keepsTheResultOfTheCheck() {
+        readings.add(Option.some(Verdict.Passed.passed()));
+        undrained = Refusal.usage("the controller says no").result();
+
+        var answer = opening("--wait", "30");
+
+        assertThat(answer.code()).isEqualTo(30);
+        assertThat(answer.out()).startsWith("ticket t-9\n").contains("(exit 0)").doesNotContain("takes jobs now");
+        assertThat(answer.err()).contains("builder-1 passed its check but is not known to be open: the controller says no");
     }
 
     private Cli.Answer opening(String... wait) {
@@ -123,7 +160,7 @@ class SubmitVerbsTest {
             public Result<String> undrain(String builder, String cause) {
                 calls.add("undrain " + builder + " " + cause);
 
-                return Result.success("ACTIVE");
+                return undrained;
             }
         })));
     }

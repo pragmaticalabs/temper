@@ -53,6 +53,32 @@ class BuilderAddTest {
         assertThat(controller.requests()).isEmpty();
     }
 
+    /// A pinned https address can be a tunnel's end on this machine: the pin alone does not make it one a new server reaches.
+    @Test
+    void aPinnedAddressOnlyThisMachineReaches_isRefused_beforeACodeIsMade() {
+        for (var url : List.of("https://127.0.0.1:18443", "https://LocalHost:18443", "https://[::1]:18443")) {
+            var answer = add(ControllerLink.controllerLink(url, Option.some(PIN)).unwrap(), "builder-1");
+
+            assertThat(answer.code()).as(url).isEqualTo(30);
+            assertThat(answer.err()).as(url).contains("a builder needs the https address");
+        }
+
+        assertThat(controller.requests()).isEmpty();
+    }
+
+    /// What `builder open` asks for after a pass.
+    @Test
+    void openingAsksTheControllerToUndrainThatBuilder() {
+        reply.set(new Reply(200, "{\"verb\":\"undrain\",\"outcome\":\"ACTIVE\"}"));
+
+        var client = ControllerClient.controllerClient(controller.link(), "k-admin", FakeController.READ);
+        var opened = ControllerBuilders.controllerBuilders(PUBLIC, client).undrain("builder-1", "ours");
+
+        assertThat(opened).isEqualTo(Result.success("ACTIVE"));
+        assertThat(controller.requests()).containsExactly("/api/v1/hosts/builder-1/undrain|k-admin");
+        assertThat(controller.queries()).containsExactly("cause=ours");
+    }
+
     @Test
     void aNameThatHasABuilder_isRefusedInTheControllersWords() {
         reply.set(new Reply(409, "{\"detail\":\"builder-1 cannot enrol-code\"}"));

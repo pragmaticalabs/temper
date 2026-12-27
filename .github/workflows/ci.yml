@@ -514,8 +514,8 @@ jobs:
 
   # The one required check (C-CI-V1-FROZEN 3). Always runs; green only when every job in `needs` succeeded. A job that was skipped
   # or cancelled is not green: no job it needs has an `if`, so a skip can only mean something upstream went wrong. The heavy jobs are not needed here.
-  # A builder is set up for real: the runner is a fresh Ubuntu 24.04 machine with systemd, so ops/v2/setup's program runs on it as the owner runs it on
-  # a new server, against a stand-in controller (ops/v2/setup/rehearse). The Terra repository is the real one, taken from a file instead of the release.
+  # A controller and its builder are set up for real: the runner is a fresh Ubuntu 24.04 machine with systemd, so ops/v2/setup's program runs on it as the owner runs it on
+  # a new server, and a build, an update and the way back run there (ops/v2/setup/rehearse). The Terra repository is the real one, taken from a file instead of the release.
   setup:
     needs: [scope]
     runs-on: ubuntu-24.04

@@ -7,11 +7,13 @@ controller, downloads Java against a digest it carries, and takes PostgreSQL fro
 password (/etc/temper/temperd.env), the certificate (/etc/temper/tls) and the database.
 
 Every step looks at what is there first, so after a failure the same command is run again. An update writes a database dump first, because the new release
-may change the tables and there is no way back from that but the dump. A dump is also written every night and the last 14 are kept, ON THIS MACHINE: they
-undo a mistake, they do not survive the loss of the server. To put one back: stop temperd, then as postgres
-`pg_restore --clean --if-exists --dbname temper <dump>`, then start temperd.
+may change the tables and there is no way back from that but the dump. A dump is also written every night and the last 14 are kept, fewer when the disk is
+short, ON THIS MACHINE, in /var/backups/temper: they undo a mistake, they do not survive the loss of the server. Nobody is told of a night without one:
+`systemctl status temper-backup`.
+To put one back: `sudo /usr/local/lib/temper-setup/temper-restore <dump>`, which stops the controller and replaces the whole database, so all that came after
+the dump is lost. Then start this release again (`sudo systemctl start temperd`), or run the older release's setup-controller to go back to that.
 
-The firewall lets in ssh on port 22 and the controller on 8443, nothing else. No key is printed; the CLI's file is /etc/temper/client.
+The firewall lets in ssh, on the ports it listens on now, and the controller on 8443; it adds nothing else. No key is printed; the CLI's file is /etc/temper/client.
 Exit: 0 done, 1 refused or failed (the reason is the last line).
 """
 import hashlib
@@ -38,14 +40,40 @@ KEYS = ("TUNNEL", "SUBMIT", "ADMIN")
 ADDRESS = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?")
 
 BACKUP = """#!/bin/sh
-# one dump of the controller's database; the last 14 are kept
+# one dump of the controller's database; the last 14 are kept. PostgreSQL writes to the same disk and must not run out of it: a dump is made only where twice
+# the database's size is free (the dump is about as large as the database at most), and older dumps go first, all but the newest.
 set -eu
 umask 077
 cd %s
+trap 'rm -f .part' EXIT
+need=$(( $(psql -tAc "SELECT pg_database_size('temper')" temper) * 2 ))
+enough() { [ "$(df --output=avail -B1 . | tail -n 1)" -ge "$need" ]; }
+for old in $(ls -1 | grep '^temper-.*[.]dump$' | sort | head -n -1); do
+    enough || rm -- "$old"
+done
+enough || { echo "no dump: less than $need bytes are free" >&2; exit 1; }
 pg_dump --format=custom --file=.part temper
 mv .part "temper-$(date -u +%%Y%%m%%dT%%H%%M%%SZ).dump"
 ls -1 temper-*.dump | sort -r | tail -n +15 | xargs -r rm --
 """ % BACKUPS
+
+CREATED = "--owner temper --template template0 --encoding UTF8 --locale C.UTF-8"
+
+RESTORE = """#!/bin/sh
+# temper-restore <dump>: the controller's database becomes what the dump holds; all that came after it is lost. The controller stays stopped.
+# The dump is read into a database of its own first, so a broken one changes nothing.
+set -eu
+[ $# = 1 ] && [ -f "$1" ] || { echo "usage: temper-restore <dump>" >&2; exit 1; }
+pg() { ( cd / && exec setpriv --reuid postgres --regid postgres --init-groups "$@" ); }
+pg dropdb --if-exists temper_restored
+pg createdb %s temper_restored
+pg pg_restore --exit-on-error --dbname temper_restored < "$1"
+systemctl stop temperd.service temper-backup.service
+pg dropdb --if-exists temper_replaced
+pg psql -qv ON_ERROR_STOP=1 --single-transaction -c "ALTER DATABASE temper RENAME TO temper_replaced" -c "ALTER DATABASE temper_restored RENAME TO temper" postgres
+pg dropdb temper_replaced
+echo "the database is the dump's now; the controller is stopped"
+""" % CREATED
 
 
 def user():
@@ -92,7 +120,7 @@ def database(url):
         as_postgres("createuser", "temper")
     as_postgres("psql", "-qv", "ON_ERROR_STOP=1", stdin=("ALTER ROLE temper PASSWORD '%s';\n" % password).encode())  # by stdin: argv is public
     if not as_postgres("psql", "-tAc", "SELECT 1 FROM pg_database WHERE datname = 'temper'").strip():
-        as_postgres("createdb", "--owner", "temper", "--template", "template0", "--encoding", "UTF8", "--locale", "C.UTF-8", "temper")
+        as_postgres("createdb", *CREATED.split(), "temper")
 
 
 def backups():
@@ -100,6 +128,7 @@ def backups():
     shutil.chown(BACKUPS, "postgres", "postgres")
     os.chmod(BACKUPS, 0o700)
     land(LIB + "/temper-backup", BACKUP, 0o755)
+    land(LIB + "/temper-restore", RESTORE, 0o755)
     land(UNITS + "temper-backup.service", "[Unit]\nDescription=temper: a dump of the controller's database\nAfter=postgresql.service\n\n"
          "[Service]\nType=oneshot\nUser=postgres\nExecStart=%s/temper-backup\n" % LIB)
     land(UNITS + "temper-backup.timer", "[Unit]\nDescription=temper: a nightly dump of the controller's database\n\n"
@@ -108,8 +137,17 @@ def backups():
     run("systemctl", "enable", "--now", "temper-backup.timer")
 
 
+def ssh_ports():
+    """where this machine takes ssh now; an address of the machine itself is a session's forwarding, not a way in"""
+    heard = [line.split()[3] for line in run("ss", "-Hltnp").splitlines() if '"sshd"' in line]
+    heard += re.findall(r"^Listen=(\S+) \(Stream\)", run("systemctl", "show", "-p", "Listen", "ssh.socket"), re.M)  # Ubuntu's sshd starts at the first login
+    outside = [address.rsplit(":", 1)[-1] for address in heard if not address.startswith(("127.", "[::1]"))]
+    return sorted(port for port in set(outside) if port.isdigit()) or ["22"]
+
+
 def firewall():
-    run("ufw", "allow", "22/tcp")
+    for port in ssh_ports():
+        run("ufw", "allow", port + "/tcp")
     run("ufw", "allow", "%d/tcp" % PORT)
     run("ufw", "--force", "enable")
 
@@ -162,11 +200,16 @@ WantedBy=multi-user.target
 
 def start(target, java, pin):
     before = os.path.realpath(CURRENT) if os.path.islink(CURRENT) else None
-    new = land(UNITS + UNIT, unit(java))
     if before not in (None, target):
         say("a dump of the database before the update")
         run("systemctl", "stop", UNIT)
-        run("systemctl", "start", "temper-backup.service")
+        try:
+            run("systemctl", "start", "temper-backup.service")
+        except Refused:
+            run("systemctl", "start", UNIT)
+            raise Refused("the update needs a dump and none could be written; the old controller runs again. The dump's log ends with:\n"
+                          + run("journalctl", "-n", "10", "--no-pager", "-o", "cat", "-u", "temper-backup.service"))
+    new = land(UNITS + UNIT, unit(java))
     link(CURRENT, target)
     run("systemctl", "daemon-reload")
     run("systemctl", "enable", UNIT)

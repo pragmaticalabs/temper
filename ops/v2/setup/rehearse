@@ -15,6 +15,7 @@ HOST = "rehearsal-1"
 REPO = "pragmaticalabs/temper"
 REPO_URL = "https://github.com/pragmaticalabs/temper"
 AGENT_ENV, SERVER_ENV, CLIENT = "/etc/temper/agent.env", "/etc/temper/temperd.env", "/etc/temper/client"
+BACKUPS = "/var/backups/temper"
 failed = []
 
 
@@ -56,8 +57,20 @@ def as_temper(*argv):
     return out("sudo", "-u", "temper", "env", "XDG_RUNTIME_DIR=/run/user/" + uid, "DOCKER_HOST=unix:///run/user/%s/docker.sock" % uid, *argv)
 
 
+def docker_state():
+    return out("dpkg-query", "--show", "--showformat=${db:Status-Abbrev}", "docker-ce").strip()
+
+
 def psql(database, sql):
     return out("sudo", "-u", "postgres", "psql", "-tA", "-d", database, "-c", sql, stdin="").strip()
+
+
+def running():
+    return out("readlink", "-f", "/srv/temper/controller")
+
+
+def dumps():
+    return out("sudo", "sh", "-c", "ls %s/temper-*.dump 2>/dev/null || true" % BACKUPS).split()
 
 
 def polled():
@@ -126,26 +139,51 @@ check("nothing is wrong with the builder", alarms.returncode == 0 and json.loads
 source = work + "/source"
 out("git", "clone", "-q", REPO_URL, source)
 out("git", "-C", source, "-c", "user.name=rehearsal", "-c", "user.email=rehearsal@localhost", "commit", "-q", "--allow-empty", "-m", "test: rehearsal")
-opened = temper("builder", "open", HOST, "--wait", "20", "--src", source, "--repo", REPO, "--lane", "rehearsal",
+opened = temper("builder", "open", HOST, "--wait", "20", "--src", source, "--repo", REPO, "--lane", "rehearsal", "--mem", "4", "--deadline", "15",
                 "--", "-f", "v2/pom.xml", "test", "-pl", "temper-protocol", "-am")
 check("a build on the builder passes and opens it", opened.returncode == 0 and psql("temper", "SELECT state FROM hosts WHERE name = '%s'" % HOST) == "ACTIVE", opened.returncode)
 
 # again, and an update
 terms = out("cat", "/etc/temper/terms")
+# as a setup that broke off inside apt leaves it: docker-ce unpacked, not configured
+version = out("dpkg-query", "--show", "--showformat=${Version}", "docker-ce")
+subprocess.run(["apt-get", "download", "-qq", "docker-ce=" + version], check=True, cwd=work)
+subprocess.run("sudo dpkg --unpack docker-ce_*.deb", shell=True, check=True, cwd=work)
+check("docker-ce is half installed now", docker_state() == "iU", docker_state())
 check("the builder's setup runs a second time", setup(builder, url, pin, code))
+check("it finished Docker's install", docker_state() == "ii", docker_state())
 check("it left the key and the measured limits alone", out("sudo", "cat", AGENT_ENV) == env and out("cat", "/etc/temper/terms") == terms)
-check("a refused code ends the setup", setup(builder, url, pin, HOST + "." + "b" * 64, refusal="refuses the code"))
+subprocess.run(["sudo", "apt-mark", "hold", "docker-ce"], check=True)
+check("a refused code ends the setup, and a held docker-ce does not", setup(builder, url, pin, HOST + "." + "b" * 64, refusal="refuses the code"))
 check("a code for another builder is refused before it is used", setup(builder, url, pin, "rehearsal-2." + "c" * 64, refusal="is the builder " + HOST))
+subprocess.run(["sudo", "sed", "-i", "/^TEMPER_AGENT_HOST=/d", AGENT_ENV], check=True)  # as the old installer wrote it
+check("also on a machine the old installer made", setup(builder, url, pin, "rehearsal-2." + "c" * 64, refusal="is the builder " + HOST))
+subprocess.run(["sudo", "tee", AGENT_ENV], check=True, stdout=subprocess.DEVNULL, text=True, input=env)
+check("and leaves the measured limits", out("cat", "/etc/temper/terms") == terms)
 check("and leaves the working key", out("sudo", "cat", AGENT_ENV) == env)
-before = out("readlink", "-f", "/srv/temper/controller")
-check("another release's setup updates the controller", setup(newer, address) and out("readlink", "-f", "/srv/temper/controller") != before)
+
+# the controller again, an update that fails, and one that does not
+before = running()
+check("the controller's setup runs a second time", setup(controller, address) and running() == before and out("sudo", "cat", SERVER_ENV) == secret and not dumps())
+out("sudo", "mkdir", "-p", BACKUPS + "/.part/in-the-way")  # no dump can be written now
+check("an update that cannot write its dump is refused", setup(newer, address, refusal="the old controller runs again"))
+check("and leaves the old controller running", running() == before and polled())
+out("sudo", "rm", "-r", BACKUPS + "/.part")
+check("the same update then runs", setup(newer, address) and running() != before)
 check("it keeps the keys", out("sudo", "cat", SERVER_ENV) == secret)
 check("the builder polls the updated controller", polled())
-dumps = out("sudo", "sh", "-c", "ls /var/backups/temper/temper-*.dump").split()
-check("the update wrote a dump first", len(dumps) == 1, dumps)
-if dumps:
-    out("sudo", "-u", "postgres", "createdb", "restored")
-    out("sudo", "-u", "postgres", "pg_restore", "--exit-on-error", "--dbname", "restored", dumps[0])
-    count = "SELECT count(*) FROM tickets"
-    check("the dump can be put back and holds the build", psql("restored", count) == psql("temper", count) != "0")
+check("the update wrote a dump first", len(dumps()) == 1, dumps())
+
+# the way back: the dump, then the old release. The newer release has the same tables here, so a table stands in for one that an update adds.
+count = "SELECT count(*) FROM tickets"
+tickets = psql("temper", count)
+psql("temper", "CREATE TABLE of_the_update ()")
+restore = "/usr/local/lib/temper-setup/temper-restore"
+out("sudo", "sh", "-c", "head -c 5000 %s > %s/broken" % (dumps()[0], work))
+check("a broken dump is refused", subprocess.run(["sudo", restore, work + "/broken"]).returncode != 0)
+check("and leaves the database", psql("temper", "SELECT to_regclass('of_the_update')") == "of_the_update" and psql("temper", count) == tickets)
+check("the dump is put back", subprocess.run(["sudo", restore, dumps()[0]]).returncode == 0)
+check("it holds the build and nothing of the update", tickets != "0" and psql("temper", count) == tickets and psql("temper", "SELECT to_regclass('of_the_update')") == "")
+check("the old release's setup goes back to it", setup(controller, address) and running() == before)
+check("the builder polls it", polled())
 sys.exit(1 if failed else 0)
