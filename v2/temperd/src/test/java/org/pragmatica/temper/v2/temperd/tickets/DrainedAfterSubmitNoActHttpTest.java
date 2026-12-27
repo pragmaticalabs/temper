@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.temperd.tickets;
 import java.net.http.HttpResponse;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
@@ -34,6 +35,23 @@ class DrainedAfterSubmitNoActHttpTest extends SubmitTestBase {
 
         harness.executeInSchema("UPDATE hosts SET state = 'ACTIVE' WHERE name = 'agent-host'");
         assertThat(answer(poll()).offers()).extracting(offer -> offer.id().value()).containsExactly(id);
+    }
+
+    /// The check of `temper builder open`: more waiting builds than one poll reads, all older, do not hide the one that names the closed host.
+    @Test
+    void aClosedHost_isOfferedTheBuildThatNamesIt_behindALongQueue() throws Exception {
+        host("agent-host", "ACTIVE", 8, "now()");
+        var older = idOf(submit(raw(4)));
+        harness.executeInSchema("UPDATE hosts SET state = 'DRAINING' WHERE name = 'agent-host'");
+        harness.executeInSchema("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state, state_detail)"
+                                + " SELECT 'w' || lpad(g::text, 11, '0'), t.spec, t.priority, t.submitted_at - interval '1 minute', t.deadline, t.budget, t.source,"
+                                + " 0, 'WAITING', '{}'::jsonb FROM tickets t, generate_series(1, 70) g WHERE t.id = '" + older + "'");
+        var check = submit(raw(Option.some(4), 1, true), Option.some("agent-host"));
+        var polled = poll();
+
+        assertThat(check.statusCode()).as(check.body()).isEqualTo(200);
+        assertThat(polled.statusCode()).as(polled.body()).isEqualTo(200);
+        assertThat(answer(polled).offers()).extracting(offer -> offer.id().value()).containsExactly(idOf(check));
     }
 
     private HttpResponse<String> poll() throws Exception {

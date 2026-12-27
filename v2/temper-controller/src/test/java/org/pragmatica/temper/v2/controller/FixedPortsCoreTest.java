@@ -390,6 +390,7 @@ class FixedPortsCoreTest {
         assertThat(portAlarms(polledAt(TWO_HOURS), later, pinnedTo("h1"), on("job000000001", "h1"))).as("pinned").containsExactly("fixed-ports-taken(forge0000002)");
         assertThat(portAlarms(narrow, later, queued("forge0000002", FORGE), on("job000000001", "h1"))).as("too big for h2").containsExactly("fixed-ports-taken(forge0000002)");
         assertThat(portAlarms(drained, later, queued("forge0000002", FORGE), on("job000000001", "h1"))).as("h2 is closed").containsExactly("fixed-ports-taken(forge0000002)");
+        assertThat(portAlarms(drained, later, pinnedTo("h2"), on("job000000001", "h2"))).as("pinned to the closed h2").containsExactly("fixed-ports-taken(forge0000002)");
         assertThat(portAlarms(silent, later, queued("forge0000002", FORGE), on("job000000001", "h1"))).as("h2 is silent").containsExactly("fixed-ports-taken(forge0000002)");
     }
 

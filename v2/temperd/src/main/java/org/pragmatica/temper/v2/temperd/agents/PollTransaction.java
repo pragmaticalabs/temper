@@ -17,6 +17,7 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.controller.ControllerError.LocalAlarmsOutOfBound;
 import org.pragmatica.temper.v2.controller.Fleet;
 import org.pragmatica.temper.v2.controller.Host;
+import org.pragmatica.temper.v2.controller.HostState;
 import org.pragmatica.temper.v2.controller.HostName;
 import org.pragmatica.temper.v2.controller.LocalAlarms;
 import org.pragmatica.temper.v2.controller.Overbook;
@@ -95,10 +96,13 @@ sealed interface PollTransaction {
     String OTHER_JOBS = " WHERE t.state = 'RUNNING' AND t.state_detail->>'host' <> ? ORDER BY t.id";
     String NOT_LOST = " AND t.id <> ALL (string_to_array(?, ','))";
     String HEAD = " WHERE t.state = 'WAITING'" + NOT_LOST + ORDER;
-    String FITTING = " WHERE t.state = 'WAITING' AND (t.pin IS NULL OR t.pin = ?) AND t.budget <= ?" + NOT_LOST + ORDER;
+    /// What an open host may take. A closed one may take only what names it ([#taking]): the rest would fill its page and hide its check (`temper builder open`).
+    String UNPINNED_OR_ITS_OWN = "(t.pin IS NULL OR t.pin = ?)";
+    String FITTING = " WHERE t.state = 'WAITING' AND " + UNPINNED_OR_ITS_OWN + " AND t.budget <= ?" + NOT_LOST + ORDER;
 
     /// temper#624: what the small slot of this host can take; read only for a host whose switch is on and whose slot has room.
-    String SLOT_FITTING = " WHERE t.state = 'WAITING' AND (t.pin IS NULL OR t.pin = ?) AND t.slot_small AND t.budget <= ?" + NOT_LOST + ORDER;
+    String SLOT_FITTING = " WHERE t.state = 'WAITING' AND " + UNPINNED_OR_ITS_OWN
+                        + " AND t.slot_small AND t.budget <= ?" + NOT_LOST + ORDER;
 
     /// temper#624: when a job of the slot started, written once at its accept and only read for counting.
     String SLOT_STARTED = "UPDATE tickets SET slot_started_at = ?::timestamptz WHERE id = ANY (string_to_array(?, ',')) AND slot_started_at IS NULL";
@@ -132,6 +136,13 @@ sealed interface PollTransaction {
         long offerableFree() {
             return Math.max(0,
                             parsed.poll().free() - withheld);
+        }
+
+        boolean open() {
+            return hosts.stream()
+                        .map(Stored::host)
+                        .anyMatch(host -> host.name()
+                                              .equals(parsed.host()) && host.state() == HostState.ACTIVE);
         }
 
         /// The room of the small slot this poll may fill: none unless the host's switch is on and the poll states room above 0.
@@ -368,7 +379,7 @@ sealed interface PollTransaction {
                                                        List<Ticket> head,
                                                        Set<String> lost) {
         return page(tx,
-                    FITTING,
+                    taking(held, FITTING),
                     skipped -> new Object[]{held.parsed()
                                                 .host()
                                                 .text(), held.offerableFree(), skipped},
@@ -377,10 +388,16 @@ sealed interface PollTransaction {
                                                                                              distinct(fitting, small))));
     }
 
+    private static String taking(Held held, String fitting) {
+        return held.open()
+               ? fitting
+               : fitting.replace(UNPINNED_OR_ITS_OWN, "t.pin = ?");
+    }
+
     private static Promise<List<Ticket>> slotFitting(SqlConnector tx, Held held, Set<String> lost) {
         return held.slotRoom()
                    .map(room -> page(tx,
-                                     SLOT_FITTING,
+                                     taking(held, SLOT_FITTING),
                                      skipped -> new Object[]{held.parsed()
                                                                  .host()
                                                                  .text(), room, skipped},
