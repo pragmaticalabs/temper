@@ -24,6 +24,7 @@ import org.pragmatica.temper.v2.cli.wait.ReadFailure;
 import org.pragmatica.temper.v2.cli.wait.Reads;
 import org.pragmatica.temper.v2.cli.wait.TicketReading;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.link.ControllerLink;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 
 
@@ -37,11 +38,11 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
 
     private static final TypeToken<List<AlarmServedRead>> ALARMS = new TypeToken<List<AlarmServedRead>>() {};
 
-    public static ControllerClient controllerClient(String baseUrl, String key, Duration timeout) {
-        return new ControllerClient(baseUrl,
+    public static ControllerClient controllerClient(ControllerLink link, String key, Duration timeout) {
+        return new ControllerClient(link.url().toString(),
                                     key,
                                     timeout,
-                                    HttpClient.newBuilder().connectTimeout(timeout).build());
+                                    link.client(timeout));
     }
 
     @Override

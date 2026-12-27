@@ -36,7 +36,7 @@ class EmptyTicketBodyIs32Test {
     @Test
     void emptyObject_isProtocol32_fromTheClient() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok("{}"))) {
-            var failure = failureOf(ControllerClient.controllerClient(controller.url(), "k", FakeController.READ).ticket("t10000000000"));
+            var failure = failureOf(ControllerClient.controllerClient(controller.link(), "k", FakeController.READ).ticket("t10000000000"));
 
             assertThat(failure).isInstanceOf(ReadFailure.Protocol.class);
             assertThat(((ReadFailure) failure).code()).isEqualTo(32);
@@ -46,7 +46,7 @@ class EmptyTicketBodyIs32Test {
     @Test
     void bodyWithNoIdAtAll_isProtocol32_fromTheClient() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok("{\"state\":\"INGESTED\",\"lane\":\"main\"}"))) {
-            var failure = failureOf(ControllerClient.controllerClient(controller.url(), "k", FakeController.READ).ticket("t10000000000"));
+            var failure = failureOf(ControllerClient.controllerClient(controller.link(), "k", FakeController.READ).ticket("t10000000000"));
 
             assertThat(failure).isInstanceOf(ReadFailure.Protocol.class);
         }
@@ -55,7 +55,7 @@ class EmptyTicketBodyIs32Test {
     @Test
     void theWait_endsAt32_onTheFirstRead_notAtTheDeadline() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok("{}")).also("/api/v1/alarms", _ -> Reply.ok("[]"))) {
-            var client = ControllerClient.controllerClient(controller.url(), "k", FakeController.READ);
+            var client = ControllerClient.controllerClient(controller.link(), "k", FakeController.READ);
             var sleeps = new ArrayList<Duration>();
             var started = Instant.now();
             var result = Waiter.run(WaitSpec.waitSpec(List.of("t10000000000"), Duration.ofSeconds(2), WaitSpec.DEFAULT_UNREACH),

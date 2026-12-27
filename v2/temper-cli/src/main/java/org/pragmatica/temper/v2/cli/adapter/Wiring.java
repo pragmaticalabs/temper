@@ -15,6 +15,7 @@ import org.pragmatica.temper.v2.cli.Env;
 import org.pragmatica.temper.v2.cli.Fallback;
 import org.pragmatica.temper.v2.cli.Refusal;
 import org.pragmatica.temper.v2.cli.ResultSink;
+import org.pragmatica.temper.v2.protocol.link.ControllerLink;
 
 import com.sun.security.auth.module.UnixSystem;
 
@@ -42,7 +43,7 @@ public sealed interface Wiring {
         return noKeyVariables(variables).flatMap(_ -> home(variables))
                              .flatMap(home -> ControllerFile.read(home.resolve(ControllerFile.RELATIVE),
                                                                   uid))
-                             .map(file -> wired(file.url(),
+                             .map(file -> wired(file.link(),
                                                 file.key()));
     }
 
@@ -63,8 +64,8 @@ public sealed interface Wiring {
                      .toResult(Refusal.usage("HOME is not set, so $HOME/" + ControllerFile.RELATIVE + " cannot be found"));
     }
 
-    private static Env wired(String url, String key) {
-        var client = ControllerClient.controllerClient(url, key, READ_TIMEOUT);
+    private static Env wired(ControllerLink link, String key) {
+        var client = ControllerClient.controllerClient(link, key, READ_TIMEOUT);
 
         return Env.env(client,
                        client,

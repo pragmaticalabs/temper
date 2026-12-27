@@ -192,7 +192,7 @@ class ScriptVerbTest {
     }
 
     private Env env() {
-        var client = ControllerClient.controllerClient(controller.url(), "k", FakeController.READ);
+        var client = ControllerClient.controllerClient(controller.link(), "k", FakeController.READ);
 
         return Env.env(client,
                        client,

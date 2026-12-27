@@ -32,7 +32,7 @@ class LogRouteStatusTest {
 
     private Result<String> logOver(int status, String body) throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> new Reply(status, body))) {
-            return ControllerClient.controllerClient(controller.url(), "k", FakeController.READ).log("t-1");
+            return ControllerClient.controllerClient(controller.link(), "k", FakeController.READ).log("t-1");
         }
     }
 
@@ -68,14 +68,14 @@ class LogRouteStatusTest {
         assertThat(codeOf(logOver(401, ""))).isEqualTo(31);
 
         try (var nothing = UnlistenedPort.hold()) {
-            assertThat(codeOf(ControllerClient.controllerClient("http://127.0.0.1:" + nothing.port(), "k", FakeController.HANG).log("t-1"))).isEqualTo(21);
+            assertThat(codeOf(ControllerClient.controllerClient(FakeController.link("http://127.0.0.1:" + nothing.port()), "k", FakeController.HANG).log("t-1"))).isEqualTo(21);
         }
     }
 
     @Test
     void theRouteAsked_isTheTicketsLogPath_withTheKey() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> new Reply(200, "x"))) {
-            ControllerClient.controllerClient(controller.url(), "k", FakeController.READ).log("t-1");
+            ControllerClient.controllerClient(controller.link(), "k", FakeController.READ).log("t-1");
 
             assertThat(controller.requests()).containsExactly("/api/v1/tickets/t-1/log|k");
         }

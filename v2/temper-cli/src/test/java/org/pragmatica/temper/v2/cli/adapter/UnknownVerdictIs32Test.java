@@ -36,7 +36,7 @@ class UnknownVerdictIs32Test {
     }
 
     private static WaitResult waited(FakeController controller, List<Duration> sleeps, String... ids) {
-        var client = ControllerClient.controllerClient(controller.url(), "k", FakeController.READ);
+        var client = ControllerClient.controllerClient(controller.link(), "k", FakeController.READ);
 
         return Waiter.run(WaitSpec.waitSpec(List.of(ids), Duration.ofMinutes(5), WaitSpec.DEFAULT_UNREACH),
                           InstantSource.system(),
@@ -57,7 +57,7 @@ class UnknownVerdictIs32Test {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok(served("BOGUS(x)")))) {
             var holder = new ReadFailure[1];
 
-            ControllerClient.controllerClient(controller.url(), "k", FakeController.READ).ticket("t10000000000").onFailure(cause -> holder[0] = (ReadFailure) cause);
+            ControllerClient.controllerClient(controller.link(), "k", FakeController.READ).ticket("t10000000000").onFailure(cause -> holder[0] = (ReadFailure) cause);
 
             assertThat(holder[0]).isInstanceOf(ReadFailure.Protocol.class);
             assertThat(holder[0].code()).isEqualTo(32);

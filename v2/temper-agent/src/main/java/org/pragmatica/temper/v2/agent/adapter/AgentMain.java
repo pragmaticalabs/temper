@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
-import java.net.http.HttpClient;
 import java.time.Duration;
 import java.nio.file.Path;
 import java.util.List;
@@ -48,8 +47,8 @@ import org.pragmatica.temper.v2.agent.upload.RecordUploader;
 import static org.pragmatica.lang.Unit.unit;
 
 
-/// The agent's entry point (design 5.1): read the environment, refuse to start without a key or on a controller that is not
-/// local, wire the loop and run it. `assemble` is the whole of it but the run, so the refusals are tested without a process.
+/// The agent's entry point (design 5.1): read the environment, refuse to start without a key or on an unprotected link
+/// to the controller, wire the loop and run it. `assemble` is the whole of it but the run, so the refusals are tested without a process.
 /// The poll source and the job book's decisions are the host's (`HostPollSource`, `HostBook`: the guards, `H`, the `b` bound, the drift
 /// guard read at every poll: `HostDrift`); what is still pending is the answer's extras (window, `H_ctl_override`, acks, self-update:
 /// `HostExtras` fails on one it is given). The seal chain is wired (S-START-b): a sweep per poll reads each started unit through the job uid's
@@ -236,7 +235,7 @@ public sealed interface AgentMain {
                                                                onDisk),
                                    identities,
                                    ExitFactsFile.exitFactsFile(onDisk));
-        var client = HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build();
+        var client = config.link().client(HttpRecordTransport.TIMEOUT);
         var care = seams.mirrorCare(runner,
                                     argv.manager().uid(),
                                     failures);

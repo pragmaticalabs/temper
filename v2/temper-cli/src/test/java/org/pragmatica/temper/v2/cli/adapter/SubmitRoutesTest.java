@@ -46,7 +46,7 @@ class SubmitRoutesTest {
             exchange.close();
         });
         server.start();
-        client = ControllerClient.controllerClient("http://127.0.0.1:" + server.getAddress().getPort(), "k-submit", Duration.ofSeconds(5));
+        client = ControllerClient.controllerClient(FakeController.link("http://127.0.0.1:" + server.getAddress().getPort()), "k-submit", Duration.ofSeconds(5));
     }
 
     @AfterEach

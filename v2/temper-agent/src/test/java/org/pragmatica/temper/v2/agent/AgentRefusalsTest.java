@@ -18,10 +18,12 @@ import org.pragmatica.temper.v2.agent.entry.FaultPoint;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.agent.EntryFixtures.KEY_VALUE;
 
-/// `main`'s refusals (brief item 1): no key, a controller that is not on this host (unless configured, and then only over https,
-/// the key crossing a network), no host name, a URL that carries credentials. The key's value is read from the environment map
+/// `main`'s refusals (brief item 1): no key, a controller on another machine without https and the pin of its certificate (the key
+/// crosses a network), no host name, a URL that carries credentials. The key's value is read from the environment map
 /// and appears nowhere a person could read: not in the config's text, not in any refusal.
 class AgentRefusalsTest {
+    private static final String PIN = "a".repeat(64);
+
     private static Map<String, String> env(String... overrides) {
         var env = new HashMap<String, String>();
         env.put("TEMPER_AGENT_KEY", KEY_VALUE);
@@ -74,25 +76,24 @@ class AgentRefusalsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"http://127.0.0.1:8443", "http://localhost:9000", "http://[::1]:8443", "https://127.0.0.1:8443"})
+    @ValueSource(strings = {"http://127.0.0.1:8443", "http://localhost:9000", "http://[::1]:8443"})
     void loopbackControllers_areAccepted(String url) {
         assertThat(refusal(env("TEMPER_AGENT_CONTROLLER_URL", url))).isEqualTo("ACCEPTED");
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"http://10.0.0.5:8443", "https://10.0.0.5:8443", "http://controller.example:8443", "http://127.evil.example:8443"})
-    void remoteController_isRefused_unlessConfigured(String url) {
-        assertThat(refusal(env("TEMPER_AGENT_CONTROLLER_URL", url))).contains("TEMPER_AGENT_ALLOW_REMOTE");
+    @ValueSource(strings = {"http://10.0.0.5:8443", "http://controller.example:8443", "http://127.evil.example:8443"})
+    void remoteController_overPlainHttp_isRefused_withAndWithoutAPin(String url) {
+        assertThat(refusal(env("TEMPER_AGENT_CONTROLLER_URL", url))).contains("https");
+        assertThat(refusal(env("TEMPER_AGENT_CONTROLLER_URL", url, "TEMPER_AGENT_CONTROLLER_PIN", PIN))).contains("https");
     }
 
-    @Test
-    void remoteController_overHttps_isAccepted_whenConfigured() {
-        assertThat(refusal(env("TEMPER_AGENT_CONTROLLER_URL", "https://10.0.0.5:8443", "TEMPER_AGENT_ALLOW_REMOTE", "1"))).isEqualTo("ACCEPTED");
-    }
-
-    @Test
-    void remoteController_overPlainHttp_isRefused_evenWhenConfigured() {
-        assertThat(refusal(env("TEMPER_AGENT_CONTROLLER_URL", "http://10.0.0.5:8443", "TEMPER_AGENT_ALLOW_REMOTE", "1"))).contains("https");
+    @ParameterizedTest
+    @ValueSource(strings = {"https://10.0.0.5:8443", "https://controller.example:8443", "https://127.0.0.1:8443"})
+    void anHttpsController_isAccepted_onlyWithAPin(String url) {
+        assertThat(refusal(env("TEMPER_AGENT_CONTROLLER_URL", url))).contains("pin");
+        assertThat(refusal(env("TEMPER_AGENT_CONTROLLER_URL", url, "TEMPER_AGENT_CONTROLLER_PIN", "not-a-pin"))).contains("64 lowercase hex");
+        assertThat(refusal(env("TEMPER_AGENT_CONTROLLER_URL", url, "TEMPER_AGENT_CONTROLLER_PIN", PIN))).isEqualTo("ACCEPTED");
     }
 
     @ParameterizedTest
