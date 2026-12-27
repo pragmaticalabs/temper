@@ -40,8 +40,9 @@ class DrainedAfterSubmitNoActHttpTest extends SubmitTestBase {
     /// The check of `temper builder open`: more waiting builds than one poll reads, all older, do not hide the one that names the closed host.
     @Test
     void aClosedHost_isOfferedTheBuildThatNamesIt_behindALongQueue() throws Exception {
-        host("agent-host", "DRAINING", 8, "now()");
+        host("agent-host", "ACTIVE", 8, "now()");
         var older = idOf(submit(raw(4)));
+        harness.executeInSchema("UPDATE hosts SET state = 'DRAINING' WHERE name = 'agent-host'");
         harness.executeInSchema("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state, state_detail)"
                                 + " SELECT 'w' || lpad(g::text, 11, '0'), t.spec, t.priority, t.submitted_at - interval '1 minute', t.deadline, t.budget, t.source,"
                                 + " 0, 'WAITING', '{}'::jsonb FROM tickets t, generate_series(1, 70) g WHERE t.id = '" + older + "'");
