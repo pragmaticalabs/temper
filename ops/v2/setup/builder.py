@@ -3,10 +3,11 @@
     curl -fsSLo setup-builder <release>/setup-builder && sudo python3 setup-builder <controller-url> <certificate-sha256> <code>
 
 The code is one-time and holds the builder's name; the controller gives it out. Nothing about the machine is asked: `temper-terms measure` reads its memory
-and disk and one formula sets every limit. This program is a zip made by ops/v2/setup/pack; it carries everything of temper's own, and what it downloads
+and one formula sets every limit. This program is a zip made by ops/v2/setup/pack; it carries everything of temper's own, and what it downloads
 (the Terra repository, Maven, Java) is checked against a digest it carries. Packages come from Ubuntu and Docker over apt.
 
 Every step looks at what is there first, so after a failure the same command is run again. A run that has everything only restarts the agent.
+A machine that cannot be this builder (too small, too full, already another one) is refused before the code is used.
 It never replaces a Docker the machine already has, and on a machine that had none it leaves the system-wide Docker off.
 Builders are replaced, not updated: there is no upgrade path here. To have a machine measured again, delete /etc/temper/terms.
 Exit: 0 done, 1 refused or failed (the reason is the last line).
@@ -41,11 +42,6 @@ DOCKER_PACKAGES = ("docker-ce", "docker-ce-cli", "docker-ce-rootless-extras")
 # The one Docker version of every builder that had none; a machine that has Docker gets the missing packages at ITS version.
 DOCKER_VERSION = "5:29.10.1-1~ubuntu.24.04~noble"
 PACKAGES = ("uidmap", "slirp4netns", "passt", "git", "dbus-user-session")
-# SetupImagesTest holds this equal to the agent's PinnedImage.REQUIRED.
-IMAGES = {
-    "postgres:16-alpine": "sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585",
-    "testcontainers/ryuk:0.12.0": "sha256:dd3f023a6ed7015b3f95a49ccd65a2daf0c56e681422c12952b19a810dfa6298",
-}
 CODE = re.compile(r"([a-z0-9][a-z0-9-]{0,62})\.[0-9a-f]{64}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
@@ -133,6 +129,25 @@ def check_machine():
         raise Refused("a builder is Ubuntu 24.04 on x86_64, this is %s %s on %s" % system)
     if not os.path.exists("/sys/fs/cgroup/cgroup.controllers"):
         raise Refused("the machine does not use cgroup v2")
+    if shutil.which("dockerd") and not installed("docker-ce"):
+        raise Refused("the machine has a Docker that is not Docker's own package docker-ce; temper does not replace it: remove it, or replace it by docker-ce")
+
+
+def check_name(host):
+    """a machine is one builder for its life: a code for another name would leave the running agent with the other's key and its own limits"""
+    for line in (read(AGENT_ENV) or "").splitlines():
+        if line.startswith("TEMPER_AGENT_HOST=") and line != "TEMPER_AGENT_HOST=" + host:
+            raise Refused("this machine is the builder %s already; the code is for %s and was not used" % (line.split("=", 1)[1], host))
+
+
+def check_disk(floor):
+    """the agent takes no job while less than the floor is free where jobs write, and says so nowhere else"""
+    for path in ("/home", payload("docker-root").decode().strip()):
+        while not os.path.isdir(path):
+            path = os.path.dirname(path)
+        free = shutil.disk_usage(path).free
+        if free < floor:
+            raise Refused("%d GiB are free on the disk of %s, a builder takes no job below %d" % (free >> 30, path, floor >> 30))
 
 
 def builder_user():
@@ -225,6 +240,7 @@ def packages():
         land("/etc/apt/keyrings/temper-docker.asc", key)
         land("/etc/apt/sources.list.d/temper-docker.list",
              "deb [arch=amd64 signed-by=/etc/apt/keyrings/temper-docker.asc] https://download.docker.com/linux/ubuntu noble stable\n")
+    run("dpkg", "--configure", "-a")  # what an interrupted run left half installed
     # A new server runs its own apt for some minutes after its first start: 10 minutes for its lock.
     until("the package lists cannot be read", 60, 10, lambda: run("apt-get", "update", "--error-on=any"))
     run("apt-get", "-o", "DPkg::Lock::Timeout=600", "install", "-y", "--no-install-recommends", *wanted)
@@ -297,10 +313,8 @@ def seeds(release):
 def terms(host):
     """the machine's terms file, measured once; returns a reader of its figures"""
     program = LIB + "/temper-terms"
-    if read(TERMS) is None:
+    if 'host = "%s"' % host not in (read(TERMS) or "").splitlines():  # none yet, or left by a run whose code was refused
         land(TERMS, run("python3", "-I", program, "measure", host))
-    if 'host = "%s"' % host not in read(TERMS).splitlines():
-        raise Refused(TERMS + " is another builder's; delete it to have this machine measured")
     run("python3", "-I", program, "check")
     return lambda *words: int(run("python3", "-I", program, *words))
 
@@ -388,10 +402,6 @@ WantedBy=default.target
         until("temper's Docker does not answer", 60, 2, lambda: temper.docker("info"))
     except Refused as failure:
         raise Refused("%s; its log ends with:\n%s" % (failure, temper.said("temper-docker.service")))
-    for tag, digest in IMAGES.items():
-        name = tag.rsplit(":", 1)[0] + "@" + digest
-        until("cannot pull " + tag, 3, 10, lambda: temper.docker("pull", "--quiet", name))
-        temper.docker("tag", name, tag)
 
 
 def agent(temper, tip, java, figure):
@@ -407,7 +417,9 @@ def agent(temper, tip, java, figure):
     temper.write(units + UNIT, unit(java))
     temper.systemctl("daemon-reload")
     temper.systemctl("enable", UNIT)
-    temper.systemctl("restart", UNIT)
+    temper.systemctl("stop", UNIT)
+    temper.run("systemctl", "--user", "reset-failed", UNIT, ok=(0, 1))  # the restarts of an earlier, broken run do not count below
+    temper.systemctl("start", UNIT)
     time.sleep(12)  # past the unit's RestartSec, so an agent that dies at once is seen
     state = temper.systemctl("show", "-p", "ActiveState", "-p", "NRestarts", UNIT).split()
     if sorted(state) != ["ActiveState=active", "NRestarts=0"]:
@@ -429,17 +441,19 @@ def main(argv):
     host = CODE.fullmatch(code).group(1)
     release = dict(line.split(" ", 1) for line in payload("release").decode().splitlines())
     check_machine()
+    check_name(host)
+    say("1/6 measuring the machine, then asking the controller to take it as " + host)
+    land(LIB + "/temper-terms", payload("temper-terms"), 0o755)
+    figure = terms(host)
+    check_disk(figure("get", "disk_floor"))
     account = builder_user()
-    say("1/6 asking the controller to take this machine as " + host)
     enrol(url, pin, code, account.pw_gid)
     say("2/6 packages")
     packages()
     say("3/6 Maven, Java and the Terra repository")
     java = tools()
     seeds(release)
-    say("4/6 measuring the machine and setting its limits")
-    land(LIB + "/temper-terms", payload("temper-terms"), 0o755)
-    figure = terms(host)
+    say("4/6 the limits")
     slices(account.pw_uid, figure)
     temper = Temper(account)
     temper.manager()

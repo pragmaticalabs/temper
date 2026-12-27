@@ -27,6 +27,7 @@ class MeasureTest {
                              + "Node 0, zone   Normal\n        high     30000\n");
         put("proc/sys/vm/min_free_kbytes", "67584\n");
         put("proc/sys/vm/watermark_scale_factor", "10\n");
+        put("sys/fs/cgroup/memory.stat", "anon 600000000\nfile 900000000\nkernel 200000000\nsock 100000\n");
         slice("user.slice", 50_000_000L, NO_MEMORY_HELD);
         slice("system.slice", 80_000_000L, NO_MEMORY_HELD);
     }
@@ -61,19 +62,35 @@ class MeasureTest {
     @Test
     void aShareIsRoundedUpToWholeGib() {
         slice("system.slice", 2 * GIB, NO_MEMORY_HELD);
-        put("proc/meminfo", "MemTotal:       32100000 kB\nMemFree:        30000000 kB\nSUnreclaim:      3145728 kB\nKReclaimable:     100000 kB\n");
 
         assertThat(measured("S")).as("2.5 GiB").isEqualTo(3 * GIB);
-        assertThat(measured("reserve")).as("3.75 GiB").isEqualTo(4 * GIB);
+    }
+
+    @Test
+    void theReserve_isWhatTheKernelHoldsOutsideEveryCgroupAndTheZfsCache() {
+        put("proc/meminfo", "MemTotal:       32100000 kB\nMemFree:        20000000 kB\nKReclaimable:     100000 kB\n");
+        put("sys/fs/cgroup/memory.stat", "anon 1000000000\nfile 2000000000\nkernel 300000000\nsock 100000\n");
+
+        assertThat(measured("reserve")).as("8.46 GiB held, plus a quarter").isEqualTo(11 * GIB);
+
+        zfs("4294967296", "4294967296", "4294967296");
+        assertThat(measured("reserve")).as("4 GiB of it is the ZFS cache: 4.46 GiB, plus a quarter").isEqualTo(6 * GIB);
     }
 
     @Test
     void zfs_booksTheLargestCache_andLeavesTheOverlapUnmeasured() {
-        put("proc/spl/kstat/zfs/arcstats", "name                            type data\nc_min                           4    1000\nc_max                           4    4294967296\n");
+        zfs("4294967296", "4294967296", "1000");
 
         assertThat(measured("arc_cap")).isEqualTo(4 * GIB);
         var terms = Fixtures.write(root, "terms", measure().stdout());
         Asserts.refused(TermsProgram.run("get", "overlap", "--terms-file", terms.toString()), 84, "terms-optional-absent", "overlap under ZFS");
+    }
+
+    @Test
+    void zfsWithoutALimitOfItsOwn_isRefused_theAgentWouldOfferNothing() {
+        zfs("0", "4294967296", "1000");
+
+        Asserts.refused(measure(), 83, "measure-zfs", "zfs_arc_max 0");
     }
 
     @Test
@@ -117,6 +134,11 @@ class MeasureTest {
     /// The page size of the machine the test runs on, which is the one the program asks.
     private static long pageSize() {
         return Long.parseLong(TermsProgram.runWith(List.of("getconf", "PAGESIZE"), List.of()).stdout().strip());
+    }
+
+    private void zfs(String limit, String max, String size) {
+        put("sys/module/zfs/parameters/zfs_arc_max", limit + "\n");
+        put("proc/spl/kstat/zfs/arcstats", "name                            type data\nc_min                           4    1000\nc_max                           4    " + max + "\nsize                            4    " + size + "\n");
     }
 
     private void slice(String name, long current, String stat) {

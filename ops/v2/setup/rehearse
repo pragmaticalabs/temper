@@ -6,6 +6,7 @@ import http.server
 import json
 import os
 import re
+import shutil
 import ssl
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import threading
 import time
 
 HOST = "rehearsal-1"
-CODE, SPENT = HOST + "." + "a" * 64, HOST + "." + "b" * 64
+CODE, SPENT, OTHER = HOST + "." + "a" * 64, HOST + "." + "b" * 64, "rehearsal-2." + "c" * 64
 AGENT_ENV = "/etc/temper/agent.env"
 seen = {"offers": [], "polls": []}
 
@@ -47,11 +48,12 @@ def check(what, holds, shown=""):
     failed.append(what) if not holds else None
 
 
-def setup(url, pin, code):
+def setup(url, pin, code, refusal=None):
+    """True when the setup ended well, or with `refusal` when it was refused with that text"""
     started = time.time()
-    rc = subprocess.run(["sudo", "python3", program, url, pin, code]).returncode
-    print("-- setup-builder ended %d after %d s" % (rc, time.time() - started), flush=True)
-    return rc
+    done = subprocess.run(["sudo", "python3", program, url, pin, code], stderr=subprocess.PIPE, text=True)
+    print("%s-- setup-builder ended %d after %d s" % (done.stderr, done.returncode, time.time() - started), flush=True)
+    return done.returncode == 0 if refusal is None else done.returncode == 1 and refusal in done.stderr
 
 
 def as_temper(*argv):
@@ -69,9 +71,20 @@ def fresh_poll():
     return None
 
 
+if os.environ.get("CI") != "true":
+    sys.exit("rehearse removes Docker and sets this machine up as a builder: only for a machine to throw away, with CI=true")
 # GitHub's image names its own user's directories (XDG_RUNTIME_DIR, XDG_CONFIG_HOME) there for every account; a new server has Ubuntu's file: the PATH alone
 subprocess.run(["sudo", "tee", "/etc/environment"], check=True, stdout=subprocess.DEVNULL, text=True,
                input='PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin"\n')
+# its Azure guest agent runs in a slice of its own at the root of the cgroup tree, which a builder rightly reports; a new server has none
+subprocess.run(["sudo", "systemctl", "stop", "walinuxagent.service"], check=False)
+# and it has Docker, which a new server has not: without it the setup takes the way of a new server
+held = out("dpkg-query", "--show", "--showformat=${Package}\n").split()
+subprocess.run(["sudo", "apt-get", "purge", "-y", "-qq", *[p for p in held if re.match(r"docker|containerd|moby", p)]], check=True, stdout=subprocess.DEVNULL)
+subprocess.run("sudo rm -f /etc/apt/sources.list.d/docker*", shell=True, check=True)
+if shutil.disk_usage("/").free < 70 << 30:  # its big toolchains leave less than a builder's least free disk
+    subprocess.run("sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift", shell=True, check=True)
+print("free disk: %d GiB" % (shutil.disk_usage("/").free >> 30))
 program, work = os.path.abspath(sys.argv[1]), sys.argv[2]
 failed = []
 certificate, private = work + "/cert.pem", work + "/key.pem"
@@ -86,8 +99,8 @@ server.socket = trust.wrap_socket(server.socket, server_side=True)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 url = "https://127.0.0.1:%d" % server.server_address[1]
 
-check("another certificate than the given one is refused", setup(url, "0" * 64, CODE) == 1 and not seen["offers"], seen["offers"])
-check("the setup ends well", setup(url, pin, CODE) == 0)
+check("another certificate than the given one is refused", setup(url, "0" * 64, CODE, "shows the certificate") and not seen["offers"], seen["offers"])
+check("the setup ends well", setup(url, pin, CODE))
 if failed:
     sys.exit(1)
 
@@ -98,6 +111,12 @@ check("the key file is root's, readable by temper only", out("sudo", "stat", "-c
 poll = fresh_poll()
 check("the agent polls with its key", poll is not None and poll[0] == key)
 check("the agent finds nothing wrong with the machine", poll is not None and poll[1]["local_alarms"] == [], poll and poll[1]["local_alarms"])
+for _ in range(60):  # it offers no memory until it has pulled the images jobs need
+    if poll is None or poll[1]["H"] > 0:
+        break
+    poll = fresh_poll()
+check("the agent offers memory for jobs", poll is not None and poll[1]["H"] > 0, poll and poll[1])
+check("the system-wide Docker stays off", out("systemctl", "show", "-p", "ActiveState", "--value", "docker.service").strip() == "inactive")
 print(out("cat", "/etc/temper/terms"))
 print(out("systemctl", "show", "-p", "MemoryMax", "temper.slice", "user.slice", "system.slice"))
 name = as_temper("docker", "run", "-d", "--memory", "256m", "-e", "POSTGRES_PASSWORD=x", "postgres:16-alpine").strip()
@@ -106,10 +125,12 @@ check("a container of temper's Docker is under temper's memory limit", group.sta
 as_temper("docker", "rm", "-f", name)
 
 terms = out("cat", "/etc/temper/terms")
-check("a second run with the same code ends well", setup(url, pin, CODE) == 0)
+check("a second run with the same code ends well", setup(url, pin, CODE))
 check("it offered the same key", seen["offers"][-1] == seen["offers"][-2], seen["offers"])
 check("it left the measured limits alone", out("cat", "/etc/temper/terms") == terms)
-check("a refused code ends the setup", setup(url, pin, SPENT) == 1)
+check("a refused code ends the setup", setup(url, pin, SPENT, "refuses the code"))
+offers = len(seen["offers"])
+check("a code for another builder is refused before it is used", setup(url, pin, OTHER, "is the builder " + HOST) and len(seen["offers"]) == offers)
 check("and leaves the working key", out("sudo", "cat", AGENT_ENV) == env)
 poll = fresh_poll()
 check("the agent still polls with its key", poll is not None and poll[0] == key)

@@ -232,7 +232,7 @@ public final class MirrorFetch {
     private static Result<Unit> ended(CommandOutput output) {
         return output.exit() == 0
                ? success(unit())
-               : Causes.cause("git exit " + output.exit() + ": " + HostText.lastLine(output.output())).result();
+               : Causes.cause("git exit " + output.exit() + ": " + HostText.squeezed(output.output())).result();
     }
 
     private static Result<Unit> placed(Path made, Path mirror) {

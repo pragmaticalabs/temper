@@ -410,13 +410,6 @@ public sealed interface HostText {
                : Option.none();
     }
 
-    /// The last line of what a command wrote: git says there why it failed, after its progress and its hints.
-    public static String lastLine(String text) {
-        var written = text.strip();
-
-        return written.substring(written.lastIndexOf('\n') + 1);
-    }
-
     /// What follows the first line that is exactly `line`, `none` when no line of `text` is it: how a command's own marker is taken apart from what the command then wrote.
     public static Option<String> afterLine(String line, String text) {
         var at = ("\n" + text).indexOf("\n" + line + "\n");
