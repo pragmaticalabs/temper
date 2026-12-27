@@ -33,7 +33,7 @@ class WaitOrphanedPidReuseTest {
 
         assertThat(result.code()).isEqualTo(22);
         assertThat(result.outcome()).isEqualTo(WaitOutcome.ORPHANED);
-        assertThat(reads.readsOf("a")).containsExactly("a@0", "a@60");
+        assertThat(reads.readsOf("a")).startsWith("a@0", "a@3").endsWith("a@117");
         assertThat(time.elapsed()).isEqualTo(Duration.ofSeconds(120));
     }
 

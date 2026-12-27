@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.cli;
 
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
@@ -28,6 +29,7 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// no agent version: VR8's key takes the fleet's, which the controller stamps.
 /// `build` alone takes `--mem-reason`, which keeps the memory a small build asked for (`SmallBuild`); it is not sent.
 /// `mutate` (C-MUTATE-WIRE) submits kind `mutate`: `--spec` is the definitions file, which must be `.temper/mutants.json` of `--src` (`MutantsFile`); its ids are the spec's `mutantIds`; the Maven arguments follow `--`.
+/// `--wait <min>` waits for the ticket it made (or was given) as `wait` does, at most that long, queue time included, and exits as `wait` exits.
 /// `script` (#550) submits kind `script`: the path of one regular file of the `HEAD` commit and its arguments follow `--`; nothing reads them as Maven arguments, and `--tests`, `--its`, `--bootstrap` and `--full-reason` are not its flags.
 public sealed interface SubmitVerbs {
     long CAP = 64L<< 20;
@@ -47,6 +49,7 @@ public sealed interface SubmitVerbs {
                Option<String> script,
                Option<String> fullReason,
                Option<String> memNote,
+               Option<Duration> waitLimit,
                Fn2<Result<List<String>>, Sources, String> selection,
                Fn2<RawSpec, String, List<String>> spec) {
         public static Ask ask(String src,
@@ -58,9 +61,21 @@ public sealed interface SubmitVerbs {
                               Option<String> script,
                               Option<String> fullReason,
                               Option<String> memNote,
+                              Option<Duration> waitLimit,
                               Fn2<Result<List<String>>, Sources, String> selection,
                               Fn2<RawSpec, String, List<String>> spec) {
-            return new Ask(src, base, repo, lane, pin, definitions, script, fullReason, memNote, selection, spec);
+            return new Ask(src,
+                           base,
+                           repo,
+                           lane,
+                           pin,
+                           definitions,
+                           script,
+                           fullReason,
+                           memNote,
+                           waitLimit,
+                           selection,
+                           spec);
         }
     }
 
@@ -109,7 +124,7 @@ public sealed interface SubmitVerbs {
         var command = after(arguments);
 
         return Flags.parse(before(arguments),
-                           valued("build"),
+                           specValued(),
                            Set.of("--exclusive", "--fresh"))
                     .flatMap(flags -> options("build", flags, command).flatMap(options -> buildChecked("build",
                                                                                                        command,
@@ -146,10 +161,36 @@ public sealed interface SubmitVerbs {
                            valued(kind),
                            Set.of("--exclusive", "--fresh"))
                     .flatMap(flags -> sourced(kind, flags, command))
-                    .flatMap(ask -> submitted(ask, env).map(answer -> printed(answer,
-                                                                              ask.fullReason(),
-                                                                              ask.memNote())))
+                    .flatMap(ask -> submitted(ask, env).map(answer -> followed(ask, answer, env)))
                     .fold(Cli::failed, answer -> answer);
+    }
+
+    /// The submit's own answer, or with `--wait` that answer followed by the wait's, with the wait's exit code. The ticket and the
+    /// notes are said on stderr before the wait: a caller stopped before the end knows what to wait for, and a deadline that is too short is
+    /// read while a cancel still helps.
+    private static Cli.Answer followed(Ask ask, SubmitAnswer answer, Env env) {
+        var printed = printed(answer, ask.fullReason(), ask.memNote());
+
+        return ask.waitLimit()
+                  .fold(() -> printed,
+                        limit -> {
+                            env.progress()
+                               .say((answer.text() + "\n" + printed.err()).stripTrailing());
+                            var ended = WaitVerb.follow(answer.id(),
+                                                        limit,
+                                                        env);
+
+                            return Cli.Answer.answer(ended.code(),
+                                                     printed.out() + ended.out(),
+                                                     ended.err());
+                        });
+    }
+
+    /// `--wait` says what the submitting command does, so the words of a job do not take it.
+    private static Set<String> specValued() {
+        return valued("build").stream()
+                     .filter(name -> !name.equals("--wait"))
+                     .collect(Collectors.toSet());
     }
 
     private static Set<String> valued(String kind) {
@@ -164,6 +205,7 @@ public sealed interface SubmitVerbs {
                             "--deadline",
                             "--host",
                             "--sha",
+                            "--wait",
                             "--repeat");
 
         return switch (kind) {
@@ -203,28 +245,21 @@ public sealed interface SubmitVerbs {
                    ? Option.<String> none()
                    : SmallBuild.shape(argv, options).map(shape -> memNote(shape, options));
 
-        return buildChecked(kind, argv, options).flatMap(_ -> fullReason(kind, flags, argv, options))
-                           .flatMap(reason -> definitions(kind, flags).map(file -> Ask.ask(src,
-                                                                                           flags.value("--base")
-                                                                                                .or(DEFAULT_BASE),
-                                                                                           repo,
-                                                                                           lane,
-                                                                                           flags.value("--host"),
-                                                                                           file,
-                                                                                           scriptOf(kind, argv),
-                                                                                           reason,
-                                                                                           note,
-                                                                                           selection(kind,
-                                                                                                     src,
-                                                                                                     argv,
-                                                                                                     options),
-                                                                                           (sha, ids) -> spec(kind,
-                                                                                                              repo,
-                                                                                                              sha,
-                                                                                                              argv,
-                                                                                                              ids,
-                                                                                                              flags,
-                                                                                                              booked))));
+        return Result.all(buildChecked(kind, argv, options).flatMap(_ -> fullReason(kind, flags, argv, options)),
+                          definitions(kind, flags),
+                          positive(flags, "--wait"))
+                     .map((reason, file, wait) -> Ask.ask(src,
+                                                          flags.value("--base").or(DEFAULT_BASE),
+                                                          repo,
+                                                          lane,
+                                                          flags.value("--host"),
+                                                          file,
+                                                          scriptOf(kind, argv),
+                                                          reason,
+                                                          note,
+                                                          wait.map(Duration::ofMinutes),
+                                                          selection(kind, src, argv, options),
+                                                          (sha, ids) -> spec(kind, repo, sha, argv, ids, flags, booked)));
     }
 
     /// The options a submit sends: a small `build` that asks more than [#PART_MEM] GiB without a `--mem-reason` asks [#PART_MEM] (#623).
