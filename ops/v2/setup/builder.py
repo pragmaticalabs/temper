@@ -354,6 +354,9 @@ class Temper:
             run("systemctl", "restart", service)
         self.systemctl("daemon-reload")
 
+    def said(self, unit):
+        return run("journalctl", "-n", "25", "--no-pager", "-o", "cat", "_SYSTEMD_USER_UNIT=" + unit, "+", "USER_UNIT=" + unit)
+
 
 def rootless_docker(temper):
     root = payload("docker-root").decode().strip()
@@ -381,7 +384,10 @@ WantedBy=default.target
     link(units + "default.target.wants/temper-docker.service", "../temper-docker.service")
     temper.systemctl("daemon-reload")
     temper.systemctl("restart" if new else "start", "temper-docker.service")
-    until("temper's Docker does not answer", 60, 2, lambda: temper.docker("info"))
+    try:
+        until("temper's Docker does not answer", 60, 2, lambda: temper.docker("info"))
+    except Refused as failure:
+        raise Refused("%s; its log ends with:\n%s" % (failure, temper.said("temper-docker.service")))
     for tag, digest in IMAGES.items():
         name = tag.rsplit(":", 1)[0] + "@" + digest
         until("cannot pull " + tag, 3, 10, lambda: temper.docker("pull", "--quiet", name))
@@ -405,7 +411,7 @@ def agent(temper, tip, java, figure):
     time.sleep(12)  # past the unit's RestartSec, so an agent that dies at once is seen
     state = temper.systemctl("show", "-p", "ActiveState", "-p", "NRestarts", UNIT).split()
     if sorted(state) != ["ActiveState=active", "NRestarts=0"]:
-        raise Refused("the agent does not stay up (%s): %s" % (" ".join(state), run("journalctl", "-n", "20", "--no-pager", "-o", "cat", "_SYSTEMD_USER_UNIT=" + UNIT)))
+        raise Refused("the agent does not stay up (%s): %s" % (" ".join(state), temper.said(UNIT)))
 
 
 def unit(java):
