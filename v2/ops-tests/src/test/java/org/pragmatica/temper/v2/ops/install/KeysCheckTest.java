@@ -158,8 +158,7 @@ class KeysCheckTest {
 
     /// The agent's USER unit runs `check agent` as uid temper with no root (`ExecStartPre=+` grants nothing on a user unit). So the agent check may open only
     /// what temper can: agent.env (root:temper 0640, group read) and the stamp (0644). The test uid is the OWNER of the fixture files, so it stands in for
-    /// temper only through this: every other key file is made unreadable (mode 0000) and the check must still pass and must not name one of them. A real
-    /// group-only reader is the rehearsal row (ops/v2/cutover/REHEARSAL.md, one-generation row).
+    /// temper only through this: every other key file is made unreadable (mode 0000) and the check must still pass and must not name one of them.
     @Test
     void checkAgentOpensOnlyAgentEnvAndTheStampSoItRunsWithoutRoot() throws Exception {
         placed();

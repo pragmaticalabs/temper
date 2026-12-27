@@ -2,7 +2,6 @@
 # one there, so a class reads longer than it takes alone.
 # Input to ops-shard.sh's balancing only: a stale or missing line changes the balance, never which classes run (every class lands in exactly one shard).
 14 AgentInstallTest
-0 C17OverlapTest
 5 CheckRowsStubTest
 0 CiScopeWorkflowTest
 0 CommittedTermsFlooredTest
@@ -92,11 +91,6 @@
 70 SeedHostTerraTest
 101 SeedHostUnseedTest
 22 SeedHostWriteTableTest
-0 SlotfillTest
-0 SoakGenTest
-0 SoakPlantTest
-1 SoakSampleTest
-21 SoakVerdictTest
 217 TemperdInstallTest
 109 TemperdTerraTest
 102 TemperdUnitMarkerTest

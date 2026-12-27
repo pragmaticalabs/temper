@@ -188,12 +188,6 @@ class PortPickGuardTest {
         assertThat(PortPickGuard.violationsUnder(repo)).isEmpty();
     }
 
-    @Test
-    void theSoakFixtureIsHeldOnlyByAStaticField() {
-        assertThat(PortPickGuard.holdsItStatically("private static ServerSocket held;")).isTrue();
-        assertThat(PortPickGuard.holdsItStatically("var listener = new ServerSocket(0);")).isFalse();
-    }
-
     private void plant(String relative, String source) throws IOException {
         var file = repo.resolve(relative);
 
