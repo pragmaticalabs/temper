@@ -244,6 +244,10 @@ def packages():
     wanted = [p for p in PACKAGES if not installed(p)] + ["%s=%s" % (p, version or DOCKER_VERSION) for p in DOCKER_PACKAGES if not installed(p)]
     if not wanted:
         return
+    # A setup masks before it installs, so what is there in part and not masked is the machine's own; dpkg cannot finish one that broke off while it unpacked.
+    if not version and run("dpkg-query", "--show", "--showformat=${db:Status-Abbrev}", "docker-ce", ok=(0, 1))[1:2] not in ("", "n", "c") \
+            and run("systemctl", "show", "-p", "LoadState", "--value", "docker.service").strip() != "masked":
+        raise Refused("the machine's own docker-ce is half installed; repair it (apt-get install --reinstall docker-ce) or remove it, then run this again")
     if not version:  # masked before the package comes, so its first start does not happen: only temper's rootless daemon runs here
         run("systemctl", "mask", "docker.service", "docker.socket")
     if any(p.startswith("docker") for p in wanted) and not docker_source():
