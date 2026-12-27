@@ -71,7 +71,7 @@ class MirrorFetchTest {
     }
 
     private static String git(Path in, String... arguments) throws Exception {
-        var argv = new ArrayList<>(List.of("git"));
+        var argv = new ArrayList<>(List.of("git", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "gc.autoDetach=false"));
         argv.addAll(List.of(arguments));
         var builder = new ProcessBuilder(argv).directory(in.toFile()).redirectErrorStream(true);
         builder.environment().keySet().removeIf(key -> key.startsWith("GIT_"));

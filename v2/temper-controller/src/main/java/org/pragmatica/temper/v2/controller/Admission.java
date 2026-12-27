@@ -291,11 +291,16 @@ public record Admission(List<Ticket> changed,
 
         long free(Host host) {
             return host.report()
-                       .map(Report::free)
+                       .map(report -> report.free() - overLimit(host, report))
                        .or(0L) - openOffersOn(host).filter(ticket -> !isSlot(ticket))
                                              .mapToLong(ticket -> ticket.submission()
                                                                         .budget())
                                              .sum();
+        }
+
+        /// What the latest poll still counts above a new memory limit: the agent takes it off its own `free` one poll later.
+        private static long overLimit(Host host, Report report) {
+            return report.h() - reportedH(host);
         }
 
         boolean bookEmpty(Host host) {
@@ -447,10 +452,10 @@ public record Admission(List<Ticket> changed,
                                                      .isEmpty() || reportedH(host) >= budget);
         }
 
+        /// The `H` of the latest poll, or the operator's memory limit when that is less: the agent reports a new limit only one poll later.
         static long reportedH(Host host) {
-            return host.report()
-                       .map(Report::h)
-                       .or(0L);
+            return Math.min(host.report().map(Report::h).or(0L),
+                            host.memoryLimit().or(Long.MAX_VALUE));
         }
 
         /// The host that takes the reservation: an overbooked one that is reserving already, else the one with the most free. The free of an overbooked host follows its really

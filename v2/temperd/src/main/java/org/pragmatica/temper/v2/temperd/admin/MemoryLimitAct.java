@@ -18,9 +18,10 @@ import org.pragmatica.temper.v2.temperd.admin.AdminError.NoSuchHost;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
 
 
-/// `POST /api/v1/hosts/{h}/memory-limit?gib=<whole GiB>|off`: the most memory the jobs of a host may book together. It only
-/// lowers what the host works out for itself, so a machine used for other things too keeps memory free for them. Jobs that already
-/// run are left alone. Setting is refused for a retired host; off is never refused.
+/// `POST /api/v1/hosts/{h}/memory-limit?gib=<whole GiB>|off`: a bound of the memory a host counts as its own for jobs. It only
+/// lowers what the host works out for itself, so a machine used for other things too keeps memory free for them. An overbooked host books
+/// its percent of the lowered figure. Jobs that already run are left alone. Setting is refused for a retired host, and for one that has not
+/// reported its memory yet: its first figure is kept as what the host has, and must not be the limit. Off is never refused.
 sealed interface MemoryLimitAct {
     String OFF = "off";
     int MAX_GIB = 4096;
@@ -78,10 +79,20 @@ sealed interface MemoryLimitAct {
     }
 
     private static Result<Host> judged(Host host, Option<Integer> gib) {
-        return gib.isPresent() && host.state() == HostState.RETIRED
-               ? HostTransitionRefused.hostTransitionRefused(host.name(),
-                                                             "memory-limit")
-                                      .result()
+        if (gib.isEmpty()) {
+            return Result.success(host);
+        }
+
+        if (host.state() == HostState.RETIRED) {
+            return HostTransitionRefused.hostTransitionRefused(host.name(),
+                                                               "memory-limit")
+                                        .result();
+        }
+
+        return host.hNominal() == 0
+               ? BadRequest.badRequest("host",
+                                       host.name().text() + " has not reported its memory yet")
+                           .result()
                : Result.success(host);
     }
 

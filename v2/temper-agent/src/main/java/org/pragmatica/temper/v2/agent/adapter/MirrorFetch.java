@@ -37,8 +37,11 @@ import static org.pragmatica.lang.Unit.unit;
 /// its own thread, never on the poll's. A clone is made in `clone/` and only then moved to `mirror/<owner>/<name>.git`: the poll reports what is
 /// under `mirror/`, so the controller never hears of half a repository. A clone that fails is the host's alarm `clone` and is tried again after
 /// `RETRY` [guess: 5 minutes]; the host works on with the mirrors it has. A mirror that is no longer listed stays.
+/// NAMED LIMIT: the clearing of a damaged mirror stops every git of the agent (`MirrorCare`), a running clone too; that clone then fails and is tried again.
 public final class MirrorFetch {
     static final Duration RETRY = Duration.ofMinutes(5);
+    /// MARKED GUESS: 30 minutes, for a repository of some GiB on a slow line. The clones of the others wait that long at most, the jobs never.
+    static final Duration CLONE_DEADLINE = Duration.ofMinutes(30);
     static final String STEP = "clone";
     private static final String SUFFIX = ".git";
 
@@ -131,11 +134,12 @@ public final class MirrorFetch {
 
     /// GitHub does not tell `Acme/Tool` from `acme/tool`, so neither does this.
     private boolean held(Repo repo) {
-        var parts = key(repo).split("/", 2);
+        var mirror = Path.of(key(repo) + SUFFIX);
 
         return named(root.resolve("mirror"),
-                     parts[0]).stream()
-                    .flatMap(owner -> named(owner, parts[1] + SUFFIX).stream())
+                     mirror.getParent().toString()).stream()
+                    .flatMap(owner -> named(owner,
+                                            mirror.getFileName().toString()).stream())
                     .findAny()
                     .isPresent();
     }
@@ -224,16 +228,10 @@ public final class MirrorFetch {
                                                                    root.resolve("mirror").resolve(repo.name() + SUFFIX))));
     }
 
-    /// Git's last line says why; the ones before it are its progress.
     private static Result<Unit> ended(CommandOutput output) {
         return output.exit() == 0
                ? success(unit())
-               : Causes.cause("git exit " + output.exit()
-                             + ": " + output.output()
-                                            .strip()
-                                            .lines()
-                                            .reduce("",
-                                                    (_, line) -> line)).result();
+               : Causes.cause("git exit " + output.exit() + ": " + output.output()).result();
     }
 
     private static Result<Unit> placed(Path made, Path mirror) {

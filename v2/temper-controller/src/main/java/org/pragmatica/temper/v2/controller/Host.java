@@ -234,7 +234,7 @@ public record Host(HostName name,
         return new Host(name, state, hNominal, epoch, lastPoll, tunnel, report, overbook, on, memoryLimit);
     }
 
-    /// The most memory, in bytes, the jobs of this host may book together, as the operator set it; none: `H` alone decides.
+    /// The operator's bound of this host's `H`, in bytes: the lower of the two counts as its `H`, for overbooking too; none: `H` alone decides.
     public Host withMemoryLimit(Option<Long> bytes) {
         return new Host(name, state, hNominal, epoch, lastPoll, tunnel, report, overbook, smallSlot, bytes);
     }

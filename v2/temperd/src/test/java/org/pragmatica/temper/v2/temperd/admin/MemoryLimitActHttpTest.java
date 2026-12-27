@@ -59,6 +59,19 @@ class MemoryLimitActHttpTest extends AdminTestBase {
         assertThat(query(ACTS)).isEmpty();
     }
 
+    /// The first figure a host reports is kept as what it has: under a limit that would be the limit, for ever.
+    @Test
+    void aLimitBeforeTheHostReportedItsMemory_isRefused_andOffIsNot() throws Exception {
+        sql("UPDATE hosts SET h_nominal = 0");
+
+        var answer = admin(path("gib=64&cause=ours"), OPS_KEY);
+
+        assertThat(answer.statusCode()).isEqualTo(400);
+        assertThat(answer.body()).contains("has not reported its memory yet");
+        assertThat(query(LIMIT)).isEqualTo("none");
+        assertThat(admin(path("gib=off&cause=ours"), OPS_KEY).statusCode()).isEqualTo(200);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"gib=0&cause=ours", "gib=-1&cause=ours", "gib=4097&cause=ours", "gib=1.5&cause=ours", "cause=ours", "gib=64"})
     void aMalformedAct_isRefused(String query) throws Exception {

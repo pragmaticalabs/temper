@@ -21,7 +21,7 @@ public interface JobBook {
     Unit overbook(Option<Integer> percent);
     /// temper#624, before IB1 step 1: whether this answer switches the small slot on; none: off.
     Unit smallSlot(Option<Boolean> stated);
-    /// Before IB1 step 1: the most memory, in bytes, the jobs of this host may book together (`H_ctl_override`); none: `H` alone decides.
+    /// Before IB1 step 1: the operator's bound of `H`, in bytes (`H_ctl_override`); none: `H` alone decides.
     Unit memoryLimit(Option<Long> bytes);
     /// IB1 step 1: checks the offer (AD3) and writes `accept.json`, which counts in the job book at once.
     Result<Unit> accept(Offer offer);

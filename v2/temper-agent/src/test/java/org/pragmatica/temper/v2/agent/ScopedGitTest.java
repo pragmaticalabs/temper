@@ -102,11 +102,13 @@ class ScopedGitTest {
     @Test
     void theProductionSeamsPutGitIntoTheScope_theSeamsOfATestKeepTheirRunner() {
         assertThat(AgentSeams.production().gitRunner(LIMIT, "1234")).isInstanceOf(ScopedGit.class);
+        assertThat(AgentSeams.production().cloneRunner(LIMIT, "1234")).isInstanceOf(ScopedGit.class);
 
         var plain = answering(0, ENTERED).runner();
         var seams = AgentSeams.agentSeams(plain, plain, stop -> stop, alarm -> {}, Option.none(), Duration.ofSeconds(1), Option.none(), HostClock.system());
 
         assertThat(seams.gitRunner(LIMIT, "1234")).isSameAs(plain);
+        assertThat(seams.cloneRunner(LIMIT, "1234")).isSameAs(plain);
     }
 
     private String failure(int exit, String output) {

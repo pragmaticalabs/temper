@@ -19,7 +19,11 @@ class MemoryLimitCoreTest {
     }
 
     private static int offers(Host host, long budget) {
-        return ((Answered) PollRound.round(host, emptyPoll(1, 8, 8), List.of(waiting("w00000000001", 0, budget)), Fleet.fleet(List.of(host)), clock(0, 10)))
+        return offers(host, 8, budget);
+    }
+
+    private static int offers(Host host, long free, long budget) {
+        return ((Answered) PollRound.round(host, emptyPoll(1, 8, free), List.of(waiting("w00000000001", 0, budget)), Fleet.fleet(List.of(host)), clock(0, 10)))
             .admission().offers().size();
     }
 
@@ -35,6 +39,15 @@ class MemoryLimitCoreTest {
         assertThat(offers(host(Option.some(5L)), 6)).isZero();
         assertThat(offers(host(Option.some(5L)), 5)).isEqualTo(1);
         assertThat(offers(host(Option.none()), 6)).isEqualTo(1);
+    }
+
+    /// The agent still reports the 8 it had before the limit: of its 6 free, 3 are above the limit.
+    @Test
+    void whatIsAboveTheLimit_isTakenOffTheFreeOfTheFirstPoll() {
+        var host = host(Option.some(5L));
+
+        assertThat(offers(host, 6, 4)).isZero();
+        assertThat(offers(host, 6, 3)).isEqualTo(1);
     }
 
     @Test

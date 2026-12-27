@@ -110,7 +110,7 @@ public interface Admin {
     /// Sets how far a host's bookings may pass its memory and how many jobs it then takes, or ends it (O-1224).
     Promise<Acted> overbook(OverbookCommand command);
     Promise<Acted> smallSlot(SmallSlotCommand command);
-    /// Sets the most memory the jobs of a host may book together, or ends the limit.
+    /// Bounds the memory a host counts as its own for jobs, or ends the bound.
     Promise<Acted> memoryLimit(MemoryLimitCommand command);
     /// Lists a repository for every host to fetch, or gives a listed one a new address.
     Promise<Acted> addRepo(RepoCommand command);

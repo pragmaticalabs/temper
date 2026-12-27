@@ -20,7 +20,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// It also holds when this host last took a job: a job loads the host most while it starts, and no load figure shows a start that has just
 /// begun, so the next job above `H` waits `PACE` after any other. A restart forgets it: the first job above `H` then does not wait.
 ///
-/// The memory limit (`H_ctl_override`) is held the same way too: the most the jobs may book together, none after a restart and when an answer states none.
+/// The memory limit (`H_ctl_override`) is held the same way too: a bound of `H`, which the percent then counts from; none after a restart and when an answer states none.
 ///
 /// The small slot's switch (temper#624) is held the same way: replaced by every answer, off after a restart and when an answer states none.
 public final class Overbooking {

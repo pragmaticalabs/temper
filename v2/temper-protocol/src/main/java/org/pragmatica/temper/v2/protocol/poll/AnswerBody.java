@@ -20,7 +20,7 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// `overbook_percent` (O-1224) is how far this host's bookings may pass `H`, in percent of `H`. Absent, bookings end at `H`; every answer to a host that is overbooked states it.
 /// `small_slot` (temper#624) switches on the one extra slot for a small job: absent means off, and every answer states it anew.
 /// An offer marked `slot` is for that slot.
-/// `H_ctl_override` is the most memory, in bytes, the jobs of this host may book together; absent, `H` alone decides.
+/// `H_ctl_override` is the operator's bound of `H`, in bytes: the lower of the two counts as `H`, for `overbook` too; absent, `H` alone decides.
 /// `repos` is every repository the controller lists: the host fetches each it has no mirror of.
 public record AnswerBody(long answerSeq,
                          Option<Long> epoch,

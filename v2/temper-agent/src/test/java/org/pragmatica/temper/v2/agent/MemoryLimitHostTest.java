@@ -40,6 +40,7 @@ class MemoryLimitHostTest {
         private final List<String> journal = new ArrayList<>();
         private final List<PollBody> polls = new ArrayList<>();
         private final List<PollReply> replies = new ArrayList<>();
+        private final WiredFixture.RecordingWriter writer = new WiredFixture.RecordingWriter();
         private final PollLoop loop;
 
         Agent(Path root) {
@@ -49,7 +50,7 @@ class MemoryLimitHostTest {
             var calls = new EntryFixtures.Calls();
 
             loop = PollLoop.pollLoop(WiredFixture.source(host, tickets, refusals, overbooking), this::exchange,
-                                     WiredFixture.book(host, tickets, new WiredFixture.RecordingWriter(), refusals, overbooking), EntryFixtures.extras(calls),
+                                     WiredFixture.book(host, tickets, writer, refusals, overbooking), EntryFixtures.extras(calls),
                                      new EntryFixtures.MemoryEpochs(calls, OWN_EPOCH), FaultHook.none());
         }
 
@@ -104,5 +105,6 @@ class MemoryLimitHostTest {
         var agent = new Agent(root).answered(Option.some(3 * GIB), exclusive(A));
 
         assertThat(agent.journal).isEmpty();
+        assertThat(agent.writer.accepted).singleElement().satisfies(accepted -> assertThat(accepted.b()).isEqualTo(3 * GIB));
     }
 }

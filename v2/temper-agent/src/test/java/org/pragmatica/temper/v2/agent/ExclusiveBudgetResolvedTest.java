@@ -49,11 +49,19 @@ class ExclusiveBudgetResolvedTest {
     }
 
     @Test
-    void anOverrideBelowTheResolvedBudgetRefusesTheExclusiveOffer(@TempDir Path root) {
+    void underAMemoryLimitAnExclusiveJobBooksTheLimit(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty());
         var offer = BookFixture.exclusive("t00000000001");
 
-        assertThat(admission.decide(offer, Option.some(4 * GIB)).unwrap()).isEqualTo(Decision.refused(offer, Refusal.OVER_HEADROOM));
+        assertThat(admission.decide(offer, Option.some(4 * GIB)).unwrap()).isEqualTo(Decision.accepted(offer, 4 * GIB));
+    }
+
+    @Test
+    void aClosedHostRefusesTheExclusiveOffer(@TempDir Path root) {
+        var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty());
+        var offer = BookFixture.exclusive("t00000000001");
+
+        assertThat(admission.decide(offer, Option.some(0L)).unwrap()).isEqualTo(Decision.refused(offer, Refusal.OVER_HEADROOM));
     }
 
     @Test
