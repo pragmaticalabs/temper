@@ -126,7 +126,7 @@ class MirrorFetchTest {
         polled(GONE, TOOL);
         polled(GONE, TOOL);
 
-        assertThat(alarms).singleElement().asString().startsWith("clone: acme/gone: git exit 128");
+        assertThat(alarms).singleElement().asString().startsWith("clone: acme/gone: git exit 128: fatal: ").doesNotContain("\n");
         assertThat(mirror("acme/gone")).doesNotExist();
         assertThat(mirror("acme/tool")).exists();
         assertThat(commands).hasSize(2);
