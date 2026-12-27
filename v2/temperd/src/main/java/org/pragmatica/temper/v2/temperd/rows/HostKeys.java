@@ -22,7 +22,8 @@ public sealed interface HostKeys {
     String STATE = "SELECT COALESCE(h.state, 'NEW') AS state FROM host_keys k LEFT JOIN hosts h ON h.name = k.host"
                  + " WHERE k.host = ? AND k.key_sha256 = ?";
 
-    String HELD = "SELECT host FROM host_keys WHERE host = ? AND key_sha256 IS NOT NULL";
+    /// Locks the row whatever it holds, so an enrolment under way ends before the answer, and none can spend the old code after it.
+    String HELD = "SELECT key_sha256 IS NOT NULL AS held FROM host_keys WHERE host = ? FOR UPDATE";
     String FORGET = "DELETE FROM host_keys WHERE host = ?";
 
     /// Stores the code for one hour (MARKED GUESS: long enough to set a machine up by hand, short enough to lose).
@@ -51,9 +52,9 @@ public sealed interface HostKeys {
     /// Whether the host holds a key (a pending code is none).
     static Promise<Boolean> held(SqlConnector transaction, HostName host) {
         return transaction.queryOptional(HELD,
-                                         row -> row.getString("host"),
+                                         row -> row.getBoolean("held"),
                                          host.text())
-                          .map(Option::isPresent);
+                          .map(found -> found.or(false));
     }
 
     static Promise<Unit> forget(SqlConnector transaction, HostName host) {
