@@ -54,7 +54,30 @@ class SubmitVerbsTest {
 
         assertThat(answer.code()).isEqualTo(10);
         assertThat(answer.out()).startsWith("ticket t-9\n").contains("(exit 10)").contains("t-9 failed tests");
-        assertThat(calls).containsExactly("upload 3", "submit", "read t-9@0", "read t-9@3", "read t-9@6");
+        assertThat(calls).containsExactly("upload 3", "submit", "said ticket t-9", "read t-9@0", "read t-9@3", "read t-9@6");
+    }
+
+    /// The notes of the submit are said once, before the first read: at the end they are too late to act on.
+    @Test
+    void withWait_theRunTimeNoteIsSaidBeforeTheWait_andNotAgainAfterIt() {
+        submitAnswer = Result.success(answerWithUsualRun(4_260, false));
+        readings.add(Option.some(Verdict.Passed.passed()));
+
+        var answer = waiting("30");
+
+        assertThat(calls).containsExactly("upload 3",
+                                          "submit",
+                                          "said ticket t-9\nrun time: the last runs of this shape took 71 min (median); --deadline is 90 min",
+                                          "read t-9@0");
+        assertThat(answer.err()).doesNotContain("run time");
+    }
+
+    @Test
+    void withWait_aRefusedSubmitWaitsForNothing() {
+        submitAnswer = Refusal.usage("no such repository").result();
+
+        assertThat(waiting("30").code()).isEqualTo(30);
+        assertThat(calls).containsExactly("upload 3", "submit");
     }
 
     @Test
@@ -693,6 +716,10 @@ class SubmitVerbsTest {
                                return realSources == null ? bundle : realSources.bundle(src, base, repo);
                            }
                        },
-                       ProtocolSubmitCodec.PROTOCOL);
+                       ProtocolSubmitCodec.PROTOCOL).withProgress(line -> {
+                           calls.add("said " + line);
+
+                           return Unit.unit();
+                       });
     }
 }

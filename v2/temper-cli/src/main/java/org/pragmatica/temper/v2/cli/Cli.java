@@ -19,9 +19,10 @@ public sealed interface Cli {
 
     String SYNOPSIS = "usage: temper <build|mutate|exec|script|wait|show|log|reports|fetch|cancel|queue|hosts|alarms|lane|admin|prove> [args] | --version";
 
-    /// What `--exclusive` costs, said where the verbs are listed.
+    /// What `--wait` does, said where the verbs are listed.
     String WAIT = "--wait <min> (build, mutate, exec, script): waits for the result and exits with it (0 = passed); min counts the time in the queue too";
 
+    /// What `--exclusive` costs, said where the verbs are listed.
     String EXCLUSIVE = "--exclusive (build, mutate, exec, script): the job runs alone; it starts only on a host with no other job, so behind a full queue it can wait for hours";
 
     /// What a small build is booked at, said where the verbs are listed.

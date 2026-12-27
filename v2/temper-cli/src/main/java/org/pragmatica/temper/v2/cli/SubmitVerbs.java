@@ -124,7 +124,7 @@ public sealed interface SubmitVerbs {
         var command = after(arguments);
 
         return Flags.parse(before(arguments),
-                           valued("build"),
+                           specValued(),
                            Set.of("--exclusive", "--fresh"))
                     .flatMap(flags -> options("build", flags, command).flatMap(options -> buildChecked("build",
                                                                                                        command,
@@ -165,8 +165,9 @@ public sealed interface SubmitVerbs {
                     .fold(Cli::failed, answer -> answer);
     }
 
-    /// The submit's own answer, or with `--wait` that answer followed by the wait's, with the wait's exit code. The ticket is said at once: a
-    /// caller stopped before the end still knows what to wait for.
+    /// The submit's own answer, or with `--wait` that answer followed by the wait's, with the wait's exit code. The ticket and the
+    /// notes are said on stderr before the wait: a caller stopped before the end knows what to wait for, and a deadline that is too short is
+    /// read while a cancel still helps.
     private static Cli.Answer followed(Ask ask, SubmitAnswer answer, Env env) {
         var printed = printed(answer, ask.fullReason(), ask.memNote());
 
@@ -174,15 +175,22 @@ public sealed interface SubmitVerbs {
                   .fold(() -> printed,
                         limit -> {
                             env.progress()
-                               .say(answer.text());
+                               .say((answer.text() + "\n" + printed.err()).stripTrailing());
                             var ended = WaitVerb.follow(answer.id(),
                                                         limit,
                                                         env);
 
                             return Cli.Answer.answer(ended.code(),
                                                      printed.out() + ended.out(),
-                                                     printed.err() + ended.err());
+                                                     ended.err());
                         });
+    }
+
+    /// `--wait` says what the submitting command does, so the words of a job do not take it.
+    private static Set<String> specValued() {
+        return valued("build").stream()
+                     .filter(name -> !name.equals("--wait"))
+                     .collect(Collectors.toSet());
     }
 
     private static Set<String> valued(String kind) {

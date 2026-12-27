@@ -21,7 +21,7 @@ import static org.pragmatica.lang.Option.some;
 
 
 /// The wait engine (D:1394-1405): no process, no argv, no clock of its own. It reads every ticket at the start and then every
-/// 60 s, checks its parent before the reads of each poll, and ends on the first of: the parent changed (22), a ticket read failed
+/// [#POLL] ([#RETRY] while a read fails), checks its parent before the reads of each poll, and ends on the first of: the parent changed (22), a ticket read failed
 /// `unreachLimit` times in a row (21), a read that cannot heal (`ReadFailure.heals()`: an answer this CLI cannot read 32, a refused
 /// key 31, a missing route 30), every ticket terminal, or the deadline (24 when a ticket is then host-silent, else 20). The end
 /// always yields a `WaitResult`, through the protocol's own factory: the result file is the contract of every exit (F3).
