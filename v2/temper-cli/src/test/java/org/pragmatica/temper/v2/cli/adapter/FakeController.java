@@ -11,6 +11,8 @@ import java.util.function.Function;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.protocol.link.ControllerLink;
 
 /// A local in-JVM stand-in for the controller (no host, no real controller): one handler per path prefix, each request logged as
 /// `path|X-API-Key`. Serves whatever the test scripts, so a verdict name this CLI does not know can be served too.
@@ -96,6 +98,14 @@ final class FakeController implements AutoCloseable {
 
     String url() {
         return "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+
+    ControllerLink link() {
+        return link(url());
+    }
+
+    static ControllerLink link(String url) {
+        return ControllerLink.controllerLink(url, Option.none()).unwrap();
     }
 
     /// The raw query of each request in arrival order (`null` printed as `null` when there is none).

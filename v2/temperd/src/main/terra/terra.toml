@@ -6,6 +6,8 @@
 # builder is added (a one-time code, POST /agent/v1/enrol) or revoked (retire) without a restart. An agent key in the environment opens nothing.
 # Loopback is NOT set here: the frozen Terra reads no bind-address key and refuses any other http.* key. The 127.0.0.1 bound is enforced by
 # temperd.service's kernel IP filter (C-S3A-BIND); this file carries the port only (C-S3A-PLAN Q1).
+# TLS is NOT set here: a controller that other machines reach is given TERRA_HTTP__TLS_CERTIFICATE and TERRA_HTTP__TLS_KEY (PEM files) by its
+# setup. Without them it serves plain http, which builders and the CLI refuse to use from another machine.
 [http]
 port = 8443
 security_mode = "api-key"

@@ -83,6 +83,26 @@ class WiringTest {
         assertThat(Wiring.environment(ControllerFiles.environment(home, "http://localhost:1", KEY)::get).isSuccess()).isTrue();
     }
 
+    /// The key may leave this machine only over https to the pinned certificate; the refusal is about the file, so usage (30).
+    @Test
+    void aRemoteUrl_needsHttpsAndAPin() {
+        assertThat(linkRefusal("url=http://10.0.0.5:8443")).contains("https");
+        assertThat(linkRefusal("url=https://10.0.0.5:8443")).contains("pin");
+        assertThat(linkRefusal("url=https://10.0.0.5:8443\npin=AB:CD")).contains("64 lowercase hex");
+        assertThat(linkRefusal("url=https://10.0.0.5:8443\npin=" + "a".repeat(64))).isEqualTo("built");
+    }
+
+    private String linkRefusal(String lines) {
+        ControllerFiles.write(home, lines + "\nkey=" + KEY + "\n", "rw-------");
+
+        var refusal = refusalOf(homeOnly());
+
+        assertThat(refusal.code()).isIn(-1, 30);
+        assertThat(refusal.message()).doesNotContain(KEY);
+
+        return refusal.message();
+    }
+
     @Test
     void mode0644_isRefusedAsAuth_andNeverReadsTheKey() {
         ControllerFiles.write(home, "url=http://localhost:1\nkey=" + KEY + "\n", "rw-r--r--");
@@ -110,8 +130,8 @@ class WiringTest {
     /// v302 N2: the two records that hold the key print it nowhere, so a stray string conversion cannot leak it.
     @Test
     void theRecordsHoldingTheKey_neverPrintIt() {
-        assertThat(new ControllerFile("http://localhost:1", KEY).toString()).contains("http://localhost:1").doesNotContain(KEY);
-        assertThat(ControllerClient.controllerClient("http://localhost:1", KEY, Duration.ofSeconds(1)).toString())
+        assertThat(new ControllerFile(FakeController.link("http://localhost:1"), KEY).toString()).contains("http://localhost:1").doesNotContain(KEY);
+        assertThat(ControllerClient.controllerClient(FakeController.link("http://localhost:1"), KEY, Duration.ofSeconds(1)).toString())
             .contains("http://localhost:1")
             .doesNotContain(KEY);
     }

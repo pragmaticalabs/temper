@@ -65,6 +65,11 @@ final class TemperdHarness implements AutoCloseable {
     }
 
     static TemperdHarness launch(Path directory) throws Exception {
+        return launch(directory, "");
+    }
+
+    /// The same with more lines in the `[http]` table.
+    static TemperdHarness launch(Path directory, String http) throws Exception {
         var base = POSTGRES.getJdbcUrl() + "&user=" + POSTGRES.getUsername() + "&password=" + POSTGRES.getPassword();
         var schema = "temperd_test_" + UUID.randomUUID().toString().replace("-", "");
         var url = base + "&currentSchema=" + schema;
@@ -75,12 +80,13 @@ final class TemperdHarness implements AutoCloseable {
                 [http]
                 port = 0
                 security_mode = "api-key"
+                %s
 
                 [api_keys.submitter]
                 key = "%s"
                 roles = ["submit"]
                 authorization_role = "VIEWER"
-                """.formatted(SUBMIT_KEY));
+                """.formatted(http, SUBMIT_KEY));
         Files.writeString(directory.resolve("resources.toml"), "[database]\njdbc_url = \"" + url + "\"\n");
 
         var server = TerraLaunchPlan.load(directory).await(timeSpan(15).seconds()).unwrap()
@@ -95,6 +101,10 @@ final class TemperdHarness implements AutoCloseable {
     public void close() throws Exception {
         server.close().await(timeSpan(10).seconds()).unwrap();
         execute(baseUrl, "DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+
+    int port() {
+        return server.port();
     }
 
     HttpResponse<String> get(String path, String key) throws Exception {

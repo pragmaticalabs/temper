@@ -23,7 +23,7 @@ class OverbookRouteTest {
     @BeforeEach
     void start() throws Exception {
         controller = FakeController.serving("/", _ -> reply.get());
-        client = ControllerClient.controllerClient(controller.url(), "k-admin", FakeController.READ);
+        client = ControllerClient.controllerClient(controller.link(), "k-admin", FakeController.READ);
     }
 
     @AfterEach

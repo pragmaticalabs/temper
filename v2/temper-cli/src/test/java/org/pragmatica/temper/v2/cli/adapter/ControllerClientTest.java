@@ -58,11 +58,11 @@ class ControllerClientTest {
     }
 
     private static ControllerClient client(FakeController controller, String key) {
-        return ControllerClient.controllerClient(controller.url(), key, FakeController.READ);
+        return ControllerClient.controllerClient(controller.link(), key, FakeController.READ);
     }
 
     private static ControllerClient hungClient(FakeController controller, String key) {
-        return ControllerClient.controllerClient(controller.url(), key, FakeController.HANG);
+        return ControllerClient.controllerClient(controller.link(), key, FakeController.HANG);
     }
 
     @Test
@@ -176,7 +176,7 @@ class ControllerClientTest {
     @Test
     void noConnection_isUnreach21() throws Exception {
         try (var nothing = UnlistenedPort.hold()) {
-            var failure = failureOf(ControllerClient.controllerClient("http://127.0.0.1:" + nothing.port(), "k", FakeController.HANG).ticket("t10000000000"));
+            var failure = failureOf(ControllerClient.controllerClient(FakeController.link("http://127.0.0.1:" + nothing.port()), "k", FakeController.HANG).ticket("t10000000000"));
 
             assertThat(failure).isInstanceOf(ReadFailure.Unreachable.class);
             assertThat(failure.code()).isEqualTo(21);

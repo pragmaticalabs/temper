@@ -15,7 +15,7 @@ class RebookedAnswerTest {
     @Test
     void theClient_readsTheRebooksIdAsTheOneThatAnswered() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok(BODY))) {
-            var reading = ControllerClient.controllerClient(controller.url(), "k", FakeController.READ).ticket("t10000000000").unwrap();
+            var reading = ControllerClient.controllerClient(controller.link(), "k", FakeController.READ).ticket("t10000000000").unwrap();
 
             assertThat(reading.rebookedAs().or("")).isEqualTo("t20000000000");
         }
@@ -24,7 +24,7 @@ class RebookedAnswerTest {
     @Test
     void aTicketThatWasNotRebooked_readsNoRebook() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok("{\"id\":\"t10000000000\",\"state\":\"WAITING\"}"))) {
-            var reading = ControllerClient.controllerClient(controller.url(), "k", FakeController.READ).ticket("t10000000000").unwrap();
+            var reading = ControllerClient.controllerClient(controller.link(), "k", FakeController.READ).ticket("t10000000000").unwrap();
 
             assertThat(reading.rebookedAs().isPresent()).isFalse();
         }
