@@ -14,19 +14,15 @@ import java.util.stream.Stream;
 /// repo, as are the other ways to bind port 0 and keep only the number (see `banned`); the ways to obtain a port are `PortAcquisition` (ops-tests: a held listener, or a hand-off that proves the consumer owns the port), `UnlistenedPort` (temper-cli: a bound socket that never
 /// listens), or a server that binds port 0 itself (`HttpServer.create(new InetSocketAddress(.., 0), ..)`), none of which spells the banned form. A server or fixture stopped or closed in a test method (not an `@After*` method or a `close`) after the same source read its port is also red: the number then names nothing the test holds ("nothing listens here" must use the held helpers). Comments and string literals are not read.
 final class PortPickGuard {
-    /// The only files that may spell the banned form, by path under the repo root. `PortAcquisition` picks and releases (that is its job); `UnlistenedPort` (temper-agent and temper-cli, one copy each: no shared test module) binds port 0 on a socket it HOLDS. `SoakSleepTest` binds a listener that IS its fixture and holds it in
-    /// a static field (the soak harness reads the number from `target/soak-child`); `holdsItStatically` is checked for it.
+    /// The only files that may spell the banned form, by path under the repo root. `PortAcquisition` picks and releases (that is its job); `UnlistenedPort` (temper-agent and temper-cli, one copy each: no shared test module) binds port 0 on a socket it HOLDS.
     static final Set<String> ALLOWED = Set.of("v2/ops-tests/src/test/java/org/pragmatica/temper/v2/ops/PortAcquisition.java",
-                                              "ops/v2/soak/soak-sleeper/src/test/java/org/pragmatica/soak/SoakSleepTest.java",
                                               "v2/temper-agent/src/test/java/org/pragmatica/temper/v2/agent/UnlistenedPort.java",
                                               "v2/temper-cli/src/test/java/org/pragmatica/temper/v2/cli/adapter/UnlistenedPort.java");
-    static final String SOAK = "ops/v2/soak/soak-sleeper/src/test/java/org/pragmatica/soak/SoakSleepTest.java";
 
     private static final String ZERO = "(?:0[xX]0+|0[bB]0+|0+)[lL]?";
     /// A zero literal, or a name this source assigns a zero literal to (`int z = 0;`, `static final int ANY = 0;`): `ServerSocket(z)` is the same pick as `ServerSocket(0)`.
     private static final Pattern ZERO_NAME = Pattern.compile("\\b(\\w+)\\s*=\\s*" + ZERO + "\\s*;");
     private static final Pattern NOT_CODE = Pattern.compile("\"\"\"[\\s\\S]*?\"\"\"|/\\*[\\s\\S]*?\\*/|//[^\\n]*|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])'");
-    private static final Pattern HELD = Pattern.compile("private\\s+static\\s+ServerSocket\\s+held\\s*;");
     /// An explicit stop or close of a server, as a statement receiver.
     private static final Pattern RELEASE = Pattern.compile("\\b(\\w+)\\s*\\.\\s*(?:stop\\s*\\(\\s*[\\w.]+\\s*\\)|close\\s*\\(\\s*\\))");
     private static final Pattern NOT_A_METHOD = Pattern.compile("^(?:if|for|while|switch|catch|try|synchronized|else|do)\\b|->|\\bnew\\b|\\b(?:class|interface|enum|record)\\b");
@@ -128,10 +124,6 @@ final class PortPickGuard {
 
     private static int lineOf(String code, int offset) {
         return (int) code.substring(0, offset).chars().filter(c -> c == '\n').count() + 1;
-    }
-
-    static boolean holdsItStatically(String source) {
-        return HELD.matcher(source).find();
     }
 
     /// Every banned spelling in the test sources under `repo` (`v2/*/src/test/java`, `ops/**/src/test/java`), except in `ALLOWED` files.
