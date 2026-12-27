@@ -32,14 +32,15 @@ import org.pragmatica.temper.v2.temperd.rows.RowsError.CorruptRow;
 /// writes it, `answer_seq` (V003) is the count of answers given to the host. The poll writes `state`, `epoch`, `last_poll`,
 /// `report`, `answer_seq` and `h_nominal` (which `Host.reported` moves once, from unset 0 to the first known headroom); `tunnel` belongs to another writer, so [#UPDATE] leaves it alone. The overbook pair
 /// (V016) belongs to the admin act: the SELECT reads it, and neither [#UPDATE] nor [#INSERT] names it, so no poll can write it away. The small slot's switch
-/// (V017) is the same: an absent value is off.
+/// (V017) is the same: an absent value is off. So is the memory limit (V019): an absent one limits nothing.
 public sealed interface HostRows {
     String TABLE = "hosts";
 
     String SELECT = "SELECT name, state, h_nominal, epoch, epoch IS NOT NULL AS epoch_set, last_poll, last_poll IS NOT NULL AS last_poll_set,"
                   + " tunnel::text AS tunnel, tunnel IS NOT NULL AS tunnel_set, report::text AS report, report IS NOT NULL AS report_set, answer_seq,"
                   + " overbook_percent, overbook_percent IS NOT NULL AS overbook_percent_set, overbook_jobs, overbook_jobs IS NOT NULL AS overbook_jobs_set,"
-                  + " small_slot, small_slot IS NOT NULL AS small_slot_set"
+                  + " small_slot, small_slot IS NOT NULL AS small_slot_set,"
+                  + " memory_limit, memory_limit IS NOT NULL AS memory_limit_set"
                   + " FROM hosts";
 
     String UPDATE = "UPDATE hosts SET state = ?, epoch = ?, last_poll = ?, report = ?::jsonb, answer_seq = ?, h_nominal = ? WHERE name = ?";
@@ -61,6 +62,10 @@ public sealed interface HostRows {
         Stored withSmallSlot(Option<Boolean> on) {
             return stored(host.withSmallSlot(on.or(false)),
                           answerSeq);
+        }
+
+        Stored withMemoryLimit(Option<Long> bytes) {
+            return stored(host.withMemoryLimit(bytes), answerSeq);
         }
     }
 
@@ -143,7 +148,12 @@ public sealed interface HostRows {
                      .map(Raw::raw)
                      .flatMap(Raw::parsed)
                      .flatMap(stored -> overbook(row, stored))
-                     .flatMap(stored -> smallSlot(row, stored));
+                     .flatMap(stored -> smallSlot(row, stored))
+                     .flatMap(stored -> memoryLimit(row, stored));
+    }
+
+    private static Result<Stored> memoryLimit(RowAccessor row, Stored stored) {
+        return Parsing.nullable(row, "memory_limit", Long.class).map(stored::withMemoryLimit);
     }
 
     private static Result<Stored> smallSlot(RowAccessor row, Stored stored) {

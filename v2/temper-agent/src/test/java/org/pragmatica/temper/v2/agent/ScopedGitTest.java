@@ -53,6 +53,15 @@ class ScopedGitTest {
         assertThat(answer.fold(Cause::message, CommandOutput::output)).isEqualTo("git fetch ran out of its memory limit of 1024 MiB");
     }
 
+    /// A first clone reads a whole repository where a fetch reads what is new.
+    @Test
+    void aCloneMayUseTwiceTheLimitToo() {
+        answering(0, ENTERED).run(GitCommand.gitCommand(Path.of("/srv/clone"), "clone", "--quiet", "--mirror", "--", "https://github.com/acme/tool.git", "made.git"),
+                                  GitCommand.ENVIRONMENT);
+
+        assertThat(argv).containsSequence("-p", "MemoryMax=1073741824");
+    }
+
     @Test
     void theOnlyAddedVariableIsTheUserManagersDirectory_andItIsUnsetBeforeGit() {
         answering(0, ENTERED).run(GIT, GitCommand.ENVIRONMENT);
@@ -93,11 +102,13 @@ class ScopedGitTest {
     @Test
     void theProductionSeamsPutGitIntoTheScope_theSeamsOfATestKeepTheirRunner() {
         assertThat(AgentSeams.production().gitRunner(LIMIT, "1234")).isInstanceOf(ScopedGit.class);
+        assertThat(AgentSeams.production().cloneRunner(LIMIT, "1234")).isInstanceOf(ScopedGit.class);
 
         var plain = answering(0, ENTERED).runner();
         var seams = AgentSeams.agentSeams(plain, plain, stop -> stop, alarm -> {}, Option.none(), Duration.ofSeconds(1), Option.none(), HostClock.system());
 
         assertThat(seams.gitRunner(LIMIT, "1234")).isSameAs(plain);
+        assertThat(seams.cloneRunner(LIMIT, "1234")).isSameAs(plain);
     }
 
     private String failure(int exit, String output) {

@@ -115,6 +115,24 @@ class CliVerbsTest {
     }
 
     @Test
+    void adminMemoryLimit_sendsTheHostAndTheLimit() {
+        assertThat(run("admin", "memory-limit", "host-a", "64").out()).isEqualTo("memory-limit host-a 64 ours\n");
+        assertThat(run("admin", "memory-limit", "host-a", "off", "--cause", "product").out()).isEqualTo("memory-limit host-a off product\n");
+        assertThat(run("admin", "memory-limit", "host-a").code()).isEqualTo(30);
+    }
+
+    @Test
+    void adminRepo_listsAddsAndRemoves_andGithubIsTheAddressNobodyTypes() {
+        assertThat(run("admin", "repo").out()).isEqualTo("repos\n");
+        assertThat(run("admin", "repo", "add", "acme/tool").out()).isEqualTo("repo-add acme/tool https://github.com/acme/tool.git ours\n");
+        assertThat(run("admin", "repo", "add", "acme/tool", "https://git.example.org/acme/tool.git").out())
+            .isEqualTo("repo-add acme/tool https://git.example.org/acme/tool.git ours\n");
+        assertThat(run("admin", "repo", "remove", "acme/tool").out()).isEqualTo("repo-remove acme/tool ours\n");
+        assertThat(run("admin", "repo", "remove", "acme/tool", "https://git.example.org/acme/tool.git").code()).isEqualTo(30);
+        assertThat(run("admin", "repo", "rename", "acme/tool").code()).isEqualTo(30);
+    }
+
+    @Test
     void cancel_needsTheLane_andSendsIt() {
         assertThat(run("cancel", "t10000000000").code()).isEqualTo(30);
         assertThat(run("cancel", "t10000000000", "--lane", "lane-a").out()).isEqualTo("cancel t10000000000 lane-a\n");
@@ -273,6 +291,26 @@ class CliVerbsTest {
         @Override
         public Result<String> smallSlot(String host, String set, String cause) {
             return said("small-slot " + host + " " + set + " " + cause);
+        }
+
+        @Override
+        public Result<String> memoryLimit(String host, String gib, String cause) {
+            return said("memory-limit " + host + " " + gib + " " + cause);
+        }
+
+        @Override
+        public Result<String> repos() {
+            return said("repos");
+        }
+
+        @Override
+        public Result<String> addRepo(String name, String url, String cause) {
+            return said("repo-add " + name + " " + url + " " + cause);
+        }
+
+        @Override
+        public Result<String> removeRepo(String name, String cause) {
+            return said("repo-remove " + name + " " + cause);
         }
 
         @Override

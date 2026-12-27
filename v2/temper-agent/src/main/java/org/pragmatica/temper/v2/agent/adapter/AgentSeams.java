@@ -109,6 +109,13 @@ public record AgentSeams(CommandRunner runner,
                : git;
     }
 
+    /// The runner of a clone of a whole repository: as `gitRunner`, with a longer deadline.
+    public CommandRunner cloneRunner(long limit, String uid) {
+        return gitScoped
+               ? ScopedGit.scopedGit(HostAdapters.boundedRunner(MirrorFetch.CLONE_DEADLINE), limit, uid)
+               : git;
+    }
+
     /// The care of the mirrors: the scoped git is what leaves a slice to stop and read through `runner`; unscoped git only excludes.
     public MirrorCare mirrorCare(CommandRunner runner, String uid, Failures failures) {
         return gitScoped

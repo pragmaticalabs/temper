@@ -51,9 +51,10 @@ class AnswerLeavesTheAgentExtrasEmptyHttpTest extends AgentsTestBase {
                                                                         Map.entry("acks", Handling.CARRIED_OUT),
                                                                         Map.entry("overbookPercent", Handling.CARRIED_OUT),
                                                                         Map.entry("smallSlot", Handling.CARRIED_OUT),
-                                                                        Map.entry("hCtlOverride", Handling.PENDING),
+                                                                        Map.entry("hCtlOverride", Handling.CARRIED_OUT),
                                                                         Map.entry("desiredAgent", Handling.PENDING),
-                                                                        Map.entry("alarms", Handling.PENDING));
+                                                                        Map.entry("alarms", Handling.PENDING),
+                                                                        Map.entry("repos", Handling.CARRIED_OUT));
     private static final String REGISTER = "/org/pragmatica/temper/v2/agent/pending-seams.tsv";
 
     /// A record with a component the table does not know: what the answer looks like the day a statement is added to it.
@@ -149,7 +150,7 @@ class AnswerLeavesTheAgentExtrasEmptyHttpTest extends AgentsTestBase {
 
         named.addAll(namedBy(register, "NEVER-SENT"));
         assertThat(pending).isEqualTo(named);
-        assertThat(neverSent(register)).isEqualTo(Set.of("hCtlOverride", "desiredAgent", "alarms"));
+        assertThat(neverSent(register)).isEqualTo(Set.of("desiredAgent", "alarms"));
     }
 
     @Test

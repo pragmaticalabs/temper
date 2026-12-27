@@ -28,9 +28,11 @@ import org.pragmatica.temper.v2.temperd.admin.Admin.Acted;
 import org.pragmatica.temper.v2.temperd.admin.Admin.BookingCommand;
 import org.pragmatica.temper.v2.temperd.admin.Admin.CancelCommand;
 import org.pragmatica.temper.v2.temperd.admin.Admin.HostCommand;
+import org.pragmatica.temper.v2.temperd.admin.Admin.MemoryLimitCommand;
 import org.pragmatica.temper.v2.temperd.admin.Admin.OverbookCommand;
 import org.pragmatica.temper.v2.temperd.admin.Admin.SmallSlotCommand;
 import org.pragmatica.temper.v2.temperd.admin.Admin.PrioCommand;
+import org.pragmatica.temper.v2.temperd.admin.Admin.RepoCommand;
 
 import static org.pragmatica.lang.Option.option;
 
@@ -46,6 +48,7 @@ import static org.pragmatica.lang.Option.option;
 /// `POST /api/v1/admin/booking/{off|shadow|on}` (#576).
 /// `POST /api/v1/hosts/{h}/overbook?percent=N&jobs=N`, or `?percent=off` (O-1224; the place of the values is a MARKED GUESS).
 /// `POST /api/v1/hosts/{h}/small-slot?set=on|off` (temper#624; MARKED GUESS likewise).
+/// `POST /api/v1/hosts/{h}/memory-limit?gib=N|off`, `POST /api/v1/admin/repos/add?name=N&url=U`, `POST /api/v1/admin/repos/remove?name=N`.
 /// The core's refusals keep their own types and get their status here: a transition the host's state does not allow and a cancel of
 /// a sealed ticket are `409`, like an overbooking of a host below the floor; a pair out of its bounds is `400`. Each travels as the origin of its
 /// answer, which is what the router renders as the problem detail the CLI prints.
@@ -57,6 +60,9 @@ public record AdminRoutes() implements SliceRouterFactory<Admin> {
     static final String PERCENT = "percent";
     static final String JOBS = "jobs";
     static final String SET = "set";
+    static final String GIB = "gib";
+    static final String NAME = "name";
+    static final String URL = "url";
 
     @Override
     public Class<Admin> sliceType() {
@@ -89,7 +95,10 @@ public record AdminRoutes() implements SliceRouterFactory<Admin> {
                                                        prioRoute(slice),
                                                        bookingRoute(slice),
                                                        overbookRoute(slice),
-                                                       smallSlotRoute(slice)),
+                                                       smallSlotRoute(slice),
+                                                       memoryLimitRoute(slice),
+                                                       repoRoute("add", slice::addRepo),
+                                                       repoRoute("remove", slice::removeRepo)),
                                errors(),
                                ProtocolJson.mapper(),
                                mountMode);
@@ -186,6 +195,33 @@ public record AdminRoutes() implements SliceRouterFactory<Admin> {
                                                                                                                                            keyOf(request),
                                                                                                                                            queryOf(request,
                                                                                                                                                    CAUSE)))))
+                                             .withSecurity(SecurityPolicy.roleRequired(ADMIN_ROLE))
+                                             .asJson());
+    }
+
+    private static Route<Acted> memoryLimitRoute(Admin slice) {
+        return Route.withRequestContext(Route.<Handler<Acted>> post("/api/v1/hosts/")
+                                             .withPath(PathParameter.aString(),
+                                                       PathParameter.spacer("memory-limit"))
+                                             .to((host, _) -> Promise.success(request -> slice.memoryLimit(MemoryLimitCommand.memoryLimitCommand(host,
+                                                                                                                                                 queryOf(request,
+                                                                                                                                                         GIB),
+                                                                                                                                                 keyOf(request),
+                                                                                                                                                 queryOf(request,
+                                                                                                                                                         CAUSE)))))
+                                             .withSecurity(SecurityPolicy.roleRequired(ADMIN_ROLE))
+                                             .asJson());
+    }
+
+    private static Route<Acted> repoRoute(String verb, Fn1<Promise<Acted>, RepoCommand> act) {
+        return Route.withRequestContext(Route.<Handler<Acted>> post("/api/v1/admin/repos/" + verb)
+                                             .to(_ -> Promise.success(request -> act.apply(RepoCommand.repoCommand(queryOf(request,
+                                                                                                                           NAME),
+                                                                                                                   queryOf(request,
+                                                                                                                           URL),
+                                                                                                                   keyOf(request),
+                                                                                                                   queryOf(request,
+                                                                                                                           CAUSE)))))
                                              .withSecurity(SecurityPolicy.roleRequired(ADMIN_ROLE))
                                              .asJson());
     }

@@ -106,6 +106,11 @@ public record HostBook(HostFiles files,
     }
 
     @Override
+    public Unit memoryLimit(Option<Long> bytes) {
+        return overbooking.limit(bytes);
+    }
+
+    @Override
     public Result<Unit> accept(Offer offer) {
         return terms.read()
                     .flatMap(read -> decided(offer, read));
@@ -192,10 +197,11 @@ public record HostBook(HostFiles files,
     }
 
     /// An open ARC or reserve alarm is `H=0`: the one way to say it to `Admission` is the controller's override, which only lowers.
-    private static Option<Long> override(GuardReading guards) {
+    /// Without one it is the operator's memory limit.
+    private Option<Long> override(GuardReading guards) {
         return guards.headroomZero()
                ? Option.some(0L)
-               : Option.none();
+               : overbooking.limit();
     }
 
     private Result<Decision> diskGated(Offer offer, GuardReading guards, Decision decision) {

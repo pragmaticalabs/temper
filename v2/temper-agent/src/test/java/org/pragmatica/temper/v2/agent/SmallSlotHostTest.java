@@ -125,6 +125,12 @@ class SmallSlotHostTest {
         return PollReply.answered(body(offers).withSmallSlot(Option.some(true)));
     }
 
+    /// The slot on, and a memory limit of 3 GiB.
+    private static PollReply limited(Offer... offers) {
+        return PollReply.answered(new AnswerBody(9, Option.some(OWN_EPOCH), List.of(offers), List.of(), List.of(), List.of(), List.of(), Option.some(3 * GIB), Option.none(), List.of())
+                                      .withSmallSlot(Option.some(true)));
+    }
+
     private static PollReply plain(Offer... offers) {
         return PollReply.answered(body(offers));
     }
@@ -190,6 +196,15 @@ class SmallSlotHostTest {
 
         assertThat(agent.held()).containsExactly(B);
         assertThat(agent.journal).singleElement().asString().contains(A + ": over-headroom: slot size");
+    }
+
+    @Test
+    void aMemoryLimitBelowTheSlotSize_isTheRoom_toTheByte(@TempDir Path root) {
+        var agent = agent(root, PLENTY).polls(limited(marked(A, 3 * GIB + 1))).polls(limited(marked(B, 3 * GIB)));
+
+        assertThat(agent.polls.getLast().slotFree()).isEqualTo(Option.some(3 * GIB));
+        assertThat(agent.held()).containsExactly(B);
+        assertThat(agent.journal).singleElement().asString().contains(A + ": over-headroom: H");
     }
 
     @Test

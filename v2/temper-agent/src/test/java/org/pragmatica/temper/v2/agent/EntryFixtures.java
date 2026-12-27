@@ -94,6 +94,12 @@ final class EntryFixtures {
             return unit();
         }
 
+        /// Not recorded either: `MemoryLimitHostTest` pins it through the production book.
+        @Override
+        public Unit memoryLimit(Option<Long> bytes) {
+            return unit();
+        }
+
         @Override
         public Result<Unit> accept(AnswerBody.Offer offer) {
             calls.add("accept:" + offer.id().value());

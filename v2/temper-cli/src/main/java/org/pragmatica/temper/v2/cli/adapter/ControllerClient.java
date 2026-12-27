@@ -137,6 +137,36 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
     }
 
     @Override
+    public Result<String> memoryLimit(String host, String gib, String cause) {
+        return exchange(posting("/api/v1/hosts/" + segment(host)
+                               + "/memory-limit?gib=" + segment(gib)
+                               + "&cause=" + segment(cause),
+                                "application/json",
+                                BodyPublishers.noBody())).flatMap(ControllerClient::overbookAnswer);
+    }
+
+    @Override
+    public Result<String> repos() {
+        return get("/api/v1/repos");
+    }
+
+    @Override
+    public Result<String> addRepo(String name, String url, String cause) {
+        return exchange(posting("/api/v1/admin/repos/add?name=" + segment(name)
+                               + "&url=" + segment(url)
+                               + "&cause=" + segment(cause),
+                                "application/json",
+                                BodyPublishers.noBody())).flatMap(ControllerClient::overbookAnswer);
+    }
+
+    @Override
+    public Result<String> removeRepo(String name, String cause) {
+        return exchange(posting("/api/v1/admin/repos/remove?name=" + segment(name) + "&cause=" + segment(cause),
+                                "application/json",
+                                BodyPublishers.noBody())).flatMap(ControllerClient::overbookAnswer);
+    }
+
+    @Override
     public Result<String> upload(byte[] bundle) {
         return post("/api/v1/sources", "application/octet-stream", BodyPublishers.ofByteArray(bundle));
     }

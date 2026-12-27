@@ -29,6 +29,7 @@ import org.pragmatica.temper.v2.controller.Ticket;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.controller.TicketState;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
+import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Repo;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
@@ -37,6 +38,7 @@ import org.pragmatica.temper.v2.temperd.agents.Agents.PollRequest;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
 import org.pragmatica.temper.v2.temperd.rows.HostRows.Stored;
+import org.pragmatica.temper.v2.temperd.rows.RepoRows;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 import org.pragmatica.temper.v2.temperd.rows.UnreadableRow;
 import org.pragmatica.temper.v2.temperd.rows.RowRead;
@@ -506,7 +508,8 @@ sealed interface PollTransaction {
                      .flatMap(_ -> Sealing.stated(tx,
                                                   locked.parsed().host(),
                                                   locked.parsed().poll()))
-                     .flatMap(acks -> heldBySlot(tx, locked, answered).flatMap(_ -> reply(locked, answered, acks)));
+                     .flatMap(acks -> heldBySlot(tx, locked, answered).flatMap(_ -> RepoRows.list(tx))
+                                                .flatMap(repos -> reply(locked, answered, acks, repos)));
     }
 
     /// temper#624: the accept of a slot offer records when the job started; the column is written once and only read for counting.
@@ -579,16 +582,16 @@ sealed interface PollTransaction {
                                              .value()};
     }
 
-    private static Promise<PollReply> reply(Locked locked, Answered answered, List<TicketId> acks) {
-        return Wire.MAPPER.writeAsString(answer(locked, answered, acks))
+    private static Promise<PollReply> reply(Locked locked, Answered answered, List<TicketId> acks, List<Repo> repos) {
+        return Wire.MAPPER.writeAsString(answer(locked, answered, acks, repos))
                           .map(PollReply::ok)
                           .async();
     }
 
-    /// `acks` are the ids of the records this poll states as sealed that the controller has stored ([Sealing]); `H_ctl_override`,
+    /// `acks` are the ids of the records this poll states as sealed that the controller has stored ([Sealing]);
     /// `desired_agent` and `alarms` are not this lane's (the admin and the alarm slices): empty.
     /// The overbook percent is the one of the row this poll holds locked, so a change made between two polls is in the next answer (O-1224).
-    private static AnswerBody answer(Locked locked, Answered answered, List<TicketId> acks) {
+    private static AnswerBody answer(Locked locked, Answered answered, List<TicketId> acks, List<Repo> repos) {
         return new AnswerBody(locked.answerSeq() + 1,
                               answered.issued(),
                               answered.admission().offers(),
@@ -596,10 +599,11 @@ sealed interface PollTransaction {
                               answered.statement().revoked(),
                               answered.statement().cancels(),
                               acks,
-                              Option.none(),
+                              answered.host().memoryLimit(),
                               Option.none(),
                               List.of()).withOverbook(answered.host().overbook().map(Overbook::percent))
-                                        .withSmallSlot(switched(answered.host()));
+                                        .withSmallSlot(switched(answered.host()))
+                                        .withRepos(repos);
     }
 
     private static Option<Boolean> switched(Host host) {

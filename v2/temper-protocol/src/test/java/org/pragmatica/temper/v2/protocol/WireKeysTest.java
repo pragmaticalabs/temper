@@ -81,7 +81,7 @@ class WireKeysTest {
         var body = object(answer());
 
         assertThat(keys(body)).containsExactlyInAnyOrder("answer_seq", "epoch", "offers", "running", "revoked", "cancels", "acks", "H_ctl_override",
-                                                         "desired_agent", "alarms");
+                                                         "desired_agent", "alarms", "repos");
         assertThat(keys(first(body.get("offers")))).containsExactlyInAnyOrder("id", "seq", "spec", "budget", "deadline", "source");
         assertThat(keys(body.get("desired_agent"))).containsExactlyInAnyOrder("sha", "sha256");
     }

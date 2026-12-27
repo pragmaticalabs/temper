@@ -278,6 +278,26 @@ class MutateVerbTest {
                            }
 
                            @Override
+                           public Result<String> memoryLimit(String host, String gib, String cause) {
+                               return smallSlot(host, gib, cause);
+                           }
+
+                           @Override
+                           public Result<String> repos() {
+                               return hosts();
+                           }
+
+                           @Override
+                           public Result<String> addRepo(String name, String url, String cause) {
+                               return smallSlot(name, url, cause);
+                           }
+
+                           @Override
+                           public Result<String> removeRepo(String name, String cause) {
+                               return smallSlot(name, "", cause);
+                           }
+
+                           @Override
                            public Result<String> overbook(String host, String percent, Option<String> jobs, String cause) {
                                throw new AssertionError("a submit sets no overbook host");
                            }

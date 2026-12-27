@@ -90,7 +90,7 @@ public record Admission(List<Ticket> changed,
                    .map(Overbook::jobs)
                    .map(Integer::longValue)
                    .or(Math.max(JOBS_PER_HOST,
-                                host.hNominal() / MEMORY_PER_JOB));
+                                host.capacity() / MEMORY_PER_JOB));
     }
 
     /// The one end-time function (C-AD4-1 amendment 3), for running rows and candidates alike: the controller's backstop bound from the accept
@@ -158,7 +158,7 @@ public record Admission(List<Ticket> changed,
         return (fitting.isEmpty()
                 ? asked
                 : fitting).stream()
-                          .noneMatch(host -> host.hNominal() >= ticket.submission()
+                          .noneMatch(host -> host.capacity() >= ticket.submission()
                                                                       .budget());
     }
 
@@ -212,7 +212,7 @@ public record Admission(List<Ticket> changed,
                             _ -> !pinned(pin, fleet).lacks(submission.spec().repo()))
                     .filter(BudgetExceedsHost.budgetExceedsHost(pin,
                                                                 submission.budget()),
-                            host -> host.hNominal() >= submission.budget())
+                            host -> host.capacity() >= submission.budget())
                     .map(_ -> submission);
     }
 
@@ -291,11 +291,16 @@ public record Admission(List<Ticket> changed,
 
         long free(Host host) {
             return host.report()
-                       .map(Report::free)
+                       .map(report -> report.free() - overLimit(host, report))
                        .or(0L) - openOffersOn(host).filter(ticket -> !isSlot(ticket))
                                              .mapToLong(ticket -> ticket.submission()
                                                                         .budget())
                                              .sum();
+        }
+
+        /// What the latest poll still counts above a new memory limit: the agent takes it off its own `free` one poll later.
+        private static long overLimit(Host host, Report report) {
+            return report.h() - reportedH(host);
         }
 
         boolean bookEmpty(Host host) {
@@ -443,14 +448,14 @@ public record Admission(List<Ticket> changed,
         private static boolean holds(Host host, Ticket ticket) {
             var budget = ticket.submission().budget();
 
-            return host.hNominal() >= budget && (host.overbook()
+            return host.capacity() >= budget && (host.overbook()
                                                      .isEmpty() || reportedH(host) >= budget);
         }
 
+        /// The `H` of the latest poll, or the operator's memory limit when that is less: the agent reports a new limit only one poll later.
         static long reportedH(Host host) {
-            return host.report()
-                       .map(Report::h)
-                       .or(0L);
+            return Math.min(host.report().map(Report::h).or(0L),
+                            host.memoryLimit().or(Long.MAX_VALUE));
         }
 
         /// The host that takes the reservation: an overbooked one that is reserving already, else the one with the most free. The free of an overbooked host follows its really

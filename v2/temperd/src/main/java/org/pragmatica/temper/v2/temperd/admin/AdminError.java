@@ -54,6 +54,26 @@ public sealed interface AdminError extends HttpError {
         }
     }
 
+    /// The 404 of a repository the controller does not list.
+    record NoSuchRepo(String name, String message) implements AdminError {
+        static final Fn1<NoSuchRepo, String> FACTORY = Causes.forOneValue("No repository %s is listed", NoSuchRepo::new);
+
+        public static NoSuchRepo noSuchRepo(String name) {
+            return FACTORY.apply(name);
+        }
+
+        @Override
+        public HttpStatus status() {
+            return HttpStatus.NOT_FOUND;
+        }
+
+        /// The router renders only an error's origin as the problem detail, so the text the CLI prints travels as the origin.
+        @Override
+        public Option<Cause> source() {
+            return Option.some(Causes.cause(message));
+        }
+    }
+
     /// The 404 of a ticket id no row has.
     record NoSuchTicket(String id, String message) implements AdminError {
         static final Fn1<NoSuchTicket, String> FACTORY = Causes.forOneValue("No ticket %s", NoSuchTicket::new);
