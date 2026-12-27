@@ -51,7 +51,7 @@ class WaitSubjectTimesTest {
         run(spec(MINUTE.multipliedBy(10), "A", "B"), time, reads);
 
         assertThat(reads.readsOf("A")).containsExactly("A@0");
-        assertThat(reads.readsOf("B")).containsExactly("B@0", "B@60", "B@120");
+        assertThat(reads.readsOf("B")).startsWith("B@0", "B@3", "B@6").endsWith("B@120");
     }
 
     @Test

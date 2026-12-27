@@ -19,6 +19,9 @@ public sealed interface Cli {
 
     String SYNOPSIS = "usage: temper <build|mutate|exec|script|wait|show|log|reports|fetch|cancel|queue|hosts|alarms|lane|admin|prove> [args] | --version";
 
+    /// What `--wait` does, said where the verbs are listed.
+    String WAIT = "--wait <min> (build, mutate, exec, script): waits for the result and exits with it (0 = passed); min counts the time in the queue too";
+
     /// What `--exclusive` costs, said where the verbs are listed.
     String EXCLUSIVE = "--exclusive (build, mutate, exec, script): the job runs alone; it starts only on a host with no other job, so behind a full queue it can wait for hours";
 
@@ -53,7 +56,7 @@ public sealed interface Cli {
     /// The same run with what `prove` reads a repository through: it needs no controller, so it does not come with `Env`.
     static Answer run(List<String> args, Result<Env> env, Fallback fallback, ProofSources proofs) {
         return args.isEmpty()
-               ? usage(SYNOPSIS + "\n" + EXCLUSIVE + "\n" + MEM_REASON + "\nwait, " + WaitVerb.SUBAGENTS)
+               ? usage(SYNOPSIS + "\n" + EXCLUSIVE + "\n" + MEM_REASON + "\n" + WAIT + "\nwait, " + WaitVerb.SUBAGENTS)
                : dispatch(args.getFirst(),
                           args.subList(1, args.size()),
                           env,
