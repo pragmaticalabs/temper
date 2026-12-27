@@ -17,7 +17,7 @@ public sealed interface Cli {
     String VERSION = "0.1.0-SNAPSHOT";
     int USAGE = ExitCodes.USAGE;
 
-    String SYNOPSIS = "usage: temper <build|mutate|exec|script|wait|show|log|reports|fetch|cancel|queue|hosts|alarms|lane|admin|prove> [args] | --version";
+    String SYNOPSIS = "usage: temper <build|mutate|exec|script|wait|show|log|reports|fetch|cancel|queue|hosts|alarms|lane|admin|builder|prove> [args] | --version";
 
     /// What `--wait` does, said where the verbs are listed.
     String WAIT = "--wait <min> (build, mutate, exec, script): waits for the result and exits with it (0 = passed); min counts the time in the queue too";
@@ -80,6 +80,7 @@ public sealed interface Cli {
             case "lane" -> using(env, wired -> PlainVerbs.lane(rest, wired));
             case "cancel" -> using(env, wired -> PlainVerbs.cancel(rest, wired));
             case "admin" -> using(env, wired -> PlainVerbs.admin(rest, wired));
+            case "builder" -> using(env, wired -> BuilderVerb.run(rest, wired));
             case "build" -> using(env, wired -> SubmitVerbs.build(rest, wired));
             case "mutate" -> using(env, wired -> SubmitVerbs.mutate(rest, wired));
             case "exec" -> using(env, wired -> SubmitVerbs.exec(rest, wired));

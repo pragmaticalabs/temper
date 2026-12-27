@@ -105,6 +105,8 @@ class RefusingVerbsTest {
         table.put("lane", List.of("lane", "lane-a"));
         table.put("admin", List.of("admin", "booking", "shadow"));
         table.put("admin overbook", List.of("admin", "overbook", "host-a", "150", "6"));
+        table.put("builder", List.of("builder", "open", "host-a", "--wait", "1", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--deadline", "30", "--mem", "4",
+                                     "--full-reason", "CI cannot run it", "--", "verify"));
         // needs no controller; here no repository reader is wired, so it ends in its own exit 2, not the usage refusal
         table.put("prove", List.of("prove", "work", "--plan"));
         table.put("lane --close", List.of("lane", "lane-a", "--close"));

@@ -18,7 +18,8 @@ public record Env(Wire wire,
                   Sources sources,
                   SubmitCodec codec,
                   Progress progress,
-                  ReportFiles files) {
+                  ReportFiles files,
+                  Builders builders) {
     public static Env env(Wire wire,
                           Reads reads,
                           InstantSource clock,
@@ -27,14 +28,28 @@ public record Env(Wire wire,
                           ResultSink results,
                           Sources sources,
                           SubmitCodec codec) {
-        return new Env(wire, reads, clock, sleeper, parents, results, sources, codec, Progress.SILENT, ReportFiles.NONE);
+        return new Env(wire,
+                       reads,
+                       clock,
+                       sleeper,
+                       parents,
+                       results,
+                       sources,
+                       codec,
+                       Progress.SILENT,
+                       ReportFiles.NONE,
+                       Builders.NONE);
     }
 
     public Env withProgress(Progress said) {
-        return new Env(wire, reads, clock, sleeper, parents, results, sources, codec, said, files);
+        return new Env(wire, reads, clock, sleeper, parents, results, sources, codec, said, files, builders);
     }
 
     public Env withFiles(ReportFiles writing) {
-        return new Env(wire, reads, clock, sleeper, parents, results, sources, codec, progress, writing);
+        return new Env(wire, reads, clock, sleeper, parents, results, sources, codec, progress, writing, builders);
+    }
+
+    public Env withBuilders(Builders acting) {
+        return new Env(wire, reads, clock, sleeper, parents, results, sources, codec, progress, files, acting);
     }
 }

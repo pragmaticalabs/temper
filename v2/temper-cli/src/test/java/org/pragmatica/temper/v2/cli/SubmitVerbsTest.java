@@ -72,6 +72,62 @@ class SubmitVerbsTest {
         assertThat(answer.err()).doesNotContain("run time");
     }
 
+    /// The check runs on the builder itself and afresh: a pass another builder left says nothing about this one.
+    @Test
+    void aBuilder_isOpenedOnlyAfterABuildOnItPassed() {
+        readings.add(Option.some(Verdict.Passed.passed()));
+
+        var answer = opening("--wait", "30");
+
+        assertThat(answer.code()).as(answer.err()).isZero();
+        assertThat(answer.out()).endsWith("builder-1 passed its check and takes jobs now\n");
+        assertThat(calls).endsWith("read t-9@0", "undrain builder-1 ours");
+        assertThat(submittedBody().pin()).isEqualTo(Option.some("builder-1"));
+        assertThat(submittedBody().spec().fresh()).isTrue();
+    }
+
+    @Test
+    void aBuilder_whoseCheckDidNotPass_staysClosed() {
+        readings.add(Option.none());
+
+        var answer = opening("--wait", "2");
+
+        assertThat(answer.code()).isEqualTo(20);
+        assertThat(answer.err()).endsWith("builder-1 stays as it was: its check did not pass\n");
+        assertThat(calls).noneMatch(call -> call.startsWith("undrain"));
+    }
+
+    @Test
+    void openingABuilder_withoutWaiting_isRefused_andNothingIsSent() {
+        assertThat(opening().code()).isEqualTo(30);
+        assertThat(calls).isEmpty();
+    }
+
+    private Cli.Answer opening(String... wait) {
+        var words = new ArrayList<>(List.of("builder", "open", "builder-1"));
+
+        words.addAll(List.of(wait));
+        words.addAll(List.of("--src", "work", "--repo", "o/r", "--lane", "lane-a", "--mem", "4", "--tests", "FooTest", "--deadline", "15", "--", "test", "-pl", "v2", "-am"));
+        return Cli.run(words, Result.success(env().withBuilders(new Builders() {
+            @Override
+            public Result<String> address() {
+                throw new AssertionError("opening a builder tells it no address");
+            }
+
+            @Override
+            public Result<String> enrolCode(String builder, String cause) {
+                throw new AssertionError("opening a builder makes no code");
+            }
+
+            @Override
+            public Result<String> undrain(String builder, String cause) {
+                calls.add("undrain " + builder + " " + cause);
+
+                return Result.success("ACTIVE");
+            }
+        })));
+    }
+
     /// A job's words describe a build; whether anybody waits for it is not one of them.
     @Test
     void theWordsOfAJob_doNotTakeWait() {
