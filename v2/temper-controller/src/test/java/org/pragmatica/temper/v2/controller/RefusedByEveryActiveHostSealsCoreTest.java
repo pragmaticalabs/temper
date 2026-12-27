@@ -190,6 +190,15 @@ class RefusedByEveryActiveHostSealsCoreTest {
         assertThat(afterH3.offeredTo()).as("a sealed ticket is offered to nobody").isFalse();
     }
 
+    /// A closed host is offered the ticket that names it, so it can refuse it, and there is no other host to wait for.
+    @Test
+    void aDrainingHostThatRefusesTheTicketPinnedToIt_seals() {
+        var closed = inState(h1, HostState.DRAINING);
+        var pinned = Ticket.waiting(submission(TICKET, spec(1, false), 0, 1, 0, 3600, Option.some(host("h1"))));
+
+        assertThat(step(Fleet.fleet(List.of(closed, h2)), closed, "v1", reofferedTo(pinned, "h1"), NET).ticket().state()).isInstanceOf(Sealed.class);
+    }
+
     private static Ticket reofferedTo(Ticket waiting, String host) {
         return waiting.offeredTo(host(host), 1, at(1));
     }
