@@ -18,6 +18,7 @@ import org.pragmatica.temper.v2.cli.wait.Parent;
 import org.pragmatica.temper.v2.cli.wait.Reads;
 import org.pragmatica.temper.v2.cli.wait.TicketReading;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.record.LostReason;
 import org.pragmatica.temper.v2.protocol.verdict.FailureKind;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
@@ -39,6 +40,7 @@ class SubmitVerbsTest {
     private final List<String> calls = new ArrayList<>();
     private final List<Option<Verdict>> readings = new ArrayList<>();
     private Instant now = T0;
+    private Result<String> undrained = Result.success("ACTIVE");
     private final List<String> bundled = new ArrayList<>();
     private final List<String> submitted = new ArrayList<>();
     private final List<String> held = new ArrayList<>();
@@ -70,6 +72,97 @@ class SubmitVerbsTest {
                                           "said ticket t-9\nrun time: the last runs of this shape took 71 min (median); --deadline is 90 min",
                                           "read t-9@0");
         assertThat(answer.err()).doesNotContain("run time");
+    }
+
+    /// The check runs on the builder itself and afresh: a pass another builder left says nothing about this one.
+    @Test
+    void aBuilder_isOpenedOnlyAfterABuildOnItPassed() {
+        readings.add(Option.some(Verdict.Passed.passed()));
+
+        var answer = opening("--wait", "30");
+
+        assertThat(answer.code()).as(answer.err()).isZero();
+        assertThat(answer.out()).endsWith("builder-1 passed its check and takes jobs now\n");
+        assertThat(calls).endsWith("read t-9@0", "undrain builder-1 ours");
+        assertThat(submittedBody().pin()).isEqualTo(Option.some("builder-1"));
+        assertThat(submittedBody().spec().fresh()).isTrue();
+    }
+
+    @Test
+    void aBuilder_whoseCheckDidNotPass_staysClosed() {
+        readings.add(Option.none());
+
+        var answer = opening("--wait", "2");
+
+        assertThat(answer.code()).isEqualTo(20);
+        assertThat(answer.err()).endsWith("builder-1 stays as it was: no build is known to have passed on it\n");
+        assertThat(calls).noneMatch(call -> call.startsWith("undrain"));
+    }
+
+    @Test
+    void openingABuilder_withoutWaiting_isRefused_andNothingIsSent() {
+        assertThat(opening().code()).isEqualTo(30);
+        assertThat(calls).isEmpty();
+    }
+
+    /// Only a pass opens: every other end of the check keeps the builder closed, whatever its exit code is.
+    @Test
+    void aBuilder_whoseCheckEndedOtherwise_staysClosed() {
+        for (var verdict : List.of(Verdict.Failed.failed(FailureKind.TESTS), Verdict.Cancelled.cancelled(), Verdict.Expired.expired(), Verdict.Empty.empty(),
+                                   Verdict.Undecided.undecided(), Verdict.Lost.lost(LostReason.values()[0]))) {
+            calls.clear();
+            readings.clear();
+            readings.add(Option.some(verdict));
+
+            var answer = opening("--wait", "30");
+
+            assertThat(answer.code()).as(verdict.toString()).isNotZero();
+            assertThat(calls).as(verdict.toString()).anyMatch(call -> call.startsWith("read")).noneMatch(call -> call.startsWith("undrain"));
+        }
+    }
+
+    /// `--wait` that is another flag's value waits for nothing: the submit's own 0 must not open the builder.
+    @Test
+    void openingABuilder_withWaitAsAnotherFlagsValue_isRefused_andNothingIsSent() {
+        assertThat(opening("--mem-reason", "--wait").code()).isEqualTo(30);
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void aBuilder_thatPassedButCouldNotBeOpened_keepsTheResultOfTheCheck() {
+        readings.add(Option.some(Verdict.Passed.passed()));
+        undrained = Refusal.usage("the controller says no").result();
+
+        var answer = opening("--wait", "30");
+
+        assertThat(answer.code()).isEqualTo(30);
+        assertThat(answer.out()).startsWith("ticket t-9\n").contains("(exit 0)").doesNotContain("takes jobs now");
+        assertThat(answer.err()).contains("builder-1 passed its check but is not known to be open: the controller says no");
+    }
+
+    private Cli.Answer opening(String... wait) {
+        var words = new ArrayList<>(List.of("builder", "open", "builder-1"));
+
+        words.addAll(List.of(wait));
+        words.addAll(List.of("--src", "work", "--repo", "o/r", "--lane", "lane-a", "--mem", "4", "--tests", "FooTest", "--deadline", "15", "--", "test", "-pl", "v2", "-am"));
+        return Cli.run(words, Result.success(env().withBuilders(new Builders() {
+            @Override
+            public Result<String> address() {
+                throw new AssertionError("opening a builder tells it no address");
+            }
+
+            @Override
+            public Result<String> enrolCode(String builder, String cause) {
+                throw new AssertionError("opening a builder makes no code");
+            }
+
+            @Override
+            public Result<String> undrain(String builder, String cause) {
+                calls.add("undrain " + builder + " " + cause);
+
+                return undrained;
+            }
+        })));
     }
 
     /// A job's words describe a build; whether anybody waits for it is not one of them.

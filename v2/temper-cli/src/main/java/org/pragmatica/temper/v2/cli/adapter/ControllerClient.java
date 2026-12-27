@@ -145,6 +145,25 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
                                 BodyPublishers.noBody())).flatMap(ControllerClient::overbookAnswer);
     }
 
+    /// `POST /api/v1/hosts/{h}/{verb}` for an act that takes no value; the answer is its outcome.
+    Result<String> hostAct(String host, String verb, String cause) {
+        return exchange(posting("/api/v1/hosts/" + segment(host) + "/" + verb + "?cause=" + segment(cause),
+                                "application/json",
+                                BodyPublishers.noBody())).flatMap(ControllerClient::overbookAnswer)
+                       .flatMap(ControllerClient::outcome);
+    }
+
+    private static Result<String> outcome(String body) {
+        return ProtocolJson.mapper()
+                           .readString(body, Outcome.class)
+                           .mapError(cause -> ReadFailure.Protocol.protocol("answer to an act",
+                                                                            cause.message()))
+                           .map(Outcome::outcome);
+    }
+
+    /// What this client reads of the answer to an act.
+    private record Outcome(String outcome) {}
+
     @Override
     public Result<String> repos() {
         return get("/api/v1/repos");

@@ -55,7 +55,7 @@ import org.pragmatica.temper.v2.protocol.spec.JobKind;
 /// starts the head early without backfill, while a backfilled `t` still holds its budget until its own end.
 /// MARGIN is 60 s, for clock skew between controller and agent.
 ///
-/// Offerable hosts are ACTIVE, with a live epoch, not `STALE` and with no unreadable OOM window (IB5's reservation row, `HostSilence.offerable`).
+/// Offerable hosts are ACTIVE, or DRAINING and then only for the tickets pinned to them ([Ticket#waitsFor]), with a live epoch, not `STALE` and with no unreadable OOM window (IB5's reservation row, `HostSilence.offerable`).
 /// MARKED GUESSES: "the head of the highest class that fits no host" is read as the first such ticket in the order, and a
 /// head with no reservable host passes the reservation on to the next one; the polling host is "the first host where it fits"
 /// for the tickets it fits (offers are made only to the caller of a poll); `free` and `b` are one unit (the agent's); a row with no
@@ -168,7 +168,7 @@ public record Admission(List<Ticket> changed,
 
         return kind.announced() && fleet.hosts()
                                         .stream()
-                                        .filter(host -> waitsFor(ticket, host))
+                                        .filter(host -> ticket.waitsFor(host))
                                         .noneMatch(host -> host.runs(kind));
     }
 
@@ -181,21 +181,11 @@ public record Admission(List<Ticket> changed,
                                          .noneMatch(host -> host.holds(ticket.submission().spec().repo()));
     }
 
-    /// A host the ticket waits for: every ACTIVE one, or the pinned one alone, also while it is `DRAINING`. Whoever drained that host knows it, and the ticket starts when it opens again;
-    /// what the host could not do once open (its kinds, its mirrors, its `H_nominal`) is still an alarm.
-    private static boolean waitsFor(Ticket ticket, Host host) {
-        return host.state() == HostState.ACTIVE && !ticket.submission()
-                                                          .pinnedElsewhere(host.name()) || host.state() == HostState.DRAINING && ticket.submission()
-                                                                                                                                       .pin()
-                                                                                                                                       .filter(host.name()::equals)
-                                                                                                                                       .isPresent();
-    }
-
     /// The hosts the ticket waits for that run its kind.
     private static List<Host> asked(Ticket ticket, Fleet fleet) {
         return fleet.hosts()
                     .stream()
-                    .filter(host -> waitsFor(ticket, host))
+                    .filter(host -> ticket.waitsFor(host))
                     .filter(host -> host.runs(ticket.submission().spec().kind()))
                     .toList();
     }
@@ -322,12 +312,11 @@ public record Admission(List<Ticket> changed,
                                                   && holds(other, ticket));
         }
 
-        /// What bars `host` from the ticket however much memory it has: a pin elsewhere, a kind, a mirror or a refusal, and a job there with the ticket's fixed ports (temper#604).
+        /// What bars `host` from the ticket however much memory it has: a pin elsewhere, a drain of a host the ticket does not name, a kind, a mirror or a refusal, and a job there with the ticket's fixed ports (temper#604).
         /// Every rule that asks about a host asks here, through [#takesNow] or [#takesOnceEmpty]: a host with the ports taken neither takes the ticket, nor counts as the other host
         /// that will, nor holds a reservation for it. `offered` are the offers of this poll.
         private boolean open(Ticket ticket, Host host, List<Ticket> offered) {
-            return ! ticket.submission()
-                           .pinnedElsewhere(host.name())
+            return ticket.waitsFor(host)
                    && ticket.runnableOn(host)
                    && portsFree(ticket, host, offered);
         }

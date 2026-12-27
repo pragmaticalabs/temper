@@ -251,7 +251,7 @@ public record Host(HostName name,
                : OverbookBelowFloor.overbookBelowFloor(name, hNominal).result();
     }
 
-    /// `temper host drain h`: `ACTIVE -> DRAINING` (no offers).
+    /// `temper host drain h`: `ACTIVE -> DRAINING` (no offers but of tickets pinned to it).
     public Result<Host> drained() {
         return transition(HostState.ACTIVE, HostState.DRAINING, "drain");
     }
