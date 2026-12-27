@@ -77,7 +77,9 @@ class SubmitVerbsTest {
     void theWordsOfAJob_doNotTakeWait() {
         var words = List.of("--mem", "4", "--deadline", "30", "--wait", "5", "--", "test", "-pl", "lib");
 
-        assertThat(SubmitVerbs.buildSpec(words, "acme/tool", "a".repeat(40)).fold(cause -> cause.message(), spec -> "taken: " + spec)).contains("unknown flag --wait");
+        String answer = SubmitVerbs.buildSpec(words, "acme/tool", "a".repeat(40)).fold(cause -> cause.message(), spec -> "taken: " + spec);
+
+        assertThat(answer).contains("unknown flag --wait");
     }
 
     @Test
